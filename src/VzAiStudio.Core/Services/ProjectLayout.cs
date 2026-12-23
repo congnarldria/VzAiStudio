@@ -39,6 +39,12 @@ internal static class ProjectLayout
     public static string LabelsDir(string projectRoot) =>
         Path.Combine(projectRoot, StudioFormat.LabelsFolderName);
 
+    public static string ViewsDir(string projectRoot) =>
+        Path.Combine(projectRoot, StudioFormat.ViewsFolderName);
+
+    public static string VersionViewsDir(string projectRoot, string versionId) =>
+        Path.Combine(VersionDir(projectRoot, versionId), StudioFormat.ViewsFolderName);
+
     public static string VersionsDir(string projectRoot) =>
         Path.Combine(projectRoot, StudioFormat.VersionsFolderName);
 
@@ -77,6 +83,7 @@ internal static class ProjectLayout
         Directory.CreateDirectory(projectRoot);
         Directory.CreateDirectory(ImagesDir(projectRoot));
         Directory.CreateDirectory(LabelsDir(projectRoot));
+        Directory.CreateDirectory(ViewsDir(projectRoot));
         Directory.CreateDirectory(VersionsDir(projectRoot));
         Directory.CreateDirectory(BlobsDir(projectRoot));
         Directory.CreateDirectory(CacheDir(projectRoot));

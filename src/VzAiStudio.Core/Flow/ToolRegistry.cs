@@ -113,10 +113,11 @@ public static class ToolRegistry
                 isSingletonInput: true, canDelete: false, canBypass: false, plannedStage: 4,
                 plannedStageText: "第 4 階段（流程節點外殼）"),
 
-            Structure(ViewConverterTypeId, "視圖轉換", "將影像或上一節點結果轉換成下游視圖。每個演算法節點前面都必須有視圖轉換器，不能跳過。畫框、過濾與遮罩預計第 5 階段。",
+            Structure(ViewConverterTypeId, "視圖轉換", "將影像或上一節點結果轉換成下游視圖。每個演算法節點前面都必須有視圖轉換器，不能跳過。第 5 階段已完成畫框、過濾、遮罩、套用與分割自動切分。",
                 "IconFlowView", FlowOutputKind.Image, FlowPortArity.Single, FlowPortArity.Multiple,
                 isSingletonInput: false, canDelete: true, canBypass: true, plannedStage: 5,
-                plannedStageText: "第 5 階段（視圖轉換器畫框、過濾、遮罩、套用）"),
+                plannedStageText: "第 5 階段（視圖轉換器畫框、過濾、遮罩、套用）",
+                algorithmImplemented: true),
 
             Structure(IntegrationTypeId, "綜合判定", "可加在流程任意位置匯總多條分支。輸入節點固定參與且不可取消。條件 UI、C# 腳本與 AI Agent 預計第 11 階段。",
                 "IconFlowIntegration", FlowOutputKind.Judgment, FlowPortArity.Multiple, FlowPortArity.Multiple,
@@ -265,7 +266,8 @@ public static class ToolRegistry
         bool canBypass,
         int plannedStage,
         string plannedStageText,
-        ToolVersionSource version = ToolVersionSource.V31) => new()
+        ToolVersionSource version = ToolVersionSource.V31,
+        bool algorithmImplemented = false) => new()
     {
         TypeId = typeId,
         DisplayName = displayName,
@@ -285,7 +287,7 @@ public static class ToolRegistry
         CanBypass = canBypass,
         PlannedStage = plannedStage,
         PlannedStageText = plannedStageText,
-        AlgorithmImplemented = false,
+        AlgorithmImplemented = algorithmImplemented,
         ShellReady = true
     };
 

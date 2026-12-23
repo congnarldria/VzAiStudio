@@ -230,10 +230,46 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (string.Equals(node.TypeId, VzAiStudio.Core.Flow.ToolRegistry.ViewConverterTypeId, StringComparison.OrdinalIgnoreCase))
+        {
+            OnOpenViewConverter(node.Id);
+            return;
+        }
+
         var up = VzAiStudio.Core.Flow.FlowGraph.Incoming(_vm.FlowEditor.Document, node.Id).Count;
         var down = VzAiStudio.Core.Flow.FlowGraph.Outgoing(_vm.FlowEditor.Document, node.Id).Count;
         var dlg = new NodeShellDialog(node, descriptor, up, down) { Owner = this };
         dlg.ShowDialog();
+    }
+
+    private void OnOpenViewConverter(string nodeId)
+    {
+        if (!_vm.HasOpenProject || _vm.Session.ActiveProject is null)
+        {
+            new NoticeDialog("視圖轉換器", "請先開啟或建立專案，才能永久儲存視圖轉換器設定。", isError: true) { Owner = this }.ShowDialog();
+            return;
+        }
+
+        try
+        {
+            _vm.Session.ActiveProject.Flow = VzAiStudio.Core.Flow.FlowGraph.Clone(_vm.FlowEditor.Document);
+            _vm.Session.SaveActiveProjectFlow();
+            var dlg = new ViewConverterWindow(_vm.Session, nodeId) { Owner = this };
+            dlg.ShowDialog();
+            if (dlg.Applied)
+            {
+                var downstream = VzAiStudio.Core.Flow.FlowGraph.Outgoing(_vm.FlowEditor.Document, nodeId).FirstOrDefault();
+                if (downstream is not null)
+                {
+                    _vm.SelectFlowNode(downstream.ToNodeId);
+                    RefreshFlowCanvas();
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            new NoticeDialog("視圖轉換器", ex.Message, isError: true) { Owner = this }.ShowDialog();
+        }
     }
 
     private void OnOpenSingleImage()

@@ -96,7 +96,7 @@ public sealed class TagServiceTests
         Assert.Contains("圖像 Tag", viewHotkey.Message);
         var viewApply = Assert.Throws<StudioException>(() =>
             tmp.Session.Tags.ApplyImageTags(project, [imageId], [view.Id]));
-        Assert.Contains("第 5 階段", viewApply.Message);
+        Assert.Contains("視圖轉換器", viewApply.Message);
     }
 
     [Fact]

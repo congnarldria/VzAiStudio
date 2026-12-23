@@ -31,7 +31,10 @@ public sealed class ToolRegistryTests
             Assert.False(string.IsNullOrWhiteSpace(item.IconKey));
             Assert.False(string.IsNullOrWhiteSpace(item.PlannedStageText));
             Assert.InRange(item.PlannedStage, 4, 15);
-            Assert.False(item.AlgorithmImplemented);
+            if (item.TypeId == ToolRegistry.ViewConverterTypeId)
+                Assert.True(item.AlgorithmImplemented);
+            else
+                Assert.False(item.AlgorithmImplemented);
         }
     }
 

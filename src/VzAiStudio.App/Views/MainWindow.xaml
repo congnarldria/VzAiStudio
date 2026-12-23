@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:VzAiStudio.App.Controls"
-        Title="VzAiStudio — 工業視覺工作站（第 4 階段：流程節點與算法畫布）"
+        Title="VzAiStudio — 工業視覺工作站（第 5 階段：視圖轉換器與自動切分視圖）"
         Width="1440"
         Height="900"
         MinWidth="1024"
@@ -84,6 +84,7 @@
             <MenuItem Header="工具(_T)">
                 <MenuItem Header="工廠模式" Command="{Binding NotImplementedCommand}" CommandParameter="工廠模式|第 14 階段（工廠模式、報表、模型匯出）" />
                 <MenuItem Header="視圖轉換工具" Command="{Binding AddToolFromMenuCommand}" CommandParameter="view-converter" />
+                <MenuItem Header="開啟視圖轉換器" Command="{Binding OpenSelectedNodeShellCommand}" />
                 <MenuItem Header="綜合判定工具" Command="{Binding AddToolFromMenuCommand}" CommandParameter="integration" />
                 <MenuItem Header="流程演算法工具清單" Command="{Binding OpenToolCatalogCommand}" />
                 <Separator />
@@ -295,7 +296,7 @@
                     </StackPanel>
                 </DockPanel>
 
-                <!-- 2b. 第 4 階段算法畫布：輸入、視圖轉換、工具節點與綜合判定 -->
+                <!-- 2b. 算法畫布：輸入、視圖轉換、工具節點與綜合判定。雙擊視圖轉換器可開啟編輯。 -->
                 <Border Background="{StaticResource BgDeepBrush}"
                         BorderBrush="{StaticResource BorderSubtleBrush}"
                         BorderThickness="0,1,0,0"
@@ -696,7 +697,7 @@
                             <Border Background="{StaticResource BgDeepBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="4" Padding="9,7" Margin="0,0,0,7">
                                 <StackPanel>
                                     <TextBlock Text="標籤 / 圖像 Tag / 視圖 Tag" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" />
-                                    <TextBlock Text="圖像 Tag 可在圖庫 Tag 按鈕或右鍵設定。標注管理、標注篩選與標注分佈預計第 6 階段。視圖 Tag 的個別指派預計第 5 階段。" FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,4,0,0" TextWrapping="Wrap" />
+                                    <TextBlock Text="圖像 Tag 可在圖庫 Tag 按鈕或右鍵設定。視圖 Tag 請在視圖轉換器中對個別視圖指派。標注管理、標注篩選與標注分佈預計第 6 階段。" FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,4,0,0" TextWrapping="Wrap" />
                                     <Button Content="開啟 Tag 管理" Style="{StaticResource SubtleButtonStyle}" Margin="0,6,0,0" HorizontalAlignment="Left" Command="{Binding OpenTagManagerCommand}" />
                                 </StackPanel>
                             </Border>

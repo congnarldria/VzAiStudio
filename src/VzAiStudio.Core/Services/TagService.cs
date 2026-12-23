@@ -114,6 +114,7 @@ public sealed class TagService
     {
         var tag = RequireTag(project, tagId);
         int affected = 0;
+        int affectedViews = 0;
         if (tag.Kind == TagKind.Image)
         {
             foreach (var image in project.Catalog.Images)
@@ -123,6 +124,10 @@ public sealed class TagService
                     affected++;
             }
         }
+        else if (tag.Kind == TagKind.View)
+        {
+            affectedViews = new ViewConverterService().RemoveViewTagFromAllDocuments(project.RootPath, tag.Id);
+        }
 
         project.Tags.Tags.RemoveAll(t => string.Equals(t.Id, tag.Id, StringComparison.OrdinalIgnoreCase));
         Persist(project);
@@ -131,7 +136,8 @@ public sealed class TagService
             TagId = tag.Id,
             TagName = tag.Name,
             Kind = tag.Kind,
-            AffectedImageCount = affected
+            AffectedImageCount = affected,
+            AffectedViewCount = affectedViews
         };
     }
 
@@ -269,7 +275,7 @@ public sealed class TagService
     {
         var tag = RequireTag(project, tagId);
         if (tag.Kind != TagKind.Image)
-            throw new StudioException("視圖 Tag 尚不能指派到影像。個別視圖的 Tag 指派預計第 5 階段視圖轉換器開放。");
+            throw new StudioException("視圖 Tag 不能指派到影像。請在視圖轉換器中對個別視圖指派視圖 Tag。");
         return tag;
     }
 

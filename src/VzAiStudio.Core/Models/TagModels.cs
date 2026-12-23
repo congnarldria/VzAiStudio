@@ -1,14 +1,14 @@
 namespace VzAiStudio.Core.Models;
 
 /// <summary>
-/// Tag 類型。圖像 Tag 標識整張影像；視圖 Tag 標識視圖特徵（個別視圖指派預計第 5 階段）。
+/// Tag 類型。圖像 Tag 標識整張影像；視圖 Tag 標識個別視圖特徵。
 /// </summary>
 public enum TagKind
 {
     /// <summary>圖像 Tag，套用在整張影像上。</summary>
     Image = 0,
 
-    /// <summary>視圖 Tag。本階段只管理定義，不指派到個別視圖。</summary>
+    /// <summary>視圖 Tag，指派到視圖轉換器中的個別視圖。</summary>
     View = 1
 }
 
@@ -64,6 +64,7 @@ public sealed class TagDeleteResult
     public required string TagName { get; init; }
     public TagKind Kind { get; init; }
     public int AffectedImageCount { get; init; }
+    public int AffectedViewCount { get; init; }
 }
 
 /// <summary>

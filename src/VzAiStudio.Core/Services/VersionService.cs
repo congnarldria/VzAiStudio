@@ -145,6 +145,7 @@ public sealed class VersionService
         snapshot.Tags = CloneTags(project.Tags);
         CopyLabelsSnapshot(project.RootPath, versionDir, snapshot);
         CopyFlowSnapshot(project, versionId);
+        CopyViewsSnapshot(project, versionId);
         JsonFileStore.Write(ProjectLayout.VersionTagCatalogPath(project.RootPath, versionId), new TagCatalogDocument
         {
             Format = StudioFormat.TagCatalogFormatId,
@@ -280,6 +281,7 @@ public sealed class VersionService
         RestoreLabelsSnapshot(projectRoot, versionId, snapshot);
         RestoreTagsSnapshot(projectRoot, versionId, snapshot, tags);
         RestoreFlowSnapshot(projectRoot, versionId);
+        RestoreViewsSnapshot(projectRoot, versionId);
         CatalogNormalizer.NormalizeCatalog(catalog, tags);
 
         document.Name = string.IsNullOrWhiteSpace(snapshot.ProjectName) ? document.Name : snapshot.ProjectName;
@@ -314,6 +316,53 @@ public sealed class VersionService
         }
 
         flows.Save(projectRoot, Flow.FlowGraph.CreateDefault());
+    }
+
+    /// <summary>
+    /// 把目前工作 views/ 目錄寫入版本快照。舊專案沒有 views/ 時寫入空目錄，不報錯。
+    /// </summary>
+    private static void CopyViewsSnapshot(OpenProjectState project, string versionId)
+    {
+        var converters = new ViewConverterService();
+        converters.SyncWithFlow(project);
+        var sourceDir = ProjectLayout.ViewsDir(project.RootPath);
+        var destDir = ProjectLayout.VersionViewsDir(project.RootPath, versionId);
+        Directory.CreateDirectory(destDir);
+        if (!Directory.Exists(sourceDir))
+            return;
+
+        foreach (var file in Directory.GetFiles(sourceDir, "*" + StudioFormat.ViewFileSuffix))
+        {
+            var dest = Path.Combine(destDir, Path.GetFileName(file));
+            File.Copy(file, dest, overwrite: true);
+        }
+    }
+
+    /// <summary>
+    /// 回退重開時還原 views/。舊版本若沒有視圖快照，清空目前 views/，之後開啟轉換器會重建預設整張圖視圖。
+    /// </summary>
+    private static void RestoreViewsSnapshot(string projectRoot, string versionId)
+    {
+        var viewsDir = ProjectLayout.ViewsDir(projectRoot);
+        if (Directory.Exists(viewsDir))
+        {
+            foreach (var file in Directory.GetFiles(viewsDir, "*" + StudioFormat.ViewFileSuffix))
+                File.Delete(file);
+        }
+        else
+        {
+            Directory.CreateDirectory(viewsDir);
+        }
+
+        var snapshotDir = ProjectLayout.VersionViewsDir(projectRoot, versionId);
+        if (!Directory.Exists(snapshotDir))
+            return;
+
+        foreach (var file in Directory.GetFiles(snapshotDir, "*" + StudioFormat.ViewFileSuffix))
+        {
+            var dest = Path.Combine(viewsDir, Path.GetFileName(file));
+            File.Copy(file, dest, overwrite: true);
+        }
     }
 
     private static List<TagDefinition> CloneTags(TagCatalogDocument? tags)

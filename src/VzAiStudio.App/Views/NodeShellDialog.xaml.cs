@@ -31,9 +31,11 @@ public partial class NodeShellDialog : Window
             $"啟用狀態：{(node.Enabled ? "啟用" : "已停用（Bypass）")}\n" +
             $"備註：{(string.IsNullOrWhiteSpace(node.Notes) ? "（無）" : node.Notes)}\n\n" +
             $"{descriptor.Description}\n\n" +
-            $"這一階段還沒做（預計第 {descriptor.PlannedStage} 階段）。\n" +
+            (descriptor.AlgorithmImplemented
+                ? "此節點的第 5 階段功能已完成，請從流程畫布開啟視圖轉換器。\n"
+                : $"這一階段還沒做（預計第 {descriptor.PlannedStage} 階段）。\n") +
             $"{descriptor.PlannedStageText}。\n" +
-            "第 4 階段只完成流程節點外殼、串接、分支與匯總，尚未實作畫框、標注、訓練、推理或綜合判定條件。";
+            "標注、訓練、推理或綜合判定條件仍待後續階段。";
     }
 
     private void OnCloseClick(object sender, RoutedEventArgs e) => Close();

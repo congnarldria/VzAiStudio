@@ -48,7 +48,7 @@
                     </Grid.ColumnDefinitions>
                     <DockPanel>
                         <TextBlock DockPanel.Dock="Top"
-                                   Text="個別視圖的 Tag 指派預計第 5 階段視圖轉換器開放。本階段只管理視圖 Tag 定義與儲存。"
+                                   Text="視圖 Tag 定義在此管理。個別視圖的指派請開啟視圖轉換器，於右側「視圖 Tag」分頁操作。"
                                    TextWrapping="Wrap"
                                    Foreground="{StaticResource TextSecondaryBrush}"
                                    Margin="0,0,0,8" />

@@ -278,6 +278,13 @@ public partial class FlowCanvasControl : UserControl
 
         _editor.SelectedNodeId = node.Id;
         NodeSelected?.Invoke(node.Id);
+        if (e.ClickCount >= 2)
+        {
+            RequestOpenShell?.Invoke(node.Id);
+            e.Handled = true;
+            return;
+        }
+
         _dragNodeId = node.Id;
         _dragStart = pos;
         _dragOriginX = node.X;
@@ -379,7 +386,11 @@ public partial class FlowCanvasControl : UserControl
         menu.Items.Add(CreateMenu("管理上游連線／斷線", () => RequestManageLinks?.Invoke(node.Id)));
         menu.Items.Add(CreateMenu("刪除節點", () => RequestDelete?.Invoke(node.Id)));
         menu.Items.Add(new Separator());
-        menu.Items.Add(CreateMenu("打開節點面板", () => RequestOpenShell?.Invoke(node.Id)));
+        menu.Items.Add(CreateMenu(
+            string.Equals(node.TypeId, ToolRegistry.ViewConverterTypeId, StringComparison.OrdinalIgnoreCase)
+                ? "開啟視圖轉換器"
+                : "打開節點面板",
+            () => RequestOpenShell?.Invoke(node.Id)));
         menu.IsOpen = true;
         e.Handled = true;
     }
@@ -455,6 +466,13 @@ public partial class FlowCanvasControl : UserControl
     private void OnFitClick(object sender, RoutedEventArgs e) => FitToContent();
     private void OnUndoClick(object sender, RoutedEventArgs e) => RequestUndo?.Invoke();
     private void OnRedoClick(object sender, RoutedEventArgs e) => RequestRedo?.Invoke();
+    private void OnOpenShellClick(object sender, RoutedEventArgs e)
+    {
+        if (!string.IsNullOrWhiteSpace(_editor?.SelectedNodeId))
+            RequestOpenShell?.Invoke(_editor.SelectedNodeId);
+        else
+            StatusHint?.Invoke("請先選取視圖轉換器節點。");
+    }
 
     private void OnConnectModeChanged(object sender, RoutedEventArgs e)
     {

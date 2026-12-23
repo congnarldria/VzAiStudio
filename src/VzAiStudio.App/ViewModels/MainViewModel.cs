@@ -34,7 +34,7 @@ public sealed partial class MainViewModel : ViewModelBase
     private double _zoom = 1.0;
     private string _cursorCoordsText = "X: --  Y: --";
     private string _cursorPixelValueText = "像素值: --";
-    private string _statusMessage = "就緒（第 4 階段）— 可開啟影像，或先建立／載入工作區與專案後編輯流程圖";
+    private string _statusMessage = "就緒（第 5 階段）— 可開啟影像，或先建立／載入工作區與專案後編輯流程圖與視圖轉換器";
     private string _galleryCountText = "顯示 0 / 共 0";
     private string _galleryFilterSummary = "未套用篩選";
     private GallerySortField _selectedSortField = GallerySortField.DisplayIndex;

@@ -54,12 +54,15 @@ ProjectA/
     catalog.json               影像清單
     *.png / *.jpg / ...
   labels/                      標注（第 2、3 階段先保留目錄）
+  views/
+    {nodeId}.vzview.json       視圖轉換器設定（第 5 階段）
   versions/
     blobs/{hash前2碼}/{sha256} 內容定址的影像快照，避免重複佔空間
     {versionId}/
       version.vzver.json
       tags.json                該版本的 Tag 定義快照
       flow.vzflow.json         該版本的流程圖快照
+      views/                   該版本的視圖轉換器快照
       labels/                  該版本的標注快照
   cache/                       可重建快取
   temp/                        可重建暫存
@@ -89,7 +92,7 @@ ProjectA/
 
 第 2 階段專案若沒有 `tags.json`，開啟時會建立空定義檔，不影響既有影像。
 
-視圖 Tag 本階段只保存定義。個別視圖的 Tag 指派預計第 5 階段視圖轉換器開放。
+視圖 Tag 定義保存在 `tags.json`。個別視圖的 TagId 清單寫在對應的 `views/{nodeId}.vzview.json`。刪除視圖 Tag 定義時，會同步清除所有視圖上的該 TagId 引用。
 
 ### `flow.vzflow.json`
 
@@ -111,6 +114,28 @@ ProjectA/
 - 第 2、3 階段舊專案若沒有 `flow.vzflow.json`，開啟時自動建立只含單一輸入節點的預設空流程，不報錯、不遺失既有影像與 Tag。
 
 `typeId` 必須來自統一註冊表。智能標注、AI Agent 只登記為附屬能力，不會寫成流程節點。
+
+### `views/{nodeId}.vzview.json`
+
+第 5 階段新增。每個 `view-converter` 節點對應一份檔案。`nodeId` 必須是安全檔名片段，不可含路徑穿越。寫入走原子替換。格式識別 `vzview`，`formatVersion` 目前為 `1`。
+
+| 欄位 | 說明 |
+|---|---|
+| `format` | 固定 `vzview` |
+| `formatVersion` | 目前為 `1` |
+| `nodeId` | 對應流程節點識別碼 |
+| `transformGroups` | `TransformGroupId ->` 寬、高、橫向偏移、縱向偏移、角度、腐蝕膨脹、單位 |
+| `images` | 各影像的視圖清單、手動／自動遮罩、反選旗標 |
+| `filter` | 是否保留 OK、是否保留全部 NG、指定 NG 類別清單 |
+| `autoSplit` | 分割自動切分預設組態：啟用、切塊寬高、重疊、邊界模式、略過全遮罩 |
+| `lastApplied` | 上次套用時的視圖快照，供分類／非監督分類大幅改動偵測 |
+| `applied` | 是否已套用過 |
+
+各視圖欄位：`viewId`、`transformGroupId`、中心 `cx`／`cy`、`width`、`height`、`angleDeg`、`erodeDilate`、來源 `Default / Manual / Split / AutoTile / Merged`、`viewTagIds`。
+
+舊專案若沒有 `views/` 目錄，開啟時不報錯；第一次載入該視圖轉換器時，會為每張影像自動產生覆蓋整張圖的預設視圖。
+
+刪除流程中的視圖轉換器節點時，對應檔會移到 `temp/deleted-views/`。若復原刪除，檔案會還原。
 
 ### `images/catalog.json`
 
@@ -134,20 +159,23 @@ ProjectA/
 
 ## 版本與回退
 
-儲存版本時，會把目前影像內容寫入 `versions/blobs`（相同雜湊只存一份），並寫入該版本的影像、標注、Tag 與流程圖快照。
+儲存版本時，會把目前影像內容寫入 `versions/blobs`（相同雜湊只存一份），並寫入該版本的影像、標注、Tag、流程圖與 `views/` 快照。
 
 版本目錄內會保存：
 
 - `version.vzver.json`：影像清單快照（含 `tagIds`、解析度、判定、備註、顯示序號）與 Tag 定義
 - `tags.json`：該版本的 Tag 定義複本
 - `flow.vzflow.json`：該版本的流程圖快照
+- `views/`：該版本的視圖轉換器快照
 - `labels/`：標注快照
 
-**回退不會立刻覆蓋目前工作內容。** 程式只寫入 `pending-rollback.json`。必須關閉並重新開啟專案後，才會把快照寫回 `images/`、`labels/`、`tags.json` 與 `flow.vzflow.json`。介面會提示並提供「立即重開專案」。
+**回退不會立刻覆蓋目前工作內容。** 程式只寫入 `pending-rollback.json`。必須關閉並重新開啟專案後，才會把快照寫回 `images/`、`labels/`、`tags.json`、`flow.vzflow.json` 與 `views/`。介面會提示並提供「立即重開專案」。
 
 第 2 階段舊版本若沒有 Tag 快照，重開回退後會還原成空的 Tag 定義，避免與當時工作狀態不一致。
 
 第 2、3 階段舊版本若沒有流程圖快照，重開回退後會還原成只含輸入節點的預設流程，避免沿用回退前的節點。
+
+第 2～4 階段舊版本若沒有 `views/` 快照，重開回退後會清空目前 `views/`，之後開啟視圖轉換器時再重建預設整張圖視圖。
 
 ## 體積清理
 
@@ -156,4 +184,5 @@ ProjectA/
 - `images/` 原始影像
 - `labels/` 標注
 - `versions/` 版本快照與 blob
+- `views/` 視圖轉換器設定
 - `project.vzproj.json`、`tags.json`、`flow.vzflow.json`、`thumbnail.png`
