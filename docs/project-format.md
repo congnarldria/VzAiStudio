@@ -1,0 +1,99 @@
+# VzAiStudio 工作區與專案資料夾格式
+
+本格式為 VzAiStudio 自有、人類可讀的資料夾結構。**不是**阿丘 AIDI 專案格式，也不讀寫 `.vfmodel` 或其他 AIDI 專用檔。
+
+所有 JSON 以 UTF-8（無 BOM）儲存，寫入時先寫同目錄暫存檔再覆蓋替換。
+
+## 工作區
+
+```
+MyWorkspace/
+  workspace.vzws.json          工作區描述檔
+  workspace-settings.json      已開啟專案與目前作用中專案
+  ProjectA/                    專案資料夾（名稱通常等於專案顯示名稱）
+  ProjectB/
+```
+
+### `workspace.vzws.json`
+
+| 欄位 | 說明 |
+|---|---|
+| `format` | 固定 `vzws` |
+| `formatVersion` | 目前為 `1` |
+| `id` | 工作區識別碼 |
+| `name` | 顯示名稱 |
+| `createdUtc` / `modifiedUtc` | UTC 時間 |
+| `projects[]` | 專案參照：`id`、`relativePath`、`displayName` |
+
+`relativePath` 必須是工作區根目錄內的相對路徑，不可含 `..`。
+
+### `workspace-settings.json`
+
+| 欄位 | 說明 |
+|---|---|
+| `lastActiveProjectId` | 上次作用中專案 |
+| `openedProjectIds` | 目前工作階段已開啟的專案識別碼 |
+
+最近開啟清單不放在工作區內，而放在使用者設定目錄：
+
+- Windows：`%LOCALAPPDATA%\VzAiStudio\recent-projects.json`
+- 其他系統：對應的 LocalApplicationData
+
+上限 12 筆。資料夾已不存在的項目會自動移除。
+
+## 專案
+
+```
+ProjectA/
+  project.vzproj.json
+  thumbnail.png
+  pending-rollback.json        僅在已要求回退、尚未重開時存在
+  images/
+    catalog.json               影像清單
+    *.png / *.jpg / ...
+  labels/                      標注（第 2 階段先保留目錄）
+  versions/
+    blobs/{hash前2碼}/{sha256} 內容定址的影像快照，避免重複佔空間
+    {versionId}/
+      version.vzver.json
+      labels/                  該版本的標注快照
+  cache/                       可重建快取
+  temp/                        可重建暫存
+```
+
+### `project.vzproj.json`
+
+| 欄位 | 說明 |
+|---|---|
+| `format` | 固定 `vzproj` |
+| `id` / `name` / `folderName` | 識別碼、顯示名稱、資料夾名稱 |
+| `notes` | 備註 |
+| `createdUtc` / `modifiedUtc` | UTC 時間 |
+| `thumbnailRelativePath` | 通常為 `thumbnail.png` |
+| `thumbnailSourceImageId` | 產生縮圖所用的影像識別碼 |
+| `currentVersionId` | 最近儲存或已套用的版本 |
+
+### `images/catalog.json`
+
+每筆影像包含：`id`、`fileName`、`relativePath`、`contentHash`（SHA-256）、`originalSourcePath`、`fileSizeBytes`、`importedUtc`、`isMissing`。
+
+匯入規則：
+
+- 相同來源路徑或相同內容雜湊：略過
+- 同名但內容不同：預設改名為 `name_2.ext`；也可選擇略過、覆蓋或直接失敗
+- 檔案不存在：清單標為缺檔，不自動刪除紀錄
+
+## 版本與回退
+
+儲存版本時，會把目前影像內容寫入 `versions/blobs`（相同雜湊只存一份），並寫入該版本的影像與標注快照。
+
+**回退不會立刻覆蓋目前工作內容。** 程式只寫入 `pending-rollback.json`。必須關閉並重新開啟專案後，才會把快照寫回 `images/` 與 `labels/`。介面會提示並提供「立即重開專案」。
+
+## 體積清理
+
+「專案體積最佳化」只刪除 `cache/` 與 `temp/` 內的檔案，回傳刪除檔數與釋放位元組數。不會刪除：
+
+- `images/` 原始影像
+- `labels/` 標注
+- `versions/` 版本快照與 blob
+- `project.vzproj.json`、`thumbnail.png`

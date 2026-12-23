@@ -1,0 +1,37 @@
+namespace VzAiStudio.Core.Format;
+
+/// <summary>
+/// VzAiStudio 自有資料夾格式常數。刻意不使用任何第三方或阿丘 AIDI 專案格式。
+/// </summary>
+public static class StudioFormat
+{
+    public const int CurrentFormatVersion = 1;
+
+    public const string WorkspaceFormatId = "vzws";
+    public const string ProjectFormatId = "vzproj";
+    public const string VersionFormatId = "vzver";
+    public const string ImageCatalogFormatId = "vzimg";
+    public const string PendingRollbackFormatId = "vzrollback";
+    public const string RecentProjectsFormatId = "vzrecent";
+    public const string WorkspaceSettingsFormatId = "vzwsset";
+
+    public const string WorkspaceDescriptorFileName = "workspace.vzws.json";
+    public const string WorkspaceSettingsFileName = "workspace-settings.json";
+    public const string ProjectDescriptorFileName = "project.vzproj.json";
+    public const string ImageCatalogFileName = "catalog.json";
+    public const string VersionDescriptorFileName = "version.vzver.json";
+    public const string PendingRollbackFileName = "pending-rollback.json";
+    public const string ThumbnailFileName = "thumbnail.png";
+    public const string RecentProjectsFileName = "recent-projects.json";
+
+    public const string ImagesFolderName = "images";
+    public const string LabelsFolderName = "labels";
+    public const string VersionsFolderName = "versions";
+    public const string VersionBlobsFolderName = "blobs";
+    public const string VersionLabelsFolderName = "labels";
+    public const string CacheFolderName = "cache";
+    public const string TempFolderName = "temp";
+
+    public const int RecentProjectsLimit = 12;
+    public const int MaxNameLength = 80;
+}

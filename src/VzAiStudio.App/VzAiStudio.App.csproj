@@ -9,9 +9,13 @@
     <AssemblyName>VzAiStudio.App</AssemblyName>
     <RootNamespace>VzAiStudio.App</RootNamespace>
     <Product>VzAiStudio</Product>
-    <Description>VzAiStudio 獨立工業視覺工作站（第 1 階段主殼）</Description>
-    <Version>0.1.0</Version>
+    <Description>VzAiStudio 獨立工業視覺工作站（第 2 階段：工作區、專案、版本、匯入圖）</Description>
+    <Version>0.2.0</Version>
     <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\VzAiStudio.Core\VzAiStudio.Core.csproj" />
+  </ItemGroup>
 
 </Project>
