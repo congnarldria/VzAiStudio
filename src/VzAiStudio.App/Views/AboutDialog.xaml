@@ -1,0 +1,51 @@
+﻿<Window x:Class="VzAiStudio.App.Views.AboutDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="關於 VzAiStudio"
+        Width="500"
+        SizeToContent="Height"
+        ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner"
+        Background="{StaticResource BgPanelBrush}"
+        Foreground="{StaticResource TextPrimaryBrush}">
+    <Border Padding="22" BorderBrush="{StaticResource BorderStrongBrush}" BorderThickness="1">
+        <StackPanel>
+            <TextBlock Text="VzAiStudio 工業視覺工作站"
+                       FontSize="18"
+                       FontWeight="Bold"
+                       Foreground="{StaticResource TextPrimaryBrush}" />
+            <TextBlock Text="版本 0.1.0 — 第 1 階段主殼（net10.0-windows / C# WPF）"
+                       FontSize="12"
+                       Foreground="{StaticResource AccentBlueBrush}"
+                       Margin="0,4,0,14" />
+
+            <Border Background="{StaticResource BgDeepBrush}"
+                    BorderBrush="{StaticResource BorderSubtleBrush}"
+                    BorderThickness="1"
+                    CornerRadius="4"
+                    Padding="12"
+                    Margin="0,0,0,14">
+                <StackPanel>
+                    <TextBlock Text="軟體定位與聲明" FontWeight="SemiBold" Margin="0,0,0,6" />
+                    <TextBlock TextWrapping="Wrap" Foreground="{StaticResource TextSecondaryBrush}" LineHeight="20">
+                        本程式為獨立開發之 Windows 工業視覺工作站，介面區塊與工作流程對齊公開工業視覺工作站規格（後續階段將接入自建原生 C/C++ 與 LibTorch C++ 訓練／推論引擎）。
+                    </TextBlock>
+                    <TextBlock TextWrapping="Wrap" Foreground="{StaticResource TextSecondaryBrush}" LineHeight="20" Margin="0,8,0,0">
+                        • 本程式並非阿丘科技官方軟體，不含任何官方授權鎖或假授權畫面。
+                        • 未複製任何外部軟體之執行檔、DLL、模型權重（.vfmodel）、圖示或說明書圖片。
+                        • 本階段僅實作第 1 階段主殼（選單、深色佈局、空流程列、互動影像畫布與圖庫縮圖）。
+                    </TextBlock>
+                </StackPanel>
+            </Border>
+
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Content="關閉"
+                        Style="{StaticResource PrimaryButtonStyle}"
+                        MinWidth="84"
+                        IsDefault="True"
+                        IsCancel="True"
+                        Click="OnCloseClick" />
+            </StackPanel>
+        </StackPanel>
+    </Border>
+</Window>
