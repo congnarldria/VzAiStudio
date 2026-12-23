@@ -1,0 +1,718 @@
+using System.Collections.ObjectModel;
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Media.Imaging;
+using VzAiStudio.App.Services;
+using VzAiStudio.Core.Anomaly;
+using VzAiStudio.Core.Flow;
+using VzAiStudio.Core.Services;
+using VzAiStudio.Core.Training;
+using VzAiStudio.Core.Viewing;
+
+namespace VzAiStudio.App.ViewModels;
+
+/// <summary>第 10 階段六個模組共用工作台。業務邏輯在 Core，畫面只負責互動。</summary>
+public sealed class AnomalyWorkbenchViewModel : ViewModelBase
+{
+    private readonly StudioSession _session;
+    private readonly string _nodeId;
+    private readonly string _typeId;
+    private readonly ImageLoaderService _loader = new();
+    private BitmapSource? _bitmap;
+    private string _statusText = "就緒。";
+    private string _resultText = "";
+    private string _nodeTitle = "";
+    private string _metricsText = "";
+    private string _chartCaption = "得分分布圖";
+    private double _threshold = 0.5;
+    private ScoreDistributionResult? _chart;
+    private LocationImageItem? _selectedImage;
+    private int _architectureIndex;
+    private int _deviceModeIndex;
+    private bool _logicDefect;
+    private bool _tileTrain;
+    private int _maxPrecision = 1;
+    private int _epochs = 20;
+    private int _batchSize = 8;
+    private bool _resumeTrain;
+    private int _extraEpochs = 5;
+    private bool _flipVertical;
+    private bool _flipHorizontal;
+    private bool _rotate90;
+    private bool _rotate180;
+    private bool _cropOverflow;
+    private bool _slightRotate;
+    private bool _shiftVertical;
+    private bool _shiftHorizontal;
+    private bool _scaleAugment;
+    private double _lighting;
+    private double _contrast;
+    private double _noise;
+    private double _sharpen;
+    private double _colorFilter;
+    private double _lightingGradient;
+    private int _representativeCount = 8;
+    private int _fineness = 2;
+    private int _registrationError = 2;
+    private double _pixelThreshold = 0.45;
+    private double _regionThreshold = 0.45;
+    private double _minDefectDiameter = 1;
+    private bool _autoDefectRadius = true;
+    private double _defectRadius = 8;
+    private bool _rotationAugment;
+    private int _classId = 1;
+    private string _className = "類別1";
+    private readonly List<ScoreSample> _samples = [];
+
+    public AnomalyWorkbenchViewModel(StudioSession session, string nodeId, string typeId)
+    {
+        _session = session;
+        _nodeId = nodeId;
+        _typeId = typeId;
+        var project = session.ActiveProject ?? throw new InvalidOperationException("請先開啟專案。");
+        NodeTitle = (FlowGraph.FindNode(project.Flow, nodeId)?.DisplayName ?? typeId) + " — " + TitleOf(typeId);
+        foreach (var img in project.Catalog.Images)
+            Images.Add(new LocationImageItem { Id = img.Id, FileName = img.FileName });
+        if (Images.Count > 0) _selectedImage = Images[0];
+        MarkOkCommand = new RelayCommand(() => Mark(UnsupervisedImageStatus.Ok));
+        MarkNgCommand = new RelayCommand(() => Mark(UnsupervisedImageStatus.Ng));
+        TrainCommand = new RelayCommand(Train);
+        InferCommand = new RelayCommand(Infer);
+        RecalcCommand = new RelayCommand(Recalc);
+        SuggestCommand = new RelayCommand(ApplySuggested);
+        SaveCommand = new RelayCommand(Save);
+        BackCommand = new RelayCommand(() => RequestClose?.Invoke());
+        OpenMaskCommand = new RelayCommand(() => RequestOpenMask?.Invoke());
+        StatusText = HintOf(typeId);
+        LoadModuleState();
+    }
+
+    public event Action? RequestClose;
+    public event Action? RequestOpenMask;
+    public event Action<string, string>? RequestNotice;
+    public string NodeTitle { get => _nodeTitle; set => SetProperty(ref _nodeTitle, value); }
+    public string StatusText { get => _statusText; set => SetProperty(ref _statusText, value); }
+    public string ResultText { get => _resultText; set => SetProperty(ref _resultText, value); }
+    public string MetricsText { get => _metricsText; set => SetProperty(ref _metricsText, value); }
+    public string ChartCaption { get => _chartCaption; set => SetProperty(ref _chartCaption, value); }
+    public BitmapSource? CurrentBitmap { get => _bitmap; set => SetProperty(ref _bitmap, value); }
+    public ObservableCollection<LocationImageItem> Images { get; } = new();
+    public ObservableCollection<string> JumpImages { get; } = new();
+    public LocationImageItem? SelectedImage
+    {
+        get => _selectedImage;
+        set => SetProperty(ref _selectedImage, value);
+    }
+    public ScoreDistributionResult? Chart { get => _chart; set => SetProperty(ref _chart, value); }
+    public double Threshold
+    {
+        get => _threshold;
+        set
+        {
+            if (SetProperty(ref _threshold, value))
+                Recalc();
+        }
+    }
+
+    public bool LogicDefect
+    {
+        get => _logicDefect;
+        set
+        {
+            if (SetProperty(ref _logicDefect, value))
+            {
+                OnPropertyChanged(nameof(ScoreMax));
+                Recalc();
+            }
+        }
+    }
+    public int ArchitectureIndex { get => _architectureIndex; set => SetProperty(ref _architectureIndex, value); }
+    public bool TileTrain { get => _tileTrain; set => SetProperty(ref _tileTrain, value); }
+    public int MaxPrecision { get => _maxPrecision; set => SetProperty(ref _maxPrecision, value); }
+    public int Epochs { get => _epochs; set => SetProperty(ref _epochs, value); }
+    public int BatchSize { get => _batchSize; set => SetProperty(ref _batchSize, value); }
+    public int DeviceModeIndex { get => _deviceModeIndex; set => SetProperty(ref _deviceModeIndex, value); }
+    public bool ResumeTrain { get => _resumeTrain; set => SetProperty(ref _resumeTrain, value); }
+    public int ExtraEpochs { get => _extraEpochs; set => SetProperty(ref _extraEpochs, value); }
+    public bool FlipVertical { get => _flipVertical; set => SetProperty(ref _flipVertical, value); }
+    public bool FlipHorizontal { get => _flipHorizontal; set => SetProperty(ref _flipHorizontal, value); }
+    public bool Rotate90 { get => _rotate90; set => SetProperty(ref _rotate90, value); }
+    public bool Rotate180 { get => _rotate180; set => SetProperty(ref _rotate180, value); }
+    public bool CropOverflow { get => _cropOverflow; set => SetProperty(ref _cropOverflow, value); }
+    public bool SlightRotate { get => _slightRotate; set => SetProperty(ref _slightRotate, value); }
+    public bool ShiftVertical { get => _shiftVertical; set => SetProperty(ref _shiftVertical, value); }
+    public bool ShiftHorizontal { get => _shiftHorizontal; set => SetProperty(ref _shiftHorizontal, value); }
+    public bool ScaleAugment { get => _scaleAugment; set => SetProperty(ref _scaleAugment, value); }
+    public double Lighting { get => _lighting; set => SetProperty(ref _lighting, value); }
+    public double Contrast { get => _contrast; set => SetProperty(ref _contrast, value); }
+    public double Noise { get => _noise; set => SetProperty(ref _noise, value); }
+    public double Sharpen { get => _sharpen; set => SetProperty(ref _sharpen, value); }
+    public double ColorFilter { get => _colorFilter; set => SetProperty(ref _colorFilter, value); }
+    public double LightingGradient { get => _lightingGradient; set => SetProperty(ref _lightingGradient, value); }
+    public int RepresentativeCount { get => _representativeCount; set => SetProperty(ref _representativeCount, value); }
+    public int Fineness { get => _fineness; set => SetProperty(ref _fineness, value); }
+    public int RegistrationError { get => _registrationError; set => SetProperty(ref _registrationError, value); }
+    public double PixelThreshold { get => _pixelThreshold; set => SetProperty(ref _pixelThreshold, value); }
+    public double RegionThreshold { get => _regionThreshold; set => SetProperty(ref _regionThreshold, value); }
+    public double MinDefectDiameter { get => _minDefectDiameter; set => SetProperty(ref _minDefectDiameter, value); }
+    public bool AutoDefectRadius { get => _autoDefectRadius; set => SetProperty(ref _autoDefectRadius, value); }
+    public double DefectRadius { get => _defectRadius; set => SetProperty(ref _defectRadius, value); }
+    public bool RotationAugment { get => _rotationAugment; set => SetProperty(ref _rotationAugment, value); }
+    public int ClassId { get => _classId; set => SetProperty(ref _classId, value); }
+    public string ClassName { get => _className; set => SetProperty(ref _className, value); }
+    public double ScoreMax => LogicDefect && _typeId == "unsuper-segment" ? 2 : 1;
+    public Visibility TrainPanelVisibility => _typeId is "unsuper-segment" or "unsuper-classify" ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility LogicPanelVisibility => _typeId is "unsuper-segment" ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility ElSegPanelVisibility => _typeId is "el-unsuper-segment" ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility SegPostPanelVisibility => _typeId is "unsuper-segment" or "el-unsuper-segment" ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility ElClsPanelVisibility => _typeId is "el-classify" ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility ClsPanelVisibility => _typeId is "unsuper-classify" ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility MaskButtonVisibility => _typeId is "unsuper-segment" or "el-unsuper-segment" ? Visibility.Visible : Visibility.Collapsed;
+    public string[] DeviceModeNames { get; } = ["Auto", "CUDA", "CPU"];
+    public string[] ArchitectureNames { get; } = ["Simple", "Complex"];
+
+    public ICommand MarkOkCommand { get; }
+    public ICommand MarkNgCommand { get; }
+    public ICommand TrainCommand { get; }
+    public ICommand InferCommand { get; }
+    public ICommand RecalcCommand { get; }
+    public ICommand SuggestCommand { get; }
+    public ICommand SaveCommand { get; }
+    public ICommand BackCommand { get; }
+    public ICommand OpenMaskCommand { get; }
+
+    public void LoadSelected()
+    {
+        if (SelectedImage is null) return;
+        var project = _session.ActiveProject!;
+        CurrentBitmap = _loader.LoadFullImage(ProjectService.ResolveImagePath(project.RootPath, project.Catalog.Images.First(i => i.Id == SelectedImage.Id)));
+    }
+
+    public void JumpToBin(int binIndex)
+    {
+        JumpImages.Clear();
+        if (Chart is null) return;
+        foreach (var id in ScoreDistributionEngine.ImagesInBin(Chart, binIndex))
+        {
+            var img = Images.FirstOrDefault(i => i.Id == id);
+            JumpImages.Add(img?.DisplayText ?? id);
+        }
+
+        StatusText = $"已跳到區間 {binIndex}，共 {JumpImages.Count} 張。";
+    }
+
+    private void LoadModuleState()
+    {
+        var project = _session.ActiveProject!;
+        if (_typeId == "el-unsuper-segment")
+        {
+            var doc = _session.ElLightweight.LoadUnsuperSeg(project, _nodeId);
+            RepresentativeCount = doc.Config.RepresentativeCount;
+            Fineness = doc.Config.Fineness;
+            RegistrationError = doc.Config.RegistrationError;
+            PixelThreshold = doc.Config.PixelScoreThreshold;
+            RegionThreshold = doc.Config.RegionScoreThreshold;
+            Threshold = PixelThreshold;
+        }
+        else if (_typeId == "unsuper-segment")
+        {
+            var infer = _session.UnsuperSegTraining.LoadInferOrDefault(project.RootPath, _nodeId);
+            Threshold = infer.PixelThreshold;
+            PixelThreshold = infer.PixelThreshold;
+            RegionThreshold = infer.RegionThreshold;
+            MinDefectDiameter = infer.MinDefectDiameter;
+            LogicDefect = infer.LogicDefect;
+        }
+        else if (_typeId == "unsuper-classify")
+        {
+            Threshold = _session.UnsuperClsTraining.LoadInferOrDefault(project.RootPath, _nodeId).NgThreshold;
+        }
+    }
+
+    private void Mark(UnsupervisedImageStatus status)
+    {
+        if (SelectedImage is null) return;
+        var project = _session.ActiveProject!;
+        if (_typeId == "unsuper-segment")
+        {
+            var doc = _session.UnsuperSegs.LoadOrCreate(project, _nodeId);
+            _session.UnsuperSegs.Mark(project.RootPath, doc, SelectedImage.Id, status);
+        }
+        else if (_typeId == "unsuper-classify")
+        {
+            var doc = _session.UnsuperClses.LoadOrCreate(project, _nodeId);
+            _session.UnsuperClses.Mark(project.RootPath, doc, SelectedImage.Id, status);
+        }
+        else if (_typeId == "el-classify")
+        {
+            var doc = _session.ElLightweight.LoadClassify(project, _nodeId);
+            doc.Images[SelectedImage.Id] = new ElClassifyLabel { ImageId = SelectedImage.Id, ClassId = ClassId, ClassName = ClassName };
+            _session.ElLightweight.SaveDocument(project.RootPath, _nodeId, Core.Format.StudioFormat.ElClassifyDocumentFileName, doc);
+        }
+        else
+        {
+            MarkElStatus(status);
+        }
+
+        StatusText = $"已將 {SelectedImage.FileName} 標為 {(status == UnsupervisedImageStatus.Ok ? "OK" : "NG")}。";
+    }
+
+    private void MarkElStatus(UnsupervisedImageStatus status)
+    {
+        var project = _session.ActiveProject!;
+        if (_typeId == "el-unsuper-segment")
+        {
+            var doc = _session.ElLightweight.LoadUnsuperSeg(project, _nodeId);
+            doc.Images[SelectedImage!.Id] = new UnsupervisedImageRecord { ImageId = SelectedImage.Id, Status = status };
+            _session.ElLightweight.SaveDocument(project.RootPath, _nodeId, Core.Format.StudioFormat.ElUnsuperSegDocumentFileName, doc);
+        }
+        else if (_typeId == "el-unsuper-classify")
+        {
+            var doc = _session.ElLightweight.LoadUnsuperCls(project, _nodeId);
+            doc.Images[SelectedImage!.Id] = new UnsupervisedImageRecord { ImageId = SelectedImage.Id, Status = status };
+            _session.ElLightweight.SaveDocument(project.RootPath, _nodeId, Core.Format.StudioFormat.ElUnsuperClsDocumentFileName, doc);
+        }
+        else if (_typeId == "el-anomaly-classify")
+        {
+            var doc = _session.ElLightweight.LoadAnomaly(project, _nodeId);
+            doc.Images[SelectedImage!.Id] = new UnsupervisedImageRecord { ImageId = SelectedImage.Id, Status = status };
+            _session.ElLightweight.SaveDocument(project.RootPath, _nodeId, Core.Format.StudioFormat.ElAnomalyDocumentFileName, doc);
+        }
+    }
+
+    private void Train()
+    {
+        try
+        {
+            if (_typeId is "unsuper-segment" or "unsuper-classify")
+                TrainDeep();
+            else
+                TrainEl();
+        }
+        catch (Exception ex)
+        {
+            RequestNotice?.Invoke(TitleOf(_typeId), ex.Message);
+        }
+    }
+
+    private void TrainDeep()
+    {
+        var project = _session.ActiveProject!;
+        var samples = CollectTrainSamples();
+        var trainIds = samples.Where(s => s.Status != UnsupervisedImageStatus.Ng).Select(s => s.ImageId).ToList();
+        if (_typeId == "unsuper-segment")
+        {
+            var cfg = new UnsupervisedSegTrainConfig
+            {
+                Architecture = ArchitectureIndex == 1 ? UnsupervisedArchitecture.Complex : UnsupervisedArchitecture.Simple,
+                LogicDefect = LogicDefect,
+                TileTrain = TileTrain,
+                MaxPrecision = MaxPrecision,
+                Epochs = Epochs,
+                BatchSize = BatchSize,
+                DeviceMode = (ComputeDeviceMode)Math.Clamp(DeviceModeIndex, 0, 2),
+                TrainMode = ResumeTrain ? TrainMode.Resume : TrainMode.Regular,
+                ExtraEpochs = ExtraEpochs,
+                Geometry = BuildGeometry(),
+                Preprocess = BuildPreprocess()
+            };
+            var result = _session.UnsuperSegTraining.Train(project, _nodeId, cfg, samples, trainIds);
+            StatusText = result.Success ? "非監督分割訓練完成。" : result.Message;
+            if (!result.Success) RequestNotice?.Invoke("非監督分割", result.Message);
+        }
+        else
+        {
+            MaybeWarnViewChange();
+            var cfg = new UnsupervisedClsTrainConfig
+            {
+                Architecture = ArchitectureIndex == 1 ? UnsupervisedArchitecture.Complex : UnsupervisedArchitecture.Simple,
+                Epochs = Epochs,
+                BatchSize = BatchSize,
+                DeviceMode = (ComputeDeviceMode)Math.Clamp(DeviceModeIndex, 0, 2),
+                TrainMode = ResumeTrain ? TrainMode.Resume : TrainMode.Regular,
+                ExtraEpochs = ExtraEpochs,
+                Geometry = BuildGeometry(),
+                Preprocess = BuildPreprocess()
+            };
+            var result = _session.UnsuperClsTraining.Train(project, _nodeId, cfg, samples, trainIds);
+            StatusText = result.Success ? "非監督分類訓練完成。" : result.Message;
+            if (!result.Success) RequestNotice?.Invoke("非監督分類", result.Message);
+        }
+    }
+
+    private void TrainEl()
+    {
+        var ok = CollectOkImages();
+        var project = _session.ActiveProject!;
+        if (_typeId == "el-unsuper-segment")
+        {
+            var cfg = new ElUnsupervisedSegConfig
+            {
+                RepresentativeCount = RepresentativeCount,
+                Fineness = Fineness,
+                RegistrationError = RegistrationError,
+                PixelScoreThreshold = PixelThreshold,
+                RegionScoreThreshold = RegionThreshold
+            };
+            var model = ElUnsupervisedSegEngine.Build(ok, cfg);
+            _session.ElLightweight.SaveModel(project.RootPath, _nodeId, "el-unsuper-seg-model.json", model);
+            Threshold = model.RecommendedPixelThreshold;
+            StatusText = $"EL 非監督分割建模完成（純 CPU）。建議像素閾值 {model.RecommendedPixelThreshold:0.000}。";
+        }
+        else if (_typeId == "el-classify")
+        {
+            var doc = _session.ElLightweight.LoadClassify(project, _nodeId);
+            var samples = new List<ElClassifySample>();
+            foreach (var img in project.Catalog.Images)
+            {
+                if (!doc.Images.TryGetValue(img.Id, out var lab) || lab.ClassId <= 0) continue;
+                var rgb = LoadRgb(img.Id);
+                samples.Add(new ElClassifySample
+                {
+                    ImageId = img.Id, ClassId = lab.ClassId, ClassName = lab.ClassName,
+                    Width = rgb.Width, Height = rgb.Height, Channels = 3, Image = rgb.Rgb
+                });
+            }
+
+            var model = ElClassificationEngine.Build(samples, RotationAugment);
+            doc.RecommendedThreshold = model.RecommendedThreshold;
+            _session.ElLightweight.SaveDocument(project.RootPath, _nodeId, Core.Format.StudioFormat.ElClassifyDocumentFileName, doc);
+            _session.ElLightweight.SaveModel(project.RootPath, _nodeId, "el-classify-model.json", model);
+            StatusText = $"EL 分類建模完成。推薦閾值 {model.RecommendedThreshold:0.000}。每類樣本：" +
+                         string.Join("，", model.SampleCounts.Select(kv => $"{kv.Key}={kv.Value}"));
+        }
+        else if (_typeId == "el-unsuper-classify")
+        {
+            MaybeWarnViewChange();
+            var model = ElUnsupervisedClsEngine.Build(ok);
+            _session.ElLightweight.SaveModel(project.RootPath, _nodeId, "el-unsuper-cls-model.json", model);
+            Threshold = model.RecommendedNgThreshold;
+            StatusText = $"EL 非監督分類建模完成。建議 NG 閾值 {model.RecommendedNgThreshold:0.000}。";
+        }
+        else
+        {
+            MaybeWarnViewChange();
+            var model = ElAnomalyClsEngine.Build(ok);
+            _session.ElLightweight.SaveModel(project.RootPath, _nodeId, "el-anomaly-cls-model.json", model);
+            Threshold = model.RecommendedThreshold;
+            StatusText = $"EL 異常分類建模完成。建議閾值 {model.RecommendedThreshold:0.000}。";
+        }
+    }
+
+    private void Infer()
+    {
+        try
+        {
+            _samples.Clear();
+            var project = _session.ActiveProject!;
+            foreach (var img in project.Catalog.Images)
+            {
+                var rgb = LoadRgb(img.Id);
+                double score = InferOne(img.Id, rgb);
+                _samples.Add(new ScoreSample
+                {
+                    ImageId = img.Id,
+                    DisplayName = img.FileName,
+                    Score = score,
+                    Label = LabelOf(img.Id)
+                });
+            }
+
+            Recalc();
+            StatusText = "推理完成。變更閾值只重算統計，不會重跑 GPU。";
+        }
+        catch (Exception ex)
+        {
+            RequestNotice?.Invoke(TitleOf(_typeId), ex.Message);
+        }
+    }
+
+    private double InferOne(string imageId, (byte[] Rgb, int Width, int Height) rgb)
+    {
+        var project = _session.ActiveProject!;
+        var sample = new ElImageSample { ImageId = imageId, Width = rgb.Width, Height = rgb.Height, Channels = 3, Image = rgb.Rgb };
+        if (_typeId == "unsuper-segment")
+        {
+            var infer = new UnsupervisedSegInferConfig
+            {
+                PixelThreshold = Threshold,
+                RegionThreshold = RegionThreshold,
+                MinDefectDiameter = MinDefectDiameter,
+                LogicDefect = LogicDefect,
+                DeviceMode = (ComputeDeviceMode)Math.Clamp(DeviceModeIndex, 0, 2)
+            };
+            var call = _session.UnsuperSegTraining.InferImage(project, _nodeId, imageId, rgb.Rgb, rgb.Width, rgb.Height, 3, infer);
+            if (!call.Success) throw new InvalidOperationException(call.Message);
+            return _session.UnsuperSegTraining.TryLoadScoreCache(project.RootPath, _nodeId, imageId)?.ImageScore ?? 0;
+        }
+
+        if (_typeId == "unsuper-classify")
+        {
+            var infer = new UnsupervisedClsInferConfig
+            {
+                NgThreshold = Threshold,
+                AutoDefectRadius = AutoDefectRadius,
+                DefectRadius = DefectRadius,
+                DeviceMode = (ComputeDeviceMode)Math.Clamp(DeviceModeIndex, 0, 2)
+            };
+            var call = _session.UnsuperClsTraining.InferImage(project, _nodeId, imageId, rgb.Rgb, rgb.Width, rgb.Height, 3, infer);
+            if (!call.Success) throw new InvalidOperationException(call.Message);
+            return _session.UnsuperClsTraining.TryLoadPrediction(project.RootPath, _nodeId, imageId)?.Score ?? 0;
+        }
+
+        if (_typeId == "el-unsuper-segment")
+        {
+            var model = _session.ElLightweight.TryLoadModel<ElUnsupervisedSegModel>(project.RootPath, _nodeId, "el-unsuper-seg-model.json")
+                        ?? throw new InvalidOperationException("尚未建模。");
+            var map = ElUnsupervisedSegEngine.InferScoreMap(model, sample, RegistrationError);
+            return map.DefaultIfEmpty(0).Max();
+        }
+
+        if (_typeId == "el-classify")
+        {
+            var model = _session.ElLightweight.TryLoadModel<ElClassificationModel>(project.RootPath, _nodeId, "el-classify-model.json")
+                        ?? throw new InvalidOperationException("尚未建模。");
+            var hit = ElClassificationEngine.Infer(model, sample, Threshold);
+            ResultText = $"{hit.ClassName} 得分 {hit.Score:0.000}";
+            return hit.Score;
+        }
+
+        if (_typeId == "el-unsuper-classify")
+        {
+            var model = _session.ElLightweight.TryLoadModel<ElUnsupervisedClsModel>(project.RootPath, _nodeId, "el-unsuper-cls-model.json")
+                        ?? throw new InvalidOperationException("尚未建模。");
+            return ElUnsupervisedClsEngine.Infer(model, sample, Threshold).Score;
+        }
+
+        var anomaly = _session.ElLightweight.TryLoadModel<ElAnomalyClsModel>(project.RootPath, _nodeId, "el-anomaly-cls-model.json")
+                      ?? throw new InvalidOperationException("尚未建模。");
+        var ar = ElAnomalyClsEngine.Infer(anomaly, sample, Threshold);
+        ResultText = $"{ar.Judgment} 異常 {ar.Score:0.000} 正常得分 {ar.NormalScore:0.000}";
+        return ar.Score;
+    }
+
+    private void Recalc()
+    {
+        if (_samples.Count == 0) return;
+        double scoreMax = ScoreMax;
+        Chart = ScoreDistributionEngine.Build(_samples, Threshold, scoreMax);
+        var m = Chart.Metrics;
+        MetricsText = $"OK {m.OkCount}／NG {m.NgCount}／未標注 {m.UnlabeledCount}；TP {m.TruePositive} FP {m.FalsePositive} TN {m.TrueNegative} FN {m.FalseNegative}；P {m.Precision:0.000} R {m.Recall:0.000}";
+        ChartCaption = $"得分分布圖（上限 0..{scoreMax:0}）綠＝OK 紅＝NG 灰＝未標注";
+
+        if (_typeId == "unsuper-segment")
+        {
+            var project = _session.ActiveProject!;
+            var infer = new UnsupervisedSegInferConfig
+            {
+                PixelThreshold = Threshold,
+                RegionThreshold = RegionThreshold,
+                MinDefectDiameter = MinDefectDiameter,
+                LogicDefect = LogicDefect
+            };
+            _session.UnsuperSegTraining.SaveInfer(project.RootPath, _nodeId, infer);
+            if (SelectedImage is not null)
+            {
+                try
+                {
+                    var post = _session.UnsuperSegTraining.RecalcFromCache(project.RootPath, _nodeId, SelectedImage.Id, infer);
+                    ResultText = $"區域 {post.Regions.Count}（不含類別），影像得分 {post.ImageScore:0.000}，判定 {(post.IsNg ? "NG" : "OK")}";
+                }
+                catch
+                {
+                    // 尚未推理時略過重算。
+                }
+            }
+        }
+        else if (_typeId == "el-unsuper-segment" && SelectedImage is not null)
+        {
+            var project = _session.ActiveProject!;
+            var model = _session.ElLightweight.TryLoadModel<ElUnsupervisedSegModel>(project.RootPath, _nodeId, "el-unsuper-seg-model.json");
+            if (model is not null)
+            {
+                var rgb = LoadRgb(SelectedImage.Id);
+                var map = ElUnsupervisedSegEngine.InferScoreMap(model, new ElImageSample { Image = rgb.Rgb, Width = rgb.Width, Height = rgb.Height, Channels = 3 }, RegistrationError);
+                var post = ElUnsupervisedSegEngine.ApplyThresholds(map, rgb.Width, rgb.Height, new ElUnsupervisedSegConfig
+                {
+                    PixelScoreThreshold = Threshold,
+                    RegionScoreThreshold = RegionThreshold,
+                    RegistrationError = RegistrationError
+                });
+                ResultText = $"EL 區域 {post.Regions.Count}，判定 {(post.IsNg ? "NG" : "OK")}。調整閾值未重建模。";
+            }
+        }
+        else if (_typeId == "el-anomaly-classify" && SelectedImage is not null)
+        {
+            var project = _session.ActiveProject!;
+            var model = _session.ElLightweight.TryLoadModel<ElAnomalyClsModel>(project.RootPath, _nodeId, "el-anomaly-cls-model.json");
+            if (model is not null)
+            {
+                var rgb = LoadRgb(SelectedImage.Id);
+                var ar = ElAnomalyClsEngine.Infer(model, new ElImageSample { Image = rgb.Rgb, Width = rgb.Width, Height = rgb.Height, Channels = 3 }, Threshold);
+                ResultText = $"{ar.Judgment} 異常 {ar.Score:0.000} 正常得分 NormalScore={ar.NormalScore:0.000}";
+            }
+        }
+    }
+
+    private void ApplySuggested()
+    {
+        if (Chart is null) Recalc();
+        if (Chart is null) return;
+        Threshold = Chart.SuggestedMaxF1 > 0 ? Chart.SuggestedMaxF1 : Chart.SuggestedOkPercentile;
+        StatusText = $"已套用建議閾值 {Threshold:0.000}（OK 99% 分位 {Chart.SuggestedOkPercentile:0.000}，最大 F1 {Chart.SuggestedMaxF1:0.000}）。";
+    }
+
+    private void Save()
+    {
+        StatusText = "已保存目前參數與標注。";
+        Recalc();
+    }
+
+    private List<UnsupervisedTrainSample> CollectTrainSamples()
+    {
+        var project = _session.ActiveProject!;
+        var list = new List<UnsupervisedTrainSample>();
+        foreach (var img in project.Catalog.Images)
+        {
+            var rgb = LoadRgb(img.Id);
+            list.Add(new UnsupervisedTrainSample
+            {
+                ImageId = img.Id,
+                Width = rgb.Width,
+                Height = rgb.Height,
+                Channels = 3,
+                Image = rgb.Rgb,
+                Status = LabelOf(img.Id) == ScoreLabelKind.Ng ? UnsupervisedImageStatus.Ng : UnsupervisedImageStatus.Ok
+            });
+        }
+
+        return list;
+    }
+
+    private List<ElImageSample> CollectOkImages()
+    {
+        var project = _session.ActiveProject!;
+        var list = new List<ElImageSample>();
+        foreach (var img in project.Catalog.Images)
+        {
+            if (LabelOf(img.Id) == ScoreLabelKind.Ng) continue;
+            var rgb = LoadRgb(img.Id);
+            list.Add(new ElImageSample { ImageId = img.Id, Width = rgb.Width, Height = rgb.Height, Channels = 3, Image = rgb.Rgb });
+        }
+
+        if (list.Count == 0)
+            throw new InvalidOperationException("請先準備 OK 圖。");
+        return list;
+    }
+
+    private ScoreLabelKind LabelOf(string imageId)
+    {
+        var project = _session.ActiveProject!;
+        UnsupervisedImageStatus status = UnsupervisedImageStatus.Unlabeled;
+        if (_typeId == "unsuper-segment")
+        {
+            var doc = _session.UnsuperSegs.LoadOrCreate(project, _nodeId);
+            if (doc.Images.TryGetValue(imageId, out var rec)) status = rec.Status;
+        }
+        else if (_typeId == "unsuper-classify")
+        {
+            var doc = _session.UnsuperClses.LoadOrCreate(project, _nodeId);
+            if (doc.Images.TryGetValue(imageId, out var rec)) status = rec.Status;
+        }
+        else if (_typeId == "el-unsuper-segment")
+        {
+            var doc = _session.ElLightweight.LoadUnsuperSeg(project, _nodeId);
+            if (doc.Images.TryGetValue(imageId, out var rec)) status = rec.Status;
+        }
+        else if (_typeId == "el-unsuper-classify")
+        {
+            var doc = _session.ElLightweight.LoadUnsuperCls(project, _nodeId);
+            if (doc.Images.TryGetValue(imageId, out var rec)) status = rec.Status;
+        }
+        else if (_typeId == "el-anomaly-classify")
+        {
+            var doc = _session.ElLightweight.LoadAnomaly(project, _nodeId);
+            if (doc.Images.TryGetValue(imageId, out var rec)) status = rec.Status;
+        }
+
+        return status switch
+        {
+            UnsupervisedImageStatus.Ok => ScoreLabelKind.Ok,
+            UnsupervisedImageStatus.Ng => ScoreLabelKind.Ng,
+            _ => ScoreLabelKind.Unlabeled
+        };
+    }
+
+    private (byte[] Rgb, int Width, int Height) LoadRgb(string imageId)
+    {
+        var project = _session.ActiveProject!;
+        var bmp = _loader.LoadFullImage(ProjectService.ResolveImagePath(project.RootPath, project.Catalog.Images.First(i => i.Id == imageId)));
+        var rgb = RgbImageBufferConverter.FromBitmap(bmp);
+        return (rgb.Rgb, rgb.Width, rgb.Height);
+    }
+
+    private void MaybeWarnViewChange()
+    {
+        var project = _session.ActiveProject!;
+        var node = FlowGraph.FindNode(project.Flow, _nodeId);
+        if (node is null) return;
+        var incoming = FlowGraph.Incoming(project.Flow, _nodeId).FirstOrDefault();
+        if (incoming is null) return;
+        try
+        {
+            var views = _session.ViewConverters.LoadOrCreate(project, incoming.FromNodeId);
+            var detect = ViewChangeDetector.DetectDocument(views);
+            if (detect.IsLargeChange)
+                RequestNotice?.Invoke("視圖變更警告", detect.Summary);
+        }
+        catch
+        {
+            // 無視圖檔時不阻擋。
+        }
+    }
+
+    private GeometryAugmentConfig BuildGeometry() => new()
+    {
+        FlipVertical = FlipVertical,
+        FlipHorizontal = FlipHorizontal,
+        Rotate90 = Rotate90,
+        Rotate180 = Rotate180,
+        CropOverflow = CropOverflow,
+        SlightRotate = SlightRotate,
+        ShiftVertical = ShiftVertical,
+        ShiftHorizontal = ShiftHorizontal,
+        Scale = ScaleAugment
+    };
+
+    private PreprocessAugmentConfig BuildPreprocess() => new()
+    {
+        Lighting = Lighting,
+        Contrast = Contrast,
+        Noise = Noise,
+        Sharpen = Sharpen,
+        ColorFilter = ColorFilter,
+        LightingGradient = LightingGradient
+    };
+
+    private static string TitleOf(string typeId) => typeId switch
+    {
+        "unsuper-segment" => "非監督分割",
+        "unsuper-classify" => "非監督分類",
+        "el-unsuper-segment" => "EL 非監督分割",
+        "el-classify" => "EL 分類",
+        "el-unsuper-classify" => "EL 非監督分類",
+        "el-anomaly-classify" => "EL 異常分類",
+        _ => typeId
+    };
+
+    private static string HintOf(string typeId) => typeId switch
+    {
+        "unsuper-segment" => "只用 OK 圖訓練。測試集才標缺陷。邏輯類缺陷時得分上限改為 0..2。",
+        "unsuper-classify" => "只學 OK 圖，輸出整張 OK／NG。分數 < NG 閾值為 OK。",
+        "el-unsuper-segment" => "5～10 張 OK 圖即可。無顯卡、無 LibTorch 秒跑。調整閾值不重建模。",
+        "el-classify" => "少量標注樣本。得分閾值 0 使用自動推薦值。無顯卡秒跑。",
+        "el-unsuper-classify" => "少量 OK 圖整圖判定。無顯卡秒跑。",
+        "el-anomaly-classify" => "分塊空間網格，可抓局部錯料。輸出正常結果得分 NormalScore。",
+        _ => ""
+    };
+}

@@ -81,6 +81,19 @@ ProjectA/
       chars/{imageId}/{viewId}.vzocr.json
     {nodeId}/                  EL 字元識別（第 9 階段）
       elocr.vzelocr.json       少樣本字元框、極性、閾值 0=自動推薦
+    {nodeId}/                  非監督分割（第 10 階段）
+      palette.vzuseg.json      各圖 OK／NG 狀態；測試集可另存缺陷遮罩
+      masks/{imageId}/{viewId}.defect.vzrle
+    {nodeId}/                  非監督分類（第 10 階段）
+      palette.vzucls.json      各圖 OK／NG 狀態
+    {nodeId}/                  EL 非監督分割（第 10 階段）
+      eluseg.vzeluseg.json     代表樣本數量、精細度、配準誤差、像素／區域閾值
+    {nodeId}/                  EL 分類（第 10 階段）
+      elcls.vzelcls.json       少樣本類別、旋轉增廣、閾值 0=自動推薦
+    {nodeId}/                  EL 非監督分類（第 10 階段）
+      elucls.vzelucls.json     少量 OK 圖與 NG 閾值
+    {nodeId}/                  EL 異常分類（第 10 階段）
+      elanom.vzelanom.json     分塊空間網格、閾值與正常得分
   views/
     {nodeId}.vzview.json       視圖轉換器設定（第 5 階段）
   models/
@@ -114,6 +127,21 @@ ProjectA/
       resume-meta.json
     {nodeId}/                  EL 裝配／EL OCR 輕量模型（第 9 階段）
       el-assembly-model.json 或 el-ocr-model.json
+    {nodeId}/                  非監督分割模型（第 10 階段）
+      model.vzuseg.pt          CPU 張量權重
+      optim.vzuseg.pt          優化器狀態，供中斷續訓
+      resume-meta.json
+      thresholds.json          像素／區域／特徵閾值；改閾值只重算不重跑 GPU
+      curves.json              重建誤差曲線
+      predictions/{imageId}.vzusegprd.json   異常得分圖快取
+    {nodeId}/                  非監督分類模型（第 10 階段）
+      model.vzucls.pt
+      optim.vzucls.pt
+      resume-meta.json
+      latent-center.json       潛在特徵中心
+      predictions/{imageId}.vzuclsprd.json
+    {nodeId}/                  EL 非監督分割／EL 分類／EL 非監督分類／EL 異常分類（第 10 階段）
+      el-unsuper-seg-model.json 或 el-classify-model.json 或 el-unsuper-cls-model.json 或 el-anomaly-cls-model.json
   versions/
     blobs/{hash前2碼}/{sha256} 內容定址的影像快照，避免重複佔空間
     {versionId}/
@@ -232,6 +260,8 @@ ProjectA/
 第 8 階段檢測權重為 `model.vzdet.pt`，分類權重為 `model.vzcls.pt`，同樣以 CPU 張量保存。中斷續訓另存 `optim.vzdet.pt`／`optim.vzcls.pt` 與 `resume-meta.json`。刪除節點時模型目錄移到 `temp/deleted-models/`。
 
 第 9 階段起，定位節點使用 `palette.vzloc.json` 與 `points/{imageId}/{viewId}.vzpts.json`；裝配檢查使用 `palette.vzasm.json`；幾何匹配使用 `geom.vzgeo.json`；OCR 使用 `palette.vzocr.json` 與 `chars/{imageId}/{viewId}.vzocr.json`。定位／裝配檢查權重為 `model.vzloc.pt`，OCR 權重為 `model.vzocr.pt`，續訓另存對應 optimizer 與 `resume-meta.json`。EL 裝配與 EL OCR 的輕量模型以 JSON 保存，無 LibTorch 也可訓練與推理。舊專案沒有這些檔時，開啟不報錯。
+
+第 10 階段起，非監督分割使用 `palette.vzuseg.json`，權重 `model.vzuseg.pt`，續訓另存 `optim.vzuseg.pt` 與 `resume-meta.json`。非監督分類使用 `palette.vzucls.json`，權重 `model.vzucls.pt`，續訓另存 `optim.vzucls.pt`。推理得分圖快取後，變更像素／區域／NG 閾值只重算統計，不重跑 GPU。EL 非監督分割、EL 分類、EL 非監督分類、EL 異常分類的輕量模型以 JSON 保存，無顯卡、無 LibTorch 也可建模與推理。舊專案沒有這些檔時，開啟不報錯。
 
 裝置模式：`Auto`（有 CUDA 用 GPU，否則自動改用 CPU）、`CUDA`（無顯卡時誠實失敗）、`CPU`（強制 float32）。後續階段沿用同一規則。
 

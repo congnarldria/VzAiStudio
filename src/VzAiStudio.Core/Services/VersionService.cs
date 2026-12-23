@@ -143,6 +143,9 @@ public sealed class VersionService
         }
 
         snapshot.Tags = CloneTags(project.Tags);
+        new UnsupervisedSegService().SyncWithFlow(project);
+        new UnsupervisedClsService().SyncWithFlow(project);
+        new ElLightweightService().SyncWithFlow(project);
         CopyLabelsSnapshot(project.RootPath, versionDir, snapshot);
         CopyFlowSnapshot(project, versionId);
         CopyViewsSnapshot(project, versionId);
@@ -382,6 +385,11 @@ public sealed class VersionService
         new OcrService().SyncWithFlow(project);
         new Training.LocationTrainingService().SyncWithFlow(project);
         new Training.OcrTrainingService().SyncWithFlow(project);
+        new UnsupervisedSegService().SyncWithFlow(project);
+        new UnsupervisedClsService().SyncWithFlow(project);
+        new ElLightweightService().SyncWithFlow(project);
+        new Training.UnsupervisedSegTrainingService().SyncWithFlow(project);
+        new Training.UnsupervisedClsTrainingService().SyncWithFlow(project);
         var sourceDir = ProjectLayout.ModelsDir(project.RootPath);
         var destDir = ProjectLayout.VersionModelsDir(project.RootPath, versionId);
         Directory.CreateDirectory(destDir);

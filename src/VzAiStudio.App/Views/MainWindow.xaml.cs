@@ -292,6 +292,12 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (IsPhase10Type(node.TypeId))
+        {
+            OnOpenPhase10(node.Id, node.TypeId);
+            return;
+        }
+
         var up = VzAiStudio.Core.Flow.FlowGraph.Incoming(_vm.FlowEditor.Document, node.Id).Count;
         var down = VzAiStudio.Core.Flow.FlowGraph.Outgoing(_vm.FlowEditor.Document, node.Id).Count;
         var dlg = new NodeShellDialog(node, descriptor, up, down) { Owner = this };
@@ -351,6 +357,12 @@ public partial class MainWindow : Window
             if (node is not null && string.Equals(node.TypeId, "el-ocr", StringComparison.OrdinalIgnoreCase))
             {
                 OnOpenElOcr(nodeId);
+                return;
+            }
+
+            if (node is not null && IsPhase10Type(node.TypeId))
+            {
+                OnOpenPhase10(nodeId, node.TypeId);
                 return;
             }
 
@@ -480,6 +492,40 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             new NoticeDialog("EL 裝配檢查", ex.Message, isError: true) { Owner = this }.ShowDialog();
+        }
+    }
+
+    private static bool IsPhase10Type(string typeId) =>
+        typeId is "unsuper-segment" or "unsuper-classify" or "el-unsuper-segment"
+            or "el-classify" or "el-unsuper-classify" or "el-anomaly-classify";
+
+    private void OnOpenPhase10(string nodeId, string typeId)
+    {
+        if (!_vm.HasOpenProject || _vm.Session.ActiveProject is null)
+        {
+            new NoticeDialog("非監督與 EL 異常分析", "請先開啟或建立專案。", isError: true) { Owner = this }.ShowDialog();
+            return;
+        }
+
+        try
+        {
+            _vm.Session.ActiveProject.Flow = VzAiStudio.Core.Flow.FlowGraph.Clone(_vm.FlowEditor.Document);
+            _vm.Session.SaveActiveProjectFlow();
+            Window dlg = typeId switch
+            {
+                "unsuper-segment" => new UnsupervisedSegWindow(_vm.Session, nodeId),
+                "unsuper-classify" => new UnsupervisedClsWindow(_vm.Session, nodeId),
+                "el-unsuper-segment" => new ElUnsupervisedSegWindow(_vm.Session, nodeId),
+                "el-classify" => new ElClassifyWindow(_vm.Session, nodeId),
+                "el-unsuper-classify" => new ElUnsupervisedClsWindow(_vm.Session, nodeId),
+                _ => new ElAnomalyClsWindow(_vm.Session, nodeId)
+            };
+            dlg.Owner = this;
+            dlg.ShowDialog();
+        }
+        catch (Exception ex)
+        {
+            new NoticeDialog("非監督與 EL 異常分析", ex.Message, isError: true) { Owner = this }.ShowDialog();
         }
     }
 

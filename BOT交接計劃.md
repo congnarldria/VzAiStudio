@@ -314,6 +314,7 @@ Bot 每次只派一個階段。該階段可獨立打開使用後，再派下一�
 9. 定位、幾何匹配、裝配檢查、EL 裝配檢查、OCR、EL OCR。
    - （2026-12-23 雲端進度）雲端已完成第 9 階段程式與單元測試：定位精確方形點／快速定位／Ctrl+C／Ctrl+V／節點模板 2D 姿態（Umeyama，漏檢最大 3）、傳統 Sobel 邊緣幾何匹配（無 LibTorch、無顯卡可跑）、裝配檢查布局多區多類計數、EL 裝配檢查同類同大／視圖數量規則／閾值 0 自動推薦、OCR 快速標注閱讀順序／停用標籤過濾／字元校正與正則篩選／字元節點模板、EL OCR 輕量建模與極性、中斷續訓（`model.vzloc.pt`＋`optim.vzloc.pt`、`model.vzocr.pt`＋`optim.vzocr.pt`＋`resume-meta.json`）。原生 C ABI 升為 `3`，仍維持單一 `VzAiStudio.Native.dll`。`VzAiStudio.Core` 與測試已在雲端 Linux 編譯、測試通過；WPF 已用 `EnableWindowsTargeting` 做編譯檢查；Linux 已驗證無 LibTorch stub 且 `vz_geom_match_find` 可實際執行。主畫面、RTX 2080 Ti、CPU 模式與 `D:\third_party\libtorch` 實測仍待 `DESKTOP-VBD690S`。雲端**沒有**實測開啟桌面視窗，也**沒有**在本機跑 CUDA 或 CPU 的 LibTorch 定位／OCR 訓練。
 10. 非監督分割、非監督分類、EL 非監督分割、EL 分類、EL 非監督分類、EL 異常分類、得分分布圖。
+   - （2026-12-23 雲端進度）雲端已完成第 10 階段程式與單元測試：共用互動式得分分布圖（OK 綠／NG 紅／未標注灰，一般 `0..1`、邏輯類缺陷 `0..2`，拖曳閾值即時重算 TP/FP/TN/FN 與 P/R，不重跑 GPU）、非監督分割只用 OK 圖訓練／邏輯類缺陷／切分訓練／最大精度／9+6 增強／中斷續訓（`model.vzuseg.pt`＋`optim.vzuseg.pt`＋`resume-meta.json`）／像素與區域閾值與無類別統計、非監督分類 NG 閾值與缺陷半徑、EL 非監督分割多尺度原型與配準誤差鄰域容錯、EL 分類少量樣本與閾值 0 推薦、EL 非監督分類、EL 異常分類分塊空間網格與 NormalScore。四個 EL 模組純 C#，無顯卡、無 LibTorch 可秒跑。原生 C ABI 升為 `4`，仍維持單一 `VzAiStudio.Native.dll`。`VzAiStudio.Core` 與測試已在雲端 Linux 編譯、測試通過；WPF 已用 `EnableWindowsTargeting` 做編譯檢查；Linux 已驗證無 LibTorch stub。主畫面、RTX 2080 Ti、CPU 模式與 `D:\third_party\libtorch` 實測仍待 `DESKTOP-VBD690S`。雲端**沒有**實測開啟桌面視窗，也**沒有**在本機跑 CUDA 或 CPU 的 LibTorch 非監督訓練。
 11. 綜合判定條件 UI、C# 腳本、判定函數庫、AI Agent、圖形化編輯。
 12. 區域計算、影像預處理、斑點分析、測量、讀碼、相機標定、自訂區域。
 13. VLM 檢測：標注、推理、過濾、指標。微調只做這台機器跑得動的公開模型。

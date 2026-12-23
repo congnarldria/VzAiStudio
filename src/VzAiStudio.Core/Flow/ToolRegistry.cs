@@ -132,9 +132,10 @@ public static class ToolRegistry
                 algorithmImplemented: true),
 
             Algorithm("unsuper-segment", "非監督分割", ToolCategory.Core31, ToolVersionSource.V31,
-                "只用 OK 圖訓練的非監督分割。測試集才標缺陷以計算檢出。",
+                "只用 OK 圖訓練的非監督分割。測試集才標缺陷以計算檢出。第 10 階段已完成訓練、推理、閾值、得分分布圖與評估。",
                 "IconFlowUnsuperSegment", FlowOutputKind.Region, FlowTrainingKind.DeepLearning, true, 10,
-                "第 10 階段（非監督與 EL 系列、得分分布圖）"),
+                "第 10 階段（非監督與 EL 系列、得分分布圖）",
+                algorithmImplemented: true),
 
             Algorithm("detection", "檢測", ToolCategory.Core31, ToolVersionSource.V31,
                 "目標檢測。第 8 階段已完成自由框／標準框、簡單／中等／複雜網路、高精度、資料劃分與中斷續訓。",
@@ -161,9 +162,10 @@ public static class ToolRegistry
                 algorithmImplemented: true),
 
             Algorithm("unsuper-classify", "非監督分類", ToolCategory.Core31, ToolVersionSource.V31,
-                "只學 OK 圖，輸出整張 OK／NG。",
+                "只學 OK 圖，輸出整張 OK／NG。第 10 階段已完成 NG 閾值、缺陷半徑、得分分布圖與中斷續訓。",
                 "IconFlowUnsuperClassify", FlowOutputKind.Classification, FlowTrainingKind.DeepLearning, true, 10,
-                "第 10 階段（非監督與 EL 系列、得分分布圖）"),
+                "第 10 階段（非監督與 EL 系列、得分分布圖）",
+                algorithmImplemented: true),
 
             Algorithm("assembly-check", "裝配檢查", ToolCategory.Core31, ToolVersionSource.V31,
                 "點位與布局數量檢查。第 9 階段已完成布局模板多區多類計數與 True／False 判定。",
@@ -172,9 +174,10 @@ public static class ToolRegistry
                 algorithmImplemented: true),
 
             Algorithm("el-unsuper-segment", "EL 非監督分割", ToolCategory.ElLightweight, ToolVersionSource.V33,
-                "5～10 張 OK 圖、數分鐘建模的輕量非監督分割。",
+                "5～10 張 OK 圖、數分鐘建模的輕量非監督分割。第 10 階段已完成代表樣本、精細度、配準誤差與得分分布圖。無顯卡、無 LibTorch 可秒跑。",
                 "IconFlowElUnsuperSegment", FlowOutputKind.Region, FlowTrainingKind.LightweightModeling, true, 10,
-                "第 10 階段（非監督與 EL 系列、得分分布圖）"),
+                "第 10 階段（非監督與 EL 系列、得分分布圖）",
+                algorithmImplemented: true),
 
             Algorithm("geometry-match", "幾何匹配", ToolCategory.TraditionalPreprocess, ToolVersionSource.V33,
                 "傳統邊緣匹配。輸出位置、角度、縮放與分數。不使用深度學習訓練曲線。無 LibTorch、無顯卡也可執行。",
@@ -183,19 +186,22 @@ public static class ToolRegistry
                 algorithmImplemented: true),
 
             Algorithm("el-classify", "EL 分類", ToolCategory.ElLightweight, ToolVersionSource.Sdk,
-                "少量樣本的輕量分類。",
+                "少量樣本的輕量分類。第 10 階段已完成旋轉增廣、閾值 0 自動推薦與每類統計。無顯卡、無 LibTorch 可秒跑。",
                 "IconFlowElClassify", FlowOutputKind.Classification, FlowTrainingKind.LightweightModeling, true, 10,
-                "第 10 階段（非監督與 EL 系列、得分分布圖）"),
+                "第 10 階段（非監督與 EL 系列、得分分布圖）",
+                algorithmImplemented: true),
 
             Algorithm("el-unsuper-classify", "EL 非監督分類", ToolCategory.ElLightweight, ToolVersionSource.Sdk,
-                "少量 OK 圖的輕量整圖判定。",
+                "少量 OK 圖的輕量整圖判定。第 10 階段已完成全域＋局部原型距離、得分分布圖與自動建議 NG 閾值。無顯卡、無 LibTorch 可秒跑。",
                 "IconFlowElUnsuperClassify", FlowOutputKind.Classification, FlowTrainingKind.LightweightModeling, true, 10,
-                "第 10 階段（非監督與 EL 系列、得分分布圖）"),
+                "第 10 階段（非監督與 EL 系列、得分分布圖）",
+                algorithmImplemented: true),
 
             Algorithm("el-anomaly-classify", "EL 異常分類", ToolCategory.ElLightweight, ToolVersionSource.V34,
-                "少量 OK 圖訓練，輸出 OK／NG 與正常結果得分。",
+                "少量 OK 圖訓練，輸出 OK／NG 與正常結果得分。第 10 階段已完成分塊空間網格結構特徵，可抓局部錯料。無顯卡、無 LibTorch 可秒跑。",
                 "IconFlowElAnomaly", FlowOutputKind.Classification, FlowTrainingKind.LightweightModeling, true, 10,
-                "第 10 階段（非監督與 EL 系列、得分分布圖）"),
+                "第 10 階段（非監督與 EL 系列、得分分布圖）",
+                algorithmImplemented: true),
 
             Algorithm("el-ocr", "EL 字元識別", ToolCategory.ElLightweight, ToolVersionSource.Sdk,
                 "少量樣本的輕量字元識別。第 9 階段已完成方向梯度原型、極性、旋轉增廣與閾值 0 自動推薦。",

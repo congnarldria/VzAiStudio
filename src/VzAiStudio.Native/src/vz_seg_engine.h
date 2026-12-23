@@ -99,4 +99,38 @@ EngineResult infer_ocr(
     int channels);
 EngineResult run_ocr_self_test(const std::string& work_dir);
 
+EngineResult train_unsuper_seg(
+    const std::string& config_json,
+    const std::string& samples_json,
+    const std::string& output_dir,
+    volatile int* stop_flag,
+    vz_progress_cb progress,
+    void* user);
+EngineResult infer_unsuper_seg(
+    const std::string& config_json,
+    const unsigned char* image,
+    int width,
+    int height,
+    int channels,
+    float* out_score,
+    int out_score_len);
+EngineResult run_unsuper_seg_self_test(const std::string& work_dir);
+
+EngineResult train_unsuper_cls(
+    const std::string& config_json,
+    const std::string& samples_json,
+    const std::string& output_dir,
+    volatile int* stop_flag,
+    vz_progress_cb progress,
+    void* user);
+EngineResult infer_unsuper_cls(
+    const std::string& config_json,
+    const unsigned char* image,
+    int width,
+    int height,
+    int channels,
+    float* out_score,
+    int out_score_len);
+EngineResult run_unsuper_cls_self_test(const std::string& work_dir);
+
 }  // namespace vz

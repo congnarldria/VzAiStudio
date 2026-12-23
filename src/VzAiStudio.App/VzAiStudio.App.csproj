@@ -9,8 +9,8 @@
     <AssemblyName>VzAiStudio.App</AssemblyName>
     <RootNamespace>VzAiStudio.App</RootNamespace>
     <Product>VzAiStudio</Product>
-    <Description>VzAiStudio 獨立工業視覺工作站（第 9 階段：定位、幾何匹配、裝配檢查與 OCR）</Description>
-    <Version>0.9.0</Version>
+    <Description>VzAiStudio 獨立工業視覺工作站（第 10 階段：非監督與 EL 異常分析）</Description>
+    <Version>0.10.0</Version>
     <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
 

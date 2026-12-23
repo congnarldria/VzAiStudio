@@ -328,6 +328,57 @@ public sealed class NativeSegmentationBridge
     public NativeCallResult RunOcrSelfTest(string workDir, string deviceMode = "auto") =>
         RunNamedSelfTest(Native.vz_run_ocr_self_test, workDir, deviceMode, "OCR 自我測試");
 
+    public NativeCallResult TrainUnsuperSeg(string configJson, string samplesJson, string outputDir, Func<bool>? shouldStop, Action<int, int, double, double, double>? progress) =>
+        RunTrain(Native.vz_train_unsuper_seg, configJson, samplesJson, outputDir, shouldStop, progress, "非監督分割訓練");
+
+    public NativeCallResult InferUnsuperSeg(string configJson, byte[] image, int width, int height, int channels, float[] scores)
+    {
+        var ready = EnsureReadyForCompute();
+        if (!ready.Success)
+            return ready;
+        try
+        {
+            int rc = Native.vz_infer_unsuper_seg(configJson, image, width, height, channels, scores, scores.Length, out var ptr);
+            var json = PtrToStringAndFree(ptr);
+            if (rc != 0)
+                return new NativeCallResult { Success = false, Message = ReadLastError() ?? "非監督分割推理失敗。", Json = json ?? "" };
+            return new NativeCallResult { Success = true, Message = "非監督分割推理完成。", Json = json ?? "" };
+        }
+        catch (Exception ex)
+        {
+            return new NativeCallResult { Success = false, Message = "呼叫原生非監督分割推理失敗：" + ex.Message };
+        }
+    }
+
+    public NativeCallResult RunUnsuperSegSelfTest(string workDir, string deviceMode = "auto") =>
+        RunNamedSelfTest(Native.vz_run_unsuper_seg_self_test, workDir, deviceMode, "非監督分割自我測試");
+
+    public NativeCallResult TrainUnsuperCls(string configJson, string samplesJson, string outputDir, Func<bool>? shouldStop, Action<int, int, double, double, double>? progress) =>
+        RunTrain(Native.vz_train_unsuper_cls, configJson, samplesJson, outputDir, shouldStop, progress, "非監督分類訓練");
+
+    public NativeCallResult InferUnsuperCls(string configJson, byte[] image, int width, int height, int channels, float[]? scores)
+    {
+        var ready = EnsureReadyForCompute();
+        if (!ready.Success)
+            return ready;
+        try
+        {
+            var buf = scores ?? [];
+            int rc = Native.vz_infer_unsuper_cls(configJson, image, width, height, channels, buf.Length == 0 ? null : buf, buf.Length, out var ptr);
+            var json = PtrToStringAndFree(ptr);
+            if (rc != 0)
+                return new NativeCallResult { Success = false, Message = ReadLastError() ?? "非監督分類推理失敗。", Json = json ?? "" };
+            return new NativeCallResult { Success = true, Message = "非監督分類推理完成。", Json = json ?? "" };
+        }
+        catch (Exception ex)
+        {
+            return new NativeCallResult { Success = false, Message = "呼叫原生非監督分類推理失敗：" + ex.Message };
+        }
+    }
+
+    public NativeCallResult RunUnsuperClsSelfTest(string workDir, string deviceMode = "auto") =>
+        RunNamedSelfTest(Native.vz_run_unsuper_cls_self_test, workDir, deviceMode, "非監督分類自我測試");
+
     private static string BuildGeomMatchJson(GeometricMatching.GeometricMatchDocument document)
     {
         var work = Path.Combine(Path.GetTempPath(), "VzAiStudioGeom", Guid.NewGuid().ToString("N"));
@@ -786,6 +837,58 @@ public sealed class NativeSegmentationBridge
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int vz_run_ocr_self_test(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string workDir,
+            out IntPtr outJson);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
+        public static extern int vz_train_unsuper_seg(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string configJson,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string samplesJson,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string outputDir,
+            int[] stopFlag,
+            vz_progress_cb? progress,
+            IntPtr user,
+            out IntPtr outJson);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int vz_infer_unsuper_seg(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string configJson,
+            byte[] image,
+            int width,
+            int height,
+            int channels,
+            float[] outScore,
+            int outScoreLen,
+            out IntPtr outJson);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int vz_run_unsuper_seg_self_test(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string workDir,
+            out IntPtr outJson);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
+        public static extern int vz_train_unsuper_cls(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string configJson,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string samplesJson,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string outputDir,
+            int[] stopFlag,
+            vz_progress_cb? progress,
+            IntPtr user,
+            out IntPtr outJson);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int vz_infer_unsuper_cls(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string configJson,
+            byte[] image,
+            int width,
+            int height,
+            int channels,
+            float[]? outScore,
+            int outScoreLen,
+            out IntPtr outJson);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int vz_run_unsuper_cls_self_test(
             [MarshalAs(UnmanagedType.LPUTF8Str)] string workDir,
             out IntPtr outJson);
     }

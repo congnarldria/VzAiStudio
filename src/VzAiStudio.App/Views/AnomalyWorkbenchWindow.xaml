@@ -1,0 +1,116 @@
+<Window x:Class="VzAiStudio.App.Views.AnomalyWorkbenchWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:VzAiStudio.App.Controls"
+        Title="非監督與 EL 異常分析"
+        Width="1280" Height="800"
+        WindowStartupLocation="CenterOwner"
+        Background="{StaticResource BgDeepBrush}"
+        Foreground="{StaticResource TextPrimaryBrush}">
+    <DockPanel>
+        <Border DockPanel.Dock="Top" Background="{StaticResource BgPanelBrush}" Padding="10,8">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Content="返回主流程" Style="{StaticResource SubtleButtonStyle}" Command="{Binding BackCommand}" />
+                <StackPanel>
+                    <TextBlock Text="{Binding NodeTitle}" FontSize="16" FontWeight="SemiBold" />
+                    <TextBlock Text="{Binding StatusText}" Foreground="{StaticResource TextMutedBrush}" FontSize="11.5" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+        <Border DockPanel.Dock="Bottom" Padding="10,4" Background="{StaticResource BgPanelBrush}">
+            <TextBlock Text="{Binding MetricsText}" />
+        </Border>
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="220" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="340" />
+            </Grid.ColumnDefinitions>
+            <DockPanel Grid.Column="0" Margin="8">
+                <TextBlock DockPanel.Dock="Top" Text="影像清單" Margin="0,0,0,4" />
+                <ListBox ItemsSource="{Binding Images}" DisplayMemberPath="DisplayText" SelectedItem="{Binding SelectedImage}" SelectionChanged="OnImageChanged" />
+            </DockPanel>
+            <DockPanel Grid.Column="1" Margin="8">
+                <Image DockPanel.Dock="Top" Height="280" Source="{Binding CurrentBitmap}" Stretch="Uniform" />
+                <TextBlock DockPanel.Dock="Top" Text="{Binding ChartCaption}" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,8,0,4" />
+                <controls:ScoreDistributionChartControl x:Name="ScoreChart" Height="180" Result="{Binding Chart}" Threshold="{Binding Threshold}" />
+                <TextBlock DockPanel.Dock="Top" Text="點選長條可跳到對應影像" Foreground="{StaticResource TextMutedBrush}" Margin="0,6,0,4" />
+                <ListBox ItemsSource="{Binding JumpImages}" Height="90" />
+            </DockPanel>
+            <ScrollViewer Grid.Column="2" Margin="8" VerticalScrollBarVisibility="Auto">
+                <StackPanel>
+                    <Button Content="標為 OK" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,0,4" Command="{Binding MarkOkCommand}" />
+                    <Button Content="標為 NG" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,0,8" Command="{Binding MarkNgCommand}" />
+                    <Button Content="開啟缺陷遮罩工具" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,0,8" Command="{Binding OpenMaskCommand}" Visibility="{Binding MaskButtonVisibility}" />
+
+                    <TextBlock Text="架構 Simple／Complex" Visibility="{Binding TrainPanelVisibility}" />
+                    <ComboBox ItemsSource="{Binding ArchitectureNames}" SelectedIndex="{Binding ArchitectureIndex}" Visibility="{Binding TrainPanelVisibility}" />
+                    <CheckBox Content="邏輯類缺陷檢測（得分上限 0..2）" IsChecked="{Binding LogicDefect}" Visibility="{Binding LogicPanelVisibility}" />
+                    <CheckBox Content="圖像切分訓練" IsChecked="{Binding TileTrain}" Visibility="{Binding LogicPanelVisibility}" />
+                    <TextBlock Text="最大精度 1..20" Visibility="{Binding LogicPanelVisibility}" />
+                    <TextBox Text="{Binding MaxPrecision}" Visibility="{Binding LogicPanelVisibility}" />
+                    <TextBlock Text="Epochs 1..20000" Visibility="{Binding TrainPanelVisibility}" />
+                    <TextBox Text="{Binding Epochs}" Visibility="{Binding TrainPanelVisibility}" />
+                    <TextBlock Text="Batch 1..512" Visibility="{Binding TrainPanelVisibility}" />
+                    <TextBox Text="{Binding BatchSize}" Visibility="{Binding TrainPanelVisibility}" />
+                    <TextBlock Text="裝置 Auto／CUDA／CPU" Visibility="{Binding TrainPanelVisibility}" />
+                    <ComboBox ItemsSource="{Binding DeviceModeNames}" SelectedIndex="{Binding DeviceModeIndex}" Visibility="{Binding TrainPanelVisibility}" />
+                    <CheckBox Content="中斷續訓" IsChecked="{Binding ResumeTrain}" Visibility="{Binding TrainPanelVisibility}" />
+                    <TextBlock Text="續訓額外 Epochs" Visibility="{Binding TrainPanelVisibility}" />
+                    <TextBox Text="{Binding ExtraEpochs}" Visibility="{Binding TrainPanelVisibility}" />
+                    <CheckBox Content="垂直翻轉" IsChecked="{Binding FlipVertical}" Visibility="{Binding TrainPanelVisibility}" />
+                    <CheckBox Content="水平翻轉" IsChecked="{Binding FlipHorizontal}" Visibility="{Binding TrainPanelVisibility}" />
+                    <CheckBox Content="旋轉 90°" IsChecked="{Binding Rotate90}" Visibility="{Binding TrainPanelVisibility}" />
+                    <CheckBox Content="旋轉 180°" IsChecked="{Binding Rotate180}" Visibility="{Binding TrainPanelVisibility}" />
+                    <CheckBox Content="裁切溢出" IsChecked="{Binding CropOverflow}" Visibility="{Binding TrainPanelVisibility}" />
+                    <CheckBox Content="輕微旋轉" IsChecked="{Binding SlightRotate}" Visibility="{Binding TrainPanelVisibility}" />
+                    <CheckBox Content="垂直平移" IsChecked="{Binding ShiftVertical}" Visibility="{Binding TrainPanelVisibility}" />
+                    <CheckBox Content="水平平移" IsChecked="{Binding ShiftHorizontal}" Visibility="{Binding TrainPanelVisibility}" />
+                    <CheckBox Content="縮放" IsChecked="{Binding ScaleAugment}" Visibility="{Binding TrainPanelVisibility}" />
+                    <TextBlock Text="光照／對比／雜訊／銳化／濾色／光照梯度" Visibility="{Binding TrainPanelVisibility}" />
+                    <TextBox Text="{Binding Lighting}" Visibility="{Binding TrainPanelVisibility}" />
+                    <TextBox Text="{Binding Contrast}" Visibility="{Binding TrainPanelVisibility}" />
+                    <TextBox Text="{Binding Noise}" Visibility="{Binding TrainPanelVisibility}" />
+                    <TextBox Text="{Binding Sharpen}" Visibility="{Binding TrainPanelVisibility}" />
+                    <TextBox Text="{Binding ColorFilter}" Visibility="{Binding TrainPanelVisibility}" />
+                    <TextBox Text="{Binding LightingGradient}" Visibility="{Binding TrainPanelVisibility}" />
+
+                    <TextBlock Text="代表樣本數量" Visibility="{Binding ElSegPanelVisibility}" />
+                    <TextBox Text="{Binding RepresentativeCount}" Visibility="{Binding ElSegPanelVisibility}" />
+                    <TextBlock Text="缺陷檢測精細度" Visibility="{Binding ElSegPanelVisibility}" />
+                    <TextBox Text="{Binding Fineness}" Visibility="{Binding ElSegPanelVisibility}" />
+                    <TextBlock Text="視圖配準誤差" Visibility="{Binding ElSegPanelVisibility}" />
+                    <TextBox Text="{Binding RegistrationError}" Visibility="{Binding ElSegPanelVisibility}" />
+                    <TextBlock Text="像素得分閾值" Visibility="{Binding SegPostPanelVisibility}" />
+                    <TextBox Text="{Binding PixelThreshold}" Visibility="{Binding SegPostPanelVisibility}" />
+                    <TextBlock Text="區域得分閾值" Visibility="{Binding SegPostPanelVisibility}" />
+                    <TextBox Text="{Binding RegionThreshold}" Visibility="{Binding SegPostPanelVisibility}" />
+                    <TextBlock Text="最小缺陷直徑" Visibility="{Binding LogicPanelVisibility}" />
+                    <TextBox Text="{Binding MinDefectDiameter}" Visibility="{Binding LogicPanelVisibility}" />
+
+                    <TextBlock Text="類別編號" Visibility="{Binding ElClsPanelVisibility}" />
+                    <TextBox Text="{Binding ClassId}" Visibility="{Binding ElClsPanelVisibility}" />
+                    <TextBlock Text="類別名稱" Visibility="{Binding ElClsPanelVisibility}" />
+                    <TextBox Text="{Binding ClassName}" Visibility="{Binding ElClsPanelVisibility}" />
+                    <CheckBox Content="旋轉增廣" IsChecked="{Binding RotationAugment}" Visibility="{Binding ElClsPanelVisibility}" />
+                    <TextBlock Text="得分閾值（0＝自動推薦）" Visibility="{Binding ElClsPanelVisibility}" />
+
+                    <CheckBox Content="缺陷半徑自動" IsChecked="{Binding AutoDefectRadius}" Visibility="{Binding ClsPanelVisibility}" />
+                    <TextBlock Text="缺陷半徑（手動）" Visibility="{Binding ClsPanelVisibility}" />
+                    <TextBox Text="{Binding DefectRadius}" Visibility="{Binding ClsPanelVisibility}" />
+
+                    <TextBlock Text="閾值（拖曳分布圖或輸入）" Margin="0,8,0,0" />
+                    <TextBox Text="{Binding Threshold}" />
+                    <Slider Minimum="0" Maximum="{Binding ScoreMax}" Value="{Binding Threshold}" Margin="0,4,0,8" />
+
+                    <Button Content="訓練／建模" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,0,4" Command="{Binding TrainCommand}" />
+                    <Button Content="推理" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,0,4" Command="{Binding InferCommand}" />
+                    <Button Content="即時重算（不重跑 GPU）" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,0,4" Command="{Binding RecalcCommand}" />
+                    <Button Content="套用建議閾值" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,0,4" Command="{Binding SuggestCommand}" />
+                    <Button Content="保存" Style="{StaticResource SubtleButtonStyle}" Command="{Binding SaveCommand}" />
+                    <TextBlock Text="{Binding ResultText}" TextWrapping="Wrap" Margin="0,8,0,0" />
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+    </DockPanel>
+</Window>

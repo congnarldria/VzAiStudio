@@ -386,14 +386,14 @@ public sealed class DetectionClassificationPhase8Tests
             Assert.False(detSelf.Success);
             var clsSelf = bridge.RunClassificationSelfTest(Path.GetTempPath(), "cuda");
             Assert.False(clsSelf.Success);
-            Assert.True(api is 0 or 3);
+            Assert.True(api is 0 or 4);
             if (probe.DllLoaded)
-                Assert.Equal(3, api);
+                Assert.Equal(4, api);
         }
         else
         {
             Assert.True(probe.DllLoaded);
-            Assert.Equal(3, api);
+            Assert.Equal(4, api);
         }
     }
 

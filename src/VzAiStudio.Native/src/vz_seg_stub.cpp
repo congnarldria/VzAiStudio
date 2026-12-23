@@ -152,5 +152,55 @@ EngineResult run_ocr_self_test(const std::string&) {
     return no_torch("執行 OCR LibTorch 自我測試");
 }
 
+EngineResult train_unsuper_seg(
+    const std::string&,
+    const std::string&,
+    const std::string&,
+    volatile int*,
+    vz_progress_cb,
+    void*) {
+    return no_torch("訓練非監督分割模型");
+}
+
+EngineResult infer_unsuper_seg(
+    const std::string&,
+    const unsigned char*,
+    int,
+    int,
+    int,
+    float*,
+    int) {
+    return no_torch("執行非監督分割推理");
+}
+
+EngineResult run_unsuper_seg_self_test(const std::string&) {
+    return no_torch("執行非監督分割 LibTorch 自我測試");
+}
+
+EngineResult train_unsuper_cls(
+    const std::string&,
+    const std::string&,
+    const std::string&,
+    volatile int*,
+    vz_progress_cb,
+    void*) {
+    return no_torch("訓練非監督分類模型");
+}
+
+EngineResult infer_unsuper_cls(
+    const std::string&,
+    const unsigned char*,
+    int,
+    int,
+    int,
+    float*,
+    int) {
+    return no_torch("執行非監督分類推理");
+}
+
+EngineResult run_unsuper_cls_self_test(const std::string&) {
+    return no_torch("執行非監督分類 LibTorch 自我測試");
+}
+
 }  // namespace vz
 

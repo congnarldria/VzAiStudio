@@ -1,0 +1,9 @@
+<UserControl x:Class="VzAiStudio.App.Controls.ScoreDistributionChartControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             MinHeight="180">
+    <DockPanel>
+        <TextBlock DockPanel.Dock="Top" Text="{Binding ChartCaption}" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
+        <Canvas x:Name="ChartCanvas" Background="{StaticResource BgCanvasBrush}" MouseLeftButtonDown="OnMouseDown" MouseMove="OnMouseMove" MouseLeftButtonUp="OnMouseUp" />
+    </DockPanel>
+</UserControl>

@@ -256,7 +256,9 @@ public sealed class SegmentationService
     {
         ArgumentNullException.ThrowIfNull(project);
         var live = project.Flow.Nodes
-            .Where(n => string.Equals(n.TypeId, SegmentTypeId, StringComparison.OrdinalIgnoreCase))
+            .Where(n => string.Equals(n.TypeId, SegmentTypeId, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(n.TypeId, "unsuper-segment", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(n.TypeId, "el-unsuper-segment", StringComparison.OrdinalIgnoreCase))
             .Select(n => n.Id)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var liveOther = project.Flow.Nodes
@@ -286,7 +288,13 @@ public sealed class SegmentationService
     private static bool LooksLikeSegmentLabels(string dir)
     {
         if (File.Exists(Path.Combine(dir, Format.StudioFormat.DetectionDocumentFileName)) ||
-            File.Exists(Path.Combine(dir, Format.StudioFormat.ClassificationDocumentFileName)))
+            File.Exists(Path.Combine(dir, Format.StudioFormat.ClassificationDocumentFileName)) ||
+            File.Exists(Path.Combine(dir, Format.StudioFormat.UnsuperSegDocumentFileName)) ||
+            File.Exists(Path.Combine(dir, Format.StudioFormat.UnsuperClsDocumentFileName)) ||
+            File.Exists(Path.Combine(dir, Format.StudioFormat.ElUnsuperSegDocumentFileName)) ||
+            File.Exists(Path.Combine(dir, Format.StudioFormat.ElClassifyDocumentFileName)) ||
+            File.Exists(Path.Combine(dir, Format.StudioFormat.ElUnsuperClsDocumentFileName)) ||
+            File.Exists(Path.Combine(dir, Format.StudioFormat.ElAnomalyDocumentFileName)))
             return false;
         return File.Exists(Path.Combine(dir, Format.StudioFormat.SegmentationDocumentFileName)) ||
                Directory.Exists(Path.Combine(dir, "masks"));
@@ -341,7 +349,9 @@ public sealed class SegmentationService
         var node = FlowGraph.FindNode(project.Flow, nodeId);
         if (node is null)
             throw new StudioException("找不到指定的分割節點。");
-        if (!string.Equals(node.TypeId, SegmentTypeId, StringComparison.OrdinalIgnoreCase))
-            throw new StudioException("只有分割節點可以開啟分割標注工作區。");
+        if (!string.Equals(node.TypeId, SegmentTypeId, StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(node.TypeId, "unsuper-segment", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(node.TypeId, "el-unsuper-segment", StringComparison.OrdinalIgnoreCase))
+            throw new StudioException("只有分割、非監督分割或 EL 非監督分割節點可以開啟分割標注工作區。");
     }
 }

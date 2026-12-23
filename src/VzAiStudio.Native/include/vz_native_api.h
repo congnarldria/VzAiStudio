@@ -24,8 +24,8 @@ typedef void (*vz_progress_cb)(
     const char* json,
     void* user);
 
-/// C ABI 版本。第 7 階段為 1；第 8 階段檢測／分類升為 2；第 9 階段定位／幾何匹配／OCR 升為 3。
-/// 第 7、8 階段所有 API 完全相容不變。
+/// C ABI 版本。第 7 階段為 1；第 8 階段檢測／分類升為 2；第 9 階段定位／幾何匹配／OCR 升為 3；
+/// 第 10 階段非監督分割／分類升為 4。第 7、8、9 階段所有 API 完全相容不變。
 VZ_NATIVE_API int vz_get_api_version(void);
 
 /// 最近一次錯誤的 UTF-8 字串。無錯誤時回傳空字串。指標由 DLL 持有，勿釋放。
@@ -166,6 +166,55 @@ VZ_NATIVE_API int vz_infer_ocr(
 
 /// OCR 自我測試（含續訓、極性與 CPU 重載）。無 LibTorch 時誠實失敗。
 VZ_NATIVE_API int vz_run_ocr_self_test(const char* work_dir, char** out_json);
+
+/// 非監督分割訓練。只用 OK 圖。支援 Simple／Complex、邏輯類缺陷、切分訓練、resume=true、device=auto|cpu|cuda。
+VZ_NATIVE_API int vz_train_unsuper_seg(
+    const char* config_json,
+    const char* samples_json,
+    const char* output_dir,
+    volatile int* stop_flag,
+    vz_progress_cb progress,
+    void* user,
+    char** out_json);
+
+/// 非監督分割推理。out_score 長度至少 width*height，回傳異常得分圖（一般 0..1；邏輯類缺陷 0..2）。
+VZ_NATIVE_API int vz_infer_unsuper_seg(
+    const char* config_json,
+    const unsigned char* image,
+    int width,
+    int height,
+    int channels,
+    float* out_score,
+    int out_score_len,
+    char** out_json);
+
+/// 非監督分割自我測試（含續訓與 CPU 重載）。無 LibTorch 時誠實失敗。
+VZ_NATIVE_API int vz_run_unsuper_seg_self_test(const char* work_dir, char** out_json);
+
+/// 非監督分類訓練。只用 OK 圖。自編碼器重建＋潛在特徵中心距離。resume=true、device=auto|cpu|cuda。
+VZ_NATIVE_API int vz_train_unsuper_cls(
+    const char* config_json,
+    const char* samples_json,
+    const char* output_dir,
+    volatile int* stop_flag,
+    vz_progress_cb progress,
+    void* user,
+    char** out_json);
+
+/// 非監督分類推理。out_score 可為空；非空時長度至少 width*height，回傳異常熱圖。
+/// 成功時 *out_json 含異常得分、OK／NG 與缺陷半徑。
+VZ_NATIVE_API int vz_infer_unsuper_cls(
+    const char* config_json,
+    const unsigned char* image,
+    int width,
+    int height,
+    int channels,
+    float* out_score,
+    int out_score_len,
+    char** out_json);
+
+/// 非監督分類自我測試（含續訓與 CPU 重載）。無 LibTorch 時誠實失敗。
+VZ_NATIVE_API int vz_run_unsuper_cls_self_test(const char* work_dir, char** out_json);
 
 #ifdef __cplusplus
 }

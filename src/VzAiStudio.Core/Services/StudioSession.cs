@@ -34,6 +34,11 @@ public sealed class StudioSession
     private readonly OcrService _ocrs;
     private readonly Training.LocationTrainingService _locationTraining;
     private readonly Training.OcrTrainingService _ocrTraining;
+    private readonly UnsupervisedSegService _unsuperSegs;
+    private readonly UnsupervisedClsService _unsuperClses;
+    private readonly ElLightweightService _elLightweight;
+    private readonly Training.UnsupervisedSegTrainingService _unsuperSegTraining;
+    private readonly Training.UnsupervisedClsTrainingService _unsuperClsTraining;
     private readonly Dictionary<string, OpenProjectState> _opened = new(StringComparer.OrdinalIgnoreCase);
 
     public StudioSession(string userSettingsDirectory, IClock? clock = null)
@@ -61,6 +66,11 @@ public sealed class StudioSession
         _ocrs = new OcrService();
         _locationTraining = new Training.LocationTrainingService();
         _ocrTraining = new Training.OcrTrainingService();
+        _unsuperSegs = new UnsupervisedSegService();
+        _unsuperClses = new UnsupervisedClsService();
+        _elLightweight = new ElLightweightService();
+        _unsuperSegTraining = new Training.UnsupervisedSegTrainingService();
+        _unsuperClsTraining = new Training.UnsupervisedClsTrainingService();
     }
 
     public string? WorkspaceRoot { get; private set; }
@@ -90,6 +100,11 @@ public sealed class StudioSession
     public OcrService Ocrs => _ocrs;
     public Training.LocationTrainingService LocationTraining => _locationTraining;
     public Training.OcrTrainingService OcrTraining => _ocrTraining;
+    public UnsupervisedSegService UnsuperSegs => _unsuperSegs;
+    public UnsupervisedClsService UnsuperClses => _unsuperClses;
+    public ElLightweightService ElLightweight => _elLightweight;
+    public Training.UnsupervisedSegTrainingService UnsuperSegTraining => _unsuperSegTraining;
+    public Training.UnsupervisedClsTrainingService UnsuperClsTraining => _unsuperClsTraining;
 
     public WorkspaceDocument CreateWorkspace(string workspaceRoot, string displayName)
     {
@@ -387,6 +402,11 @@ public sealed class StudioSession
         _ocrs.SyncWithFlow(project);
         _locationTraining.SyncWithFlow(project);
         _ocrTraining.SyncWithFlow(project);
+        _unsuperSegs.SyncWithFlow(project);
+        _unsuperClses.SyncWithFlow(project);
+        _elLightweight.SyncWithFlow(project);
+        _unsuperSegTraining.SyncWithFlow(project);
+        _unsuperClsTraining.SyncWithFlow(project);
     }
 
     public Task<string?> UpdateActiveProjectThumbnailAsync(

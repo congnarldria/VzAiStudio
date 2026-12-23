@@ -424,7 +424,13 @@ public sealed class SegmentationTrainingService
         if (File.Exists(Path.Combine(dir, StudioFormat.DetectionWeightsFileName)) ||
             File.Exists(Path.Combine(dir, StudioFormat.ClassificationWeightsFileName)) ||
             File.Exists(Path.Combine(dir, StudioFormat.DetectionOptimizerFileName)) ||
-            File.Exists(Path.Combine(dir, StudioFormat.ClassificationOptimizerFileName)))
+            File.Exists(Path.Combine(dir, StudioFormat.ClassificationOptimizerFileName)) ||
+            File.Exists(Path.Combine(dir, StudioFormat.UnsuperSegWeightsFileName)) ||
+            File.Exists(Path.Combine(dir, StudioFormat.UnsuperClsWeightsFileName)) ||
+            File.Exists(Path.Combine(dir, "el-unsuper-seg-model.json")) ||
+            File.Exists(Path.Combine(dir, "el-classify-model.json")) ||
+            File.Exists(Path.Combine(dir, "el-unsuper-cls-model.json")) ||
+            File.Exists(Path.Combine(dir, "el-anomaly-cls-model.json")))
             return false;
         return File.Exists(Path.Combine(dir, StudioFormat.ModelWeightsFileName)) ||
                File.Exists(Path.Combine(dir, StudioFormat.LegacyModelWeightsFileName)) ||

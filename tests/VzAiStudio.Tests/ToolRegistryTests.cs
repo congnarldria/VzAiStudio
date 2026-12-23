@@ -41,6 +41,12 @@ public sealed class ToolRegistryTests
                 item.TypeId == "geometry-match" ||
                 item.TypeId == "el-ocr" ||
                 item.TypeId == "el-assembly-check" ||
+                item.TypeId == "unsuper-segment" ||
+                item.TypeId == "unsuper-classify" ||
+                item.TypeId == "el-unsuper-segment" ||
+                item.TypeId == "el-classify" ||
+                item.TypeId == "el-unsuper-classify" ||
+                item.TypeId == "el-anomaly-classify" ||
                 item.TypeId == ToolRegistry.SmartLabelTypeId)
                 Assert.True(item.AlgorithmImplemented);
             else
