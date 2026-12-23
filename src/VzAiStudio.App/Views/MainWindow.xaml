@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:VzAiStudio.App.Controls"
-        Title="VzAiStudio — 工業視覺工作站（第 8 階段：檢測與分類）"
+        Title="VzAiStudio — 工業視覺工作站（第 9 階段：定位、幾何匹配、裝配檢查與 OCR）"
         Width="1440"
         Height="900"
         MinWidth="1024"
@@ -89,6 +89,7 @@
                 <MenuItem Header="開啟分割訓練／測試／評估" Command="{Binding OpenSegmentationTrainingCommand}" />
                 <MenuItem Header="開啟檢測標注工作區" Command="{Binding OpenSelectedNodeShellCommand}" />
                 <MenuItem Header="開啟分類標注與樣本分佈" Command="{Binding OpenSelectedNodeShellCommand}" />
+                <MenuItem Header="開啟定位／裝配／OCR／幾何匹配工作區" Command="{Binding OpenSelectedNodeShellCommand}" />
                 <MenuItem Header="開啟目前模組訓練／測試／評估" Command="{Binding OpenSegmentationTrainingCommand}" />
                 <MenuItem Header="綜合判定工具" Command="{Binding AddToolFromMenuCommand}" CommandParameter="integration" />
                 <MenuItem Header="流程演算法工具清單" Command="{Binding OpenToolCatalogCommand}" />
@@ -727,7 +728,7 @@
                                     <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding GalleryCount}" FontSize="11.5" FontFamily="Consolas" Foreground="{StaticResource TextPrimaryBrush}" />
 
                                     <TextBlock Grid.Row="2" Grid.Column="0" Text="OK / NG 統計" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" Margin="0,3,0,0" />
-                                    <TextBlock Grid.Row="2" Grid.Column="1" Text="0 / 0（第 8 階段）" FontSize="11.5" FontFamily="Consolas, Microsoft JhengHei UI" Foreground="{StaticResource TextMutedBrush}" Margin="0,3,0,0" />
+                                    <TextBlock Grid.Row="2" Grid.Column="1" Text="0 / 0（第 9 階段）" FontSize="11.5" FontFamily="Consolas, Microsoft JhengHei UI" Foreground="{StaticResource TextMutedBrush}" Margin="0,3,0,0" />
 
                                     <TextBlock Grid.Row="3" Grid.Column="0" Text="單圖耗時" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" Margin="0,3,0,0" />
                                     <TextBlock Grid.Row="3" Grid.Column="1" Text="-- ms" FontSize="11.5" FontFamily="Consolas" Foreground="{StaticResource TextMutedBrush}" Margin="0,3,0,0" />

@@ -62,4 +62,41 @@ EngineResult infer_classification(
     int out_cam_len);
 EngineResult run_classification_self_test(const std::string& work_dir);
 
+EngineResult geom_match_find(
+    const std::string& config_json,
+    const unsigned char* image,
+    int width,
+    int height,
+    int channels);
+
+EngineResult train_location(
+    const std::string& config_json,
+    const std::string& samples_json,
+    const std::string& output_dir,
+    volatile int* stop_flag,
+    vz_progress_cb progress,
+    void* user);
+EngineResult infer_location(
+    const std::string& config_json,
+    const unsigned char* image,
+    int width,
+    int height,
+    int channels);
+EngineResult run_location_self_test(const std::string& work_dir);
+
+EngineResult train_ocr(
+    const std::string& config_json,
+    const std::string& samples_json,
+    const std::string& output_dir,
+    volatile int* stop_flag,
+    vz_progress_cb progress,
+    void* user);
+EngineResult infer_ocr(
+    const std::string& config_json,
+    const unsigned char* image,
+    int width,
+    int height,
+    int channels);
+EngineResult run_ocr_self_test(const std::string& work_dir);
+
 }  // namespace vz

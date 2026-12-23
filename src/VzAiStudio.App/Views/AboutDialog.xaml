@@ -14,7 +14,7 @@
                        FontSize="18"
                        FontWeight="Bold"
                        Foreground="{StaticResource TextPrimaryBrush}" />
-            <TextBlock Text="版本 0.8.0 — 第 8 階段：檢測與分類（net10.0-windows / C# WPF）"
+            <TextBlock Text="版本 0.9.0 — 第 9 階段：定位、幾何匹配、裝配檢查與 OCR（net10.0-windows / C# WPF）"
                        FontSize="12"
                        Foreground="{StaticResource AccentBlueBrush}"
                        Margin="0,4,0,14" />

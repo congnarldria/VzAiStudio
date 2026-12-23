@@ -1,6 +1,6 @@
 # VzAiStudio.Native
 
-第 7／8 階段唯一原生 DLL：`VzAiStudio.Native.dll`（Linux 建置產物為 `VzAiStudio.Native.so`）。`vz_get_api_version()` 在第 8 階段為 `2`，既有分割 API 完全相容。
+第 7／8／9 階段唯一原生 DLL：`VzAiStudio.Native.dll`（Linux 建置產物為 `VzAiStudio.Native.so`）。`vz_get_api_version()` 在第 9 階段為 `3`，第 7、8 階段所有 API 完全相容。
 
 對外只暴露 C ABI（`include/vz_native_api.h`）：
 
@@ -13,6 +13,9 @@
 - `vz_run_self_test`
 - `vz_train_detection`／`vz_infer_detection`／`vz_run_detection_self_test`
 - `vz_train_classification`／`vz_infer_classification`／`vz_run_classification_self_test`
+- `vz_geom_match_find`（傳統邊緣金字塔幾何匹配，**無 LibTorch 也能跑**）
+- `vz_train_location`／`vz_infer_location`／`vz_run_location_self_test`
+- `vz_train_ocr`／`vz_infer_ocr`／`vz_run_ocr_self_test`
 
 ## 建置原則
 
@@ -25,7 +28,8 @@
 - **無顯卡／CPU 是一等公民**：訓練與推理都必須能在 CPU 以 `float32` 完成。裝置可選 `auto`／`cuda`／`cpu`。`auto` 在沒有可用 CUDA 時會顯示「未偵測到可用 CUDA 顯卡，自動改用 CPU 執行」。`cuda` 在無顯卡時誠實失敗。CPU 會停用 FP16，並可用 `cpuThreads` 設定 `at::set_num_threads`。
 - CMake 會偵測 `libtorch/lib` 是否有 `torch_cuda.lib`／`c10_cuda.lib`（或 Linux 對應 `.so`），定義 `VZ_LIBTORCH_HAS_CUDA`。CPU-only 套件（例如 `libtorch-win-shared-with-deps-2.9.1+cpu.zip`）不必改 CMake 就能編成同一顆 `VzAiStudio.Native.dll`。
 - CUDA 版在 MSVC 會 delay-load `torch_cuda.dll`／`c10_cuda.dll`。無 NVIDIA 驅動的電腦仍建議直接部署 CPU-only LibTorch。C# 會區分找不到 `nvcuda.dll` 與原生 DLL 載入失敗。
-- 權重存成 `model.vzseg.pt`（CPU 張量）。載入時以 `map_location` 對應目標 `torch::Device`，GPU 訓練後可拿到純 CPU 機器推理。第 8 階段檢測／分類分別使用 `model.vzdet.pt`／`model.vzcls.pt`，續訓另存 `optim.vzdet.pt`／`optim.vzcls.pt`。保存時只呼叫 `model->to(torch::kCPU)`，浮點轉換只走 `is_floating_point()` helper，避免把 `BatchNorm2d::num_batches_tracked` 轉壞。
+- 權重存成 `model.vzseg.pt`（CPU 張量）。載入時以 `map_location` 對應目標 `torch::Device`，GPU 訓練後可拿到純 CPU 機器推理。第 8 階段檢測／分類分別使用 `model.vzdet.pt`／`model.vzcls.pt`，續訓另存 `optim.vzdet.pt`／`optim.vzcls.pt`。第 9 階段定位／OCR 使用 `model.vzloc.pt`／`model.vzocr.pt`，續訓另存 `optim.vzloc.pt`／`optim.vzocr.pt` 與 `resume-meta.json`。保存時只呼叫 `model->to(torch::kCPU)`，浮點轉換只走 `convert_floating_dtype`，避免把 `BatchNorm2d::num_batches_tracked` 轉壞。
+- 幾何匹配實作在 `src/vz_geom_match.cpp`，Linux stub 與 Windows 都會編進去，不依賴 LibTorch。
 - **不要**把 LibTorch 檔案或任何 `.dll` 放進 git。
 
 ## Linux（無 LibTorch）
@@ -54,6 +58,8 @@ vz_run_self_test("{\"workDir\":\"D:/tmp/vz-self\",\"device\":\"cuda\"}")
 vz_run_self_test("{\"workDir\":\"D:/tmp/vz-self\",\"device\":\"auto\"}")
 vz_run_detection_self_test("{\"workDir\":\"D:/tmp/vz-det\",\"device\":\"cpu\"}")
 vz_run_classification_self_test("{\"workDir\":\"D:/tmp/vz-cls\",\"device\":\"cuda\"}")
+vz_run_location_self_test("{\"workDir\":\"D:/tmp/vz-loc\",\"device\":\"cpu\"}")
+vz_run_ocr_self_test("{\"workDir\":\"D:/tmp/vz-ocr\",\"device\":\"cuda\"}")
 ```
 
 請勿在此目錄放入阿丘 AIDI 的執行檔、DLL 或模型。

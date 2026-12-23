@@ -143,14 +143,16 @@ public static class ToolRegistry
                 algorithmImplemented: true),
 
             Algorithm("location", "定位", ToolCategory.Core31, ToolVersionSource.V31,
-                "關鍵點與姿態定位。",
+                "關鍵點與姿態定位。第 9 階段已完成精確點、快速定位、節點模板 2D 姿態、訓練推理與評估。",
                 "IconFlowLocation", FlowOutputKind.Point, FlowTrainingKind.DeepLearning, true, 9,
-                "第 9 階段（定位、幾何匹配、裝配、OCR）"),
+                "第 9 階段（定位、幾何匹配、裝配、OCR）",
+                algorithmImplemented: true),
 
             Algorithm("ocr", "字元識別", ToolCategory.Core31, ToolVersionSource.V31,
-                "字元框、字串、極性與模板。",
+                "字元框、字串、極性與模板。第 9 階段已完成快速標注、字串／節點模板、校正、正則篩選與訓練推理。",
                 "IconFlowOcr", FlowOutputKind.Character, FlowTrainingKind.DeepLearning, true, 9,
-                "第 9 階段（定位、幾何匹配、裝配、OCR）"),
+                "第 9 階段（定位、幾何匹配、裝配、OCR）",
+                algorithmImplemented: true),
 
             Algorithm("classify", "分類", ToolCategory.Core31, ToolVersionSource.V31,
                 "整張或整個視圖一個類別。第 8 階段已完成點標籤、樣本分佈、快速／高精度／精細分類、CAM 熱力圖與中斷續訓。",
@@ -164,9 +166,10 @@ public static class ToolRegistry
                 "第 10 階段（非監督與 EL 系列、得分分布圖）"),
 
             Algorithm("assembly-check", "裝配檢查", ToolCategory.Core31, ToolVersionSource.V31,
-                "點位與布局數量檢查。",
+                "點位與布局數量檢查。第 9 階段已完成布局模板多區多類計數與 True／False 判定。",
                 "IconFlowAssembly", FlowOutputKind.Point, FlowTrainingKind.DeepLearning, true, 9,
-                "第 9 階段（定位、幾何匹配、裝配、OCR）"),
+                "第 9 階段（定位、幾何匹配、裝配、OCR）",
+                algorithmImplemented: true),
 
             Algorithm("el-unsuper-segment", "EL 非監督分割", ToolCategory.ElLightweight, ToolVersionSource.V33,
                 "5～10 張 OK 圖、數分鐘建模的輕量非監督分割。",
@@ -174,9 +177,10 @@ public static class ToolRegistry
                 "第 10 階段（非監督與 EL 系列、得分分布圖）"),
 
             Algorithm("geometry-match", "幾何匹配", ToolCategory.TraditionalPreprocess, ToolVersionSource.V33,
-                "傳統邊緣匹配。輸出位置、角度、縮放與分數。不使用深度學習訓練曲線。",
+                "傳統邊緣匹配。輸出位置、角度、縮放與分數。不使用深度學習訓練曲線。無 LibTorch、無顯卡也可執行。",
                 "IconFlowGeometry", FlowOutputKind.Mixed, FlowTrainingKind.TrainingFree, false, 9,
-                "第 9 階段（定位、幾何匹配、裝配、OCR）"),
+                "第 9 階段（定位、幾何匹配、裝配、OCR）",
+                algorithmImplemented: true),
 
             Algorithm("el-classify", "EL 分類", ToolCategory.ElLightweight, ToolVersionSource.Sdk,
                 "少量樣本的輕量分類。",
@@ -194,14 +198,16 @@ public static class ToolRegistry
                 "第 10 階段（非監督與 EL 系列、得分分布圖）"),
 
             Algorithm("el-ocr", "EL 字元識別", ToolCategory.ElLightweight, ToolVersionSource.Sdk,
-                "少量樣本的輕量字元識別。",
+                "少量樣本的輕量字元識別。第 9 階段已完成方向梯度原型、極性、旋轉增廣與閾值 0 自動推薦。",
                 "IconFlowElOcr", FlowOutputKind.Character, FlowTrainingKind.LightweightModeling, true, 9,
-                "第 9 階段（定位、幾何匹配、裝配、OCR）"),
+                "第 9 階段（定位、幾何匹配、裝配、OCR）",
+                algorithmImplemented: true),
 
             Algorithm("el-assembly-check", "EL 裝配檢查", ToolCategory.ElLightweight, ToolVersionSource.Sdk,
-                "約 5 張代表標注、約 10 秒建模的輕量裝配檢查。",
+                "約 5 張代表標注、約 10 秒建模的輕量裝配檢查。第 9 階段已完成同類同大、視圖數量規則與閾值 0 自動推薦。",
                 "IconFlowElAssembly", FlowOutputKind.Point, FlowTrainingKind.LightweightModeling, true, 9,
-                "第 9 階段（定位、幾何匹配、裝配、OCR）"),
+                "第 9 階段（定位、幾何匹配、裝配、OCR）",
+                algorithmImplemented: true),
 
             Algorithm("vlm-detection", "VLM 檢測", ToolCategory.LargeModelCustom, ToolVersionSource.V34,
                 "面向複雜、長尾、換型的大模型檢測。只做本機跑得動的公開模型。",

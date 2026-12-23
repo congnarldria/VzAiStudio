@@ -179,7 +179,13 @@ public sealed partial class MainViewModel
         if (selected is not null &&
             (string.Equals(selected.TypeId, "segment", StringComparison.OrdinalIgnoreCase) ||
              string.Equals(selected.TypeId, "detection", StringComparison.OrdinalIgnoreCase) ||
-             string.Equals(selected.TypeId, "classify", StringComparison.OrdinalIgnoreCase)))
+             string.Equals(selected.TypeId, "classify", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(selected.TypeId, "location", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(selected.TypeId, "assembly-check", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(selected.TypeId, "ocr", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(selected.TypeId, "geometry-match", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(selected.TypeId, "el-assembly-check", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(selected.TypeId, "el-ocr", StringComparison.OrdinalIgnoreCase)))
         {
             RequestOpenSegmentationTraining?.Invoke(selected.Id);
             return;
@@ -188,10 +194,16 @@ public sealed partial class MainViewModel
         var first = _flowEditor.Document.Nodes.FirstOrDefault(n =>
             string.Equals(n.TypeId, "segment", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(n.TypeId, "detection", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(n.TypeId, "classify", StringComparison.OrdinalIgnoreCase));
+            string.Equals(n.TypeId, "classify", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(n.TypeId, "location", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(n.TypeId, "assembly-check", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(n.TypeId, "ocr", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(n.TypeId, "geometry-match", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(n.TypeId, "el-assembly-check", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(n.TypeId, "el-ocr", StringComparison.OrdinalIgnoreCase));
         if (first is null)
         {
-            RequestShowNotice?.Invoke("訓練評估", "目前流程沒有分割、檢測或分類節點。請先新增對應模組。");
+            RequestShowNotice?.Invoke("訓練評估", "目前流程沒有可開啟的模組。請先新增分割、檢測、分類、定位、裝配、OCR 或幾何匹配節點。");
             return;
         }
 

@@ -66,6 +66,21 @@ ProjectA/
     {nodeId}/                  分類標注（第 8 階段）
       palette.vzcls.json       類別調色盤與各圖類別
       masks/{imageId}/{viewId}.ignore.vzrle
+    {nodeId}/                  定位標注（第 9 階段）
+      palette.vzloc.json       關鍵點調色盤、節點模板、各圖狀態
+      points/{imageId}/{viewId}.vzpts.json
+      masks/{imageId}/{viewId}.ignore.vzrle
+    {nodeId}/                  幾何匹配（第 9 階段）
+      geom.vzgeo.json          每類一張模板、角度／縮放搜尋、分數與 NMS
+    {nodeId}/                  裝配檢查（第 9 階段）
+      palette.vzasm.json       關鍵點與布局模板
+    {nodeId}/                  EL 裝配檢查（第 9 階段）
+      elasm.vzelasm.json       少樣本框、視圖數量規則、閾值 0=自動推薦
+    {nodeId}/                  字元識別（第 9 階段）
+      palette.vzocr.json       字元類別啟用、極性、字串／節點模板
+      chars/{imageId}/{viewId}.vzocr.json
+    {nodeId}/                  EL 字元識別（第 9 階段）
+      elocr.vzelocr.json       少樣本字元框、極性、閾值 0=自動推薦
   views/
     {nodeId}.vzview.json       視圖轉換器設定（第 5 階段）
   models/
@@ -89,6 +104,16 @@ ProjectA/
       optim.vzcls.pt
       resume-meta.json
       predictions/{imageId}.vzclsprd.json   類別分數與 CAM 熱力圖
+    {nodeId}/                  定位／裝配檢查模型（第 9 階段）
+      model.vzloc.pt
+      optim.vzloc.pt
+      resume-meta.json
+    {nodeId}/                  OCR 模型（第 9 階段）
+      model.vzocr.pt
+      optim.vzocr.pt
+      resume-meta.json
+    {nodeId}/                  EL 裝配／EL OCR 輕量模型（第 9 階段）
+      el-assembly-model.json 或 el-ocr-model.json
   versions/
     blobs/{hash前2碼}/{sha256} 內容定址的影像快照，避免重複佔空間
     {versionId}/
@@ -206,6 +231,8 @@ ProjectA/
 
 第 8 階段檢測權重為 `model.vzdet.pt`，分類權重為 `model.vzcls.pt`，同樣以 CPU 張量保存。中斷續訓另存 `optim.vzdet.pt`／`optim.vzcls.pt` 與 `resume-meta.json`。刪除節點時模型目錄移到 `temp/deleted-models/`。
 
+第 9 階段起，定位節點使用 `palette.vzloc.json` 與 `points/{imageId}/{viewId}.vzpts.json`；裝配檢查使用 `palette.vzasm.json`；幾何匹配使用 `geom.vzgeo.json`；OCR 使用 `palette.vzocr.json` 與 `chars/{imageId}/{viewId}.vzocr.json`。定位／裝配檢查權重為 `model.vzloc.pt`，OCR 權重為 `model.vzocr.pt`，續訓另存對應 optimizer 與 `resume-meta.json`。EL 裝配與 EL OCR 的輕量模型以 JSON 保存，無 LibTorch 也可訓練與推理。舊專案沒有這些檔時，開啟不報錯。
+
 裝置模式：`Auto`（有 CUDA 用 GPU，否則自動改用 CPU）、`CUDA`（無顯卡時誠實失敗）、`CPU`（強制 float32）。後續階段沿用同一規則。
 
 ### `images/catalog.json`
@@ -239,7 +266,7 @@ ProjectA/
 - `flow.vzflow.json`：該版本的流程圖快照
 - `views/`：該版本的視圖轉換器快照
 - `labels/`：標注快照
-- `models/`：分割、檢測與分類模型快照（含續訓檢查點）
+- `models/`：分割、檢測、分類、定位、OCR 與 EL 輕量模型快照（含續訓檢查點）
 
 **回退不會立刻覆蓋目前工作內容。** 程式只寫入 `pending-rollback.json`。必須關閉並重新開啟專案後，才會把快照寫回 `images/`、`labels/`、`models/`、`tags.json`、`flow.vzflow.json` 與 `views/`。介面會提示並提供「立即重開專案」。
 

@@ -24,7 +24,8 @@ typedef void (*vz_progress_cb)(
     const char* json,
     void* user);
 
-/// C ABI 版本。第 7 階段為 1；第 8 階段檢測／分類升為 2。既有分割 API 完全相容。
+/// C ABI 版本。第 7 階段為 1；第 8 階段檢測／分類升為 2；第 9 階段定位／幾何匹配／OCR 升為 3。
+/// 第 7、8 階段所有 API 完全相容不變。
 VZ_NATIVE_API int vz_get_api_version(void);
 
 /// 最近一次錯誤的 UTF-8 字串。無錯誤時回傳空字串。指標由 DLL 持有，勿釋放。
@@ -110,6 +111,61 @@ VZ_NATIVE_API int vz_infer_classification(
 
 /// 分類自我測試（含 CAM 與續訓）。
 VZ_NATIVE_API int vz_run_classification_self_test(const char* work_dir, char** out_json);
+
+/// 傳統邊緣金字塔幾何匹配。不依賴 LibTorch，無顯卡也可執行。
+/// config_json 含模板、角度／縮放搜尋、分數閾值、NMS、ROI／遮罩。
+/// 成功時 *out_json 含 matches：classId、x、y、angleDeg、scale、score。
+VZ_NATIVE_API int vz_geom_match_find(
+    const char* config_json,
+    const unsigned char* image,
+    int width,
+    int height,
+    int channels,
+    char** out_json);
+
+/// 定位訓練。支援 Fast／HighPrecision、predictAngle、predictSize、resume=true、device=auto|cpu|cuda。
+VZ_NATIVE_API int vz_train_location(
+    const char* config_json,
+    const char* samples_json,
+    const char* output_dir,
+    volatile int* stop_flag,
+    vz_progress_cb progress,
+    void* user,
+    char** out_json);
+
+/// 定位推理。成功時 *out_json 含關鍵點（座標已夾限在影像邊界）。
+VZ_NATIVE_API int vz_infer_location(
+    const char* config_json,
+    const unsigned char* image,
+    int width,
+    int height,
+    int channels,
+    char** out_json);
+
+/// 定位自我測試（含續訓與 CPU 重載）。無 LibTorch 時誠實失敗。
+VZ_NATIVE_API int vz_run_location_self_test(const char* work_dir, char** out_json);
+
+/// OCR 訓練。支援 resume=true、device=auto|cpu|cuda、白底黑字／黑底白字極性前處理。
+VZ_NATIVE_API int vz_train_ocr(
+    const char* config_json,
+    const char* samples_json,
+    const char* output_dir,
+    volatile int* stop_flag,
+    vz_progress_cb progress,
+    void* user,
+    char** out_json);
+
+/// OCR 推理。成功時 *out_json 含字元框與類別（座標已夾限在影像邊界）。
+VZ_NATIVE_API int vz_infer_ocr(
+    const char* config_json,
+    const unsigned char* image,
+    int width,
+    int height,
+    int channels,
+    char** out_json);
+
+/// OCR 自我測試（含續訓、極性與 CPU 重載）。無 LibTorch 時誠實失敗。
+VZ_NATIVE_API int vz_run_ocr_self_test(const char* work_dir, char** out_json);
 
 #ifdef __cplusplus
 }

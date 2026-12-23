@@ -40,7 +40,7 @@ int finish(const vz::EngineResult& r, char** out_json) {
 extern "C" {
 
 int vz_get_api_version(void) {
-    return 2;
+    return 3;
 }
 
 const char* vz_get_last_error(void) {
@@ -178,6 +178,98 @@ int vz_run_classification_self_test(const char* work_dir, char** out_json) {
         return 1;
     }
     return finish(vz::run_classification_self_test(work_dir), out_json);
+}
+
+int vz_geom_match_find(
+    const char* config_json,
+    const unsigned char* image,
+    int width,
+    int height,
+    int channels,
+    char** out_json) {
+    if (!config_json || !image) {
+        g_last_error = "幾何匹配參數不可為空。";
+        return 1;
+    }
+    return finish(vz::geom_match_find(config_json, image, width, height, channels), out_json);
+}
+
+int vz_train_location(
+    const char* config_json,
+    const char* samples_json,
+    const char* output_dir,
+    volatile int* stop_flag,
+    vz_progress_cb progress,
+    void* user,
+    char** out_json) {
+    if (!config_json || !samples_json || !output_dir) {
+        g_last_error = "定位訓練參數不可為空。";
+        return 1;
+    }
+    return finish(
+        vz::train_location(config_json, samples_json, output_dir, stop_flag, progress, user),
+        out_json);
+}
+
+int vz_infer_location(
+    const char* config_json,
+    const unsigned char* image,
+    int width,
+    int height,
+    int channels,
+    char** out_json) {
+    if (!config_json || !image) {
+        g_last_error = "定位推理參數不可為空。";
+        return 1;
+    }
+    return finish(vz::infer_location(config_json, image, width, height, channels), out_json);
+}
+
+int vz_run_location_self_test(const char* work_dir, char** out_json) {
+    if (!work_dir) {
+        g_last_error = "定位自我測試工作目錄不可為空。";
+        return 1;
+    }
+    return finish(vz::run_location_self_test(work_dir), out_json);
+}
+
+int vz_train_ocr(
+    const char* config_json,
+    const char* samples_json,
+    const char* output_dir,
+    volatile int* stop_flag,
+    vz_progress_cb progress,
+    void* user,
+    char** out_json) {
+    if (!config_json || !samples_json || !output_dir) {
+        g_last_error = "OCR 訓練參數不可為空。";
+        return 1;
+    }
+    return finish(
+        vz::train_ocr(config_json, samples_json, output_dir, stop_flag, progress, user),
+        out_json);
+}
+
+int vz_infer_ocr(
+    const char* config_json,
+    const unsigned char* image,
+    int width,
+    int height,
+    int channels,
+    char** out_json) {
+    if (!config_json || !image) {
+        g_last_error = "OCR 推理參數不可為空。";
+        return 1;
+    }
+    return finish(vz::infer_ocr(config_json, image, width, height, channels), out_json);
+}
+
+int vz_run_ocr_self_test(const char* work_dir, char** out_json) {
+    if (!work_dir) {
+        g_last_error = "OCR 自我測試工作目錄不可為空。";
+        return 1;
+    }
+    return finish(vz::run_ocr_self_test(work_dir), out_json);
 }
 
 }  // extern "C"

@@ -106,5 +106,51 @@ EngineResult run_classification_self_test(const std::string&) {
     return no_torch("執行分類 LibTorch 自我測試");
 }
 
+EngineResult train_location(
+    const std::string&,
+    const std::string&,
+    const std::string&,
+    volatile int*,
+    vz_progress_cb,
+    void*) {
+    return no_torch("訓練定位模型");
+}
+
+EngineResult infer_location(
+    const std::string&,
+    const unsigned char*,
+    int,
+    int,
+    int) {
+    return no_torch("執行定位推理");
+}
+
+EngineResult run_location_self_test(const std::string&) {
+    return no_torch("執行定位 LibTorch 自我測試");
+}
+
+EngineResult train_ocr(
+    const std::string&,
+    const std::string&,
+    const std::string&,
+    volatile int*,
+    vz_progress_cb,
+    void*) {
+    return no_torch("訓練 OCR 模型");
+}
+
+EngineResult infer_ocr(
+    const std::string&,
+    const unsigned char*,
+    int,
+    int,
+    int) {
+    return no_torch("執行 OCR 推理");
+}
+
+EngineResult run_ocr_self_test(const std::string&) {
+    return no_torch("執行 OCR LibTorch 自我測試");
+}
+
 }  // namespace vz
 

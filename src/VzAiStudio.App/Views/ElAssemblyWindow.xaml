@@ -1,0 +1,43 @@
+<Window x:Class="VzAiStudio.App.Views.ElAssemblyWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="EL 裝配檢查"
+        Width="1180" Height="740"
+        WindowStartupLocation="CenterOwner"
+        Background="{StaticResource BgDeepBrush}"
+        Foreground="{StaticResource TextPrimaryBrush}">
+    <DockPanel>
+        <Border DockPanel.Dock="Top" Background="{StaticResource BgPanelBrush}" Padding="10,8">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Content="返回主流程" Style="{StaticResource SubtleButtonStyle}" Command="{Binding BackCommand}" />
+                <StackPanel>
+                    <TextBlock Text="{Binding NodeTitle}" FontSize="16" FontWeight="SemiBold" />
+                    <TextBlock Text="約 5 張代表樣本。同類別框自動保持相同寬高。得分閾值 0 代表自動推薦值。" Foreground="{StaticResource TextMutedBrush}" FontSize="11.5" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+        <Border DockPanel.Dock="Bottom" Padding="10,4" Background="{StaticResource BgPanelBrush}">
+            <TextBlock Text="{Binding StatusText}" />
+        </Border>
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="220" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="280" />
+            </Grid.ColumnDefinitions>
+            <ListBox Grid.Column="0" Margin="8" ItemsSource="{Binding Images}" DisplayMemberPath="DisplayText" SelectedItem="{Binding SelectedImage}" SelectionChanged="OnImageChanged" />
+            <Image Grid.Column="1" Margin="8" Source="{Binding CurrentBitmap}" Stretch="Uniform" />
+            <StackPanel Grid.Column="2" Margin="8">
+                <CheckBox Content="旋轉增廣" IsChecked="{Binding RotationAugment}" />
+                <TextBlock Text="得分閾值（0=自動推薦）" Margin="0,8,0,0" /><TextBox Text="{Binding ScoreThreshold}" />
+                <TextBlock Text="推薦閾值" /><TextBox Text="{Binding RecommendedThreshold}" IsReadOnly="True" />
+                <TextBlock Text="數量下限／上限" Margin="0,8,0,0" /><TextBox Text="{Binding MinCount}" /><TextBox Text="{Binding MaxCount}" />
+                <Button Content="加入樣本框" Style="{StaticResource SubtleButtonStyle}" Margin="0,8,0,4" Command="{Binding AddSampleBoxCommand}" />
+                <Button Content="輕量建模" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,0,4" Command="{Binding TrainCommand}" />
+                <Button Content="推理判定" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,0,4" Command="{Binding InferCommand}" />
+                <Button Content="保存" Style="{StaticResource SubtleButtonStyle}" Command="{Binding SaveCommand}" />
+                <TextBlock Text="{Binding ResultText}" TextWrapping="Wrap" Margin="0,8,0,0" />
+            </StackPanel>
+        </Grid>
+    </DockPanel>
+</Window>

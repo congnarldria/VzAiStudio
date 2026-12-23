@@ -256,6 +256,42 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (string.Equals(node.TypeId, "location", StringComparison.OrdinalIgnoreCase))
+        {
+            OnOpenLocation(node.Id, assembly: false);
+            return;
+        }
+
+        if (string.Equals(node.TypeId, "assembly-check", StringComparison.OrdinalIgnoreCase))
+        {
+            OnOpenLocation(node.Id, assembly: true);
+            return;
+        }
+
+        if (string.Equals(node.TypeId, "geometry-match", StringComparison.OrdinalIgnoreCase))
+        {
+            OnOpenGeometricMatch(node.Id);
+            return;
+        }
+
+        if (string.Equals(node.TypeId, "ocr", StringComparison.OrdinalIgnoreCase))
+        {
+            OnOpenOcr(node.Id);
+            return;
+        }
+
+        if (string.Equals(node.TypeId, "el-assembly-check", StringComparison.OrdinalIgnoreCase))
+        {
+            OnOpenElAssembly(node.Id);
+            return;
+        }
+
+        if (string.Equals(node.TypeId, "el-ocr", StringComparison.OrdinalIgnoreCase))
+        {
+            OnOpenElOcr(node.Id);
+            return;
+        }
+
         var up = VzAiStudio.Core.Flow.FlowGraph.Incoming(_vm.FlowEditor.Document, node.Id).Count;
         var down = VzAiStudio.Core.Flow.FlowGraph.Outgoing(_vm.FlowEditor.Document, node.Id).Count;
         var dlg = new NodeShellDialog(node, descriptor, up, down) { Owner = this };
@@ -284,6 +320,37 @@ public partial class MainWindow : Window
             if (node is not null && string.Equals(node.TypeId, "classify", StringComparison.OrdinalIgnoreCase))
             {
                 new ClassificationTrainingWindow(_vm.Session, nodeId) { Owner = this }.ShowDialog();
+                return;
+            }
+
+            if (node is not null && (string.Equals(node.TypeId, "location", StringComparison.OrdinalIgnoreCase) ||
+                                     string.Equals(node.TypeId, "assembly-check", StringComparison.OrdinalIgnoreCase)))
+            {
+                new LocationTrainingWindow(_vm.Session, nodeId, string.Equals(node.TypeId, "assembly-check", StringComparison.OrdinalIgnoreCase)) { Owner = this }.ShowDialog();
+                return;
+            }
+
+            if (node is not null && string.Equals(node.TypeId, "ocr", StringComparison.OrdinalIgnoreCase))
+            {
+                new OcrTrainingWindow(_vm.Session, nodeId) { Owner = this }.ShowDialog();
+                return;
+            }
+
+            if (node is not null && string.Equals(node.TypeId, "geometry-match", StringComparison.OrdinalIgnoreCase))
+            {
+                OnOpenGeometricMatch(nodeId);
+                return;
+            }
+
+            if (node is not null && string.Equals(node.TypeId, "el-assembly-check", StringComparison.OrdinalIgnoreCase))
+            {
+                OnOpenElAssembly(nodeId);
+                return;
+            }
+
+            if (node is not null && string.Equals(node.TypeId, "el-ocr", StringComparison.OrdinalIgnoreCase))
+            {
+                OnOpenElOcr(nodeId);
                 return;
             }
 
@@ -333,6 +400,106 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             new NoticeDialog("分類標注", ex.Message, isError: true) { Owner = this }.ShowDialog();
+        }
+    }
+
+    private void OnOpenLocation(string nodeId, bool assembly)
+    {
+        if (!_vm.HasOpenProject || _vm.Session.ActiveProject is null)
+        {
+            new NoticeDialog(assembly ? "裝配檢查" : "定位標注", "請先開啟或建立專案，才能永久儲存標注。", isError: true) { Owner = this }.ShowDialog();
+            return;
+        }
+
+        try
+        {
+            _vm.Session.ActiveProject.Flow = VzAiStudio.Core.Flow.FlowGraph.Clone(_vm.FlowEditor.Document);
+            _vm.Session.SaveActiveProjectFlow();
+            new LocationWindow(_vm.Session, nodeId, assembly) { Owner = this }.ShowDialog();
+        }
+        catch (Exception ex)
+        {
+            new NoticeDialog(assembly ? "裝配檢查" : "定位標注", ex.Message, isError: true) { Owner = this }.ShowDialog();
+        }
+    }
+
+    private void OnOpenGeometricMatch(string nodeId)
+    {
+        if (!_vm.HasOpenProject || _vm.Session.ActiveProject is null)
+        {
+            new NoticeDialog("幾何匹配", "請先開啟或建立專案。", isError: true) { Owner = this }.ShowDialog();
+            return;
+        }
+
+        try
+        {
+            _vm.Session.ActiveProject.Flow = VzAiStudio.Core.Flow.FlowGraph.Clone(_vm.FlowEditor.Document);
+            _vm.Session.SaveActiveProjectFlow();
+            new GeometricMatchWindow(_vm.Session, nodeId) { Owner = this }.ShowDialog();
+        }
+        catch (Exception ex)
+        {
+            new NoticeDialog("幾何匹配", ex.Message, isError: true) { Owner = this }.ShowDialog();
+        }
+    }
+
+    private void OnOpenOcr(string nodeId)
+    {
+        if (!_vm.HasOpenProject || _vm.Session.ActiveProject is null)
+        {
+            new NoticeDialog("字元識別", "請先開啟或建立專案，才能永久儲存 OCR 標注。", isError: true) { Owner = this }.ShowDialog();
+            return;
+        }
+
+        try
+        {
+            _vm.Session.ActiveProject.Flow = VzAiStudio.Core.Flow.FlowGraph.Clone(_vm.FlowEditor.Document);
+            _vm.Session.SaveActiveProjectFlow();
+            new OcrWindow(_vm.Session, nodeId) { Owner = this }.ShowDialog();
+        }
+        catch (Exception ex)
+        {
+            new NoticeDialog("字元識別", ex.Message, isError: true) { Owner = this }.ShowDialog();
+        }
+    }
+
+    private void OnOpenElAssembly(string nodeId)
+    {
+        if (!_vm.HasOpenProject || _vm.Session.ActiveProject is null)
+        {
+            new NoticeDialog("EL 裝配檢查", "請先開啟或建立專案。", isError: true) { Owner = this }.ShowDialog();
+            return;
+        }
+
+        try
+        {
+            _vm.Session.ActiveProject.Flow = VzAiStudio.Core.Flow.FlowGraph.Clone(_vm.FlowEditor.Document);
+            _vm.Session.SaveActiveProjectFlow();
+            new ElAssemblyWindow(_vm.Session, nodeId) { Owner = this }.ShowDialog();
+        }
+        catch (Exception ex)
+        {
+            new NoticeDialog("EL 裝配檢查", ex.Message, isError: true) { Owner = this }.ShowDialog();
+        }
+    }
+
+    private void OnOpenElOcr(string nodeId)
+    {
+        if (!_vm.HasOpenProject || _vm.Session.ActiveProject is null)
+        {
+            new NoticeDialog("EL 字元識別", "請先開啟或建立專案。", isError: true) { Owner = this }.ShowDialog();
+            return;
+        }
+
+        try
+        {
+            _vm.Session.ActiveProject.Flow = VzAiStudio.Core.Flow.FlowGraph.Clone(_vm.FlowEditor.Document);
+            _vm.Session.SaveActiveProjectFlow();
+            new ElOcrWindow(_vm.Session, nodeId) { Owner = this }.ShowDialog();
+        }
+        catch (Exception ex)
+        {
+            new NoticeDialog("EL 字元識別", ex.Message, isError: true) { Owner = this }.ShowDialog();
         }
     }
 

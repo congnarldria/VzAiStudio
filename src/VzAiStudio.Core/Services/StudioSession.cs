@@ -28,6 +28,12 @@ public sealed class StudioSession
     private readonly ClassificationService _classifications;
     private readonly Training.DetectionTrainingService _detectionTraining;
     private readonly Training.ClassificationTrainingService _classificationTraining;
+    private readonly LocationService _locations;
+    private readonly GeometricMatchService _geomMatches;
+    private readonly AssemblyCheckService _assemblies;
+    private readonly OcrService _ocrs;
+    private readonly Training.LocationTrainingService _locationTraining;
+    private readonly Training.OcrTrainingService _ocrTraining;
     private readonly Dictionary<string, OpenProjectState> _opened = new(StringComparer.OrdinalIgnoreCase);
 
     public StudioSession(string userSettingsDirectory, IClock? clock = null)
@@ -49,6 +55,12 @@ public sealed class StudioSession
         _classifications = new ClassificationService();
         _detectionTraining = new Training.DetectionTrainingService();
         _classificationTraining = new Training.ClassificationTrainingService();
+        _locations = new LocationService();
+        _geomMatches = new GeometricMatchService();
+        _assemblies = new AssemblyCheckService();
+        _ocrs = new OcrService();
+        _locationTraining = new Training.LocationTrainingService();
+        _ocrTraining = new Training.OcrTrainingService();
     }
 
     public string? WorkspaceRoot { get; private set; }
@@ -72,6 +84,12 @@ public sealed class StudioSession
     public ClassificationService Classifications => _classifications;
     public Training.DetectionTrainingService DetectionTraining => _detectionTraining;
     public Training.ClassificationTrainingService ClassificationTraining => _classificationTraining;
+    public LocationService Locations => _locations;
+    public GeometricMatchService GeometricMatches => _geomMatches;
+    public AssemblyCheckService Assemblies => _assemblies;
+    public OcrService Ocrs => _ocrs;
+    public Training.LocationTrainingService LocationTraining => _locationTraining;
+    public Training.OcrTrainingService OcrTraining => _ocrTraining;
 
     public WorkspaceDocument CreateWorkspace(string workspaceRoot, string displayName)
     {
@@ -363,6 +381,12 @@ public sealed class StudioSession
         _classifications.SyncWithFlow(project);
         _detectionTraining.SyncWithFlow(project);
         _classificationTraining.SyncWithFlow(project);
+        _locations.SyncWithFlow(project);
+        _geomMatches.SyncWithFlow(project);
+        _assemblies.SyncWithFlow(project);
+        _ocrs.SyncWithFlow(project);
+        _locationTraining.SyncWithFlow(project);
+        _ocrTraining.SyncWithFlow(project);
     }
 
     public Task<string?> UpdateActiveProjectThumbnailAsync(

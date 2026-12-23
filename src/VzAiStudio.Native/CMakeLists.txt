@@ -87,6 +87,7 @@ endif()
 add_library(VzAiStudio.Native SHARED
   src/vz_json.cpp
   src/vz_native_api.cpp
+  src/vz_geom_match.cpp
 )
 
 target_include_directories(VzAiStudio.Native
@@ -117,6 +118,8 @@ if(VZ_LIBTORCH_FOUND)
     src/vz_torch_runtime.cpp
     src/vz_det_torch.cpp
     src/vz_cls_torch.cpp
+    src/vz_loc_torch.cpp
+    src/vz_ocr_torch.cpp
   )
   target_compile_definitions(VzAiStudio.Native PRIVATE VZ_WITH_LIBTORCH=1)
   target_compile_definitions(VzAiStudio.Native PRIVATE VZ_LIBTORCH_HAS_CUDA=${VZ_LIBTORCH_HAS_CUDA})

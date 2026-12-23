@@ -376,6 +376,12 @@ public sealed class VersionService
         new ClassificationService().SyncWithFlow(project);
         new Training.DetectionTrainingService().SyncWithFlow(project);
         new Training.ClassificationTrainingService().SyncWithFlow(project);
+        new LocationService().SyncWithFlow(project);
+        new GeometricMatchService().SyncWithFlow(project);
+        new AssemblyCheckService().SyncWithFlow(project);
+        new OcrService().SyncWithFlow(project);
+        new Training.LocationTrainingService().SyncWithFlow(project);
+        new Training.OcrTrainingService().SyncWithFlow(project);
         var sourceDir = ProjectLayout.ModelsDir(project.RootPath);
         var destDir = ProjectLayout.VersionModelsDir(project.RootPath, versionId);
         Directory.CreateDirectory(destDir);

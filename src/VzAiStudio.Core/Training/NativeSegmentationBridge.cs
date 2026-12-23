@@ -259,6 +259,113 @@ public sealed class NativeSegmentationBridge
     public NativeCallResult RunClassificationSelfTest(string workDir, string deviceMode = "auto") =>
         RunNamedSelfTest(Native.vz_run_classification_self_test, workDir, deviceMode, "分類自我測試");
 
+    /// <summary>傳統幾何匹配。無 LibTorch 也可執行；缺 DLL 時由呼叫端改走 C# 引擎。</summary>
+    public NativeCallResult GeomMatchFind(GeometricMatching.GeometricMatchDocument document, byte[] image, int width, int height, int channels)
+    {
+        try
+        {
+            EnsureResolver();
+            var config = BuildGeomMatchJson(document);
+            int rc = Native.vz_geom_match_find(config, image, width, height, channels, out var ptr);
+            var json = PtrToStringAndFree(ptr);
+            if (rc != 0)
+                return new NativeCallResult { Success = false, Message = ReadLastError() ?? "幾何匹配失敗。", Json = json ?? "" };
+            return new NativeCallResult { Success = true, Message = "幾何匹配完成。", Json = json ?? "" };
+        }
+        catch (Exception ex)
+        {
+            return new NativeCallResult { Success = false, Message = "呼叫原生幾何匹配失敗：" + ex.Message };
+        }
+    }
+
+    public NativeCallResult TrainLocation(string configJson, string samplesJson, string outputDir, Func<bool>? shouldStop, Action<int, int, double, double, double>? progress) =>
+        RunTrain(Native.vz_train_location, configJson, samplesJson, outputDir, shouldStop, progress, "定位訓練");
+
+    public NativeCallResult InferLocation(string configJson, byte[] image, int width, int height, int channels)
+    {
+        var ready = EnsureReadyForCompute();
+        if (!ready.Success)
+            return ready;
+        try
+        {
+            int rc = Native.vz_infer_location(configJson, image, width, height, channels, out var ptr);
+            var json = PtrToStringAndFree(ptr);
+            if (rc != 0)
+                return new NativeCallResult { Success = false, Message = ReadLastError() ?? "定位推理失敗。", Json = json ?? "" };
+            return new NativeCallResult { Success = true, Message = "定位推理完成。", Json = json ?? "" };
+        }
+        catch (Exception ex)
+        {
+            return new NativeCallResult { Success = false, Message = "呼叫原生定位推理失敗：" + ex.Message };
+        }
+    }
+
+    public NativeCallResult RunLocationSelfTest(string workDir, string deviceMode = "auto") =>
+        RunNamedSelfTest(Native.vz_run_location_self_test, workDir, deviceMode, "定位自我測試");
+
+    public NativeCallResult TrainOcr(string configJson, string samplesJson, string outputDir, Func<bool>? shouldStop, Action<int, int, double, double, double>? progress) =>
+        RunTrain(Native.vz_train_ocr, configJson, samplesJson, outputDir, shouldStop, progress, "OCR 訓練");
+
+    public NativeCallResult InferOcr(string configJson, byte[] image, int width, int height, int channels)
+    {
+        var ready = EnsureReadyForCompute();
+        if (!ready.Success)
+            return ready;
+        try
+        {
+            int rc = Native.vz_infer_ocr(configJson, image, width, height, channels, out var ptr);
+            var json = PtrToStringAndFree(ptr);
+            if (rc != 0)
+                return new NativeCallResult { Success = false, Message = ReadLastError() ?? "OCR 推理失敗。", Json = json ?? "" };
+            return new NativeCallResult { Success = true, Message = "OCR 推理完成。", Json = json ?? "" };
+        }
+        catch (Exception ex)
+        {
+            return new NativeCallResult { Success = false, Message = "呼叫原生 OCR 推理失敗：" + ex.Message };
+        }
+    }
+
+    public NativeCallResult RunOcrSelfTest(string workDir, string deviceMode = "auto") =>
+        RunNamedSelfTest(Native.vz_run_ocr_self_test, workDir, deviceMode, "OCR 自我測試");
+
+    private static string BuildGeomMatchJson(GeometricMatching.GeometricMatchDocument document)
+    {
+        var work = Path.Combine(Path.GetTempPath(), "VzAiStudioGeom", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(work);
+        var sb = new System.Text.StringBuilder();
+        var cfg = document.Config;
+        cfg.Clamp();
+        sb.Append('{');
+        sb.Append("\"angleMinDeg\":").Append(cfg.AngleMinDeg.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append(',');
+        sb.Append("\"angleMaxDeg\":").Append(cfg.AngleMaxDeg.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append(',');
+        sb.Append("\"angleStepDeg\":").Append(cfg.AngleStepDeg.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append(',');
+        sb.Append("\"scaleMin\":").Append(cfg.ScaleMin.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append(',');
+        sb.Append("\"scaleMax\":").Append(cfg.ScaleMax.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append(',');
+        sb.Append("\"scaleStep\":").Append(cfg.ScaleStep.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append(',');
+        sb.Append("\"minScore\":").Append(cfg.MinScore.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append(',');
+        sb.Append("\"maxOutputs\":").Append(cfg.MaxOutputs).Append(',');
+        sb.Append("\"nmsIou\":").Append(cfg.NmsIou.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append(',');
+        sb.Append("\"roiX\":").Append(cfg.RoiX).Append(",\"roiY\":").Append(cfg.RoiY).Append(",\"roiW\":").Append(cfg.RoiW).Append(",\"roiH\":").Append(cfg.RoiH).Append(',');
+        sb.Append("\"templates\":[");
+        for (int i = 0; i < document.Templates.Count; i++)
+        {
+            var t = document.Templates[i];
+            var imagePath = Path.Combine(work, $"t{i}.gray");
+            File.WriteAllBytes(imagePath, t.Image);
+            if (i > 0) sb.Append(',');
+            sb.Append("{\"classId\":").Append(t.ClassId)
+                .Append(",\"width\":").Append(t.Width)
+                .Append(",\"height\":").Append(t.Height)
+                .Append(",\"channels\":").Append(t.Channels <= 0 ? 1 : t.Channels)
+                .Append(",\"imagePath\":\"").Append(EscapePath(imagePath)).Append("\"}");
+        }
+
+        sb.Append("]}");
+        return sb.ToString();
+    }
+
+    private static string EscapePath(string s) => s.Replace("\\", "\\\\").Replace("\"", "\\\"");
+
     private NativeCallResult RunTrain(
         TrainFn fn,
         string configJson,
@@ -622,6 +729,63 @@ public sealed class NativeSegmentationBridge
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int vz_run_classification_self_test(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string workDir,
+            out IntPtr outJson);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int vz_geom_match_find(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string configJson,
+            byte[] image,
+            int width,
+            int height,
+            int channels,
+            out IntPtr outJson);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
+        public static extern int vz_train_location(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string configJson,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string samplesJson,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string outputDir,
+            int[] stopFlag,
+            vz_progress_cb? progress,
+            IntPtr user,
+            out IntPtr outJson);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int vz_infer_location(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string configJson,
+            byte[] image,
+            int width,
+            int height,
+            int channels,
+            out IntPtr outJson);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int vz_run_location_self_test(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string workDir,
+            out IntPtr outJson);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
+        public static extern int vz_train_ocr(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string configJson,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string samplesJson,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string outputDir,
+            int[] stopFlag,
+            vz_progress_cb? progress,
+            IntPtr user,
+            out IntPtr outJson);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int vz_infer_ocr(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string configJson,
+            byte[] image,
+            int width,
+            int height,
+            int channels,
+            out IntPtr outJson);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int vz_run_ocr_self_test(
             [MarshalAs(UnmanagedType.LPUTF8Str)] string workDir,
             out IntPtr outJson);
     }
