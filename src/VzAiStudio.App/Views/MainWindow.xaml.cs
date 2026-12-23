@@ -154,6 +154,8 @@ public partial class MainWindow : Window
         _vm.RequestParameterPreview += () => new ParameterPreviewDialog { Owner = this }.ShowDialog();
         _vm.RequestOpenLocalHelp += OpenOperationManual;
         _vm.RequestSampleProject += OpenSampleProject;
+        _vm.RequestSecondaryDev += () => new SecondaryDevWindow(_vm.Session) { Owner = this }.ShowDialog();
+        _vm.RequestAqLabelHonesty += () => new AqLabelHonestyDialog { Owner = this }.ShowDialog();
     }
 
     private void OpenOperationManual()

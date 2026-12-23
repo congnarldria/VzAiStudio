@@ -135,6 +135,8 @@
                 <MenuItem Header="AI Agent（附屬能力）" Command="{Binding AddToolFromMenuCommand}" CommandParameter="ai-agent" />
                 <Separator />
                 <MenuItem Header="匯出報表" Command="{Binding ExportReportCommand}" />
+                <Separator />
+                <MenuItem Header="C# 二次開發推理介面" Command="{Binding SecondaryDevCommand}" />
             </MenuItem>
 
             <MenuItem Header="影像(_I)">
@@ -150,7 +152,7 @@
                 <MenuItem Header="縮小" InputGestureText="Ctrl+-" Command="{Binding ZoomOutCommand}" />
                 <Separator />
                 <MenuItem Header="匯入／匯出資料包" Command="{Binding DataPackageCommand}" />
-                <MenuItem Header="舊版 aqlabel 標注轉換" Command="{Binding NotImplementedCommand}" CommandParameter="舊版 aqlabel 標注轉換|後續階段（標注格式轉換尚未完成）" />
+                <MenuItem Header="舊版 aqlabel 標注轉換" Command="{Binding AqLabelHonestyCommand}" />
                 <MenuItem Header="標注互轉" Command="{Binding AnnotationConvertCommand}" />
                 <MenuItem Header="Labelme／LabelImg 標注匯入" Command="{Binding ThirdPartyImportCommand}" />
             </MenuItem>
@@ -555,8 +557,8 @@
                                     <MenuItem Header="從專案移除..." Command="{Binding RemoveSelectedImagesCommand}" />
                                     <MenuItem Header="檢視影像詳細資訊" Command="{Binding ShowSelectedImageDetailsCommand}" />
                                     <Separator />
-                                    <MenuItem Header="加入訓練集" Command="{Binding NotImplementedCommand}" CommandParameter="加入訓練集|第 7 階段起（訓練與資料劃分）" />
-                                    <MenuItem Header="標注" Command="{Binding NotImplementedCommand}" CommandParameter="標注|第 6 階段（分割標注工具）" />
+                                    <MenuItem Header="加入訓練集" Command="{Binding AddSelectedImagesToTrainSetCommand}" />
+                                    <MenuItem Header="標注" Command="{Binding AnnotateSelectedImagesCommand}" />
                                     <MenuItem Header="送入工廠模式" Command="{Binding SendToFactoryCommand}" />
                                 </ContextMenu>
                             </ListBox.ContextMenu>

@@ -4,7 +4,7 @@ using System.Windows.Media;
 namespace VzAiStudio.App.Views;
 
 /// <summary>
-/// 深色主題提示與錯誤對話框（用於顯示「這一階段還沒做」或檔案載入錯誤）。
+/// 深色主題提示與錯誤對話框（用於顯示操作說明或檔案載入錯誤）。
 /// </summary>
 public partial class NoticeDialog : Window
 {

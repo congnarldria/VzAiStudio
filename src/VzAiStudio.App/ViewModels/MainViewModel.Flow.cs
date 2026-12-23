@@ -158,7 +158,9 @@ public sealed partial class MainViewModel
         {
             RequestShowNotice?.Invoke(
                 descriptor.DisplayName,
-                $"「{descriptor.DisplayName}」是附屬能力，不能作為獨立流程節點。\n\n這一階段還沒做（預計第 {descriptor.PlannedStage} 階段）。");
+                string.Equals(descriptor.TypeId, ToolRegistry.SmartLabelTypeId, StringComparison.OrdinalIgnoreCase)
+                    ? "「智能標注」是附屬能力，不能作為獨立流程節點。請開啟分割或檢測標注工作區使用純影像智能標注。"
+                    : "「AI Agent」是附屬能力，不能作為獨立流程節點。請開啟綜合判定工作區，使用離線中文規則產生器或圖形化編輯。");
             return;
         }
 

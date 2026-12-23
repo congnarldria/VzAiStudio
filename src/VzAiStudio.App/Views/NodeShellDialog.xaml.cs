@@ -4,7 +4,7 @@ using VzAiStudio.Core.Flow;
 namespace VzAiStudio.App.Views;
 
 /// <summary>
-/// 共用節點外殼預覽。演算法、標注、訓練推理一律誠實標示尚未完成。
+/// 共用節點外殼預覽。已完成的節點會引導使用者開啟對應工作區。
 /// </summary>
 public partial class NodeShellDialog : Window
 {
@@ -39,9 +39,9 @@ public partial class NodeShellDialog : Window
                         : string.Equals(descriptor.TypeId, "classify", StringComparison.OrdinalIgnoreCase)
                             ? "此節點的第 8 階段分類標注、樣本分佈、訓練、CAM 熱力圖與評估已完成，請從流程畫布開啟分類工作區。\n"
                             : "此節點的本階段功能已完成，請從流程畫布開啟對應工作區。\n")
-                : $"這一階段還沒做（預計第 {descriptor.PlannedStage} 階段）。\n") +
+                : "此節點目前沒有可執行的演算法面板。\n") +
             $"{descriptor.PlannedStageText}。\n" +
-            "尚未完成的工具會誠實顯示預計階段，不會假裝已經做好。";
+            "請從流程畫布開啟對應工作區。外部 API 未設定或無 LibTorch 時，會誠實顯示環境狀態，不會假裝已經推理成功。";
     }
 
     private void OnCloseClick(object sender, RoutedEventArgs e) => Close();

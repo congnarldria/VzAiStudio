@@ -13,6 +13,24 @@ public sealed class NativeSegmentationBridge
     public const string DllName = "VzAiStudio.Native";
     private static readonly object Gate = new();
     private static bool _resolverSet;
+    private static string? _preferredNativeDirectory;
+
+    /// <summary>
+    /// 二次開發可指定原生 DLL 搜尋目錄。未設定時仍搜尋執行目錄與 VZ_LIBTORCH_DIR。
+    /// </summary>
+    public static string? PreferredNativeDirectory
+    {
+        get
+        {
+            lock (Gate)
+                return _preferredNativeDirectory;
+        }
+        set
+        {
+            lock (Gate)
+                _preferredNativeDirectory = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+        }
+    }
 
     public NativeSegmentationBridge()
     {
@@ -543,6 +561,10 @@ public sealed class NativeSegmentationBridge
             : new[] { "VzAiStudio.Native.so", "libVzAiStudio.Native.so" };
 
         var dirs = new List<string>();
+        var preferred = PreferredNativeDirectory;
+        if (!string.IsNullOrWhiteSpace(preferred))
+            dirs.Add(preferred);
+
         var baseDir = AppContext.BaseDirectory;
         if (!string.IsNullOrWhiteSpace(baseDir))
             dirs.Add(baseDir);

@@ -21,6 +21,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\VzAiStudio.Core\VzAiStudio.Core.csproj" />
+    <ProjectReference Include="..\..\src\VzAiStudio.Sdk\VzAiStudio.Sdk.csproj" />
+    <ProjectReference Include="..\..\samples\VzAiStudio.SdkSample\VzAiStudio.SdkSample.csproj" />
   </ItemGroup>
 
 </Project>

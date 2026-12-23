@@ -34,7 +34,7 @@ public sealed partial class MainViewModel : ViewModelBase
     private double _zoom = 1.0;
     private string _cursorCoordsText = "X: --  Y: --";
     private string _cursorPixelValueText = "像素值: --";
-    private string _statusMessage = "就緒（第 11 階段）— 可開啟影像，或先建立／載入工作區與專案後編輯流程圖、綜合判定、C# 腳本與 AI Agent";
+    private string _statusMessage = "就緒（第 15 階段）— 可開啟影像，或先建立／載入工作區與專案後使用二次開發 SDK";
     private string _galleryCountText = "顯示 0 / 共 0";
     private string _galleryFilterSummary = "未套用篩選";
     private GallerySortField _selectedSortField = GallerySortField.DisplayIndex;
@@ -85,7 +85,6 @@ public sealed partial class MainViewModel : ViewModelBase
     public ICommand Zoom100Command { get; }
     public ICommand ZoomInCommand { get; }
     public ICommand ZoomOutCommand { get; }
-    public ICommand NotImplementedCommand { get; }
     public ICommand ShowAboutCommand { get; }
     public ICommand ShowShortcutsCommand { get; private set; } = null!;
     public ICommand ShowReferenceLinksCommand { get; }
@@ -143,7 +142,6 @@ public sealed partial class MainViewModel : ViewModelBase
         Zoom100Command = new RelayCommand(() => RequestZoom100?.Invoke(), () => CurrentBitmap is not null);
         ZoomInCommand = new RelayCommand(() => RequestZoomIn?.Invoke(), () => CurrentBitmap is not null);
         ZoomOutCommand = new RelayCommand(() => RequestZoomOut?.Invoke(), () => CurrentBitmap is not null);
-        NotImplementedCommand = new RelayCommand(OnNotImplemented);
         ShowAboutCommand = new RelayCommand(() => RequestOpenAboutDialog?.Invoke());
         ShowShortcutsCommand = new RelayCommand(() => RequestOpenShortcutsDialog?.Invoke());
         ShowReferenceLinksCommand = new RelayCommand(() => RequestOpenReferenceLinksDialog?.Invoke());
@@ -1050,18 +1048,6 @@ public sealed partial class MainViewModel : ViewModelBase
         int idx = GalleryImages.IndexOf(SelectedImage);
         if (idx >= 0 && idx < GalleryImages.Count - 1)
             SelectedImage = GalleryImages[idx + 1];
-    }
-
-    private void OnNotImplemented(object? parameter)
-    {
-        string raw = parameter?.ToString() ?? "此功能";
-        var parts = raw.Split('|', 2, StringSplitOptions.TrimEntries);
-        string featureName = parts[0];
-        string stageInfo = parts.Length > 1 ? parts[1] : "後續階段";
-
-        RequestShowNotice?.Invoke(
-            featureName,
-            $"「{featureName}」：這一階段還沒做。\n\n規劃實作階段：{stageInfo}（詳見 BOT交接計劃.md）。");
     }
 
     private void RefreshProjectUi()

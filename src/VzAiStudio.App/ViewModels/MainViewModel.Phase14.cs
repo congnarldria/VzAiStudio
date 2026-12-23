@@ -72,8 +72,8 @@ public sealed partial class MainViewModel
     public string FactoryModeLabel => FactoryMode ? "切回常規模式" : "工廠模式";
 
     public string WindowTitle => FactoryMode
-        ? "VzAiStudio — 工業視覺工作站（第 14 階段：工廠模式／工具與設定）"
-        : "VzAiStudio — 工業視覺工作站（第 14 階段：工具與設定）";
+        ? "VzAiStudio — 工業視覺工作站（第 15 階段：二次開發 SDK）"
+        : "VzAiStudio — 工業視覺工作站（第 15 階段：二次開發 SDK）";
 
     public bool ShowAdvancedParameters
     {
@@ -107,13 +107,13 @@ public sealed partial class MainViewModel
         SendToFactoryCommand = new RelayCommand(SendSelectionToFactory, () => HasOpenProject);
         OpenLocalManualCommand = new RelayCommand(() => RequestOpenLocalHelp?.Invoke());
         SampleProjectCommand = new RelayCommand(() => RequestSampleProject?.Invoke());
-        SecondaryDevCommand = new RelayCommand(() => OnNotImplemented("C# 二次開發推理介面|第 15 階段"));
+        SecondaryDevCommand = new RelayCommand(() => RequestSecondaryDev?.Invoke());
         CleanupProjectCommand = new RelayCommand(() => RequestCleanupScan?.Invoke(), () => HasOpenProject);
 
         ShowCrosshair = _showCrosshair;
         PersistWindowLayout();
         _windowLayoutLoaded = true;
-        StatusMessage = "就緒（第 14 階段）— 可使用工廠模式、報表、硬體選擇與工具選單。無顯卡時會自動改用 CPU。";
+        InitializePhase15();
     }
 
     public void GuardAnnotation()

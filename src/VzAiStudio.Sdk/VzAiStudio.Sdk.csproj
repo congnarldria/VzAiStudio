@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>VzAiStudio.Sdk</RootNamespace>
+    <AssemblyName>VzAiStudio.Sdk</AssemblyName>
+    <Product>VzAiStudio</Product>
+    <Description>VzAiStudio C# 二次開發推理介面：載入專案或模型封裝、CPU／CUDA 裝置選擇、單張與批次推理、綜合判定與 JSON 結果。僅支援 VzAiStudio 自有格式。</Description>
+    <Version>0.15.0</Version>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\VzAiStudio.Core\VzAiStudio.Core.csproj" />
+  </ItemGroup>
+
+</Project>

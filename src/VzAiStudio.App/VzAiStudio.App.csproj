@@ -9,13 +9,18 @@
     <AssemblyName>VzAiStudio.App</AssemblyName>
     <RootNamespace>VzAiStudio.App</RootNamespace>
     <Product>VzAiStudio</Product>
-    <Description>VzAiStudio 獨立工業視覺工作站（第 14 階段：工廠模式／工具與設定）</Description>
-    <Version>0.14.0</Version>
+    <Description>VzAiStudio 獨立工業視覺工作站（第 15 階段：二次開發 SDK）</Description>
+    <Version>0.15.0</Version>
     <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\VzAiStudio.Core\VzAiStudio.Core.csproj" />
+    <ProjectReference Include="..\VzAiStudio.Sdk\VzAiStudio.Sdk.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\..\docs\SECONDARY_DEVELOPMENT.md" Link="docs\SECONDARY_DEVELOPMENT.md" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

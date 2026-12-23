@@ -324,6 +324,7 @@ Bot 每次只派一個階段。該階段可獨立打開使用後，再派下一�
 14. 工廠模式、報表、模型匯出、GPU 設定、快捷鍵、說明選單。
    - （2026-12-23 雲端進度）雲端已完成第 14 階段程式與單元測試：工廠模式驗證專用且禁止標注、本機／常規 Input 匯入、整批 Tag、立即／稍後推理、分支／全域推理、問題圖加回常規 Input、完整篩選與各模組統計、預測專用混淆矩陣；HTML／CSV 報表、模組資料包與最多 3 個且 Tag、標注互轉、Labelme／LabelImg 匯入；模型匯出誠實標示與 `.vfmodel` 不相容、訓練佇列、一鍵推理全部／新增圖、真實曲線／耗時／資訊（無資料不畫假曲線）、參數預覽；硬體選擇訓練／推理分開設定，GPU=0 強制 CPU，Auto 無 CUDA 自動改用 CPU；視窗開關、偏好設定、專案體積最佳化、快捷鍵、說明選單；全原生模組 Windows 中文路徑改走 `utf8_to_path`。版本 `0.14.0`。第 15 階段二次開發仍誠實顯示「這一階段還沒做」。主畫面與 `DESKTOP-VBD690S` 實機驗收仍待本機。
 15. C# 可呼叫的推理介面。
+   - （2026-12-23 雲端進度）雲端已完成第 15 階段：獨立 `VzAiStudio.Sdk`（`net10.0`）、`VzInferenceRunner`（Probe／LoadProject／LoadModelPackage／Infer／InferAsync／InferBatch／Dispose）、`VzImageInput`（FromFile／FromRawPixels／FromEncodedBytes）、可序列化 JSON 結果、CPU／CUDA／Auto 與 `MaxGpuCount=0` 強制 CPU、範例 `VzAiStudio.SdkSample`、`docs/SECONDARY_DEVELOPMENT.md`、主程式二次開發測試視窗。版本 `0.15.0`。本 SDK 僅支援 VzAiStudio 自有格式，與阿丘 `.vfmodel`／`AIDIRunner.dll` 不相容。不要求 LabVIEW。主畫面與 `DESKTOP-VBD690S` 實機驗收仍待本機。
 
 每階段結束要能手動開程式操作該階段功能。不要只寫單元測試就交差。
 

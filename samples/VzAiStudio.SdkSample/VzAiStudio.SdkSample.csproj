@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>VzAiStudio.SdkSample</RootNamespace>
+    <AssemblyName>VzAiStudio.SdkSample</AssemblyName>
+    <Product>VzAiStudio</Product>
+    <Description>VzAiStudio C# 二次開發推理範例：探測硬體、載入專案或模型封裝、CPU／CUDA 推理與 JSON 輸出。</Description>
+    <Version>0.15.0</Version>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\VzAiStudio.Sdk\VzAiStudio.Sdk.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="VzAiStudio.Tests" />
+  </ItemGroup>
+
+</Project>
