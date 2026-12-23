@@ -127,6 +127,19 @@ public sealed class CleanupResult
     public IReadOnlyList<string> DeletedRelativePaths { get; init; } = Array.Empty<string>();
 }
 
+public sealed class CleanupScanItem
+{
+    public required string RelativePath { get; init; }
+    public long Bytes { get; init; }
+    public string Kind { get; init; } = "";
+}
+
+public sealed class CleanupScanResult
+{
+    public IReadOnlyList<CleanupScanItem> Items { get; init; } = Array.Empty<CleanupScanItem>();
+    public long TotalBytes { get; init; }
+}
+
 /// <summary>
 /// 已開啟專案的執行階段狀態。
 /// </summary>

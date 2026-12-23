@@ -109,11 +109,110 @@ public partial class MainWindow : Window
             dlg.ShowDialog();
         };
         _vm.RequestExitApp += Close;
+        WirePhase14();
         WireFlowCanvas();
 
         DragOver += OnWindowDragOver;
         Drop += OnWindowDrop;
         RefreshFlowCanvas();
+    }
+
+    private void WirePhase14()
+    {
+        _vm.RequestOpenFactoryMode += () =>
+        {
+            if (_vm.Session.ActiveProject is null)
+            {
+                new NoticeDialog("工廠模式", "請先開啟專案。", isError: true) { Owner = this }.ShowDialog();
+                return;
+            }
+
+            new FactoryModeWindow(_vm.Session) { Owner = this }.ShowDialog();
+            _vm.RefreshProjectCommand.Execute(null);
+        };
+        _vm.RequestExportReport += () => new ReportExportDialog(_vm.Session) { Owner = this }.ShowDialog();
+        _vm.RequestDataPackage += () => new DataPackageDialog(_vm.Session) { Owner = this }.ShowDialog();
+        _vm.RequestAnnotationConvert += () => new AnnotationConvertDialog(_vm.Session, _vm.FactoryMode) { Owner = this }.ShowDialog();
+        _vm.RequestThirdPartyImport += () => new ThirdPartyImportDialog(_vm.Session, _vm.FactoryMode) { Owner = this }.ShowDialog();
+        _vm.RequestTrainingQueue += () => new TrainingQueueDialog(_vm.Session) { Owner = this }.ShowDialog();
+        _vm.RequestModelExport += () => new ModelExportDialog(_vm.Session) { Owner = this }.ShowDialog();
+        _vm.RequestModelInsight += () => new ModelInsightDialog(_vm.Session) { Owner = this }.ShowDialog();
+        _vm.RequestHardwareSettings += () => new HardwareSettingsDialog(_vm.Session) { Owner = this }.ShowDialog();
+        _vm.RequestPreferences += () => new PreferencesDialog(_vm.Session) { Owner = this }.ShowDialog();
+        _vm.RequestCleanupScan += () =>
+        {
+            if (_vm.Session.ActiveProject is null)
+            {
+                new NoticeDialog("專案體積最佳化", "請先開啟專案。", isError: true) { Owner = this }.ShowDialog();
+                return;
+            }
+
+            new CleanupScanDialog(_vm.Session) { Owner = this }.ShowDialog();
+        };
+        _vm.RequestDeviceWidget += () => new DeviceWidgetDialog(_vm.Session) { Owner = this }.ShowDialog();
+        _vm.RequestLogViewer += () => new LogViewerDialog(_vm.Session) { Owner = this }.ShowDialog();
+        _vm.RequestParameterPreview += () => new ParameterPreviewDialog { Owner = this }.ShowDialog();
+        _vm.RequestOpenLocalHelp += OpenOperationManual;
+        _vm.RequestSampleProject += OpenSampleProject;
+    }
+
+    private void OpenOperationManual()
+    {
+        const string sources = @"C:\Program Files (x86)\AIDI-3.1.0-stable-20231208\documents\usage_doc\aidi_zh_TW\_sources";
+        if (Directory.Exists(sources))
+        {
+            OpenLocalPath(sources, "本機 AIDI 3.1.0 操作手冊 _sources");
+            return;
+        }
+
+        var localHelp = FindLocalHelpPage();
+        if (localHelp is not null)
+        {
+            OpenLocalPath(localHelp, "本機說明頁");
+            new NoticeDialog("操作手冊", $"找不到本機 AIDI 3.1.0 `_sources` 路徑：\n{sources}\n\n已改開本機說明頁：\n{localHelp}", isError: false) { Owner = this }.ShowDialog();
+            return;
+        }
+
+        new NoticeDialog("操作手冊", $"找不到本機 AIDI 3.1.0 `_sources` 路徑：\n{sources}\n也找不到本機說明頁 docs/help/index.html。", isError: true) { Owner = this }.ShowDialog();
+    }
+
+    private void OpenSampleProject()
+    {
+        var candidates = new[]
+        {
+            @"D:\VzAiStudio\samples",
+            System.IO.Path.Combine(AppContext.BaseDirectory, "samples"),
+            System.IO.Path.GetFullPath(System.IO.Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "samples"))
+        };
+        foreach (var path in candidates)
+        {
+            if (Directory.Exists(path))
+            {
+                OpenLocalPath(path, "範例專案資料夾");
+                return;
+            }
+        }
+
+        new NoticeDialog("範例專案", "本機尚未安裝範例專案。VzAiStudio 不會假裝已內建阿丘範例工程。", isError: false) { Owner = this }.ShowDialog();
+    }
+
+    private static string? FindLocalHelpPage()
+    {
+        var candidates = new[]
+        {
+            System.IO.Path.Combine(AppContext.BaseDirectory, "docs", "help", "index.html"),
+            System.IO.Path.GetFullPath(System.IO.Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "docs", "help", "index.html")),
+            @"D:\VzAiStudio\docs\help\index.html"
+        };
+        return candidates.FirstOrDefault(File.Exists);
+    }
+
+    private bool GuardFactoryAnnotation(string title)
+    {
+        if (!_vm.FactoryMode)
+            return true;
+        new NoticeDialog(title, "工廠模式是驗證專用，禁止標注。請切回常規模式後再標注。", isError: false) { Owner = this }.ShowDialog();
+        return false;
     }
 
     private void WireFlowCanvas()
@@ -244,6 +343,7 @@ public partial class MainWindow : Window
 
         if (string.Equals(node.TypeId, "segment", StringComparison.OrdinalIgnoreCase))
         {
+            if (!GuardFactoryAnnotation("分割標注")) return;
             OnOpenSegmentation(node.Id);
             return;
         }
@@ -1008,11 +1108,17 @@ public partial class MainWindow : Window
 
     private void OnOpenLocalAidiDocsClick(object sender, RoutedEventArgs e)
     {
-        OpenLocalPath(LocalAidiDocsDir, "本機 AIDI 3.1.0 說明資料夾");
+        OpenOperationManual();
     }
 
     private void OnOpenLocalDevelopDocsClick(object sender, RoutedEventArgs e)
     {
+        if (!Directory.Exists(LocalDevelopDocsDir))
+        {
+            new NoticeDialog("開發文件", $"本機尚未安裝開發文件。\n找不到路徑：\n{LocalDevelopDocsDir}", isError: false) { Owner = this }.ShowDialog();
+            return;
+        }
+
         OpenLocalPath(LocalDevelopDocsDir, "本機開發文件資料夾");
     }
 

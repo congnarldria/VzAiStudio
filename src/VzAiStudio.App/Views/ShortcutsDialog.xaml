@@ -11,13 +11,13 @@
     <Border Padding="20" BorderBrush="{StaticResource BorderStrongBrush}" BorderThickness="1">
         <StackPanel>
             <TextBlock Text="目前可用快捷鍵" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,10" />
-            <TextBox IsReadOnly="True"
+            <TextBox x:Name="ShortcutText"
+                     IsReadOnly="True"
                      TextWrapping="Wrap"
                      AcceptsReturn="True"
-                     Height="280"
+                     Height="320"
                      VerticalScrollBarVisibility="Auto"
-                     FontFamily="Consolas, Microsoft JhengHei UI"
-                     Text="Ctrl+O　　開啟／匯入單張影像&#x0a;Ctrl+Shift+O　　匯入多張影像&#x0a;Ctrl+0　　縮放至適應視窗&#x0a;Ctrl+Shift+1　　100% 原始比例&#x0a;Ctrl++ / Ctrl+-　　放大／縮小&#x0a;PageUp / PageDown　　上一張／下一張&#x0a;空白鍵 Space　　綜合判定全部疊圖與各單模組結果輪流切換&#x0a;Ctrl+1～Ctrl+9　　切換目前選取影像的圖像 Tag 槽位&#x0a;Ctrl+Z / Ctrl+Y　　流程畫布復原／重做（僅焦點在流程畫布時）&#x0a;Ctrl+滾輪　　流程畫布縮放&#x0a;&#x0a;說明：第 2 階段的 Ctrl+1 原為 100% 比例，第 3 階段改為圖像 Tag 槽位 1，100% 比例改為 Ctrl+Shift+1，避免衝突。流程復原／重做只在流程畫布取得焦點時生效。完整自訂快捷鍵預計第 14 階段。" />
+                     FontFamily="Consolas, Microsoft JhengHei UI" />
             <Button Content="關閉"
                     Style="{StaticResource PrimaryButtonStyle}"
                     MinWidth="84"

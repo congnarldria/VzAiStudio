@@ -16,6 +16,44 @@ public sealed class ProjectCleanupService
         StudioFormat.TempFolderName
     };
 
+    public CleanupScanResult ScanRebuildableFiles(string projectRoot)
+    {
+        var root = PathGuard.NormalizeRoot(projectRoot, "專案");
+        if (!Directory.Exists(root))
+            throw new StudioException($"找不到專案資料夾：{root}");
+        if (!File.Exists(ProjectLayout.ProjectDescriptorPath(root)))
+            throw new StudioException($"此資料夾不是有效的 VzAiStudio 專案：{root}");
+
+        var items = new List<CleanupScanItem>();
+        long total = 0;
+        foreach (var folderName in AllowedFolders)
+        {
+            var folder = Path.Combine(root, folderName);
+            if (!Directory.Exists(folder))
+                continue;
+            foreach (var file in DirectorySize.EnumerateFilesSafe(folder))
+            {
+                PathGuard.EnsureInside(folder, file, "暫存檔");
+                EnsureNotProtected(root, file);
+                long size = 0;
+                try { size = new FileInfo(file).Length; } catch { }
+                total += size;
+                items.Add(new CleanupScanItem
+                {
+                    RelativePath = Path.GetRelativePath(root, file).Replace('\\', '/'),
+                    Bytes = size,
+                    Kind = ClassifyTemp(file)
+                });
+            }
+        }
+
+        return new CleanupScanResult
+        {
+            Items = items,
+            TotalBytes = total
+        };
+    }
+
     public CleanupResult CleanupRebuildableFiles(string projectRoot)
     {
         var root = PathGuard.NormalizeRoot(projectRoot, "專案");
@@ -93,6 +131,18 @@ public sealed class ProjectCleanupService
         {
             throw new StudioException($"清理程序拒絕刪除受保護檔案：{relative}");
         }
+    }
+
+    private static string ClassifyTemp(string file)
+    {
+        var name = Path.GetFileName(file);
+        if (name.Contains("thumb", StringComparison.OrdinalIgnoreCase) ||
+            file.Contains("thumb", StringComparison.OrdinalIgnoreCase))
+            return "縮圖快取";
+        if (name.Contains("render", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("preview", StringComparison.OrdinalIgnoreCase))
+            return "暫存渲染圖";
+        return "中斷殘檔／暫存";
     }
 
     private static void RemoveEmptySubdirectories(string folder)

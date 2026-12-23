@@ -27,7 +27,7 @@ public sealed class OcrTrainingService
         if (samples.Count == 0)
             return new NativeCallResult { Success = false, Message = "沒有 OCR 訓練樣本。" };
         var probe = _native.Probe();
-        var device = ComputeDeviceSelector.Resolve(config.DeviceMode, probe.CudaAvailable, false, config.CpuThreads);
+        var device = HardwareRuntime.ResolveTrain(config.DeviceMode, probe.CudaAvailable, false, config.CpuThreads);
         if (!device.Success)
             return new NativeCallResult { Success = false, Message = device.Message };
         var dir = NodeDir(project.RootPath, nodeId);
@@ -55,9 +55,14 @@ public sealed class OcrTrainingService
 
     public NativeCallResult Infer(string projectRoot, string nodeId, OcrTrainConfig train, OcrInferConfig infer, byte[] image, int width, int height, int channels)
     {
+        var probe = _native.Probe();
+        var device = HardwareRuntime.ResolveInfer(infer.DeviceMode, probe.CudaAvailable, false, 0);
+        if (!device.Success)
+            return new NativeCallResult { Success = false, Message = device.Message };
         var weights = Path.Combine(NodeDir(projectRoot, nodeId), StudioFormat.OcrWeightsFileName);
         var polarity = infer.Polarity.ToString();
-        var cfg = $"{{\"weights\":\"{weights.Replace("\\", "\\\\")}\",\"numClasses\":62,\"inputWidth\":128,\"inputHeight\":128,\"polarity\":\"{polarity}\",\"deviceMode\":\"{(infer.DeviceMode == ComputeDeviceMode.Cpu ? "cpu" : infer.DeviceMode == ComputeDeviceMode.Cuda ? "cuda" : "auto")}\",\"scoreFloor\":{infer.ConfidenceThreshold.ToString(System.Globalization.CultureInfo.InvariantCulture)}}}";
+        var mode = device.Resolved == ComputeDeviceMode.Cpu ? "cpu" : device.Resolved == ComputeDeviceMode.Cuda ? "cuda" : "auto";
+        var cfg = $"{{\"weights\":\"{weights.Replace("\\", "\\\\")}\",\"numClasses\":62,\"inputWidth\":128,\"inputHeight\":128,\"polarity\":\"{polarity}\",\"deviceMode\":\"{mode}\",\"cpuThreads\":{device.CpuThreads},\"scoreFloor\":{infer.ConfidenceThreshold.ToString(System.Globalization.CultureInfo.InvariantCulture)}}}";
         return _native.InferOcr(cfg, image, width, height, channels);
     }
 

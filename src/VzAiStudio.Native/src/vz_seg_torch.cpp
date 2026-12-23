@@ -1,5 +1,6 @@
 #include "vz_json.h"
 #include "vz_seg_engine.h"
+#include "vz_utf8_path.h"
 
 #include <torch/torch.h>
 
@@ -15,6 +16,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <stdexcept>
 #include <vector>
 
 #ifndef VZ_LIBTORCH_HAS_CUDA
@@ -268,7 +270,7 @@ std::string device_name(const torch::Device& d) {
 }
 
 bool read_file(const std::string& path, std::vector<uint8_t>& out) {
-    std::ifstream in(path, std::ios::binary);
+    std::ifstream in(utf8_to_path(path), std::ios::binary);
     if (!in)
         return false;
     in.seekg(0, std::ios::end);
@@ -486,13 +488,13 @@ void save_module(UNet& model, const std::string& path) {
     model->to(torch::kCPU);
     torch::serialize::OutputArchive archive;
     model->save(archive);
-    archive.save_to(path);
+    { std::ofstream out(utf8_to_path(path), std::ios::binary); if (!out) throw std::runtime_error("無法寫入模型檔：" + path); archive.save_to(out); }
 }
 
 void load_module(UNet& model, const std::string& path, const torch::Device& device) {
     torch::serialize::InputArchive archive;
     // map_location：把 GPU 訓練的權重直接映射到目標裝置（含純 CPU）。
-    archive.load_from(path, device);
+    { std::ifstream in(utf8_to_path(path), std::ios::binary); if (!in) throw std::runtime_error("無法讀取模型檔：" + path); archive.load_from(in, device); }
     model->load(archive);
     model->to(device);
 }
@@ -883,7 +885,7 @@ EngineResult probe_device() {
     if (cuda)
         message = "已連結 LibTorch，CUDA 可用。";
     else
-        message = "未偵測到可用 CUDA 顯卡，自動改用 CPU 執行";
+        message = "未偵測到可用 NVIDIA 顯卡，將自動改用 CPU（FP32）執行";
     std::ostringstream os;
     os << "{"
        << "\"hasLibTorch\":true,"
@@ -952,7 +954,7 @@ EngineResult train_segmentation(
     }
 
     try {
-        fs::create_directories(output_dir);
+        fs::create_directories(utf8_to_path(output_dir));
         auto choice = resolve_device(cfg.device_mode, cfg.prefer_cuda, false, cfg.cpu_threads);
         if (!choice.ok) {
             result.code = 1;
@@ -961,10 +963,10 @@ EngineResult train_segmentation(
         }
         auto device = choice.device;
         auto model = make_model(cfg.architecture, cfg.channel_mode, cfg.num_classes);
-        std::string weights_out = cfg.weights_out.empty() ? (fs::path(output_dir) / "model.vzseg.pt").string() : cfg.weights_out;
+        std::string weights_out = cfg.weights_out.empty() ? path_to_utf8(utf8_to_path(output_dir) / "model.vzseg.pt") : cfg.weights_out;
         if (cfg.train_mode == "Incremental") {
             std::string src = cfg.weights_in.empty() ? weights_out : cfg.weights_in;
-            if (!fs::exists(src)) {
+            if (!fs::exists(utf8_to_path(src))) {
                 result.code = 1;
                 result.error = "增量訓練找不到既有權重：" + src;
                 return result;
@@ -1111,7 +1113,7 @@ EngineResult train_segmentation(
              << "\"weightsFile\":\"model.vzseg.pt\""
              << "}";
         {
-            std::ofstream mf(fs::path(output_dir) / "model-meta.json", std::ios::binary);
+            std::ofstream mf(utf8_to_path(output_dir) / "model-meta.json", std::ios::binary);
             mf << meta.str();
         }
 
@@ -1172,7 +1174,7 @@ EngineResult infer_segmentation(
         result.error = "機率圖輸出緩衝不足。";
         return result;
     }
-    if (cfg.weights.empty() || !fs::exists(cfg.weights)) {
+    if (cfg.weights.empty() || !fs::exists(utf8_to_path(cfg.weights))) {
         result.code = 1;
         result.error = "找不到模型權重：" + cfg.weights;
         return result;
@@ -1220,7 +1222,7 @@ EngineResult infer_segmentation(
             s.has_ref = true;
         }
 
-        torch::NoGradGuard ng;
+        torch::NoGradGuard no_grad;
         auto input = sample_to_input(s, cfg.architecture, cfg.input_w, cfg.input_h).unsqueeze(0).to(device);
         if (cfg.stable_transform) {
             // 穩定變換：水平翻轉後再推理，與原結果平均，提升輕微變換適應性。
@@ -1329,7 +1331,7 @@ EngineResult run_self_test(const std::string& work_dir_or_json) {
             result.error = choice.error;
             return result;
         }
-        fs::create_directories(work_dir);
+        fs::create_directories(utf8_to_path(work_dir));
         const int W = 32, H = 32;
         auto write_raw = [&](const fs::path& p, const std::vector<uint8_t>& d) {
             std::ofstream o(p, std::ios::binary);
@@ -1356,20 +1358,20 @@ EngineResult run_self_test(const std::string& work_dir_or_json) {
             for (int y = 28; y < 32; ++y)
                 for (int x = 28; x < 32; ++x)
                     ign[y * W + x] = 1;
-            auto ip = fs::path(work_dir) / ("s" + std::to_string(n) + ".rgb");
-            auto lp = fs::path(work_dir) / ("s" + std::to_string(n) + ".lbl");
-            auto fp = fs::path(work_dir) / ("s" + std::to_string(n) + ".foc");
-            auto gp = fs::path(work_dir) / ("s" + std::to_string(n) + ".ign");
+            auto ip = utf8_to_path(work_dir) / ("s" + std::to_string(n) + ".rgb");
+            auto lp = utf8_to_path(work_dir) / ("s" + std::to_string(n) + ".lbl");
+            auto fp = utf8_to_path(work_dir) / ("s" + std::to_string(n) + ".foc");
+            auto gp = utf8_to_path(work_dir) / ("s" + std::to_string(n) + ".ign");
             write_raw(ip, img);
             write_raw(lp, lab);
             write_raw(fp, foc);
             write_raw(gp, ign);
             std::ostringstream sj;
             sj << "{\"width\":32,\"height\":32,\"channels\":3,"
-               << "\"imagePath\":\"" << json_escape(ip.string()) << "\","
-               << "\"labelPath\":\"" << json_escape(lp.string()) << "\","
-               << "\"focusPath\":\"" << json_escape(fp.string()) << "\","
-               << "\"ignorePath\":\"" << json_escape(gp.string()) << "\"}";
+               << "\"imagePath\":\"" << json_escape(path_to_utf8(ip)) << "\","
+               << "\"labelPath\":\"" << json_escape(path_to_utf8(lp)) << "\","
+               << "\"focusPath\":\"" << json_escape(path_to_utf8(fp)) << "\","
+               << "\"ignorePath\":\"" << json_escape(path_to_utf8(gp)) << "\"}";
             sample_jsons.push_back(sj.str());
         }
         std::ostringstream samples;
@@ -1380,7 +1382,7 @@ EngineResult run_self_test(const std::string& work_dir_or_json) {
             samples << sample_jsons[i];
         }
         samples << "]}";
-        auto weights = (fs::path(work_dir) / "model.vzseg.pt").string();
+        auto weights = path_to_utf8(utf8_to_path(work_dir) / "model.vzseg.pt");
         std::ostringstream cfg;
         cfg << "{"
             << "\"architecture\":\"SmallDefect\","
@@ -1477,7 +1479,7 @@ EngineResult run_self_test(const std::string& work_dir_or_json) {
            << "\"firstLoss\":" << first_loss << ","
            << "\"lossAfterTrain\":" << last_loss << ","
            << "\"lossDecreased\":true,"
-           << "\"weightsExist\":" << (fs::exists(weights) ? "true" : "false") << ","
+           << "\"weightsExist\":" << (fs::exists(utf8_to_path(weights)) ? "true" : "false") << ","
            << "\"cpuReloadOk\":true,"
            << "\"device\":" << probe_js.json << ","
            << "\"train\":" << trained.json << ","

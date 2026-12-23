@@ -45,6 +45,15 @@ public sealed class StudioSession
     private readonly Judgment.JudgmentFunctionLibrary _judgmentFunctions;
     private readonly Judgment.JudgmentAiAgentService _judgmentAgent;
     private readonly VisionToolService _visionTools;
+    private readonly FactoryModeService _factory;
+    private readonly ReportExportService _reports;
+    private readonly ModuleDataPackageService _packages;
+    private readonly ModelExportService _modelExport;
+    private readonly TrainingQueueService _trainingQueue;
+    private readonly ModelInsightService _modelInsight;
+    private readonly HardwareSettingsService _hardware;
+    private readonly StudioPreferencesService _preferences;
+    private readonly StudioLogService _logs;
     private readonly Dictionary<string, OpenProjectState> _opened = new(StringComparer.OrdinalIgnoreCase);
 
     public StudioSession(string userSettingsDirectory, IClock? clock = null)
@@ -83,7 +92,21 @@ public sealed class StudioSession
         _judgmentFunctions = new Judgment.JudgmentFunctionLibrary(userSettingsDirectory);
         _judgmentAgent = new Judgment.JudgmentAiAgentService(userSettingsDirectory);
         _visionTools = new VisionToolService();
+        _factory = new FactoryModeService();
+        _reports = new ReportExportService();
+        _packages = new ModuleDataPackageService();
+        _modelExport = new ModelExportService();
+        _trainingQueue = new TrainingQueueService(userSettingsDirectory);
+        _modelInsight = new ModelInsightService();
+        _hardware = new HardwareSettingsService(userSettingsDirectory);
+        _preferences = new StudioPreferencesService(userSettingsDirectory);
+        _logs = new StudioLogService(userSettingsDirectory);
+        UserSettingsDirectory = userSettingsDirectory;
+        _hardware.Load(null);
+        _logs.Write("資訊", "VzAiStudio 工作階段已啟動。");
     }
+
+    public string UserSettingsDirectory { get; }
 
     public string? WorkspaceRoot { get; private set; }
     public WorkspaceDocument? Workspace { get; private set; }
@@ -123,6 +146,16 @@ public sealed class StudioSession
     public Judgment.JudgmentFunctionLibrary JudgmentFunctions => _judgmentFunctions;
     public Judgment.JudgmentAiAgentService JudgmentAgent => _judgmentAgent;
     public VisionToolService VisionTools => _visionTools;
+    public ImageImportService Imports => _imports;
+    public FactoryModeService Factory => _factory;
+    public ReportExportService Reports => _reports;
+    public ModuleDataPackageService Packages => _packages;
+    public ModelExportService ModelExport => _modelExport;
+    public TrainingQueueService TrainingQueue => _trainingQueue;
+    public ModelInsightService ModelInsight => _modelInsight;
+    public HardwareSettingsService Hardware => _hardware;
+    public StudioPreferencesService Preferences => _preferences;
+    public StudioLogService Logs => _logs;
 
     public WorkspaceDocument CreateWorkspace(string workspaceRoot, string displayName)
     {
@@ -388,6 +421,11 @@ public sealed class StudioSession
         _versions.Delete(RequireActiveProject().RootPath, versionId, confirmationName);
     }
 
+    public CleanupScanResult ScanActiveProjectCleanup()
+    {
+        return _cleanup.ScanRebuildableFiles(RequireActiveProject().RootPath);
+    }
+
     public CleanupResult CleanupActiveProject()
     {
         return _cleanup.CleanupRebuildableFiles(RequireActiveProject().RootPath);
@@ -451,6 +489,7 @@ public sealed class StudioSession
         WorkspaceRoot = root;
         Workspace = document;
         WorkspaceSettings = _workspaces.LoadSettings(root);
+        _hardware.Load(root);
     }
 
     private void RememberRecent(OpenProjectState project)

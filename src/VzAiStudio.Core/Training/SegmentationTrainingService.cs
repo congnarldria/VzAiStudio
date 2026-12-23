@@ -208,7 +208,7 @@ public sealed class SegmentationTrainingService
         if (!ready.Success)
             return ready;
         var probe = _native.Probe();
-        var device = ComputeDeviceSelector.Resolve(config.DeviceMode, probe.CudaAvailable, requestedFp16: false, config.CpuThreads);
+        var device = HardwareRuntime.ResolveTrain(config.DeviceMode, probe.CudaAvailable, requestedFp16: false, config.CpuThreads);
         if (!device.Success)
             return new NativeCallResult { Success = false, Message = device.Message };
         if (samples.Count == 0)
@@ -317,7 +317,7 @@ public sealed class SegmentationTrainingService
         if (!ready.Success)
             return ready;
         var probe = _native.Probe();
-        var device = ComputeDeviceSelector.Resolve(infer.DeviceMode, probe.CudaAvailable, infer.UseFp16, infer.CpuThreads);
+        var device = HardwareRuntime.ResolveInfer(infer.DeviceMode, probe.CudaAvailable, infer.UseFp16, infer.CpuThreads);
         if (!device.Success)
             return new NativeCallResult { Success = false, Message = device.Message };
 

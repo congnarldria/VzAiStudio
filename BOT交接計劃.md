@@ -322,6 +322,7 @@ Bot 每次只派一個階段。該階段可獨立打開使用後，再派下一�
 13. VLM 檢測：標注、推理、過濾、指標。微調只做這台機器跑得動的公開模型。
    - （2026-12-23 雲端進度）雲端已完成第 13 階段程式與單元測試：VLM 框選標注、獨特類別色、不學習區、類別文字提示詞（繁中／英文）；雙軌誠實推理——外部／本機 OpenAI-compatible VLM 端點（Base URL、模型名稱、逾時、API Key 只讀環境變數或本機設定，真正 HTTP POST 影像 base64 與結構化 Prompt，嚴格解析 JSON／markdown code fence，座標夾限，失敗誠實報錯、絕不產生假框）與本機輕量視覺提示微調模型（LibTorch，非大型 Qwen/VLM 權重；Simple／Complex、推理尺寸 128..1024、中斷續訓 `model.vzvlm.pt`＋`optim.vzvlm.pt`＋`resume-meta.json`、繼承上次模型 `inheritWeightsPath`、Auto／CUDA／CPU，CPU 強制 float32）。過濾（每類分數、NMS IoU、面積、長寬比、Top-N）變更只重算快取，不重跑 GPU 或 VLM API。評估含 IoU 匹配、TP／FP／TN／FN、P／R／F1、簡易 mAP、圖片級與區域級混淆矩陣。綜合判定可讀取 VLM 檢測框。原生 C ABI 升為 `5`，仍維持單一 `VzAiStudio.Native.dll`，第 7～10 階段 API 完全相容。`VzAiStudio.Core` 與測試已在雲端 Linux 編譯、測試通過；WPF 已用 `EnableWindowsTargeting` 做編譯檢查；Linux 已驗證無 LibTorch stub。主畫面、本機 Ollama／LM Studio 端點、RTX 2080 Ti、CPU 模式與 `D:\third_party\libtorch` 實測仍待 `DESKTOP-VBD690S`。雲端**沒有**實測開啟桌面視窗，也**沒有**在本機跑 CUDA 或 CPU 的 LibTorch VLM 微調。工廠模式、二次開發本階段未做，相關選單維持「這一階段還沒做」。
 14. 工廠模式、報表、模型匯出、GPU 設定、快捷鍵、說明選單。
+   - （2026-12-23 雲端進度）雲端已完成第 14 階段程式與單元測試：工廠模式驗證專用且禁止標注、本機／常規 Input 匯入、整批 Tag、立即／稍後推理、分支／全域推理、問題圖加回常規 Input、完整篩選與各模組統計、預測專用混淆矩陣；HTML／CSV 報表、模組資料包與最多 3 個且 Tag、標注互轉、Labelme／LabelImg 匯入；模型匯出誠實標示與 `.vfmodel` 不相容、訓練佇列、一鍵推理全部／新增圖、真實曲線／耗時／資訊（無資料不畫假曲線）、參數預覽；硬體選擇訓練／推理分開設定，GPU=0 強制 CPU，Auto 無 CUDA 自動改用 CPU；視窗開關、偏好設定、專案體積最佳化、快捷鍵、說明選單；全原生模組 Windows 中文路徑改走 `utf8_to_path`。版本 `0.14.0`。第 15 階段二次開發仍誠實顯示「這一階段還沒做」。主畫面與 `DESKTOP-VBD690S` 實機驗收仍待本機。
 15. C# 可呼叫的推理介面。
 
 每階段結束要能手動開程式操作該階段功能。不要只寫單元測試就交差。

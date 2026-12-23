@@ -13,6 +13,7 @@
 #include <random>
 #include <sstream>
 #include <string>
+#include <stdexcept>
 #include <vector>
 
 namespace vz {
@@ -129,12 +130,12 @@ void save_module(LocNet& model, const std::string& path) {
     model->to(torch::kCPU);
     torch::serialize::OutputArchive archive;
     model->save(archive);
-    archive.save_to(path);
+    { std::ofstream out(utf8_to_path(path), std::ios::binary); if (!out) throw std::runtime_error("無法寫入模型檔：" + path); archive.save_to(out); }
 }
 
 void load_module(LocNet& model, const std::string& path, const torch::Device& device) {
     torch::serialize::InputArchive archive;
-    archive.load_from(path, device);
+    { std::ifstream in(utf8_to_path(path), std::ios::binary); if (!in) throw std::runtime_error("無法讀取模型檔：" + path); archive.load_from(in, device); }
     model->load(archive);
     model->to(device);
 }
@@ -383,7 +384,7 @@ TrainConfig parse_train(const Json& js) {
 }
 
 int read_completed_epochs(const std::string& output_dir) {
-    auto path = fs::path(output_dir) / "resume-meta.json";
+    auto path = utf8_to_path(output_dir) / "resume-meta.json";
     if (!fs::exists(path)) return 0;
     std::ifstream in(path);
     std::stringstream ss;
@@ -395,7 +396,7 @@ int read_completed_epochs(const std::string& output_dir) {
 }
 
 std::string previous_curves_json(const std::string& output_dir) {
-    auto path = fs::path(output_dir) / "resume-meta.json";
+    auto path = utf8_to_path(output_dir) / "resume-meta.json";
     if (!fs::exists(path)) return "[]";
     std::ifstream in(path);
     std::stringstream ss;
@@ -434,23 +435,23 @@ EngineResult train_location(
     }
 
     try {
-        fs::create_directories(output_dir);
+        fs::create_directories(utf8_to_path(output_dir));
         auto choice = resolve_device(cfg.device_mode, cfg.device_mode != "cpu", false, cfg.cpu_threads);
         if (!choice.ok) { result.code = 1; result.error = choice.error; return result; }
         auto device = choice.device;
         int in_ch = (cfg.channel_mode == "Gray" || cfg.channel_mode == "Grayscale") ? 1 : 3;
         auto model = LocNet(in_ch, cfg.num_classes, cfg.architecture, cfg.predict_angle, cfg.predict_size);
-        std::string weights_out = cfg.weights_out.empty() ? (fs::path(output_dir) / "model.vzloc.pt").string() : cfg.weights_out;
-        std::string optim_out = cfg.optimizer_out.empty() ? (fs::path(output_dir) / "optim.vzloc.pt").string() : cfg.optimizer_out;
+        std::string weights_out = cfg.weights_out.empty() ? path_to_utf8(utf8_to_path(output_dir) / "model.vzloc.pt") : cfg.weights_out;
+        std::string optim_out = cfg.optimizer_out.empty() ? path_to_utf8(utf8_to_path(output_dir) / "optim.vzloc.pt") : cfg.optimizer_out;
         int start_epoch = 1;
         int completed_before = 0;
         if (cfg.resume || cfg.train_mode == "Incremental") {
-            if (!fs::exists(weights_out)) {
+            if (!fs::exists(utf8_to_path(weights_out))) {
                 result.code = 1; result.error = "續訓／增量找不到既有定位權重：" + weights_out; return result;
             }
             load_module(model, weights_out, device);
             if (cfg.resume) {
-                if (!fs::exists(optim_out)) {
+                if (!fs::exists(utf8_to_path(optim_out))) {
                     result.code = 1; result.error = "續訓找不到定位優化器狀態：" + optim_out; return result;
                 }
                 completed_before = read_completed_epochs(output_dir);
@@ -460,8 +461,8 @@ EngineResult train_location(
         model->to(device);
         model->train();
         torch::optim::Adam optimizer(model->parameters(), torch::optim::AdamOptions(1e-3));
-        if (cfg.resume && fs::exists(optim_out))
-            torch::load(optimizer, optim_out);
+        if (cfg.resume && fs::exists(utf8_to_path(optim_out)))
+            { std::ifstream in(utf8_to_path(optim_out), std::ios::binary); if (!in) throw std::runtime_error(std::string("無法讀取最佳化器：") + optim_out); torch::load(optimizer, in); }
 
         unsigned seed = cfg.seed != 0 ? static_cast<unsigned>(cfg.seed) : std::random_device{}();
         std::mt19937 rng{seed};
@@ -595,7 +596,7 @@ EngineResult train_location(
         }
         curve << "]";
         save_module(model, weights_out);
-        torch::save(optimizer, optim_out);
+        { std::ofstream out(utf8_to_path(optim_out), std::ios::binary); if (!out) throw std::runtime_error(std::string("無法寫入最佳化器：") + optim_out); torch::save(optimizer, out); }
         auto t1 = std::chrono::steady_clock::now();
         double total_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
 
@@ -606,7 +607,7 @@ EngineResult train_location(
              << ",\"numClasses\":" << cfg.num_classes
              << ",\"inputWidth\":" << cfg.input_w << ",\"inputHeight\":" << cfg.input_h
              << ",\"weightsFile\":\"model.vzloc.pt\"}";
-        { std::ofstream mf(fs::path(output_dir) / "model-meta.json"); mf << meta.str(); }
+        { std::ofstream mf(utf8_to_path(output_dir) / "model-meta.json"); mf << meta.str(); }
 
         std::ostringstream resume;
         resume << "{\"format\":\"vzresume\",\"completedEpochs\":" << finished
@@ -616,7 +617,7 @@ EngineResult train_location(
                << "\",\"deviceMode\":\"" << json_escape(choice.requested)
                << "\",\"architecture\":\"" << json_escape(cfg.architecture)
                << "\",\"weightsFile\":\"model.vzloc.pt\",\"optimizerFile\":\"optim.vzloc.pt\",\"curves\":" << curve.str() << "}";
-        { std::ofstream rf(fs::path(output_dir) / "resume-meta.json"); rf << resume.str(); }
+        { std::ofstream rf(utf8_to_path(output_dir) / "resume-meta.json"); rf << resume.str(); }
 
         std::ostringstream os;
         os << "{\"ok\":true,\"stopped\":" << ((stop_flag && *stop_flag) ? "true" : "false")
@@ -665,7 +666,7 @@ EngineResult infer_location(
     if (!image || width <= 0 || height <= 0 || (channels != 1 && channels != 3)) {
         result.code = 1; result.error = "定位推理影像尺寸或通道無效。"; return result;
     }
-    if (cfg.weights.empty() || !fs::exists(cfg.weights)) {
+    if (cfg.weights.empty() || !fs::exists(utf8_to_path(cfg.weights))) {
         result.code = 1; result.error = "找不到定位模型權重：" + cfg.weights; return result;
     }
     try {
@@ -684,7 +685,7 @@ EngineResult infer_location(
         s.ignore.assign(width * height, 0);
         if (cfg.channel_mode == "Gray" || cfg.channel_mode == "Grayscale") to_gray(s);
 
-        torch::NoGradGuard ng;
+        torch::NoGradGuard no_grad;
         auto input = sample_to_input(s, cfg.input_w, cfg.input_h).unsqueeze(0).to(choice.device);
         if (cfg.use_fp16 && choice.use_cuda) input = input.to(torch::kFloat16);
         else input = input.to(torch::kFloat32);
@@ -788,7 +789,7 @@ EngineResult run_location_self_test(const std::string& work_dir_or_json) {
         if (work_dir.empty()) { result.code = 1; result.error = "定位自我測試工作目錄不可為空。"; return result; }
         auto choice = resolve_device(device_mode, device_mode != "cpu", false, 0);
         if (!choice.ok) { result.code = 1; result.error = choice.error; return result; }
-        fs::create_directories(work_dir);
+        fs::create_directories(utf8_to_path(work_dir));
         const int W = 32, H = 32;
         auto write_raw = [&](const fs::path& p, const std::vector<uint8_t>& d) {
             std::ofstream o(p, std::ios::binary);
@@ -804,17 +805,17 @@ EngineResult run_location_self_test(const std::string& work_dir_or_json) {
                     int i = y * W + x;
                     img[i * 3] = 230; img[i * 3 + 1] = 230; img[i * 3 + 2] = 40;
                 }
-            auto ip = fs::path(work_dir) / ("l" + std::to_string(n) + ".rgb");
-            auto gp = fs::path(work_dir) / ("l" + std::to_string(n) + ".ign");
+            auto ip = utf8_to_path(work_dir) / ("l" + std::to_string(n) + ".rgb");
+            auto gp = utf8_to_path(work_dir) / ("l" + std::to_string(n) + ".ign");
             write_raw(ip, img); write_raw(gp, ign);
             if (n) samples << ",";
-            samples << "{\"width\":32,\"height\":32,\"channels\":3,\"imagePath\":\"" << json_escape(ip.string())
-                    << "\",\"ignorePath\":\"" << json_escape(gp.string())
+            samples << "{\"width\":32,\"height\":32,\"channels\":3,\"imagePath\":\"" << json_escape(path_to_utf8(ip))
+                    << "\",\"ignorePath\":\"" << json_escape(path_to_utf8(gp))
                     << "\",\"keypoints\":[{\"classId\":1,\"x\":" << cx << ",\"y\":" << cy << ",\"angle\":0,\"w\":6,\"h\":6}]}";
         }
         samples << "]}";
-        auto weights = (fs::path(work_dir) / "model.vzloc.pt").string();
-        auto optim = (fs::path(work_dir) / "optim.vzloc.pt").string();
+        auto weights = path_to_utf8(utf8_to_path(work_dir) / "model.vzloc.pt");
+        auto optim = path_to_utf8(utf8_to_path(work_dir) / "optim.vzloc.pt");
         std::ostringstream cfg;
         cfg << "{\"architecture\":\"Fast\",\"trainMode\":\"Regular\",\"channelMode\":\"Color\",\"epochs\":3,"
             << "\"batchSize\":4,\"inputWidth\":32,\"inputHeight\":32,\"numClasses\":1,\"seed\":7,"

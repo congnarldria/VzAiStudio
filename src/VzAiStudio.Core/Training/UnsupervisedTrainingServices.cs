@@ -78,7 +78,7 @@ public sealed class UnsupervisedSegTrainingService
         var ready = _native.EnsureReadyForCompute();
         if (!ready.Success) return ready;
         var probe = _native.Probe();
-        var device = ComputeDeviceSelector.Resolve(config.DeviceMode, probe.CudaAvailable, false, config.CpuThreads);
+        var device = HardwareRuntime.ResolveTrain(config.DeviceMode, probe.CudaAvailable, false, config.CpuThreads);
         if (!device.Success)
             return new NativeCallResult { Success = false, Message = device.Message };
 
@@ -109,7 +109,7 @@ public sealed class UnsupervisedSegTrainingService
         var ready = _native.EnsureReadyForCompute();
         if (!ready.Success) return ready;
         var probe = _native.Probe();
-        var device = ComputeDeviceSelector.Resolve(infer.DeviceMode, probe.CudaAvailable, false, infer.CpuThreads);
+        var device = HardwareRuntime.ResolveInfer(infer.DeviceMode, probe.CudaAvailable, false, infer.CpuThreads);
         if (!device.Success)
             return new NativeCallResult { Success = false, Message = device.Message };
 
@@ -398,7 +398,7 @@ public sealed class UnsupervisedClsTrainingService
         var ready = _native.EnsureReadyForCompute();
         if (!ready.Success) return ready;
         var probe = _native.Probe();
-        var device = ComputeDeviceSelector.Resolve(config.DeviceMode, probe.CudaAvailable, false, config.CpuThreads);
+        var device = HardwareRuntime.ResolveTrain(config.DeviceMode, probe.CudaAvailable, false, config.CpuThreads);
         if (!device.Success)
             return new NativeCallResult { Success = false, Message = device.Message };
         var dir = NodeDir(project.RootPath, nodeId);
@@ -448,7 +448,7 @@ public sealed class UnsupervisedClsTrainingService
         var ready = _native.EnsureReadyForCompute();
         if (!ready.Success) return ready;
         var probe = _native.Probe();
-        var device = ComputeDeviceSelector.Resolve(infer.DeviceMode, probe.CudaAvailable, false, infer.CpuThreads);
+        var device = HardwareRuntime.ResolveInfer(infer.DeviceMode, probe.CudaAvailable, false, infer.CpuThreads);
         if (!device.Success)
             return new NativeCallResult { Success = false, Message = device.Message };
         int iw = hint?.InputWidth ?? 128, ih = hint?.InputHeight ?? 128;

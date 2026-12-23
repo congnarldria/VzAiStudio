@@ -14,7 +14,7 @@
                        FontSize="18"
                        FontWeight="Bold"
                        Foreground="{StaticResource TextPrimaryBrush}" />
-            <TextBlock Text="版本 0.13.0 — 第 13 階段：VLM 檢測（net10.0-windows / C# WPF）"
+            <TextBlock Text="版本 0.14.0 — 第 14 階段：工廠模式／工具與設定（net10.0-windows / C# WPF）"
                        FontSize="12"
                        Foreground="{StaticResource AccentBlueBrush}"
                        Margin="0,4,0,14" />
@@ -28,12 +28,13 @@
                 <StackPanel>
                     <TextBlock Text="軟體定位與聲明" FontWeight="SemiBold" Margin="0,0,0,6" />
                     <TextBlock TextWrapping="Wrap" Foreground="{StaticResource TextSecondaryBrush}" LineHeight="20">
-                        本程式為獨立開發之 Windows 工業視覺工作站，介面區塊與工作流程對齊公開工業視覺工作站規格（後續階段將接入自建原生 C/C++ 與 LibTorch C++ 訓練／推論引擎）。
+                        本程式為獨立開發之 Windows 工業視覺工作站，技術棧為純 .NET 10 WPF + 單一 VzAiStudio.Native.dll + LibTorch C++。
                     </TextBlock>
                     <TextBlock TextWrapping="Wrap" Foreground="{StaticResource TextSecondaryBrush}" LineHeight="20" Margin="0,8,0,0">
                         • 本程式並非阿丘科技官方軟體，不含任何官方授權鎖或假授權畫面。
-                        • 未複製任何外部軟體之執行檔、DLL、模型權重（.vfmodel）、圖示或說明書圖片。
-                        • 本階段已實作工作區、專案、版本、匯入圖、圖庫、流程節點、視圖轉換器、分割／檢測／分類／定位／OCR／非監督與 EL 異常分析、綜合判定、傳統視覺工具，以及 VLM 檢測（OpenAI-compatible 端點與本機輕量視覺提示微調模型）。未連接阿丘雲端，也未假裝本機微調模型是大型 Qwen／VLM 權重。
+                        • 未複製任何外部軟體之執行檔、DLL、模型權重、圖示或說明書圖片。
+                        • 模型匯出為 VzAiStudio 格式，與阿丘 .vfmodel 不相容。
+                        • 本階段已實作工廠模式、報表、資料包、標注互轉、模型匯出、硬體選擇（無顯卡自動改用 CPU）、快捷鍵與說明選單。第 15 階段 C# 二次開發推理介面還沒做。
                     </TextBlock>
                 </StackPanel>
             </Border>

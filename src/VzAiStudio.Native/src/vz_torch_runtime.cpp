@@ -38,6 +38,9 @@ static bool ensure_torch_cuda_loaded() {
     if (attempted) return loaded;
     attempted = true;
     // 先確認 nvcuda.dll 存在，才載入 torch_cuda.dll。只用 Driver API，不引入 CUDA runtime 標頭。
+    // 注意：CUDA 版 LibTorch 在 MSVC 會 delay-load torch_cuda.dll／c10_cuda.dll。
+    // 這只是延遲載入，不是錯誤；無 NVIDIA 驅動時本函式直接回傳 false，DLL 初始化期不應因此當機。
+    // 無顯卡電腦仍建議部署 CPU-only LibTorch，避免行程啟動時去解析 CUDA 相依 DLL。
     HMODULE nv = LoadLibraryA("nvcuda.dll");
     if (!nv) return false;
     HMODULE tc = LoadLibraryA("torch_cuda.dll");
@@ -180,33 +183,6 @@ void convert_floating_dtype(torch::nn::Module& module, torch::ScalarType dtype) 
         if (b.is_floating_point())
             b.set_data(b.to(dtype));
     }
-}
-
-std::filesystem::path utf8_to_path(const std::string& path) {
-#if defined(_WIN32)
-    if (path.empty()) return {};
-    int wlen = MultiByteToWideChar(CP_UTF8, 0, path.data(), static_cast<int>(path.size()), nullptr, 0);
-    if (wlen <= 0) return std::filesystem::path(path);
-    std::wstring w(static_cast<size_t>(wlen), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, path.data(), static_cast<int>(path.size()), w.data(), wlen);
-    return std::filesystem::path(w);
-#else
-    return std::filesystem::path(path);
-#endif
-}
-
-std::string path_to_utf8(const std::filesystem::path& path) {
-#if defined(_WIN32)
-    const std::wstring w = path.wstring();
-    if (w.empty()) return {};
-    int ulen = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
-    if (ulen <= 0) return {};
-    std::string out(static_cast<size_t>(ulen), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), out.data(), ulen, nullptr, nullptr);
-    return out;
-#else
-    return path.string();
-#endif
 }
 
 bool read_file_bytes(const std::string& path, std::vector<uint8_t>& out) {

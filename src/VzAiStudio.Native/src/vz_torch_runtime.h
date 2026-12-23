@@ -1,5 +1,7 @@
 #pragma once
 
+#include "vz_utf8_path.h"
+
 #include <torch/torch.h>
 
 #include <filesystem>
@@ -31,8 +33,6 @@ std::string torch_version_text();
 /// 只把浮點參數／緩衝轉型，絕不呼叫 model->to(kFloat32/kFloat16)，以免破壞 BatchNorm2d::num_batches_tracked。
 void convert_floating_dtype(torch::nn::Module& module, torch::ScalarType dtype);
 
-std::filesystem::path utf8_to_path(const std::string& path);
-std::string path_to_utf8(const std::filesystem::path& path);
 bool read_file_bytes(const std::string& path, std::vector<uint8_t>& out);
 
 }  // namespace vz

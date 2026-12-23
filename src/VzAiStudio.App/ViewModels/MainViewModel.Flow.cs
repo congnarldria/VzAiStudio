@@ -167,6 +167,12 @@ public sealed partial class MainViewModel
 
     private void OpenSelectedNodeShell()
     {
+        if (FactoryMode)
+        {
+            RequestShowNotice?.Invoke("工廠模式", "工廠模式是驗證專用，禁止標注。請切回常規模式後再標注。");
+            return;
+        }
+
         if (!string.IsNullOrWhiteSpace(_flowEditor.SelectedNodeId))
             RequestOpenNodeShell?.Invoke(_flowEditor.SelectedNodeId);
     }

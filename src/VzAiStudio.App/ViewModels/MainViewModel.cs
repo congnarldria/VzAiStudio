@@ -108,7 +108,7 @@ public sealed partial class MainViewModel : ViewModelBase
     public ICommand SaveVersionCommand { get; }
     public ICommand RollbackLatestVersionCommand { get; }
     public ICommand ManageVersionsCommand { get; }
-    public ICommand CleanupProjectCommand { get; }
+    public ICommand CleanupProjectCommand { get; private set; }
     public ICommand ReopenProjectCommand { get; }
     public ICommand OpenGalleryFilterCommand { get; private set; } = null!;
     public ICommand ResetGalleryCommand { get; private set; } = null!;
@@ -171,6 +171,7 @@ public sealed partial class MainViewModel : ViewModelBase
         InitializeGalleryCommands();
         InitializeFlowCommands();
         InitializeJudgmentCommands();
+        InitializePhase14();
     }
 
     public StudioSession Session => _session;
@@ -341,37 +342,61 @@ public sealed partial class MainViewModel : ViewModelBase
     public bool ShowCrosshair
     {
         get => _showCrosshair;
-        set => SetProperty(ref _showCrosshair, value);
+        set
+        {
+            if (SetProperty(ref _showCrosshair, value))
+                PersistWindowLayout();
+        }
     }
 
     public bool ShowCoordinates
     {
         get => _showCoordinates;
-        set => SetProperty(ref _showCoordinates, value);
+        set
+        {
+            if (SetProperty(ref _showCoordinates, value))
+                PersistWindowLayout();
+        }
     }
 
     public bool ShowRulers
     {
         get => _showRulers;
-        set => SetProperty(ref _showRulers, value);
+        set
+        {
+            if (SetProperty(ref _showRulers, value))
+                PersistWindowLayout();
+        }
     }
 
     public bool ShowGuideLines
     {
         get => _showGuideLines;
-        set => SetProperty(ref _showGuideLines, value);
+        set
+        {
+            if (SetProperty(ref _showGuideLines, value))
+                PersistWindowLayout();
+        }
     }
 
     public bool ShowImageInfoBar
     {
         get => _showImageInfoBar;
-        set => SetProperty(ref _showImageInfoBar, value);
+        set
+        {
+            if (SetProperty(ref _showImageInfoBar, value))
+                PersistWindowLayout();
+        }
     }
 
     public bool ShowOkNgBadge
     {
         get => _showOkNgBadge;
-        set => SetProperty(ref _showOkNgBadge, value);
+        set
+        {
+            if (SetProperty(ref _showOkNgBadge, value))
+                PersistWindowLayout();
+        }
     }
 
     public void UpdateCursorPixel(int? x, int? y, string pixelValue)
@@ -604,7 +629,9 @@ public sealed partial class MainViewModel : ViewModelBase
     {
         if (!HasOpenProject) return;
         var name = _session.ActiveProject!.Document.Name;
-        if (RequestConfirm?.Invoke("刪除目前專案", $"即將刪除整個專案資料夾，此操作無法復原。\n\n{name}\n{_session.ActiveProject.RootPath}", name) != true)
+        if (RequestConfirm?.Invoke("刪除目前專案", $"即將刪除整個專案資料夾，此操作無法復原。\n\n{name}\n{_session.ActiveProject.RootPath}\n\n請先確認一次。", null) != true)
+            return;
+        if (RequestConfirm?.Invoke("再次確認刪除", $"請再次確認，並輸入專案名稱以完成雙重確認。\n\n{name}", name) != true)
             return;
 
         RunStudio(() =>
@@ -721,17 +748,7 @@ public sealed partial class MainViewModel : ViewModelBase
 
     private void CleanupProject()
     {
-        if (RequestConfirm?.Invoke("專案體積最佳化", "只會刪除 cache/ 與 temp/ 內可重建的暫存檔，不會刪除影像、標注或版本快照。是否繼續？", null) != true)
-            return;
-
-        RunStudio(() =>
-        {
-            var result = _session.CleanupActiveProject();
-            RequestShowInfo?.Invoke(
-                "專案體積最佳化",
-                $"已刪除 {result.DeletedFileCount} 個暫存檔，釋放 {FileSizeFormatter.Format(result.FreedBytes)}。\n影像、標注與版本快照均未刪除。");
-            StatusMessage = $"暫存清理完成：刪除 {result.DeletedFileCount} 個檔案。";
-        });
+        RequestCleanupScan?.Invoke();
     }
 
     private void SwitchActiveProject(string projectId)

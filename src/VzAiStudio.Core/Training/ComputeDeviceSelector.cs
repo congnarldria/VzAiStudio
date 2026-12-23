@@ -43,13 +43,31 @@ public static class ComputeDeviceSelector
         return requestedFp16 && resolved == ComputeDeviceMode.Cuda;
     }
 
+    public const string GpuCountZeroMessage = "硬體設定的最大 GPU 數量為 0，已強制使用 CPU（float32），並停用 FP16。";
+
     public static ComputeDeviceDecision Resolve(
         ComputeDeviceMode requested,
         bool cudaAvailable,
         bool requestedFp16,
-        int cpuThreads = 0)
+        int cpuThreads = 0,
+        int maxGpuCount = -1)
     {
         int threads = ClampCpuThreads(cpuThreads);
+
+        // 最大 GPU 數量為 0 時，無論 Auto／CUDA／CPU，一律強制走 CPU。
+        if (maxGpuCount == 0)
+        {
+            return new ComputeDeviceDecision
+            {
+                Success = true,
+                Requested = requested,
+                Resolved = ComputeDeviceMode.Cpu,
+                UseCuda = false,
+                UseFp16 = false,
+                CpuThreads = threads,
+                Message = GpuCountZeroMessage
+            };
+        }
 
         if (requested == ComputeDeviceMode.Cpu)
         {

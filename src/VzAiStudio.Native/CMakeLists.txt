@@ -4,6 +4,9 @@ project(VzAiStudioNative LANGUAGES CXX)
 # 純 C++17。絕對不要啟用 CUDA 語言、不要編譯任何 .cu 檔。
 # 本機 nvcc 可能是 11.2，而 CUDA 版 LibTorch 是 cu126；只要連結預先建好的 torch_cuda 即可使用 GPU。
 # 無顯卡電腦可改用 CPU-only LibTorch，同一顆 VzAiStudio.Native.dll 仍須編得過。
+# 第 14 階段：CPU 是一等公民。沒有 NVIDIA 顯卡或沒有 nvcuda.dll 也必須能啟動。
+# 建置腳本見 scripts/build-native-cpu.ps1；說明見 docs/CPU_ONLY_GUIDE.md。
+# 絕對不要新增第二顆原生 DLL，也不要啟用 CUDA 語言或編譯 .cu。
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)

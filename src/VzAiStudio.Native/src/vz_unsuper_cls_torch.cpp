@@ -13,6 +13,7 @@
 #include <random>
 #include <sstream>
 #include <string>
+#include <stdexcept>
 #include <vector>
 
 namespace vz {
@@ -97,12 +98,12 @@ void save_module(UnsuperClsNet& model, const std::string& path) {
     model->to(torch::kCPU);
     torch::serialize::OutputArchive archive;
     model->save(archive);
-    archive.save_to(path);
+    { std::ofstream out(utf8_to_path(path), std::ios::binary); if (!out) throw std::runtime_error("無法寫入模型檔：" + path); archive.save_to(out); }
 }
 
 void load_module(UnsuperClsNet& model, const std::string& path, const torch::Device& device) {
     torch::serialize::InputArchive archive;
-    archive.load_from(path, device);
+    { std::ifstream in(utf8_to_path(path), std::ios::binary); if (!in) throw std::runtime_error("無法讀取模型檔：" + path); archive.load_from(in, device); }
     model->load(archive);
     model->to(device);
 }
@@ -202,7 +203,7 @@ TrainConfig parse_train(const Json& js) {
 }
 
 int read_completed_epochs(const std::string& output_dir) {
-    auto path = fs::path(output_dir) / "resume-meta.json";
+    auto path = utf8_to_path(output_dir) / "resume-meta.json";
     if (!fs::exists(path)) return 0;
     std::ifstream in(path);
     std::stringstream ss; ss << in.rdbuf();
@@ -213,7 +214,7 @@ int read_completed_epochs(const std::string& output_dir) {
 
 void write_center(const std::string& path, const torch::Tensor& center) {
     auto cpu = center.to(torch::kCPU).contiguous();
-    std::ofstream out(path);
+    std::ofstream out(utf8_to_path(path));
     out << "{\"dim\":" << cpu.size(0) << ",\"values\":[";
     auto a = cpu.accessor<float, 1>();
     for (int i = 0; i < cpu.size(0); ++i) {
@@ -224,9 +225,9 @@ void write_center(const std::string& path, const torch::Tensor& center) {
 }
 
 torch::Tensor read_center(const std::string& path, int dim, const torch::Device& device) {
-    if (!fs::exists(path))
+    if (!fs::exists(utf8_to_path(path)))
         return torch::zeros({dim}, torch::TensorOptions().dtype(torch::kFloat32).device(device));
-    std::ifstream in(path);
+    std::ifstream in(utf8_to_path(path));
     std::stringstream ss; ss << in.rdbuf();
     std::string err;
     Json js = Json::parse(ss.str(), err);
@@ -255,8 +256,8 @@ EngineResult train_unsuper_cls(
     Json smj = Json::parse(samples_json, err);
     if (!err.empty()) { result.code = 1; result.error = "非監督分類樣本 JSON 無效：" + err; return result; }
     TrainConfig cfg = parse_train(cfgj);
-    if (cfg.weights_out.empty()) cfg.weights_out = (fs::path(output_dir) / "model.vzucls.pt").string();
-    if (cfg.optimizer_out.empty()) cfg.optimizer_out = (fs::path(output_dir) / "optim.vzucls.pt").string();
+    if (cfg.weights_out.empty()) cfg.weights_out = path_to_utf8(utf8_to_path(output_dir) / "model.vzucls.pt");
+    if (cfg.optimizer_out.empty()) cfg.optimizer_out = path_to_utf8(utf8_to_path(output_dir) / "optim.vzucls.pt");
 
     std::vector<Sample> samples;
     const Json& arr = smj.has("samples") ? smj.get("samples") : smj;
@@ -274,7 +275,7 @@ EngineResult train_unsuper_cls(
         auto t0 = std::chrono::steady_clock::now();
         auto choice = resolve_device(cfg.device_mode, cfg.device_mode != "cpu", false, cfg.cpu_threads);
         if (!choice.ok) { result.code = 1; result.error = choice.error; return result; }
-        fs::create_directories(output_dir);
+        fs::create_directories(utf8_to_path(output_dir));
         int in_ch = (cfg.channel_mode == "Gray" || cfg.channel_mode == "Grayscale") ? 1 : 3;
         auto model = UnsuperClsNet(in_ch, cfg.architecture);
         model->to(choice.device);
@@ -282,11 +283,11 @@ EngineResult train_unsuper_cls(
         torch::optim::Adam optimizer(model->parameters(), torch::optim::AdamOptions(1e-3));
         int start_epoch = 0;
         if (cfg.resume) {
-            if (!fs::exists(cfg.weights_out) || !fs::exists(cfg.optimizer_out)) {
+            if (!fs::exists(utf8_to_path(cfg.weights_out)) || !fs::exists(utf8_to_path(cfg.optimizer_out))) {
                 result.code = 1; result.error = "找不到非監督分類續訓檢查點。"; return result;
             }
             load_module(model, cfg.weights_out, choice.device);
-            torch::load(optimizer, cfg.optimizer_out);
+            { std::ifstream in(utf8_to_path(cfg.optimizer_out), std::ios::binary); if (!in) throw std::runtime_error(std::string("無法讀取最佳化器：") + cfg.optimizer_out); torch::load(optimizer, in); }
             start_epoch = read_completed_epochs(output_dir);
         }
         model->train();
@@ -337,10 +338,10 @@ EngineResult train_unsuper_cls(
             ++n;
         }
         if (n > 0) center = center / static_cast<double>(n);
-        write_center((fs::path(output_dir) / "latent-center.json").string(), center);
+        write_center(path_to_utf8(utf8_to_path(output_dir) / "latent-center.json"), center);
 
         save_module(model, cfg.weights_out);
-        torch::save(optimizer, cfg.optimizer_out);
+        { std::ofstream out(utf8_to_path(cfg.optimizer_out), std::ios::binary); if (!out) throw std::runtime_error(std::string("無法寫入最佳化器：") + cfg.optimizer_out); torch::save(optimizer, out); }
         auto t1 = std::chrono::steady_clock::now();
         double total_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
         std::ostringstream resume;
@@ -348,12 +349,12 @@ EngineResult train_unsuper_cls(
                << ",\"seed\":" << cfg.seed << ",\"device\":\"" << json_escape(device_name(choice.device))
                << "\",\"architecture\":\"" << json_escape(cfg.architecture)
                << "\",\"weightsFile\":\"model.vzucls.pt\",\"optimizerFile\":\"optim.vzucls.pt\",\"curves\":" << curve.str() << "}";
-        { std::ofstream rf(fs::path(output_dir) / "resume-meta.json"); rf << resume.str(); }
+        { std::ofstream rf(utf8_to_path(output_dir) / "resume-meta.json"); rf << resume.str(); }
         std::ostringstream meta;
         meta << "{\"format\":\"vzmodel\",\"architecture\":\"" << json_escape(cfg.architecture)
              << "\",\"inputWidth\":" << cfg.input_w << ",\"inputHeight\":" << cfg.input_h
              << ",\"weightsFile\":\"model.vzucls.pt\",\"centerFile\":\"latent-center.json\"}";
-        { std::ofstream mf(fs::path(output_dir) / "model-meta.json"); mf << meta.str(); }
+        { std::ofstream mf(utf8_to_path(output_dir) / "model-meta.json"); mf << meta.str(); }
         std::ostringstream os;
         os << "{\"ok\":true,\"stopped\":" << ((stop_flag && *stop_flag) ? "true" : "false")
            << ",\"epochsFinished\":" << finished << ",\"targetEpochs\":" << target
@@ -401,7 +402,7 @@ EngineResult infer_unsuper_cls(
     if (out_score && out_score_len < width * height) {
         result.code = 1; result.error = "非監督分類熱圖緩衝長度不足。"; return result;
     }
-    if (cfg.weights.empty() || !fs::exists(cfg.weights)) {
+    if (cfg.weights.empty() || !fs::exists(utf8_to_path(cfg.weights))) {
         result.code = 1; result.error = "找不到非監督分類模型權重：" + cfg.weights; return result;
     }
     try {
@@ -429,7 +430,7 @@ EngineResult infer_unsuper_cls(
         float recon_score = err_map.mean().item<float>();
         auto feat = latent.to(torch::kFloat32).mean({2, 3}).squeeze(0);
         if (cfg.center_path.empty())
-            cfg.center_path = (fs::path(cfg.weights).parent_path() / "latent-center.json").string();
+            cfg.center_path = path_to_utf8(utf8_to_path(cfg.weights).parent_path() / "latent-center.json");
         auto center = read_center(cfg.center_path, static_cast<int>(feat.size(0)), feat.device());
         float dist = torch::norm(feat - center).item<float>();
         float dist_n = std::clamp(dist / (1.f + dist), 0.f, 1.f);
@@ -487,7 +488,7 @@ EngineResult run_unsuper_cls_self_test(const std::string& work_dir_or_json) {
         }
         auto choice = resolve_device(device_mode, device_mode != "cpu", false, 0);
         if (!choice.ok) { result.code = 1; result.error = choice.error; return result; }
-        fs::create_directories(work_dir);
+        fs::create_directories(utf8_to_path(work_dir));
         const int W = 32, H = 32;
         auto write_raw = [&](const fs::path& p, const std::vector<uint8_t>& d) {
             std::ofstream o(p, std::ios::binary);
@@ -502,14 +503,14 @@ EngineResult run_unsuper_cls_self_test(const std::string& work_dir_or_json) {
                 img[i * 3 + 1] = 90;
                 img[i * 3 + 2] = 70;
             }
-            auto ip = fs::path(work_dir) / ("c" + std::to_string(n) + ".rgb");
+            auto ip = utf8_to_path(work_dir) / ("c" + std::to_string(n) + ".rgb");
             write_raw(ip, img);
             if (n) samples << ",";
-            samples << "{\"width\":32,\"height\":32,\"channels\":3,\"imagePath\":\"" << json_escape(ip.string()) << "\"}";
+            samples << "{\"width\":32,\"height\":32,\"channels\":3,\"imagePath\":\"" << json_escape(path_to_utf8(ip)) << "\"}";
         }
         samples << "]}";
-        auto weights = (fs::path(work_dir) / "model.vzucls.pt").string();
-        auto optim = (fs::path(work_dir) / "optim.vzucls.pt").string();
+        auto weights = path_to_utf8(utf8_to_path(work_dir) / "model.vzucls.pt");
+        auto optim = path_to_utf8(utf8_to_path(work_dir) / "optim.vzucls.pt");
         std::ostringstream cfg;
         cfg << "{\"architecture\":\"Simple\",\"channelMode\":\"Color\",\"epochs\":5,\"batchSize\":4,"
             << "\"inputWidth\":32,\"inputHeight\":32,\"seed\":9,\"deviceMode\":\"" << json_escape(choice.requested) << "\","

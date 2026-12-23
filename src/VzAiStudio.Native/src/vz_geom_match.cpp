@@ -1,5 +1,6 @@
 #include "vz_json.h"
 #include "vz_seg_engine.h"
+#include "vz_utf8_path.h"
 
 #include <algorithm>
 #include <cmath>
@@ -76,7 +77,7 @@ float clampf(float v, float lo, float hi) {
 }
 
 bool read_file_bytes_local(const std::string& path, std::vector<uint8_t>& out) {
-    std::ifstream in(path, std::ios::binary);
+    std::ifstream in(utf8_to_path(path), std::ios::binary);
     if (!in)
         return false;
     in.seekg(0, std::ios::end);
