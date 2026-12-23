@@ -316,6 +316,7 @@ Bot 每次只派一個階段。該階段可獨立打開使用後，再派下一�
 10. 非監督分割、非監督分類、EL 非監督分割、EL 分類、EL 非監督分類、EL 異常分類、得分分布圖。
    - （2026-12-23 雲端進度）雲端已完成第 10 階段程式與單元測試：共用互動式得分分布圖（OK 綠／NG 紅／未標注灰，一般 `0..1`、邏輯類缺陷 `0..2`，拖曳閾值即時重算 TP/FP/TN/FN 與 P/R，不重跑 GPU）、非監督分割只用 OK 圖訓練／邏輯類缺陷／切分訓練／最大精度／9+6 增強／中斷續訓（`model.vzuseg.pt`＋`optim.vzuseg.pt`＋`resume-meta.json`）／像素與區域閾值與無類別統計、非監督分類 NG 閾值與缺陷半徑、EL 非監督分割多尺度原型與配準誤差鄰域容錯、EL 分類少量樣本與閾值 0 推薦、EL 非監督分類、EL 異常分類分塊空間網格與 NormalScore。四個 EL 模組純 C#，無顯卡、無 LibTorch 可秒跑。原生 C ABI 升為 `4`，仍維持單一 `VzAiStudio.Native.dll`。`VzAiStudio.Core` 與測試已在雲端 Linux 編譯、測試通過；WPF 已用 `EnableWindowsTargeting` 做編譯檢查；Linux 已驗證無 LibTorch stub。主畫面、RTX 2080 Ti、CPU 模式與 `D:\third_party\libtorch` 實測仍待 `DESKTOP-VBD690S`。雲端**沒有**實測開啟桌面視窗，也**沒有**在本機跑 CUDA 或 CPU 的 LibTorch 非監督訓練。
 11. 綜合判定條件 UI、C# 腳本、判定函數庫、AI Agent、圖形化編輯。
+   - （2026-12-23 雲端進度）雲端已完成第 11 階段程式與單元測試：綜合判定可掛在任意節點後、輸入節點固定參與、最終類別新增／刪除／重新命名／優先順序／顯示色、14 種條件欄位（含位置多區與聚集度兩點圓）、條件內與條件之間預設且、支援非／存在、條件 UI 與 C# 腳本嚴格二選一、從 UI 自動產生 C#、Roslyn 沙箱（危險 API 封鎖、逾時、編譯錯誤繁中行號、collectible AssemblyLoadContext）、判定標準函數庫 CRUD／註冊並於腳本編譯時併入、AI Agent 預設離線中文規則產生器（誠實標示未連接阿丘雲端、未假裝已接 LLM）、可選本機 OpenAI-compatible 端點（金鑰只讀環境變數或本機設定）、圖形化編輯可在無 AI 時獨立使用、主畫布疊合相連模組結果、空白鍵輪切全部疊圖與單模組、左下角顯示最終類別。綜合判定腳本一律 C#，沒有 Python 腳本編輯器。原生層維持單一 `VzAiStudio.Native.dll` 與 `vz_get_api_version() == 4`。`VzAiStudio.Core` 與測試已在雲端 Linux 編譯、測試通過；WPF 已用 `EnableWindowsTargeting` 做編譯檢查。主畫面仍待本機 `DESKTOP-VBD690S` 以 Visual Studio 18 編譯，並手動驗收綜合判定工作區、繪製工具、Space 輪切與左下角類別。雲端**沒有**實測開啟桌面視窗。
 12. 區域計算、影像預處理、斑點分析、測量、讀碼、相機標定、自訂區域。
 13. VLM 檢測：標注、推理、過濾、指標。微調只做這台機器跑得動的公開模型。
 14. 工廠模式、報表、模型匯出、GPU 設定、快捷鍵、說明選單。

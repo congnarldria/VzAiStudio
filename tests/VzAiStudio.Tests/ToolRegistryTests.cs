@@ -47,6 +47,8 @@ public sealed class ToolRegistryTests
                 item.TypeId == "el-classify" ||
                 item.TypeId == "el-unsuper-classify" ||
                 item.TypeId == "el-anomaly-classify" ||
+                item.TypeId == ToolRegistry.IntegrationTypeId ||
+                item.TypeId == ToolRegistry.AiAgentTypeId ||
                 item.TypeId == ToolRegistry.SmartLabelTypeId)
                 Assert.True(item.AlgorithmImplemented);
             else

@@ -29,6 +29,8 @@ public static class StudioFormat
     public const string ElClassifyFormatId = "vzelcls";
     public const string ElUnsuperClsFormatId = "vzelucls";
     public const string ElAnomalyFormatId = "vzelanom";
+    public const string JudgmentFormatId = "vzjudge";
+    public const string JudgmentFunctionFormatId = "vzjfn";
     public const string ResumeFormatId = "vzresume";
     public const string SplitFormatId = "vzsplit";
     public const string ModelFormatId = "vzmodel";
@@ -83,6 +85,8 @@ public static class StudioFormat
     public const string ElClassifyDocumentFileName = "elcls.vzelcls.json";
     public const string ElUnsuperClsDocumentFileName = "elucls.vzelucls.json";
     public const string ElAnomalyDocumentFileName = "elanom.vzelanom.json";
+    public const string JudgmentFileSuffix = ".vzjudge.json";
+    public const string JudgmentFunctionSnapshotFileName = "function-library.vzjfn.json";
     public const string DefectMaskSuffix = ".defect.vzrle";
     public const string FocusMaskSuffix = ".focus.vzrle";
     public const string IgnoreMaskSuffix = ".ignore.vzrle";
@@ -102,10 +106,12 @@ public static class StudioFormat
     public const string LabelsFolderName = "labels";
     public const string ViewsFolderName = "views";
     public const string ModelsFolderName = "models";
+    public const string JudgmentsFolderName = "judgments";
     public const string PredictionsFolderName = "predictions";
     public const string DeletedViewsFolderName = "deleted-views";
     public const string DeletedLabelsFolderName = "deleted-labels";
     public const string DeletedModelsFolderName = "deleted-models";
+    public const string DeletedJudgmentsFolderName = "deleted-judgments";
     public const string VersionModelsFolderName = "models";
     public const string VersionsFolderName = "versions";
     public const string VersionBlobsFolderName = "blobs";

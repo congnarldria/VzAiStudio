@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:VzAiStudio.App.Controls"
-        Title="VzAiStudio — 工業視覺工作站（第 10 階段：非監督與 EL 異常分析）"
+        Title="VzAiStudio — 工業視覺工作站（第 11 階段：綜合判定、C# 腳本與 AI Agent）"
         Width="1440"
         Height="900"
         MinWidth="1024"
@@ -92,6 +92,8 @@
                 <MenuItem Header="開啟定位／裝配／OCR／幾何匹配工作區" Command="{Binding OpenSelectedNodeShellCommand}" />
                 <MenuItem Header="開啟目前模組訓練／測試／評估" Command="{Binding OpenSegmentationTrainingCommand}" />
                 <MenuItem Header="綜合判定工具" Command="{Binding AddToolFromMenuCommand}" CommandParameter="integration" />
+                <MenuItem Header="開啟綜合判定工作區" Command="{Binding OpenJudgmentWorkbenchCommand}" />
+                <MenuItem Header="執行目前影像綜合判定" Command="{Binding EvaluateJudgmentCommand}" />
                 <MenuItem Header="流程演算法工具清單" Command="{Binding OpenToolCatalogCommand}" />
                 <Separator />
                 <MenuItem Header="分割" Command="{Binding AddToolFromMenuCommand}" CommandParameter="segment" />
@@ -162,7 +164,7 @@
             <MenuItem Header="設定(_S)">
                 <MenuItem Header="偏好設定" Command="{Binding NotImplementedCommand}" CommandParameter="偏好設定|第 14 階段（偏好與系統設定）" />
                 <MenuItem Header="硬體選擇（GPU 設定）" Command="{Binding NotImplementedCommand}" CommandParameter="硬體選擇（GPU 設定）|第 14 階段（GPU 數量與優先權設定）" />
-                <MenuItem Header="判定標準函數管理" Command="{Binding NotImplementedCommand}" CommandParameter="判定標準函數管理|第 11 階段（綜合判定函數庫）" />
+                <MenuItem Header="判定標準函數管理" Command="{Binding OpenJudgmentLibraryCommand}" />
                 <MenuItem Header="專案體積最佳化" Command="{Binding CleanupProjectCommand}" />
             </MenuItem>
 
@@ -293,6 +295,13 @@
                             </StackPanel>
                         </ToggleButton>
 
+                        <Button Style="{StaticResource ToolbarButtonStyle}" Command="{Binding OpenJudgmentWorkbenchCommand}" ToolTip="開啟綜合判定工作區">
+                            <TextBlock Text="綜合判定" VerticalAlignment="Center" />
+                        </Button>
+                        <Button Style="{StaticResource ToolbarButtonStyle}" Command="{Binding EvaluateJudgmentCommand}" ToolTip="執行目前影像綜合判定">
+                            <TextBlock Text="執行判定" VerticalAlignment="Center" />
+                        </Button>
+
                         <ToggleButton Style="{StaticResource ToolbarToggleStyle}" IsChecked="{Binding ShowGuideLines, Mode=TwoWay}" ToolTip="切換影像中心輔助線">
                             <StackPanel Orientation="Horizontal">
                                 <Path Data="{StaticResource IconGuides}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" StrokeThickness="1.4" Width="14" Height="14" Stretch="Uniform" Margin="0,0,5,0" />
@@ -370,6 +379,12 @@
                                                  ShowRulers="{Binding ShowRulers}"
                                                  ShowGuideLines="{Binding ShowGuideLines}"
                                                  ShowCoordinates="{Binding ShowCoordinates}" />
+                    <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,10,12,0"
+                            Background="#DD1E2128" BorderBrush="{StaticResource BorderStrongBrush}"
+                            BorderThickness="1" CornerRadius="4" Padding="8,4" IsHitTestVisible="False">
+                        <TextBlock Text="{Binding JudgmentOverlayCaption}" FontSize="11.5"
+                                   Foreground="{StaticResource TextSecondaryBrush}" />
+                    </Border>
 
                     <!-- 左下角 OK / NG 狀態徽章（可透過視窗選單開關；第 1 階段誠實顯示「未判定」） -->
                     <Border HorizontalAlignment="Left"
@@ -383,11 +398,11 @@
                             IsHitTestVisible="False"
                             Visibility="{Binding ShowOkNgBadge, Converter={StaticResource BoolToVis}}">
                         <StackPanel Orientation="Horizontal">
-                            <Ellipse Width="10" Height="10" Fill="{StaticResource StatusNeutralBrush}" Margin="0,0,8,0" VerticalAlignment="Center" />
-                            <TextBlock Text="未判定 (--)"
+                            <Ellipse Width="10" Height="10" Fill="{Binding JudgmentBadgeBrush}" Margin="0,0,8,0" VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding JudgmentBadgeText}"
                                        FontSize="14"
                                        FontWeight="Bold"
-                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                       Foreground="{StaticResource TextPrimaryBrush}"
                                        VerticalAlignment="Center" />
                         </StackPanel>
                     </Border>
@@ -728,7 +743,7 @@
                                     <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding GalleryCount}" FontSize="11.5" FontFamily="Consolas" Foreground="{StaticResource TextPrimaryBrush}" />
 
                                     <TextBlock Grid.Row="2" Grid.Column="0" Text="OK / NG 統計" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" Margin="0,3,0,0" />
-                                    <TextBlock Grid.Row="2" Grid.Column="1" Text="0 / 0（第 10 階段）" FontSize="11.5" FontFamily="Consolas, Microsoft JhengHei UI" Foreground="{StaticResource TextMutedBrush}" Margin="0,3,0,0" />
+                                    <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding JudgmentBadgeText}" FontSize="11.5" FontFamily="Consolas, Microsoft JhengHei UI" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,3,0,0" />
 
                                     <TextBlock Grid.Row="3" Grid.Column="0" Text="單圖耗時" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" Margin="0,3,0,0" />
                                     <TextBlock Grid.Row="3" Grid.Column="1" Text="-- ms" FontSize="11.5" FontFamily="Consolas" Foreground="{StaticResource TextMutedBrush}" Margin="0,3,0,0" />

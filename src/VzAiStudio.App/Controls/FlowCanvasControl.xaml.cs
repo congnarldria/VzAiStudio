@@ -396,6 +396,8 @@ public partial class FlowCanvasControl : UserControl
                         ? "開啟檢測標注工作區"
                         : string.Equals(node.TypeId, "classify", StringComparison.OrdinalIgnoreCase)
                             ? "開啟分類標注與樣本分佈"
+                            : string.Equals(node.TypeId, ToolRegistry.IntegrationTypeId, StringComparison.OrdinalIgnoreCase)
+                                ? "開啟綜合判定工作區"
                             : "打開節點面板",
             () => RequestOpenShell?.Invoke(node.Id)));
         if (string.Equals(node.TypeId, "segment", StringComparison.OrdinalIgnoreCase) ||

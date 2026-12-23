@@ -96,6 +96,9 @@ ProjectA/
       elanom.vzelanom.json     分塊空間網格、閾值與正常得分
   views/
     {nodeId}.vzview.json       視圖轉換器設定（第 5 階段）
+  judgments/
+    {nodeId}.vzjudge.json      綜合判定條件、模式與 C# 腳本（第 11 階段）
+    function-library.vzjfn.json 判定標準函數庫專案快照
   models/
     {nodeId}/                  分割模型（第 7 階段）
       model.pt                 LibTorch 權重（本程式自有格式，不是 .vfmodel）
@@ -150,6 +153,7 @@ ProjectA/
       flow.vzflow.json         該版本的流程圖快照
       views/                   該版本的視圖轉換器快照
       labels/                  該版本的標注快照
+      judgments/               該版本的綜合判定與函數庫快照
   cache/                       可重建快取
   temp/                        可重建暫存
 ```
@@ -262,6 +266,10 @@ ProjectA/
 第 9 階段起，定位節點使用 `palette.vzloc.json` 與 `points/{imageId}/{viewId}.vzpts.json`；裝配檢查使用 `palette.vzasm.json`；幾何匹配使用 `geom.vzgeo.json`；OCR 使用 `palette.vzocr.json` 與 `chars/{imageId}/{viewId}.vzocr.json`。定位／裝配檢查權重為 `model.vzloc.pt`，OCR 權重為 `model.vzocr.pt`，續訓另存對應 optimizer 與 `resume-meta.json`。EL 裝配與 EL OCR 的輕量模型以 JSON 保存，無 LibTorch 也可訓練與推理。舊專案沒有這些檔時，開啟不報錯。
 
 第 10 階段起，非監督分割使用 `palette.vzuseg.json`，權重 `model.vzuseg.pt`，續訓另存 `optim.vzuseg.pt` 與 `resume-meta.json`。非監督分類使用 `palette.vzucls.json`，權重 `model.vzucls.pt`，續訓另存 `optim.vzucls.pt`。推理得分圖快取後，變更像素／區域／NG 閾值只重算統計，不重跑 GPU。EL 非監督分割、EL 分類、EL 非監督分類、EL 異常分類的輕量模型以 JSON 保存，無顯卡、無 LibTorch 也可建模與推理。舊專案沒有這些檔時，開啟不報錯。
+
+### `judgments/`
+
+第 11 階段新增。每個綜合判定節點對應 `judgments/{nodeId}.vzjudge.json`（格式識別 `vzjudge`）。檔內保存最終類別、條件規則、參與模組（輸入節點固定參與）、執行模式（條件 UI 或 C# 腳本，二者互斥）與腳本原文。判定標準函數庫的共用檔放在使用者設定目錄 `judgment-functions.vzjfn.json`；專案內另存 `judgments/function-library.vzjfn.json` 快照，供版本回退與重現。舊專案沒有 `judgments/` 時，開啟不報錯；第一次開啟綜合判定工作區才建立預設 NG／OK。刪除綜合判定節點時，對應檔移到 `temp/deleted-judgments/`；復原刪除時還原。版本快照會一併保存 `judgments/`。
 
 裝置模式：`Auto`（有 CUDA 用 GPU，否則自動改用 CPU）、`CUDA`（無顯卡時誠實失敗）、`CPU`（強制 float32）。後續階段沿用同一規則。
 

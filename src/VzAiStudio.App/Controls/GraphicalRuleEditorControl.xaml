@@ -1,0 +1,24 @@
+<UserControl x:Class="VzAiStudio.App.Controls.GraphicalRuleEditorControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Background="{StaticResource BgDeepBrush}">
+    <DockPanel>
+        <Border DockPanel.Dock="Top" Padding="8" Background="{StaticResource BgPanelBrush}">
+            <WrapPanel>
+                <Button Content="新增最終類別" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,6,0" Click="OnAddClass" />
+                <Button Content="新增模組條件卡" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,6,0" Click="OnAddCondition" />
+                <Button Content="刪除選取" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,6,0" Click="OnDeleteSelected" />
+                <Button Content="上移" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,6,0" Click="OnMoveUp" />
+                <Button Content="下移" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,6,0" Click="OnMoveDown" />
+                <Button Content="切換 AND／OR" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,6,0" Click="OnToggleLogic" />
+                <Button Content="切換非（NOT）" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,6,0" Click="OnToggleNegate" />
+                <Button Content="轉成 C# 腳本" Style="{StaticResource PrimaryButtonStyle}" Click="OnToCSharp" />
+            </WrapPanel>
+        </Border>
+        <TextBlock DockPanel.Dock="Bottom" Margin="8,4" Foreground="{StaticResource TextMutedBrush}"
+                   Text="圖形化編輯可在沒有任何 AI 模型時 100% 獨立使用。卡片結構：最終類別 → 條件群組（AND／NOT）→ 模組條件卡。" />
+        <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8">
+            <StackPanel x:Name="CardHost" />
+        </ScrollViewer>
+    </DockPanel>
+</UserControl>

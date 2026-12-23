@@ -39,6 +39,9 @@ public sealed class StudioSession
     private readonly ElLightweightService _elLightweight;
     private readonly Training.UnsupervisedSegTrainingService _unsuperSegTraining;
     private readonly Training.UnsupervisedClsTrainingService _unsuperClsTraining;
+    private readonly JudgmentService _judgments;
+    private readonly Judgment.JudgmentFunctionLibrary _judgmentFunctions;
+    private readonly Judgment.JudgmentAiAgentService _judgmentAgent;
     private readonly Dictionary<string, OpenProjectState> _opened = new(StringComparer.OrdinalIgnoreCase);
 
     public StudioSession(string userSettingsDirectory, IClock? clock = null)
@@ -71,6 +74,9 @@ public sealed class StudioSession
         _elLightweight = new ElLightweightService();
         _unsuperSegTraining = new Training.UnsupervisedSegTrainingService();
         _unsuperClsTraining = new Training.UnsupervisedClsTrainingService();
+        _judgments = new JudgmentService();
+        _judgmentFunctions = new Judgment.JudgmentFunctionLibrary(userSettingsDirectory);
+        _judgmentAgent = new Judgment.JudgmentAiAgentService(userSettingsDirectory);
     }
 
     public string? WorkspaceRoot { get; private set; }
@@ -105,6 +111,9 @@ public sealed class StudioSession
     public ElLightweightService ElLightweight => _elLightweight;
     public Training.UnsupervisedSegTrainingService UnsuperSegTraining => _unsuperSegTraining;
     public Training.UnsupervisedClsTrainingService UnsuperClsTraining => _unsuperClsTraining;
+    public JudgmentService Judgments => _judgments;
+    public Judgment.JudgmentFunctionLibrary JudgmentFunctions => _judgmentFunctions;
+    public Judgment.JudgmentAiAgentService JudgmentAgent => _judgmentAgent;
 
     public WorkspaceDocument CreateWorkspace(string workspaceRoot, string displayName)
     {
@@ -407,6 +416,8 @@ public sealed class StudioSession
         _elLightweight.SyncWithFlow(project);
         _unsuperSegTraining.SyncWithFlow(project);
         _unsuperClsTraining.SyncWithFlow(project);
+        _judgments.SyncWithFlow(project);
+        Judgment.JudgmentFunctionLibrary.SaveProjectSnapshot(project.RootPath, _judgmentFunctions.LoadShared());
     }
 
     public Task<string?> UpdateActiveProjectThumbnailAsync(

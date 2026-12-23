@@ -34,7 +34,7 @@ public sealed partial class MainViewModel : ViewModelBase
     private double _zoom = 1.0;
     private string _cursorCoordsText = "X: --  Y: --";
     private string _cursorPixelValueText = "像素值: --";
-    private string _statusMessage = "就緒（第 10 階段）— 可開啟影像，或先建立／載入工作區與專案後編輯流程圖、視圖轉換器、分割／檢測／分類／定位／幾何匹配／裝配／OCR／非監督與 EL 異常分析";
+    private string _statusMessage = "就緒（第 11 階段）— 可開啟影像，或先建立／載入工作區與專案後編輯流程圖、綜合判定、C# 腳本與 AI Agent";
     private string _galleryCountText = "顯示 0 / 共 0";
     private string _galleryFilterSummary = "未套用篩選";
     private GallerySortField _selectedSortField = GallerySortField.DisplayIndex;
@@ -170,6 +170,7 @@ public sealed partial class MainViewModel : ViewModelBase
         ReopenProjectCommand = new RelayCommand(ReopenProject, () => HasOpenProject);
         InitializeGalleryCommands();
         InitializeFlowCommands();
+        InitializeJudgmentCommands();
     }
 
     public StudioSession Session => _session;
@@ -931,8 +932,10 @@ public sealed partial class MainViewModel : ViewModelBase
         if (item is null)
         {
             CurrentBitmap = null;
+            RememberRawBitmap(null);
             UpdateCursorPixel(null, null, "--");
             StatusMessage = "已關閉目前影像。";
+            ApplyJudgmentBadge("", "#7D8798");
             return;
         }
 
@@ -957,7 +960,10 @@ public sealed partial class MainViewModel : ViewModelBase
             item.DpiY = bmp.DpiY;
             item.LoadError = null;
             CurrentBitmap = bmp;
+            RememberRawBitmap(bmp);
             StatusMessage = $"已載入：{item.FileName}（{bmp.PixelWidth} × {bmp.PixelHeight}，{bmp.Format}）";
+            if (HasOpenProject)
+                EvaluateActiveJudgment();
         }
         catch (Exception ex)
         {

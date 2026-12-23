@@ -83,6 +83,7 @@ public sealed class ProjectCleanupService
             relative.StartsWith(StudioFormat.LabelsFolderName + "/", StringComparison.OrdinalIgnoreCase) ||
             relative.StartsWith(StudioFormat.ViewsFolderName + "/", StringComparison.OrdinalIgnoreCase) ||
             relative.StartsWith(StudioFormat.ModelsFolderName + "/", StringComparison.OrdinalIgnoreCase) ||
+            relative.StartsWith(StudioFormat.JudgmentsFolderName + "/", StringComparison.OrdinalIgnoreCase) ||
             relative.StartsWith(StudioFormat.VersionsFolderName + "/", StringComparison.OrdinalIgnoreCase) ||
             relative.Equals(StudioFormat.ProjectDescriptorFileName, StringComparison.OrdinalIgnoreCase) ||
             relative.Equals(StudioFormat.TagCatalogFileName, StringComparison.OrdinalIgnoreCase) ||

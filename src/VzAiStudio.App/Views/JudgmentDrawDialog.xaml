@@ -1,0 +1,44 @@
+<Window x:Class="VzAiStudio.App.Views.JudgmentDrawDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="位置／聚集度繪製"
+        Width="980" Height="700"
+        WindowStartupLocation="CenterOwner"
+        Background="{StaticResource BgDeepBrush}"
+        Foreground="{StaticResource TextPrimaryBrush}">
+    <DockPanel>
+        <Border DockPanel.Dock="Top" Background="{StaticResource BgPanelBrush}" Padding="8">
+            <WrapPanel>
+                <Button Content="鋼筆" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,6,0" Click="OnPen" />
+                <Button Content="鉛筆" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,6,0" Click="OnPencil" />
+                <Button Content="兩點圓" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,6,0" Click="OnCircle" />
+                <Button Content="魔術棒" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,6,0" Click="OnMagic" />
+                <Button Content="快速標注" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,6,0" Click="OnQuick" />
+                <Button Content="再次編輯選取區" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,6,0" Click="OnToggleEdit" />
+                <Button Content="刪除選取區" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,6,0" Click="OnDelete" />
+                <Button Content="上一張" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,6,0" Click="OnPrevImage" />
+                <Button Content="下一張" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,6,0" Click="OnNextImage" />
+                <Button Content="確定" Style="{StaticResource PrimaryButtonStyle}" Click="OnOk" />
+            </WrapPanel>
+        </Border>
+        <Border DockPanel.Dock="Bottom" Padding="8" Background="{StaticResource BgPanelBrush}">
+            <TextBlock x:Name="StatusText" Text="在影像上拖曳或點選以繪製區域。支援多區與再次編輯。" Foreground="{StaticResource TextSecondaryBrush}" />
+        </Border>
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="200" />
+            </Grid.ColumnDefinitions>
+            <Border Grid.Column="0" Margin="8" Background="{StaticResource BgCanvasBrush}">
+                <Grid x:Name="CanvasHost" MouseLeftButtonDown="OnMouseDown" MouseMove="OnMouseMove" MouseLeftButtonUp="OnMouseUp">
+                    <Image x:Name="PreviewImage" Stretch="Uniform" />
+                    <Canvas x:Name="OverlayCanvas" IsHitTestVisible="False" />
+                </Grid>
+            </Border>
+            <DockPanel Grid.Column="1" Margin="8">
+                <TextBlock DockPanel.Dock="Top" Text="已繪製區域" Margin="0,0,0,6" />
+                <ListBox x:Name="RegionList" SelectionChanged="OnRegionSelected" />
+            </DockPanel>
+        </Grid>
+    </DockPanel>
+</Window>

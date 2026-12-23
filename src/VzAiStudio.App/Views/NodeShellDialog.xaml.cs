@@ -41,7 +41,7 @@ public partial class NodeShellDialog : Window
                             : "此節點的本階段功能已完成，請從流程畫布開啟對應工作區。\n")
                 : $"這一階段還沒做（預計第 {descriptor.PlannedStage} 階段）。\n") +
             $"{descriptor.PlannedStageText}。\n" +
-            "標注、訓練、推理或綜合判定條件仍待後續階段。";
+            "尚未完成的工具會誠實顯示預計階段，不會假裝已經做好。";
     }
 
     private void OnCloseClick(object sender, RoutedEventArgs e) => Close();

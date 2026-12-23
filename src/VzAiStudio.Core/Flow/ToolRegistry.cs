@@ -119,11 +119,12 @@ public static class ToolRegistry
                 plannedStageText: "第 5 階段（視圖轉換器畫框、過濾、遮罩、套用）",
                 algorithmImplemented: true),
 
-            Structure(IntegrationTypeId, "綜合判定", "可加在流程任意位置匯總多條分支。輸入節點固定參與且不可取消。條件 UI、C# 腳本與 AI Agent 預計第 11 階段。",
+            Structure(IntegrationTypeId, "綜合判定", "可加在流程任意位置匯總多條分支。輸入節點固定參與且不可取消。第 11 階段已完成條件 UI、C# 腳本、判定函數庫、AI Agent 與圖形化編輯。",
                 "IconFlowIntegration", FlowOutputKind.Judgment, FlowPortArity.Multiple, FlowPortArity.Multiple,
                 isSingletonInput: false, canDelete: true, canBypass: true, plannedStage: 11,
                 plannedStageText: "第 11 階段（綜合判定條件 UI、C# 腳本與 AI Agent）",
-                version: ToolVersionSource.V31),
+                version: ToolVersionSource.V31,
+                algorithmImplemented: true),
 
             Algorithm("segment", "分割", ToolCategory.Core31, ToolVersionSource.V31,
                 "像素級缺陷分割。第 6 階段已完成標注；第 7 階段已完成訓練、推理、閾值、評估與曲線。",
@@ -262,8 +263,9 @@ public static class ToolRegistry
                 algorithmImplemented: true),
 
             Attached(AiAgentTypeId, "AI Agent", ToolVersionSource.V34,
-                "綜合判定輔助：用中文描述判定或計算需求，產生條件或腳本。沒有可用模型時，圖形化編輯仍要能單獨使用。不可作為獨立流程節點。",
-                "IconFlowAgent", 11, "第 11 階段（綜合判定條件 UI、C# 腳本與 AI Agent）")
+                "綜合判定輔助：用中文描述判定或計算需求，產生條件或腳本。沒有可用模型時，圖形化編輯仍要能單獨使用。第 11 階段已完成離線中文規則產生器與可選本機端點。不可作為獨立流程節點。",
+                "IconFlowAgent", 11, "第 11 階段（綜合判定條件 UI、C# 腳本與 AI Agent）",
+                algorithmImplemented: true)
         };
 
         return items;

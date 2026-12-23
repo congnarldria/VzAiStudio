@@ -9,8 +9,8 @@
     <AssemblyName>VzAiStudio.App</AssemblyName>
     <RootNamespace>VzAiStudio.App</RootNamespace>
     <Product>VzAiStudio</Product>
-    <Description>VzAiStudio 獨立工業視覺工作站（第 10 階段：非監督與 EL 異常分析）</Description>
-    <Version>0.10.0</Version>
+    <Description>VzAiStudio 獨立工業視覺工作站（第 11 階段：綜合判定、C# 腳本與 AI Agent）</Description>
+    <Version>0.11.0</Version>
     <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
 

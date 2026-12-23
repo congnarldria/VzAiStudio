@@ -1,6 +1,7 @@
 ﻿using System.IO;
 using System.Diagnostics;
 using System.Windows;
+using System.Windows.Input;
 using Microsoft.Win32;
 using VzAiStudio.App.Services;
 using VzAiStudio.App.ViewModels;
@@ -140,6 +141,9 @@ public partial class MainWindow : Window
         _vm.RequestAddIntegrationDialog += OnAddIntegration;
         _vm.RequestOpenNodeShell += OnOpenNodeShell;
         _vm.RequestOpenSegmentationTraining += OnOpenSegmentationTraining;
+        _vm.RequestOpenJudgmentWorkbench += OnOpenJudgmentWorkbench;
+        _vm.RequestOpenJudgmentLibrary += OnOpenJudgmentLibrary;
+        PreviewKeyDown += OnMainPreviewKeyDown;
     }
 
     private void RefreshFlowCanvas()
@@ -295,6 +299,12 @@ public partial class MainWindow : Window
         if (IsPhase10Type(node.TypeId))
         {
             OnOpenPhase10(node.Id, node.TypeId);
+            return;
+        }
+
+        if (string.Equals(node.TypeId, VzAiStudio.Core.Flow.ToolRegistry.IntegrationTypeId, StringComparison.OrdinalIgnoreCase))
+        {
+            OnOpenJudgmentWorkbench();
             return;
         }
 
@@ -498,6 +508,73 @@ public partial class MainWindow : Window
     private static bool IsPhase10Type(string typeId) =>
         typeId is "unsuper-segment" or "unsuper-classify" or "el-unsuper-segment"
             or "el-classify" or "el-unsuper-classify" or "el-anomaly-classify";
+
+    private void OnMainPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Space)
+            return;
+        if (Keyboard.FocusedElement is System.Windows.Controls.TextBox)
+            return;
+        _vm.CycleJudgmentOverlay();
+        e.Handled = true;
+    }
+
+    private void OnOpenJudgmentLibrary()
+    {
+        new JudgmentFunctionLibraryWindow(_vm.Session) { Owner = this }.ShowDialog();
+    }
+
+    private void OnOpenJudgmentWorkbench()
+    {
+        if (!_vm.HasOpenProject || _vm.Session.ActiveProject is null)
+        {
+            new NoticeDialog("綜合判定", "請先開啟或建立專案。", isError: true) { Owner = this }.ShowDialog();
+            return;
+        }
+
+        var nodeId = _vm.FindJudgmentNodeId();
+        if (string.IsNullOrWhiteSpace(nodeId))
+        {
+            new NoticeDialog("綜合判定", "流程中還沒有綜合判定節點。請先新增綜合判定工具。", isError: true) { Owner = this }.ShowDialog();
+            return;
+        }
+
+        try
+        {
+            _vm.Session.ActiveProject.Flow = VzAiStudio.Core.Flow.FlowGraph.Clone(_vm.FlowEditor.Document);
+            _vm.Session.SaveActiveProjectFlow();
+            var images = new List<(string Name, System.Windows.Media.Imaging.BitmapSource Bitmap, string ImageId)>();
+            int index = 0;
+            int i = 0;
+            foreach (var item in _vm.GalleryImages)
+            {
+                if (item.IsMissing || !File.Exists(item.FilePath))
+                    continue;
+                try
+                {
+                    var bmp = new ImageLoaderService().LoadFullImage(item.FilePath);
+                    images.Add((item.FileName, bmp, item.ProjectImageId ?? item.FileName));
+                    if (_vm.SelectedImage is not null && item.Id == _vm.SelectedImage.Id)
+                        index = i;
+                    i++;
+                }
+                catch
+                {
+                    // 缺檔或無法解碼的影像略過，其餘仍可切換。
+                }
+            }
+
+            var dlg = new JudgmentWorkbenchWindow(_vm.Session, nodeId, images, index) { Owner = this };
+            dlg.ShowDialog();
+            if (!string.IsNullOrWhiteSpace(dlg.LastFinalClass))
+                _vm.ApplyJudgmentBadge(dlg.LastFinalClass, dlg.LastFinalColor ?? "#7D8798");
+            _vm.EvaluateActiveJudgment();
+        }
+        catch (Exception ex)
+        {
+            new NoticeDialog("綜合判定", ex.Message, isError: true) { Owner = this }.ShowDialog();
+        }
+    }
 
     private void OnOpenPhase10(string nodeId, string typeId)
     {

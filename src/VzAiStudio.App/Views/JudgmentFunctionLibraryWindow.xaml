@@ -1,0 +1,36 @@
+<Window x:Class="VzAiStudio.App.Views.JudgmentFunctionLibraryWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="判定標準函數管理"
+        Width="860" Height="620"
+        WindowStartupLocation="CenterOwner"
+        Background="{StaticResource BgDeepBrush}"
+        Foreground="{StaticResource TextPrimaryBrush}">
+    <DockPanel>
+        <Border DockPanel.Dock="Top" Background="{StaticResource BgPanelBrush}" Padding="8">
+            <WrapPanel>
+                <Button Content="新增" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,6,0" Click="OnAdd" />
+                <Button Content="重新命名" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,6,0" Click="OnRename" />
+                <Button Content="儲存內容" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,6,0" Click="OnSaveSource" />
+                <Button Content="註冊" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,6,0" Click="OnRegister" />
+                <Button Content="取消註冊" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,6,0" Click="OnUnregister" />
+                <Button Content="刪除" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,6,0" Click="OnDelete" />
+                <Button Content="關閉" Style="{StaticResource PrimaryButtonStyle}" Click="OnClose" />
+            </WrapPanel>
+        </Border>
+        <TextBlock DockPanel.Dock="Bottom" Margin="8" Foreground="{StaticResource TextMutedBrush}"
+                   Text="函數保存於軟體共用設定，並隨專案序列化快照，可供版本回退。已註冊函數會在 C# 腳本編譯時自動併入。" />
+        <Grid Margin="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="240" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <ListBox x:Name="FunctionList" DisplayMemberPath="Display" SelectionChanged="OnSelected" />
+            <DockPanel Grid.Column="1" Margin="8,0,0,0">
+                <TextBlock x:Name="MetaText" DockPanel.Dock="Top" Margin="0,0,0,6" Foreground="{StaticResource TextSecondaryBrush}" />
+                <TextBox x:Name="SourceBox" AcceptsReturn="True" TextWrapping="Wrap"
+                         FontFamily="Consolas" VerticalScrollBarVisibility="Auto" />
+            </DockPanel>
+        </Grid>
+    </DockPanel>
+</Window>

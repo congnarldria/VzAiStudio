@@ -1,0 +1,502 @@
+using VzAiStudio.Core.Anomaly;
+using VzAiStudio.Core.Classification;
+using VzAiStudio.Core.Detection;
+using VzAiStudio.Core.Flow;
+using VzAiStudio.Core.Format;
+using VzAiStudio.Core.GeometricMatching;
+using VzAiStudio.Core.IO;
+using VzAiStudio.Core.Location;
+using VzAiStudio.Core.Models;
+using VzAiStudio.Core.Ocr;
+using VzAiStudio.Core.Segmentation;
+using VzAiStudio.Core.Services;
+using VzAiStudio.Core.Training;
+
+namespace VzAiStudio.Core.Judgment;
+
+/// <summary>
+/// 從第 6～10 階段節點的推理快取或標注組出 JudgmentSample。沒有結果時誠實留下空集合。
+/// </summary>
+public static class JudgmentSampleBuilder
+{
+    public static JudgmentSample Build(
+        OpenProjectState project,
+        FlowDocument flow,
+        string imageId,
+        JudgmentImage image,
+        IEnumerable<string>? participatingNodeIds = null)
+    {
+        var allow = participatingNodeIds?.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var nodes = new List<JudgmentNodeResult>();
+        foreach (var node in flow.Nodes)
+        {
+            if (allow is not null && !allow.Contains(node.Id) &&
+                !string.Equals(node.TypeId, ToolRegistry.InputTypeId, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            nodes.Add(BuildNode(project, node, imageId, image));
+        }
+
+        return new JudgmentSample(imageId, image, nodes);
+    }
+
+    public static JudgmentNodeResult BuildNode(OpenProjectState project, FlowNodeRecord node, string imageId, JudgmentImage image)
+    {
+        var result = new JudgmentNodeResult
+        {
+            NodeId = node.Id,
+            DisplayName = node.DisplayName,
+            TypeId = node.TypeId
+        };
+
+        try
+        {
+            switch (node.TypeId)
+            {
+                case "segment":
+                    FillSegmentation(project, node, imageId, image, result);
+                    break;
+                case "unsuper-segment":
+                case "el-unsuper-segment":
+                    FillUnsuperSeg(project, node, imageId, image, result);
+                    break;
+                case "detection":
+                    FillDetection(project, node, imageId, image, result);
+                    break;
+                case "location":
+                    FillLocation(project, node, imageId, result);
+                    break;
+                case "assembly-check":
+                    FillAssembly(project, node, imageId, result);
+                    break;
+                case "geometry-match":
+                    FillGeometry(project, node, imageId, result);
+                    break;
+                case "ocr":
+                case "el-ocr":
+                    FillOcr(project, node, imageId, result);
+                    break;
+                case "classify":
+                    FillClassify(project, node, imageId, result);
+                    break;
+                case "unsuper-classify":
+                case "el-classify":
+                case "el-unsuper-classify":
+                case "el-anomaly-classify":
+                    FillUnsuperClassify(project, node, imageId, result);
+                    break;
+                case "el-assembly-check":
+                    FillElAssembly(project, node, imageId, result);
+                    break;
+                default:
+                    result.SourceNote = "此節點沒有可匯總的檢出結果。";
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            result.SourceNote = "讀取節點結果失敗：" + ex.Message;
+        }
+
+        foreach (var region in result.Regions)
+            JudgmentImageMath.FillRegionStats(image, region);
+
+        result.ClassNames = result.Regions.Select(r => r.ClassName)
+            .Concat(result.Locations.Select(l => l.ClassName))
+            .Concat(result.ClassResult is null ? [] : [result.ClassResult.ClassName])
+            .Where(s => !string.IsNullOrWhiteSpace(s))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        return result;
+    }
+
+    private static void FillSegmentation(OpenProjectState project, FlowNodeRecord node, string imageId, JudgmentImage image, JudgmentNodeResult result)
+    {
+        var pred = new SegmentationTrainingService().TryLoadPrediction(project.RootPath, node.Id, imageId);
+        if (pred is not null)
+        {
+            var mask = ProbabilityToMask(pred);
+            ExtractMaskRegions(mask, pred.Width, pred.Height, imageId, node.Id, result, "分割推理");
+            result.SourceNote = "使用分割推理快取。";
+            return;
+        }
+
+        var labels = new SegmentationService();
+        try
+        {
+            var doc = labels.LoadOrCreate(project, node.Id);
+            int w = Math.Max(1, image.Width);
+            int h = Math.Max(1, image.Height);
+            var canvas = labels.LoadCanvas(project.RootPath, node.Id, imageId, "full", w, h);
+            ExtractMaskRegions(canvas.Defect, w, h, imageId, node.Id, result, "分割標注", doc.Palette);
+            result.SourceNote = canvas.HasAnyDefect() ? "尚無推理快取，暫用分割標注。" : "尚無分割推理或標注結果。";
+        }
+        catch
+        {
+            result.SourceNote = "尚無分割推理或標注結果。";
+        }
+    }
+
+    private static void FillUnsuperSeg(OpenProjectState project, FlowNodeRecord node, string imageId, JudgmentImage image, JudgmentNodeResult result)
+    {
+        var path = Path.Combine(project.RootPath, StudioFormat.ModelsFolderName, node.Id, StudioFormat.PredictionsFolderName,
+            imageId + StudioFormat.UnsuperSegPredictionSuffix);
+        if (File.Exists(path))
+        {
+            var cache = JsonFileStore.Read<UnsupervisedScoreCache>(path, "非監督分割得分快取");
+            var post = UnsupervisedSegPostProcess.Apply(cache.Scores, cache.Width, cache.Height, new UnsupervisedSegInferConfig());
+            foreach (var region in post.Regions)
+            {
+                result.Regions.Add(new JudgmentRegion
+                {
+                    NodeId = node.Id,
+                    ClassName = "缺陷",
+                    Area = region.Area,
+                    LongSide = region.LongSide,
+                    ShortSide = region.ShortSide,
+                    Score = region.Score,
+                    X = region.MinX,
+                    Y = region.MinY,
+                    Width = Math.Max(1, region.MaxX - region.MinX + 1),
+                    Height = Math.Max(1, region.MaxY - region.MinY + 1),
+                    CenterX = (region.MinX + region.MaxX) * 0.5,
+                    CenterY = (region.MinY + region.MaxY) * 0.5,
+                    PixelIndices = region.PixelIndices?.ToList() ?? []
+                });
+            }
+
+            result.SourceNote = "使用非監督分割推理快取。";
+            return;
+        }
+
+        result.SourceNote = "尚無非監督分割推理結果。";
+        _ = image;
+    }
+
+    private static void FillDetection(OpenProjectState project, FlowNodeRecord node, string imageId, JudgmentImage image, JudgmentNodeResult result)
+    {
+        var pred = new DetectionTrainingService().TryLoadPrediction(project.RootPath, node.Id, imageId);
+        DetectionPalette? palette = null;
+        try { palette = new DetectionService().LoadOrCreate(project, node.Id).Palette; } catch { /* 尚無調色盤 */ }
+
+        IEnumerable<DetectionBox> boxes = [];
+        if (pred is not null)
+        {
+            boxes = pred.RawBoxes;
+            result.SourceNote = "使用檢測推理快取。";
+        }
+        else
+        {
+            try
+            {
+                var loaded = new DetectionService().LoadBoxes(project.RootPath, node.Id, imageId, "full");
+                boxes = loaded;
+                result.SourceNote = "尚無推理快取，暫用檢測標注。";
+            }
+            catch
+            {
+                result.SourceNote = "尚無檢測推理或標注結果。";
+            }
+        }
+
+        foreach (var box in boxes)
+        {
+            var name = palette?.Classes.FirstOrDefault(c => c.Id == box.ClassId)?.Name ?? $"類別{box.ClassId}";
+            result.Regions.Add(new JudgmentRegion
+            {
+                NodeId = node.Id,
+                ClassName = name,
+                X = box.X,
+                Y = box.Y,
+                Width = box.Width,
+                Height = box.Height,
+                Area = box.Area,
+                LongSide = box.LongSide,
+                ShortSide = box.ShortSide,
+                CenterX = box.CenterX,
+                CenterY = box.CenterY,
+                Score = box.Score
+            });
+        }
+    }
+
+    private static void FillLocation(OpenProjectState project, FlowNodeRecord node, string imageId, JudgmentNodeResult result)
+    {
+        try
+        {
+            var doc = new LocationService().LoadOrCreate(project, node.Id);
+            AddLocationPoints(result, node.Id, doc.Palette, doc.Images, imageId);
+            result.SourceNote = result.Locations.Count > 0 ? "使用定位標注或結果。" : "尚無定位點。";
+        }
+        catch
+        {
+            result.SourceNote = "尚無定位結果。";
+        }
+    }
+
+    private static void FillAssembly(OpenProjectState project, FlowNodeRecord node, string imageId, JudgmentNodeResult result)
+    {
+        try
+        {
+            var doc = new AssemblyCheckService().LoadOrCreate(project, node.Id);
+            AddLocationPoints(result, node.Id, doc.Palette, doc.Images, imageId);
+            result.SourceNote = result.Locations.Count > 0 ? "使用裝配檢查標注或結果。" : "尚無裝配檢查點。";
+        }
+        catch
+        {
+            result.SourceNote = "尚無裝配檢查結果。";
+        }
+    }
+
+    private static void FillElAssembly(OpenProjectState project, FlowNodeRecord node, string imageId, JudgmentNodeResult result)
+    {
+        try
+        {
+            var doc = new AssemblyCheckService().LoadOrCreateEl(project, node.Id);
+            if (doc.Images.TryGetValue(imageId, out var rec))
+            {
+                foreach (var box in rec.Boxes)
+                {
+                    var name = doc.Rules.FirstOrDefault(r => r.ClassId == box.ClassId)?.Name ?? $"類別{box.ClassId}";
+                    result.Locations.Add(new JudgmentLocation
+                    {
+                        NodeId = node.Id,
+                        ClassName = name,
+                        X = box.X + box.Width * 0.5,
+                        Y = box.Y + box.Height * 0.5,
+                        Width = box.Width,
+                        Height = box.Height,
+                        Score = box.Score
+                    });
+                }
+            }
+
+            result.SourceNote = result.Locations.Count > 0 ? "使用 EL 裝配標注。" : "尚無 EL 裝配結果。";
+        }
+        catch
+        {
+            result.SourceNote = "尚無 EL 裝配結果。";
+        }
+    }
+
+    private static void AddLocationPoints(
+        JudgmentNodeResult result,
+        string nodeId,
+        LocationPalette palette,
+        Dictionary<string, LocationImageRecord> images,
+        string imageId)
+    {
+        if (!images.TryGetValue(imageId, out var image))
+            return;
+        var view = image.Views.TryGetValue("full", out var full) ? full : image.Views.Values.FirstOrDefault();
+        if (view is null)
+            return;
+        foreach (var pt in view.Points)
+        {
+            var name = palette.Classes.FirstOrDefault(c => c.Id == pt.ClassId)?.Name ?? $"類別{pt.ClassId}";
+            result.Locations.Add(new JudgmentLocation
+            {
+                NodeId = nodeId,
+                ClassName = name,
+                X = pt.X,
+                Y = pt.Y,
+                AngleDeg = pt.AngleDeg,
+                Score = pt.Score,
+                Width = pt.Width,
+                Height = pt.Height
+            });
+        }
+    }
+
+    private static void FillGeometry(OpenProjectState project, FlowNodeRecord node, string imageId, JudgmentNodeResult result)
+    {
+        try
+        {
+            var doc = new GeometricMatchService().LoadOrCreate(project, node.Id);
+            if (doc.LastResults.TryGetValue(imageId, out var hits))
+            {
+                foreach (var hit in hits)
+                {
+                    var name = doc.Templates.FirstOrDefault(t => t.ClassId == hit.ClassId)?.Name ?? $"類別{hit.ClassId}";
+                    result.Locations.Add(new JudgmentLocation
+                    {
+                        NodeId = node.Id,
+                        ClassName = name,
+                        X = hit.X,
+                        Y = hit.Y,
+                        AngleDeg = hit.AngleDeg,
+                        Scale = hit.Scale,
+                        Score = hit.Score
+                    });
+                }
+            }
+
+            result.SourceNote = result.Locations.Count > 0 ? "使用幾何匹配結果。" : "尚無幾何匹配結果。";
+        }
+        catch
+        {
+            result.SourceNote = "尚無幾何匹配結果。";
+        }
+    }
+
+    private static void FillOcr(OpenProjectState project, FlowNodeRecord node, string imageId, JudgmentNodeResult result)
+    {
+        try
+        {
+            var boxes = new OcrService().LoadBoxes(project.RootPath, node.Id, imageId, "full");
+            foreach (var box in boxes)
+            {
+                result.OcrChars.Add(new JudgmentOcrChar
+                {
+                    NodeId = node.Id,
+                    Text = box.Text,
+                    ClassName = box.Text,
+                    X = box.X,
+                    Y = box.Y,
+                    Width = box.Width,
+                    Height = box.Height,
+                    AngleDeg = box.AngleDeg,
+                    Score = box.Score
+                });
+            }
+
+            if (result.OcrChars.Count > 0)
+                result.OcrStrings.Add(string.Concat(result.OcrChars.Select(c => c.Text)));
+            result.SourceNote = result.OcrChars.Count > 0 ? "使用 OCR 標注或結果。" : "尚無 OCR 結果。";
+        }
+        catch
+        {
+            result.SourceNote = "尚無 OCR 結果。";
+        }
+    }
+
+    private static void FillClassify(OpenProjectState project, FlowNodeRecord node, string imageId, JudgmentNodeResult result)
+    {
+        var pred = new ClassificationTrainingService().TryLoadPrediction(project.RootPath, node.Id, imageId);
+        string name = "";
+        double score = 0;
+        if (pred is not null)
+        {
+            score = pred.Confidence;
+            try
+            {
+                var doc = new ClassificationService().LoadOrCreate(project, node.Id);
+                name = doc.Palette.Classes.FirstOrDefault(c => c.Id == pred.PredictedClassId)?.Name ?? $"類別{pred.PredictedClassId}";
+            }
+            catch
+            {
+                name = $"類別{pred.PredictedClassId}";
+            }
+
+            result.SourceNote = "使用分類推理快取。";
+        }
+        else
+        {
+            try
+            {
+                var doc = new ClassificationService().LoadOrCreate(project, node.Id);
+                if (doc.Images.TryGetValue(imageId, out var rec))
+                {
+                    name = doc.Palette.Classes.FirstOrDefault(c => c.Id == rec.ClassId)?.Name ?? "";
+                    score = rec.Status == ClassificationImageStatus.Unlabeled ? 0 : 1;
+                }
+            }
+            catch { /* 尚無分類資料 */ }
+
+            result.SourceNote = string.IsNullOrWhiteSpace(name) ? "尚無分類推理或標注結果。" : "尚無推理快取，暫用分類標注。";
+        }
+
+        result.ClassResult = new JudgmentClassResult
+        {
+            NodeId = node.Id,
+            ClassName = name,
+            Score = score,
+            Judgment = name
+        };
+    }
+
+    private static void FillUnsuperClassify(OpenProjectState project, FlowNodeRecord node, string imageId, JudgmentNodeResult result)
+    {
+        var path = Path.Combine(project.RootPath, StudioFormat.ModelsFolderName, node.Id, StudioFormat.PredictionsFolderName,
+            imageId + StudioFormat.UnsuperClsPredictionSuffix);
+        if (File.Exists(path))
+        {
+            var pred = JsonFileStore.Read<UnsupervisedClsPrediction>(path, "非監督分類推理");
+            result.ClassResult = new JudgmentClassResult
+            {
+                NodeId = node.Id,
+                ClassName = pred.Judgment,
+                Score = pred.Score,
+                Judgment = pred.Judgment
+            };
+            result.SourceNote = "使用非監督／EL 分類推理快取。";
+            return;
+        }
+
+        result.ClassResult = new JudgmentClassResult { NodeId = node.Id, ClassName = "", Judgment = "" };
+        result.SourceNote = "尚無非監督／EL 分類推理結果。";
+    }
+
+    private static ushort[] ProbabilityToMask(ProbabilityMap map)
+    {
+        var mask = new ushort[map.Width * map.Height];
+        int classes = Math.Max(1, map.NumClasses);
+        for (int y = 0; y < map.Height; y++)
+        {
+            for (int x = 0; x < map.Width; x++)
+            {
+                int best = 0;
+                float bestScore = map.At(0, x, y);
+                for (int c = 1; c < classes; c++)
+                {
+                    float s = map.At(c, x, y);
+                    if (s > bestScore)
+                    {
+                        bestScore = s;
+                        best = c;
+                    }
+                }
+
+                mask[y * map.Width + x] = (ushort)best;
+            }
+        }
+
+        return mask;
+    }
+
+    private static void ExtractMaskRegions(
+        ushort[] mask,
+        int width,
+        int height,
+        string imageId,
+        string nodeId,
+        JudgmentNodeResult result,
+        string source,
+        LabelPalette? palette = null)
+    {
+        var canvas = new MaskCanvas(width, height);
+        Array.Copy(mask, canvas.Defect, Math.Min(mask.Length, canvas.Defect.Length));
+        palette ??= LabelPaletteService.CreateDefault();
+        foreach (var comp in ConnectedComponentEngine.Extract(canvas, imageId, "full", palette, includeFocus: false, includeIgnore: false))
+        {
+            result.Regions.Add(new JudgmentRegion
+            {
+                NodeId = nodeId,
+                ClassName = comp.ClassName,
+                Area = comp.Area,
+                LongSide = Math.Max(comp.Width, comp.Height),
+                ShortSide = Math.Min(comp.Width, comp.Height),
+                AngleDeg = comp.AngleDeg,
+                Score = 1,
+                X = comp.X,
+                Y = comp.Y,
+                Width = comp.Width,
+                Height = comp.Height,
+                CenterX = comp.CenterX,
+                CenterY = comp.CenterY
+            });
+        }
+
+        _ = source;
+    }
+}

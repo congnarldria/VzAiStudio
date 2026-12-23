@@ -150,6 +150,7 @@ public sealed class VersionService
         CopyFlowSnapshot(project, versionId);
         CopyViewsSnapshot(project, versionId);
         CopyModelsSnapshot(project, versionId);
+        CopyJudgmentsSnapshot(project, versionId);
         JsonFileStore.Write(ProjectLayout.VersionTagCatalogPath(project.RootPath, versionId), new TagCatalogDocument
         {
             Format = StudioFormat.TagCatalogFormatId,
@@ -287,6 +288,7 @@ public sealed class VersionService
         RestoreFlowSnapshot(projectRoot, versionId);
         RestoreViewsSnapshot(projectRoot, versionId);
         RestoreModelsSnapshot(projectRoot, versionId);
+        RestoreJudgmentsSnapshot(projectRoot, versionId);
         CatalogNormalizer.NormalizeCatalog(catalog, tags);
 
         document.Name = string.IsNullOrWhiteSpace(snapshot.ProjectName) ? document.Name : snapshot.ProjectName;
@@ -396,6 +398,32 @@ public sealed class VersionService
         if (!Directory.Exists(sourceDir))
             return;
         CopyDirectoryContents(sourceDir, destDir);
+    }
+
+    /// <summary>把目前 judgments/ 寫入版本快照。舊專案沒有綜合判定檔時寫入空目錄。</summary>
+    private static void CopyJudgmentsSnapshot(OpenProjectState project, string versionId)
+    {
+        new JudgmentService().SyncWithFlow(project);
+        var sourceDir = JudgmentService.JudgmentsDir(project.RootPath);
+        var destDir = Path.Combine(ProjectLayout.VersionDir(project.RootPath, versionId), StudioFormat.JudgmentsFolderName);
+        Directory.CreateDirectory(destDir);
+        if (!Directory.Exists(sourceDir))
+            return;
+        CopyDirectoryContents(sourceDir, destDir);
+    }
+
+    /// <summary>回退重開時還原 judgments/。舊版本沒有綜合判定快照時清空目前 judgments/。</summary>
+    private static void RestoreJudgmentsSnapshot(string projectRoot, string versionId)
+    {
+        var judgmentsDir = JudgmentService.JudgmentsDir(projectRoot);
+        if (Directory.Exists(judgmentsDir))
+            Directory.Delete(judgmentsDir, recursive: true);
+        Directory.CreateDirectory(judgmentsDir);
+
+        var snapshotDir = Path.Combine(ProjectLayout.VersionDir(projectRoot, versionId), StudioFormat.JudgmentsFolderName);
+        if (!Directory.Exists(snapshotDir))
+            return;
+        CopyDirectoryContents(snapshotDir, judgmentsDir);
     }
 
     /// <summary>回退重開時還原 models/。舊版本沒有模型快照時清空目前 models/。</summary>
