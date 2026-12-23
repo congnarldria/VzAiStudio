@@ -22,6 +22,7 @@ public sealed class StudioSession
     private readonly GalleryOperationService _gallery;
     private readonly FlowService _flows;
     private readonly ViewConverterService _viewConverters;
+    private readonly SegmentationService _segmentations;
     private readonly Dictionary<string, OpenProjectState> _opened = new(StringComparer.OrdinalIgnoreCase);
 
     public StudioSession(string userSettingsDirectory, IClock? clock = null)
@@ -37,6 +38,7 @@ public sealed class StudioSession
         _gallery = new GalleryOperationService(_projects);
         _flows = new FlowService();
         _viewConverters = new ViewConverterService();
+        _segmentations = new SegmentationService();
     }
 
     public string? WorkspaceRoot { get; private set; }
@@ -54,6 +56,7 @@ public sealed class StudioSession
     public GalleryOperationService Gallery => _gallery;
     public FlowService Flows => _flows;
     public ViewConverterService ViewConverters => _viewConverters;
+    public SegmentationService Segmentations => _segmentations;
 
     public WorkspaceDocument CreateWorkspace(string workspaceRoot, string displayName)
     {
@@ -339,6 +342,7 @@ public sealed class StudioSession
         var project = RequireActiveProject();
         _flows.Save(project.RootPath, project.Flow);
         _viewConverters.SyncWithFlow(project);
+        _segmentations.SyncWithFlow(project);
     }
 
     public Task<string?> UpdateActiveProjectThumbnailAsync(

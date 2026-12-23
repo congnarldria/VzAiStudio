@@ -53,7 +53,12 @@ ProjectA/
   images/
     catalog.json               影像清單
     *.png / *.jpg / ...
-  labels/                      標注（第 2、3 階段先保留目錄）
+  labels/
+    {nodeId}/                  分割標注（第 6 階段）
+      palette.vzseg.json       標籤調色盤、繪製顏色、各圖狀態
+      masks/{imageId}/{viewId}.defect.vzrle
+      masks/{imageId}/{viewId}.focus.vzrle
+      masks/{imageId}/{viewId}.ignore.vzrle
   views/
     {nodeId}.vzview.json       視圖轉換器設定（第 5 階段）
   versions/
@@ -137,6 +142,26 @@ ProjectA/
 
 刪除流程中的視圖轉換器節點時，對應檔會移到 `temp/deleted-views/`。若復原刪除，檔案會還原。
 
+### `labels/{nodeId}/`
+
+第 6 階段新增。每個分割節點對應一個子目錄。`nodeId`、`imageId`、`viewId` 都必須是安全檔名片段，不可含路徑穿越。寫入走原子替換。
+
+`palette.vzseg.json` 格式識別 `vzseg`，`formatVersion` 目前為 `1`。
+
+| 欄位 | 說明 |
+|---|---|
+| `format` | 固定 `vzseg` |
+| `formatVersion` | 目前為 `1` |
+| `nodeId` | 對應流程節點識別碼 |
+| `palette` | 類別清單（`id` 1～254、`name`、唯一 `color`、`visible`）、`drawingColor`、`useDefaultLabel`、`defaultLabelId`、`selectedLabelId` |
+| `images` | 各影像狀態：`status`（`Unlabeled`／`Ok`／`Ng`）、是否有重點學習／不學習，以及各視圖遮罩尺寸 |
+
+像素遮罩不寫進 JSON。缺陷遮罩以 `ushort` 類別 ID 保存（`0`＝背景），重點學習與不學習為獨立二值遮罩。檔案使用 `VZMSK` 魔術數字的 RLE／Deflate 二進位，避免 4K 遮罩變成龐大整數陣列。`viewId` 為 `full` 表示整張圖；其餘對應前置視圖轉換器的視圖識別碼。
+
+舊專案若沒有 `labels/` 目錄或沒有該節點子目錄，開啟時不報錯；第一次開啟分割標注工作區時會建立預設調色盤。
+
+刪除流程中的分割節點時，對應目錄會移到 `temp/deleted-labels/`。若復原刪除，目錄會還原。
+
 ### `images/catalog.json`
 
 每筆影像保留第 2 階段欄位：`id`、`fileName`、`relativePath`、`contentHash`（SHA-256）、`originalSourcePath`、`fileSizeBytes`、`importedUtc`、`isMissing`。
@@ -159,7 +184,7 @@ ProjectA/
 
 ## 版本與回退
 
-儲存版本時，會把目前影像內容寫入 `versions/blobs`（相同雜湊只存一份），並寫入該版本的影像、標注、Tag、流程圖與 `views/` 快照。
+儲存版本時，會把目前影像內容寫入 `versions/blobs`（相同雜湊只存一份），並寫入該版本的影像、標注（含 `labels/{nodeId}/`）、Tag、流程圖與 `views/` 快照。
 
 版本目錄內會保存：
 
@@ -176,6 +201,8 @@ ProjectA/
 第 2、3 階段舊版本若沒有流程圖快照，重開回退後會還原成只含輸入節點的預設流程，避免沿用回退前的節點。
 
 第 2～4 階段舊版本若沒有 `views/` 快照，重開回退後會清空目前 `views/`，之後開啟視圖轉換器時再重建預設整張圖視圖。
+
+第 2～5 階段舊版本若沒有分割標注快照，重開回退後 `labels/` 會依該版本內容還原；若當時沒有標注檔，工作複本會回到空的標注目錄，不報錯。
 
 ## 體積清理
 

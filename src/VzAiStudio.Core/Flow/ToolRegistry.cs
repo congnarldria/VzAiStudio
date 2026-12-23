@@ -126,9 +126,10 @@ public static class ToolRegistry
                 version: ToolVersionSource.V31),
 
             Algorithm("segment", "分割", ToolCategory.Core31, ToolVersionSource.V31,
-                "像素級缺陷分割。3.4 起可自動切分視圖。標注預計第 6 階段，訓練推理預計第 7 階段。",
+                "像素級缺陷分割。第 6 階段已完成全部標注工具、智能標注、重點學習區、不學習區與標注管理。訓練推理預計第 7 階段。",
                 "IconFlowSegment", FlowOutputKind.Region, FlowTrainingKind.DeepLearning, true, 7,
-                "第 6 階段標注、第 7 階段訓練推理"),
+                "第 6 階段標注已完成、第 7 階段訓練推理",
+                algorithmImplemented: true),
 
             Algorithm("unsuper-segment", "非監督分割", ToolCategory.Core31, ToolVersionSource.V31,
                 "只用 OK 圖訓練的非監督分割。測試集才標缺陷以計算檢出。",
@@ -242,8 +243,9 @@ public static class ToolRegistry
                 "第 12 階段（區域計算、預處理、斑點、測量、讀碼、標定、自訂區域）"),
 
             Attached(SmartLabelTypeId, "智能標注", ToolVersionSource.V33,
-                "標注輔助：滑鼠停在目標上預覽輪廓，點一下完成。分割與檢測都要有。不可作為獨立流程節點。",
-                "IconFlowSmartLabel", 6, "第 6 階段（分割標注工具，含智能標注）"),
+                "標注輔助：分割模組已提供純影像演算法智能標注（增加筆／刪除筆／預覽／套用）。目前不依賴訓練模型；檢測智能標注預計第 8 階段。不可作為獨立流程節點。",
+                "IconFlowSmartLabel", 6, "第 6 階段（分割標注工具，含智能標注）",
+                algorithmImplemented: true),
 
             Attached(AiAgentTypeId, "AI Agent", ToolVersionSource.V34,
                 "綜合判定輔助：用中文描述判定或計算需求，產生條件或腳本。沒有可用模型時，圖形化編輯仍要能單獨使用。不可作為獨立流程節點。",
@@ -303,7 +305,8 @@ public static class ToolRegistry
         bool supportsTrainingCurve,
         int plannedStage,
         string plannedStageText,
-        FlowPortArity inputArity = FlowPortArity.Single) => new()
+        FlowPortArity inputArity = FlowPortArity.Single,
+        bool algorithmImplemented = false) => new()
     {
         TypeId = typeId,
         DisplayName = displayName,
@@ -323,7 +326,7 @@ public static class ToolRegistry
         CanBypass = true,
         PlannedStage = plannedStage,
         PlannedStageText = plannedStageText,
-        AlgorithmImplemented = false,
+        AlgorithmImplemented = algorithmImplemented,
         ShellReady = true
     };
 
@@ -334,7 +337,8 @@ public static class ToolRegistry
         string description,
         string iconKey,
         int plannedStage,
-        string plannedStageText) => new()
+        string plannedStageText,
+        bool algorithmImplemented = false) => new()
     {
         TypeId = typeId,
         DisplayName = displayName,
@@ -354,7 +358,7 @@ public static class ToolRegistry
         CanBypass = false,
         PlannedStage = plannedStage,
         PlannedStageText = plannedStageText,
-        AlgorithmImplemented = false,
-        ShellReady = false
+        AlgorithmImplemented = algorithmImplemented,
+        ShellReady = algorithmImplemented
     };
 }

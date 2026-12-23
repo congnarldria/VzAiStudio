@@ -477,7 +477,7 @@ public sealed class ViewConverterViewModel : ViewModelBase
                 ToolRegistry.TryGet(n.TypeId, out var d);
                 return $"{n.DisplayName}（預計第 {d?.PlannedStage ?? 0} 階段）";
             }));
-        RequestNotice?.Invoke("套用完成", hint + "\n\n下游節點的標注、訓練與推理這一階段還沒做。");
+        RequestNotice?.Invoke("套用完成", hint + "\n\n下游分割節點可開啟標注工作區。訓練與推理仍待第 7 階段。");
         RequestClose?.Invoke(true);
     }
 

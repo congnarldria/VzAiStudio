@@ -14,6 +14,7 @@ public static class StudioFormat
     public const string TagCatalogFormatId = "vztag";
     public const string FlowFormatId = "vzflow";
     public const string ViewFormatId = "vzview";
+    public const string SegmentationFormatId = "vzseg";
     public const string PendingRollbackFormatId = "vzrollback";
     public const string RecentProjectsFormatId = "vzrecent";
     public const string WorkspaceSettingsFormatId = "vzwsset";
@@ -28,6 +29,10 @@ public static class StudioFormat
     public const string VersionTagCatalogFileName = "tags.json";
     public const string VersionFlowFileName = "flow.vzflow.json";
     public const string ViewFileSuffix = ".vzview.json";
+    public const string SegmentationDocumentFileName = "palette.vzseg.json";
+    public const string DefectMaskSuffix = ".defect.vzrle";
+    public const string FocusMaskSuffix = ".focus.vzrle";
+    public const string IgnoreMaskSuffix = ".ignore.vzrle";
     public const string PendingRollbackFileName = "pending-rollback.json";
     public const string ThumbnailFileName = "thumbnail.png";
     public const string RecentProjectsFileName = "recent-projects.json";
@@ -36,6 +41,7 @@ public static class StudioFormat
     public const string LabelsFolderName = "labels";
     public const string ViewsFolderName = "views";
     public const string DeletedViewsFolderName = "deleted-views";
+    public const string DeletedLabelsFolderName = "deleted-labels";
     public const string VersionsFolderName = "versions";
     public const string VersionBlobsFolderName = "blobs";
     public const string VersionLabelsFolderName = "labels";

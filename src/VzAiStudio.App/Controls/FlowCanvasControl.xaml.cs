@@ -389,7 +389,9 @@ public partial class FlowCanvasControl : UserControl
         menu.Items.Add(CreateMenu(
             string.Equals(node.TypeId, ToolRegistry.ViewConverterTypeId, StringComparison.OrdinalIgnoreCase)
                 ? "開啟視圖轉換器"
-                : "打開節點面板",
+                : string.Equals(node.TypeId, "segment", StringComparison.OrdinalIgnoreCase)
+                    ? "開啟分割標注工作區"
+                    : "打開節點面板",
             () => RequestOpenShell?.Invoke(node.Id)));
         menu.IsOpen = true;
         e.Handled = true;
@@ -471,7 +473,7 @@ public partial class FlowCanvasControl : UserControl
         if (!string.IsNullOrWhiteSpace(_editor?.SelectedNodeId))
             RequestOpenShell?.Invoke(_editor.SelectedNodeId);
         else
-            StatusHint?.Invoke("請先選取視圖轉換器節點。");
+            StatusHint?.Invoke("請先選取視圖轉換器或分割節點。");
     }
 
     private void OnConnectModeChanged(object sender, RoutedEventArgs e)

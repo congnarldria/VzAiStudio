@@ -236,10 +236,37 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (string.Equals(node.TypeId, "segment", StringComparison.OrdinalIgnoreCase))
+        {
+            OnOpenSegmentation(node.Id);
+            return;
+        }
+
         var up = VzAiStudio.Core.Flow.FlowGraph.Incoming(_vm.FlowEditor.Document, node.Id).Count;
         var down = VzAiStudio.Core.Flow.FlowGraph.Outgoing(_vm.FlowEditor.Document, node.Id).Count;
         var dlg = new NodeShellDialog(node, descriptor, up, down) { Owner = this };
         dlg.ShowDialog();
+    }
+
+    private void OnOpenSegmentation(string nodeId)
+    {
+        if (!_vm.HasOpenProject || _vm.Session.ActiveProject is null)
+        {
+            new NoticeDialog("分割標注", "請先開啟或建立專案，才能永久儲存分割標注。", isError: true) { Owner = this }.ShowDialog();
+            return;
+        }
+
+        try
+        {
+            _vm.Session.ActiveProject.Flow = VzAiStudio.Core.Flow.FlowGraph.Clone(_vm.FlowEditor.Document);
+            _vm.Session.SaveActiveProjectFlow();
+            var dlg = new SegmentationWindow(_vm.Session, nodeId) { Owner = this };
+            dlg.ShowDialog();
+        }
+        catch (Exception ex)
+        {
+            new NoticeDialog("分割標注", ex.Message, isError: true) { Owner = this }.ShowDialog();
+        }
     }
 
     private void OnOpenViewConverter(string nodeId)

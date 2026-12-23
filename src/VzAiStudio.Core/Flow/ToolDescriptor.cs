@@ -63,7 +63,7 @@ public sealed class ToolDescriptor
     public required string PlannedStageText { get; init; }
 
     /// <summary>
-    /// 視圖轉換器在第 5 階段已完成畫框、過濾、遮罩與套用。其餘演算法節點的標注、訓練推理仍未完成。
+    /// 視圖轉換器在第 5 階段已完成；分割標注在第 6 階段已完成。其餘演算法節點的標注、訓練推理仍未完成。
     /// </summary>
     public required bool AlgorithmImplemented { get; init; }
 

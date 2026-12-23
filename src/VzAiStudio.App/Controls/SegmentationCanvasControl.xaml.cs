@@ -1,0 +1,480 @@
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using VzAiStudio.App.Services;
+using VzAiStudio.Core.Segmentation;
+
+namespace VzAiStudio.App.Controls;
+
+/// <summary>分割標注畫布工具。</summary>
+public enum SegmentationCanvasTool
+{
+    CircleBrush,
+    SquareBrush,
+    LineBrush,
+    SquareLineBrush,
+    PenFill,
+    PencilFill,
+    TwoPointCircle,
+    MagicWand,
+    SmartForeground,
+    SmartBackground,
+    Eraser,
+    Pan
+}
+
+/// <summary>
+/// 分割標注畫布：底圖、遮罩疊層、畫筆外框、多邊形／線段／圓形／ROI／智能筆劃預覽。
+/// </summary>
+public partial class SegmentationCanvasControl : System.Windows.Controls.UserControl
+{
+    private BitmapSource? _image;
+    private WriteableBitmap? _overlay;
+    private SegmentationEditorState? _editor;
+    private double _zoom = 1.0;
+    private double _offsetX;
+    private double _offsetY;
+    private bool _panning;
+    private Point _lastPan;
+    private bool _drawing;
+    private MaskPoint _lastPixel;
+    private MaskPoint _startPixel;
+    private MaskPoint _hoverPixel;
+    private readonly List<MaskPoint> _polyPoints = new();
+    private readonly List<MaskPoint> _freehand = new();
+    private AnnotationComponentInfo? _highlight;
+
+    public SegmentationCanvasControl()
+    {
+        InitializeComponent();
+        Focusable = true;
+        ClipToBounds = true;
+        MouseWheel += OnMouseWheel;
+        MouseDown += OnMouseDown;
+        MouseMove += OnMouseMove;
+        MouseUp += OnMouseUp;
+        MouseLeave += (_, _) => InvalidateVisual();
+        SizeChanged += (_, _) => InvalidateVisual();
+    }
+
+    public event Action? DocumentEdited;
+    public event Action<string>? StatusHint;
+
+    public SegmentationCanvasTool Tool { get; set; } = SegmentationCanvasTool.CircleBrush;
+    public double OverlayOpacity { get; set; } = 0.45;
+    public MaskRect? RoiPreview { get; set; }
+    public bool RoiSelecting { get; set; }
+
+    public void Bind(SegmentationEditorState editor, BitmapSource? image, AnnotationComponentInfo? highlight = null)
+    {
+        _editor = editor;
+        _image = image;
+        _highlight = highlight;
+        RebuildOverlay();
+        InvalidateVisual();
+    }
+
+    public void FitToWindow()
+    {
+        if (_image is null || ActualWidth <= 1 || ActualHeight <= 1)
+            return;
+        var zx = ActualWidth / _image.PixelWidth;
+        var zy = ActualHeight / _image.PixelHeight;
+        _zoom = Math.Clamp(Math.Min(zx, zy) * 0.96, 0.05, 32);
+        _offsetX = (ActualWidth - _image.PixelWidth * _zoom) / 2.0;
+        _offsetY = (ActualHeight - _image.PixelHeight * _zoom) / 2.0;
+        InvalidateVisual();
+    }
+
+    public void FocusComponent(AnnotationComponentInfo component)
+    {
+        _highlight = component;
+        if (_image is null)
+            return;
+        _zoom = Math.Clamp(Math.Min(ActualWidth / Math.Max(8, component.Width + 16), ActualHeight / Math.Max(8, component.Height + 16)), 0.2, 16);
+        _offsetX = ActualWidth / 2.0 - component.CenterX * _zoom;
+        _offsetY = ActualHeight / 2.0 - component.CenterY * _zoom;
+        InvalidateVisual();
+    }
+
+    public void RefreshOverlay()
+    {
+        RebuildOverlay();
+        InvalidateVisual();
+    }
+
+    protected override void OnRender(DrawingContext dc)
+    {
+        base.OnRender(dc);
+        dc.DrawRectangle((Brush)FindResource("BgCanvasBrush"), null, new Rect(0, 0, ActualWidth, ActualHeight));
+        if (_image is null)
+        {
+            var text = new FormattedText("尚未載入影像", System.Globalization.CultureInfo.CurrentCulture,
+                FlowDirection.LeftToRight, new Typeface("Microsoft JhengHei UI"), 14,
+                (Brush)FindResource("TextMutedBrush"), VisualTreeHelper.GetDpi(this).PixelsPerDip);
+            dc.DrawText(text, new Point(24, 24));
+            return;
+        }
+
+        dc.PushTransform(new TranslateTransform(_offsetX, _offsetY));
+        dc.PushTransform(new ScaleTransform(_zoom, _zoom));
+        dc.DrawImage(_image, new Rect(0, 0, _image.PixelWidth, _image.PixelHeight));
+        if (_overlay is not null)
+            dc.DrawImage(_overlay, new Rect(0, 0, _overlay.PixelWidth, _overlay.PixelHeight));
+
+        if (_highlight is not null)
+        {
+            var pen = new Pen((Brush)FindResource("AccentBlueBrush"), 1.6 / _zoom);
+            dc.DrawRectangle(null, pen, new Rect(_highlight.X, _highlight.Y, _highlight.Width, _highlight.Height));
+        }
+
+        DrawPreview(dc);
+        DrawBrushCursor(dc);
+        dc.Pop();
+        dc.Pop();
+    }
+
+    private void DrawPreview(DrawingContext dc)
+    {
+        var previewPen = new Pen((Brush)FindResource("AccentBlueBrush"), 1.2 / _zoom) { DashStyle = DashStyles.Dash };
+        if (_polyPoints.Count > 0)
+        {
+            var geo = new StreamGeometry();
+            using (var ctx = geo.Open())
+            {
+                ctx.BeginFigure(new Point(_polyPoints[0].X + 0.5, _polyPoints[0].Y + 0.5), false, false);
+                for (int i = 1; i < _polyPoints.Count; i++)
+                    ctx.LineTo(new Point(_polyPoints[i].X + 0.5, _polyPoints[i].Y + 0.5), true, false);
+            }
+
+            dc.DrawGeometry(null, previewPen, geo);
+        }
+
+        if (_freehand.Count > 1)
+        {
+            var geo = new StreamGeometry();
+            using (var ctx = geo.Open())
+            {
+                ctx.BeginFigure(new Point(_freehand[0].X + 0.5, _freehand[0].Y + 0.5), false, false);
+                for (int i = 1; i < _freehand.Count; i++)
+                    ctx.LineTo(new Point(_freehand[i].X + 0.5, _freehand[i].Y + 0.5), true, false);
+            }
+
+            dc.DrawGeometry(null, previewPen, geo);
+        }
+
+        if (_drawing && Tool == SegmentationCanvasTool.TwoPointCircle)
+        {
+            double r = Distance(_startPixel, _hoverPixel);
+            dc.DrawEllipse(null, previewPen, new Point(_startPixel.X + 0.5, _startPixel.Y + 0.5), r, r);
+        }
+
+        if (RoiPreview is { } roi && roi.Width > 0 && roi.Height > 0)
+        {
+            dc.DrawRectangle(null, new Pen((Brush)FindResource("StatusOkBrush"), 1.2 / _zoom),
+                new Rect(roi.X, roi.Y, roi.Width, roi.Height));
+        }
+    }
+
+    private void DrawBrushCursor(DrawingContext dc)
+    {
+        if (_editor is null)
+            return;
+        int size = _editor.BrushSize;
+        BrushStampEngine.GetSquareBounds(size, out int halfLow, out int halfHigh);
+        var pen = new Pen((Brush)FindResource("TextPrimaryBrush"), 1.0 / _zoom);
+        bool square = Tool is SegmentationCanvasTool.SquareBrush or SegmentationCanvasTool.SquareLineBrush
+                      || (_editor.EraserShape == EraserShape.Square && Tool == SegmentationCanvasTool.Eraser);
+        if (square)
+        {
+            dc.DrawRectangle(null, pen, new Rect(_hoverPixel.X - halfLow, _hoverPixel.Y - halfLow, halfLow + halfHigh + 1, halfLow + halfHigh + 1));
+        }
+        else
+        {
+            double r = size / 2.0;
+            dc.DrawEllipse(null, pen, new Point(_hoverPixel.X + 0.5, _hoverPixel.Y + 0.5), r, r);
+        }
+    }
+
+    private void RebuildOverlay()
+    {
+        if (_editor is null)
+        {
+            _overlay = null;
+            return;
+        }
+
+        _overlay = RgbImageBufferConverter.BuildOverlay(_editor.Canvas, _editor.Document.Palette, OverlayOpacity, _editor.SmartPreviewMask);
+    }
+
+    private void OnMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        var pos = e.GetPosition(this);
+        var img = ScreenToImage(pos);
+        var factor = e.Delta > 0 ? 1.15 : 1 / 1.15;
+        _zoom = Math.Clamp(_zoom * factor, 0.05, 32);
+        _offsetX = pos.X - img.X * _zoom;
+        _offsetY = pos.Y - img.Y * _zoom;
+        InvalidateVisual();
+        e.Handled = true;
+    }
+
+    private void OnMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        Focus();
+        var pixel = ToPixel(e.GetPosition(this));
+        _hoverPixel = pixel;
+        if (e.ChangedButton == MouseButton.Middle || Keyboard.IsKeyDown(Key.Space) || Tool == SegmentationCanvasTool.Pan)
+        {
+            _panning = true;
+            _lastPan = e.GetPosition(this);
+            CaptureMouse();
+            return;
+        }
+
+        if (_editor is null || e.ChangedButton != MouseButton.Left)
+            return;
+
+        if (RoiSelecting)
+        {
+            _drawing = true;
+            _startPixel = pixel;
+            CaptureMouse();
+            return;
+        }
+
+        if (e.ClickCount >= 2 && (Tool is SegmentationCanvasTool.PenFill or SegmentationCanvasTool.LineBrush or SegmentationCanvasTool.SquareLineBrush))
+        {
+            FinishPolyline();
+            return;
+        }
+
+        _drawing = true;
+        _startPixel = pixel;
+        _lastPixel = pixel;
+        CaptureMouse();
+
+        switch (Tool)
+        {
+            case SegmentationCanvasTool.CircleBrush:
+            case SegmentationCanvasTool.SquareBrush:
+                _editor.BrushShape = Tool == SegmentationCanvasTool.SquareBrush ? BrushShape.Square : BrushShape.Circle;
+                _editor.BeginStroke();
+                _editor.PaintStamp(pixel.X, pixel.Y);
+                RefreshOverlay();
+                break;
+            case SegmentationCanvasTool.Eraser:
+                _editor.BeginStroke();
+                _editor.EraseStamp(pixel.X, pixel.Y);
+                RefreshOverlay();
+                break;
+            case SegmentationCanvasTool.PencilFill:
+                _freehand.Clear();
+                _freehand.Add(pixel);
+                break;
+            case SegmentationCanvasTool.PenFill:
+            case SegmentationCanvasTool.LineBrush:
+            case SegmentationCanvasTool.SquareLineBrush:
+                if (_polyPoints.Count == 0)
+                    _polyPoints.Add(pixel);
+                else
+                    _polyPoints.Add(pixel);
+                InvalidateVisual();
+                break;
+            case SegmentationCanvasTool.MagicWand:
+                _editor.MagicWand(pixel.X, pixel.Y);
+                RefreshOverlay();
+                DocumentEdited?.Invoke();
+                _drawing = false;
+                break;
+            case SegmentationCanvasTool.SmartForeground:
+            case SegmentationCanvasTool.SmartBackground:
+                _freehand.Clear();
+                _freehand.Add(pixel);
+                break;
+        }
+    }
+
+    private void OnMouseMove(object sender, MouseEventArgs e)
+    {
+        var pos = e.GetPosition(this);
+        _hoverPixel = ToPixel(pos);
+        if (_panning)
+        {
+            _offsetX += pos.X - _lastPan.X;
+            _offsetY += pos.Y - _lastPan.Y;
+            _lastPan = pos;
+            InvalidateVisual();
+            return;
+        }
+
+        if (!_drawing || _editor is null)
+        {
+            InvalidateVisual();
+            return;
+        }
+
+        var pixel = _hoverPixel;
+        if (RoiSelecting)
+        {
+            int x = Math.Min(_startPixel.X, pixel.X);
+            int y = Math.Min(_startPixel.Y, pixel.Y);
+            RoiPreview = new MaskRect(x, y, Math.Abs(pixel.X - _startPixel.X) + 1, Math.Abs(pixel.Y - _startPixel.Y) + 1);
+            InvalidateVisual();
+            return;
+        }
+
+        switch (Tool)
+        {
+            case SegmentationCanvasTool.CircleBrush:
+            case SegmentationCanvasTool.SquareBrush:
+                _editor.PaintLine(_lastPixel.X, _lastPixel.Y, pixel.X, pixel.Y, Tool == SegmentationCanvasTool.SquareBrush);
+                _lastPixel = pixel;
+                RefreshOverlay();
+                break;
+            case SegmentationCanvasTool.Eraser:
+                if (_editor.EraserShape == EraserShape.Line)
+                    _editor.EraseLine(_lastPixel.X, _lastPixel.Y, pixel.X, pixel.Y);
+                else
+                    _editor.EraseLine(_lastPixel.X, _lastPixel.Y, pixel.X, pixel.Y);
+                _lastPixel = pixel;
+                RefreshOverlay();
+                break;
+            case SegmentationCanvasTool.PencilFill:
+            case SegmentationCanvasTool.SmartForeground:
+            case SegmentationCanvasTool.SmartBackground:
+                if (_freehand.Count == 0 || _freehand[^1] != pixel)
+                    _freehand.Add(pixel);
+                InvalidateVisual();
+                break;
+            default:
+                InvalidateVisual();
+                break;
+        }
+    }
+
+    private void OnMouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if (_panning)
+        {
+            _panning = false;
+            ReleaseMouseCapture();
+            return;
+        }
+
+        if (!_drawing || _editor is null)
+            return;
+
+        var pixel = ToPixel(e.GetPosition(this));
+        if (RoiSelecting)
+        {
+            int x = Math.Min(_startPixel.X, pixel.X);
+            int y = Math.Min(_startPixel.Y, pixel.Y);
+            RoiPreview = new MaskRect(x, y, Math.Abs(pixel.X - _startPixel.X) + 1, Math.Abs(pixel.Y - _startPixel.Y) + 1);
+            _editor.MagicRoi = RoiPreview;
+            RoiSelecting = false;
+            StatusHint?.Invoke($"已設定魔術棒／智能標注 ROI：{RoiPreview.Value.Width}×{RoiPreview.Value.Height}");
+            _drawing = false;
+            ReleaseMouseCapture();
+            InvalidateVisual();
+            return;
+        }
+
+        switch (Tool)
+        {
+            case SegmentationCanvasTool.CircleBrush:
+            case SegmentationCanvasTool.SquareBrush:
+            case SegmentationCanvasTool.Eraser:
+                _editor.EndStroke();
+                DocumentEdited?.Invoke();
+                break;
+            case SegmentationCanvasTool.PencilFill:
+                if (_freehand.Count >= 3)
+                {
+                    _editor.FillPolygon(_freehand);
+                    DocumentEdited?.Invoke();
+                    RefreshOverlay();
+                }
+
+                _freehand.Clear();
+                break;
+            case SegmentationCanvasTool.TwoPointCircle:
+                _editor.FillCircle(_startPixel.X, _startPixel.Y, Distance(_startPixel, pixel));
+                DocumentEdited?.Invoke();
+                RefreshOverlay();
+                break;
+            case SegmentationCanvasTool.SmartForeground:
+            case SegmentationCanvasTool.SmartBackground:
+                if (_freehand.Count > 0)
+                {
+                    _editor.AddSmartStroke(
+                        Tool == SegmentationCanvasTool.SmartForeground ? SmartStrokeKind.Foreground : SmartStrokeKind.Background,
+                        _freehand,
+                        Math.Max(1, _editor.BrushSize / 2));
+                    StatusHint?.Invoke("已加入智能標注筆劃，請按「預覽」查看結果。");
+                }
+
+                _freehand.Clear();
+                break;
+        }
+
+        _drawing = false;
+        ReleaseMouseCapture();
+        RefreshOverlay();
+    }
+
+    public void FinishPolyline()
+    {
+        if (_editor is null || _polyPoints.Count == 0)
+            return;
+        if (Tool == SegmentationCanvasTool.PenFill)
+        {
+            _editor.FillPolygon(_polyPoints);
+        }
+        else
+        {
+            _editor.BeginStroke();
+            bool square = Tool == SegmentationCanvasTool.SquareLineBrush;
+            for (int i = 1; i < _polyPoints.Count; i++)
+                _editor.PaintLine(_polyPoints[i - 1].X, _polyPoints[i - 1].Y, _polyPoints[i].X, _polyPoints[i].Y, square);
+            if (_polyPoints.Count == 1)
+                _editor.PaintStamp(_polyPoints[0].X, _polyPoints[0].Y);
+            _editor.EndStroke();
+        }
+
+        _polyPoints.Clear();
+        DocumentEdited?.Invoke();
+        RefreshOverlay();
+    }
+
+    public void CancelPreview()
+    {
+        _polyPoints.Clear();
+        _freehand.Clear();
+        InvalidateVisual();
+    }
+
+    private MaskPoint ToPixel(Point screen)
+    {
+        var img = ScreenToImage(screen);
+        int x = (int)Math.Floor(img.X);
+        int y = (int)Math.Floor(img.Y);
+        if (_image is not null)
+        {
+            x = Math.Clamp(x, 0, _image.PixelWidth - 1);
+            y = Math.Clamp(y, 0, _image.PixelHeight - 1);
+        }
+
+        return new MaskPoint(x, y);
+    }
+
+    private Point ScreenToImage(Point screen) => new((screen.X - _offsetX) / _zoom, (screen.Y - _offsetY) / _zoom);
+
+    private static double Distance(MaskPoint a, MaskPoint b)
+    {
+        double dx = a.X - b.X;
+        double dy = a.Y - b.Y;
+        return Math.Sqrt(dx * dx + dy * dy);
+    }
+}

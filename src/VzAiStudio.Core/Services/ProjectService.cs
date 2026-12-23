@@ -78,6 +78,7 @@ public sealed class ProjectService
     public OpenProjectState Open(string projectRoot)
     {
         var root = RequireProjectRoot(projectRoot);
+        ProjectLayout.EnsureProjectFolders(root);
         var document = LoadDocument(root);
         var tags = new TagService(this).Load(root);
         var catalog = LoadCatalog(root, tags);

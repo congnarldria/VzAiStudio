@@ -31,7 +31,9 @@ public sealed class ToolRegistryTests
             Assert.False(string.IsNullOrWhiteSpace(item.IconKey));
             Assert.False(string.IsNullOrWhiteSpace(item.PlannedStageText));
             Assert.InRange(item.PlannedStage, 4, 15);
-            if (item.TypeId == ToolRegistry.ViewConverterTypeId)
+            if (item.TypeId == ToolRegistry.ViewConverterTypeId ||
+                item.TypeId == "segment" ||
+                item.TypeId == ToolRegistry.SmartLabelTypeId)
                 Assert.True(item.AlgorithmImplemented);
             else
                 Assert.False(item.AlgorithmImplemented);
@@ -55,7 +57,8 @@ public sealed class ToolRegistryTests
         Assert.Equal(FlowTrainingKind.LightweightModeling, ToolRegistry.GetRequired("el-classify").TrainingKind);
         Assert.Equal(FlowPortArity.Multiple, ToolRegistry.GetRequired(ToolRegistry.RegionCalcTypeId).InputArity);
         Assert.Equal(ToolItemRole.AttachedCapability, ToolRegistry.GetRequired(ToolRegistry.SmartLabelTypeId).Role);
-        Assert.False(ToolRegistry.GetRequired(ToolRegistry.SmartLabelTypeId).ShellReady);
+        Assert.True(ToolRegistry.GetRequired(ToolRegistry.SmartLabelTypeId).ShellReady);
+        Assert.True(ToolRegistry.GetRequired("segment").AlgorithmImplemented);
         Assert.Contains("綜合判定", ToolRegistry.ViewConverterRuleSummary);
     }
 

@@ -46,6 +46,42 @@ public static class AtomicFileWriter
         }
     }
 
+    /// <summary>以原子替換寫入二進位內容，供遮罩 RLE 檔使用。</summary>
+    public static void WriteAllBytes(string destinationPath, byte[] contents)
+    {
+        ArgumentNullException.ThrowIfNull(destinationPath);
+        ArgumentNullException.ThrowIfNull(contents);
+
+        var fullPath = PathGuard.NormalizeRoot(destinationPath, "寫入目標");
+        var directory = Path.GetDirectoryName(fullPath);
+        if (string.IsNullOrWhiteSpace(directory))
+            throw new StudioException($"無法判斷寫入目錄：{destinationPath}");
+
+        Directory.CreateDirectory(directory);
+
+        var tempPath = Path.Combine(directory, $".{Path.GetFileName(fullPath)}.{Guid.NewGuid():N}.tmp");
+        try
+        {
+            using (var stream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                stream.Write(contents, 0, contents.Length);
+                stream.Flush(flushToDisk: true);
+            }
+
+            ReplaceOrMove(tempPath, fullPath);
+        }
+        catch (StudioException)
+        {
+            TryDelete(tempPath);
+            throw;
+        }
+        catch (Exception ex)
+        {
+            TryDelete(tempPath);
+            throw new StudioException($"寫入檔案失敗：{destinationPath}\n{ex.Message}", ex);
+        }
+    }
+
     public static void CopyFileAtomic(string sourcePath, string destinationPath)
     {
         if (!File.Exists(sourcePath))

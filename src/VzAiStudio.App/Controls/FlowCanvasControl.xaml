@@ -21,7 +21,7 @@
                               Unchecked="OnConnectModeChanged" />
                 <Button Content="復原" Style="{StaticResource FlowToolbarButtonStyle}" Click="OnUndoClick" ToolTip="Ctrl+Z（焦點在流程畫布時）" />
                 <Button Content="重做" Style="{StaticResource FlowToolbarButtonStyle}" Click="OnRedoClick" ToolTip="Ctrl+Y（焦點在流程畫布時）" />
-                <Button Content="開啟視圖轉換器" Style="{StaticResource FlowToolbarButtonStyle}" Click="OnOpenShellClick" ToolTip="雙擊視圖轉換器節點亦可開啟" />
+                <Button Content="開啟節點工作區" Style="{StaticResource FlowToolbarButtonStyle}" Click="OnOpenShellClick" ToolTip="雙擊視圖轉換器或分割節點亦可開啟" />
             </StackPanel>
             <TextBlock x:Name="HintText"
                        DockPanel.Dock="Right"

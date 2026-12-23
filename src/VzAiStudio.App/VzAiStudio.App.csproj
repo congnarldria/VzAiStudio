@@ -9,8 +9,8 @@
     <AssemblyName>VzAiStudio.App</AssemblyName>
     <RootNamespace>VzAiStudio.App</RootNamespace>
     <Product>VzAiStudio</Product>
-    <Description>VzAiStudio 獨立工業視覺工作站（第 5 階段：視圖轉換器與自動切分視圖）</Description>
-    <Version>0.5.0</Version>
+    <Description>VzAiStudio 獨立工業視覺工作站（第 6 階段：分割標注與智能標注）</Description>
+    <Version>0.6.0</Version>
     <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
 

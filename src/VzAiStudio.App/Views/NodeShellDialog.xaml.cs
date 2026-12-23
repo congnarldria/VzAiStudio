@@ -32,7 +32,9 @@ public partial class NodeShellDialog : Window
             $"備註：{(string.IsNullOrWhiteSpace(node.Notes) ? "（無）" : node.Notes)}\n\n" +
             $"{descriptor.Description}\n\n" +
             (descriptor.AlgorithmImplemented
-                ? "此節點的第 5 階段功能已完成，請從流程畫布開啟視圖轉換器。\n"
+                ? (string.Equals(descriptor.TypeId, "segment", StringComparison.OrdinalIgnoreCase)
+                    ? "此節點的第 6 階段標注功能已完成，請從流程畫布開啟分割標注工作區。訓練與推理預計第 7 階段。\n"
+                    : "此節點的本階段功能已完成，請從流程畫布開啟對應工作區。\n")
                 : $"這一階段還沒做（預計第 {descriptor.PlannedStage} 階段）。\n") +
             $"{descriptor.PlannedStageText}。\n" +
             "標注、訓練、推理或綜合判定條件仍待後續階段。";
