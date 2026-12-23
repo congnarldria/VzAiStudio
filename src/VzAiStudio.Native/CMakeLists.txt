@@ -45,9 +45,12 @@ if(VZ_WITH_LIBTORCH)
     list(APPEND CMAKE_PREFIX_PATH "${VZ_LIBTORCH_DIR}")
   endif()
 
-  # find_package(Torch) 在 Windows 上可能因找不到 CUDA 12.6 Toolkit 而失敗。
-  # 失敗時改走手動匯入 include 與 .lib，避開 nvcc 11.2 vs cu126 衝突。
-  find_package(Torch QUIET)
+  # Windows 上 TorchConfig.cmake 會呼叫 enable_language(CUDA)，遇到本機舊版 nvcc（如 11.2 vs cu126）
+  # 會直接 FATAL_ERROR 而不會回到 fallback。所以在 Windows 上直接走手動匯入純 C++ include 與 .lib！
+  option(VZ_USE_FIND_PACKAGE_TORCH "是否呼叫 find_package(Torch)（Windows 預設 OFF 以避開 nvcc 版本衝突）" OFF)
+  if(NOT WIN32 OR VZ_USE_FIND_PACKAGE_TORCH)
+    find_package(Torch QUIET)
+  endif()
   if(Torch_FOUND)
     set(VZ_LIBTORCH_FOUND TRUE)
     message(STATUS "VzAiStudio.Native：已透過 find_package(Torch) 找到 LibTorch")

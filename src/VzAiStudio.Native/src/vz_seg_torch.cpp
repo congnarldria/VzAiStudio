@@ -22,9 +22,10 @@
 #endif
 
 #if VZ_LIBTORCH_HAS_CUDA
-#include <ATen/cuda/CUDAContext.h>
-#include <c10/cuda/CUDAStream.h>
 #include <torch/cuda.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 #endif
 
 #ifdef VZ_WITH_LIBTORCH
@@ -115,9 +116,29 @@ std::string normalize_device_mode(std::string mode, bool prefer_cuda) {
     return prefer_cuda ? "auto" : "cpu";
 }
 
+#if VZ_LIBTORCH_HAS_CUDA && defined(_WIN32)
+bool ensure_torch_cuda_loaded() {
+    static bool attempted = false;
+    static bool loaded = false;
+    if (attempted) return loaded;
+    attempted = true;
+    // 無 NVIDIA 驅動的純 CPU 電腦不載入 torch_cuda.dll，避免啟動期失敗。
+    HMODULE nv = LoadLibraryA("nvcuda.dll");
+    if (!nv) return false;
+    // MSVC 連結器若未看到直接呼叫 torch_cuda 匯出符號，不會把它寫進匯入表；
+    // 主動 LoadLibrary 後 LibTorch 才會註冊 CUDA 後端並讓 torch::cuda::is_available() 回傳 true。
+    HMODULE tc = LoadLibraryA("torch_cuda.dll");
+    loaded = (tc != nullptr);
+    return loaded;
+}
+#endif
+
 bool cuda_available_safe() {
 #if VZ_LIBTORCH_HAS_CUDA
     try {
+#ifdef _WIN32
+        if (!ensure_torch_cuda_loaded()) return false;
+#endif
         return torch::cuda::is_available() && torch::cuda::device_count() > 0;
     } catch (...) {
         return false;
@@ -195,17 +216,53 @@ DeviceChoice resolve_device(const std::string& mode_in, bool prefer_cuda, bool w
     return c;
 }
 
+#if VZ_LIBTORCH_HAS_CUDA && defined(_WIN32)
+bool query_nvcuda_info(int index, std::string& out_name, double& out_total_mb, double& out_free_mb) {
+    HMODULE mod = LoadLibraryA("nvcuda.dll");
+    if (!mod) return false;
+    using fn_cuInit = int(__stdcall*)(unsigned int);
+    using fn_cuDeviceGet = int(__stdcall*)(int*, int);
+    using fn_cuDeviceGetName = int(__stdcall*)(char*, int, int);
+    using fn_cuDeviceTotalMem_v2 = int(__stdcall*)(size_t*, int);
+    using fn_cuMemGetInfo_v2 = int(__stdcall*)(size_t*, size_t*);
+    auto cuInit_p = reinterpret_cast<fn_cuInit>(GetProcAddress(mod, "cuInit"));
+    auto cuDeviceGet_p = reinterpret_cast<fn_cuDeviceGet>(GetProcAddress(mod, "cuDeviceGet"));
+    auto cuDeviceGetName_p = reinterpret_cast<fn_cuDeviceGetName>(GetProcAddress(mod, "cuDeviceGetName"));
+    auto cuDeviceTotalMem_p = reinterpret_cast<fn_cuDeviceTotalMem_v2>(GetProcAddress(mod, "cuDeviceTotalMem_v2"));
+    auto cuMemGetInfo_p = reinterpret_cast<fn_cuMemGetInfo_v2>(GetProcAddress(mod, "cuMemGetInfo_v2"));
+    if (!cuInit_p || !cuDeviceGet_p || !cuDeviceGetName_p) return false;
+    if (cuInit_p(0) != 0) return false;
+    int dev = 0;
+    if (cuDeviceGet_p(&dev, index) != 0) return false;
+    char buf[256] = {};
+    if (cuDeviceGetName_p(buf, sizeof(buf) - 1, dev) == 0 && buf[0] != '\0')
+        out_name = buf;
+    if (cuDeviceTotalMem_p) {
+        size_t total = 0;
+        if (cuDeviceTotalMem_p(&total, dev) == 0)
+            out_total_mb = static_cast<double>(total) / (1024.0 * 1024.0);
+    }
+    if (cuMemGetInfo_p) {
+        size_t free_b = 0, total_b = 0;
+        if (cuMemGetInfo_p(&free_b, &total_b) == 0)
+            out_free_mb = static_cast<double>(free_b) / (1024.0 * 1024.0);
+    }
+    return true;
+}
+#endif
+
 std::string device_name(const torch::Device& d) {
     if (d.is_cuda()) {
-#if VZ_LIBTORCH_HAS_CUDA
+#if VZ_LIBTORCH_HAS_CUDA && defined(_WIN32)
         try {
-            auto* prop = at::cuda::getDeviceProperties(d.index());
-            if (prop && prop->name[0] != '\0')
-                return prop->name;
+            std::string name;
+            double total_mb = 0, free_mb = 0;
+            if (query_nvcuda_info(d.index(), name, total_mb, free_mb) && !name.empty())
+                return name;
         } catch (...) {
         }
 #endif
-        return "CUDA:0";
+        return "CUDA:" + std::to_string(d.index());
     }
     return "CPU";
 }
@@ -427,7 +484,6 @@ UNet make_model(const std::string& arch, const std::string& channel_mode, int nu
 void save_module(UNet& model, const std::string& path) {
     // 一律存成 CPU 權重，之後可在純 CPU 機器以 map_location 載入。
     model->to(torch::kCPU);
-    model->to(torch::kFloat32);
     torch::serialize::OutputArchive archive;
     model->save(archive);
     archive.save_to(path);
@@ -439,7 +495,6 @@ void load_module(UNet& model, const std::string& path, const torch::Device& devi
     archive.load_from(path, device);
     model->load(archive);
     model->to(device);
-    model->to(torch::kFloat32);
 }
 
 // 最近鄰縮放到目標尺寸
@@ -801,16 +856,18 @@ EngineResult probe_device() {
     double vram_free = 0;
 #if VZ_LIBTORCH_HAS_CUDA
     try {
-        cuda = torch::cuda::is_available();
+        cuda = cuda_available_safe();
         count = cuda ? static_cast<int>(torch::cuda::device_count()) : 0;
         if (count > 0) {
             name = device_name(torch::Device(torch::kCUDA, 0));
+#ifdef _WIN32
             try {
-                auto* prop = at::cuda::getDeviceProperties(0);
-                if (prop)
-                    vram_total = static_cast<double>(prop->totalGlobalMem) / (1024.0 * 1024.0);
+                std::string drv_name;
+                query_nvcuda_info(0, drv_name, vram_total, vram_free);
+                if (!drv_name.empty()) name = drv_name;
             } catch (...) {
             }
+#endif
         }
     } catch (const std::exception& ex) {
         cuda = false;
@@ -1170,11 +1227,17 @@ EngineResult infer_segmentation(
         }
         torch::Tensor logits;
         if (cfg.use_fp16 && choice.use_cuda && device.is_cuda()) {
-            model->to(torch::kFloat16);
+            for (auto& p : model->parameters()) p.set_data(p.to(torch::kFloat16));
+            for (auto& b : model->buffers()) {
+                if (b.is_floating_point()) b.set_data(b.to(torch::kFloat16));
+            }
             logits = model->forward(input.to(torch::kFloat16)).to(torch::kFloat32);
         } else {
             // CPU 一律 float32，停用僅限 CUDA 的半精度。
-            model->to(torch::kFloat32);
+            for (auto& p : model->parameters()) p.set_data(p.to(torch::kFloat32));
+            for (auto& b : model->buffers()) {
+                if (b.is_floating_point()) b.set_data(b.to(torch::kFloat32));
+            }
             logits = model->forward(input.to(torch::kFloat32));
         }
         if (cfg.stable_transform) {
@@ -1206,7 +1269,7 @@ EngineResult infer_segmentation(
         if (device.is_cuda()) {
             try {
                 // 確保非同步 CUDA 工作完成後再回報耗時。
-                c10::cuda::getCurrentCUDAStream().synchronize();
+                torch::cuda::synchronize(device.index());
             } catch (...) {
             }
         }
