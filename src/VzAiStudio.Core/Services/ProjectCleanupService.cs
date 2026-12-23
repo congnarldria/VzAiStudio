@@ -83,6 +83,7 @@ public sealed class ProjectCleanupService
             relative.StartsWith(StudioFormat.LabelsFolderName + "/", StringComparison.OrdinalIgnoreCase) ||
             relative.StartsWith(StudioFormat.VersionsFolderName + "/", StringComparison.OrdinalIgnoreCase) ||
             relative.Equals(StudioFormat.ProjectDescriptorFileName, StringComparison.OrdinalIgnoreCase) ||
+            relative.Equals(StudioFormat.TagCatalogFileName, StringComparison.OrdinalIgnoreCase) ||
             relative.Equals(StudioFormat.ThumbnailFileName, StringComparison.OrdinalIgnoreCase))
         {
             throw new StudioException($"清理程序拒絕刪除受保護檔案：{relative}");

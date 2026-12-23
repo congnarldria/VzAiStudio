@@ -1,6 +1,7 @@
 using VzAiStudio.Core.Abstractions;
 using VzAiStudio.Core.Exceptions;
 using VzAiStudio.Core.Format;
+using VzAiStudio.Core.Imaging;
 using VzAiStudio.Core.IO;
 using VzAiStudio.Core.Models;
 
@@ -54,14 +55,17 @@ public sealed class ProjectService
             FormatVersion = StudioFormat.CurrentFormatVersion
         };
 
+        var tags = TagService.CreateEmpty();
         SaveDocument(projectRoot, document);
         SaveCatalog(projectRoot, catalog);
+        new TagService(this).Save(projectRoot, tags);
 
         return new OpenProjectState
         {
             RootPath = projectRoot,
             Document = document,
-            Catalog = catalog
+            Catalog = catalog,
+            Tags = tags
         };
     }
 
@@ -72,7 +76,8 @@ public sealed class ProjectService
     {
         var root = RequireProjectRoot(projectRoot);
         var document = LoadDocument(root);
-        var catalog = LoadCatalog(root);
+        var tags = new TagService(this).Load(root);
+        var catalog = LoadCatalog(root, tags);
         RefreshCatalogAgainstDisk(root, catalog, persist: true);
 
         PendingRollbackDocument? pending = null;
@@ -80,10 +85,11 @@ public sealed class ProjectService
         if (File.Exists(pendingPath))
         {
             pending = JsonFileStore.Read<PendingRollbackDocument>(pendingPath, "待套用回退標記");
-            ApplyPendingRollback(root, document, catalog, pending);
+            ApplyPendingRollback(root, document, catalog, tags, pending);
             pending = null;
             document = LoadDocument(root);
-            catalog = LoadCatalog(root);
+            tags = new TagService(this).Load(root);
+            catalog = LoadCatalog(root, tags);
         }
 
         return new OpenProjectState
@@ -91,6 +97,7 @@ public sealed class ProjectService
             RootPath = root,
             Document = document,
             Catalog = catalog,
+            Tags = tags,
             PendingRollback = pending
         };
     }
@@ -102,7 +109,8 @@ public sealed class ProjectService
     {
         var root = RequireProjectRoot(projectRoot);
         var document = LoadDocument(root);
-        var catalog = LoadCatalog(root);
+        var tags = new TagService(this).Load(root);
+        var catalog = LoadCatalog(root, tags);
         RefreshCatalogAgainstDisk(root, catalog, persist: false);
 
         PendingRollbackDocument? pending = null;
@@ -115,6 +123,7 @@ public sealed class ProjectService
             RootPath = root,
             Document = document,
             Catalog = catalog,
+            Tags = tags,
             PendingRollback = pending
         };
     }
@@ -127,7 +136,7 @@ public sealed class ProjectService
         return document;
     }
 
-    public ImageCatalogDocument LoadCatalog(string projectRoot)
+    public ImageCatalogDocument LoadCatalog(string projectRoot, TagCatalogDocument? tags = null)
     {
         var path = ProjectLayout.CatalogPath(projectRoot);
         if (!File.Exists(path))
@@ -143,6 +152,7 @@ public sealed class ProjectService
 
         var catalog = JsonFileStore.Read<ImageCatalogDocument>(path, "影像清單");
         ProjectLayout.ValidateCatalog(catalog, path);
+        CatalogNormalizer.NormalizeCatalog(catalog, tags);
         return catalog;
     }
 
@@ -256,6 +266,7 @@ public sealed class ProjectService
             if (knownNames.Contains(fileName))
                 continue;
 
+            ImageDimensionReader.TryRead(file, out int width, out int height);
             var record = new ProjectImageRecord
             {
                 Id = Guid.NewGuid().ToString("N"),
@@ -264,7 +275,11 @@ public sealed class ProjectService
                 ContentHash = FileHash.ComputeSha256(file),
                 FileSizeBytes = new FileInfo(file).Length,
                 ImportedUtc = _clock.UtcNow,
-                IsMissing = false
+                IsMissing = false,
+                DisplayIndex = CatalogNormalizer.NextDisplayIndex(catalog),
+                Width = width,
+                Height = height,
+                JudgmentStatus = JudgmentStatus.Unknown
             };
             catalog.Images.Add(record);
             knownNames.Add(fileName);
@@ -354,6 +369,12 @@ public sealed class ProjectService
             {
                 var fullPath = ResolveImagePath(projectRoot, image);
                 image.IsMissing = !File.Exists(fullPath);
+                if (!image.IsMissing && (image.Width <= 0 || image.Height <= 0) &&
+                    ImageDimensionReader.TryRead(fullPath, out int width, out int height))
+                {
+                    image.Width = width;
+                    image.Height = height;
+                }
             }
             catch (StudioException)
             {
@@ -369,11 +390,13 @@ public sealed class ProjectService
         string projectRoot,
         ProjectDocument document,
         ImageCatalogDocument catalog,
+        TagCatalogDocument tags,
         PendingRollbackDocument pending)
     {
         var versions = new VersionService(_clock);
-        versions.ApplySnapshotToWorkingCopy(projectRoot, pending.TargetVersionId, document, catalog);
+        versions.ApplySnapshotToWorkingCopy(projectRoot, pending.TargetVersionId, document, catalog, tags);
         SaveCatalog(projectRoot, catalog);
+        new TagService(this).Save(projectRoot, tags);
         document.CurrentVersionId = pending.TargetVersionId;
         SaveDocument(projectRoot, document);
 

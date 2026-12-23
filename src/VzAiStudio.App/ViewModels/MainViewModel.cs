@@ -6,6 +6,7 @@ using System.Windows.Media.Imaging;
 using VzAiStudio.App.Models;
 using VzAiStudio.App.Services;
 using VzAiStudio.Core.Exceptions;
+using VzAiStudio.Core.Gallery;
 using VzAiStudio.Core.Imaging;
 using VzAiStudio.Core.Models;
 using VzAiStudio.Core.Services;
@@ -13,23 +14,31 @@ using VzAiStudio.Core.Services;
 namespace VzAiStudio.App.ViewModels;
 
 /// <summary>
-/// 主視窗 ViewModel：保留第 1 階段畫布／圖庫能力，並串接第 2 階段工作區、專案、版本與匯入。
+/// 主視窗 ViewModel：保留畫布與工程能力，並串接第 3 階段圖庫篩選排序、Tag 與右鍵。
 /// 檔案讀寫一律交給 Core 的 StudioSession。
 /// </summary>
-public sealed class MainViewModel : ViewModelBase
+public sealed partial class MainViewModel : ViewModelBase
 {
     private readonly ImageLoaderService _imageLoader = new();
     private readonly ThumbnailService _thumbnailService = new();
     private readonly WpfProjectThumbnailWriter _projectThumbnailWriter = new();
     private readonly HashSet<string> _loadedPaths = new(StringComparer.OrdinalIgnoreCase);
     private readonly StudioSession _session;
+    private readonly List<ImageItem> _sourceImages = new();
+    private readonly List<ImageItem> _selectedGalleryImages = new();
+    private readonly GalleryQueryState _galleryQuery = new();
+    private CancellationTokenSource? _catalogSaveCts;
 
     private ImageItem? _selectedImage;
     private BitmapSource? _currentBitmap;
     private double _zoom = 1.0;
     private string _cursorCoordsText = "X: --  Y: --";
     private string _cursorPixelValueText = "像素值: --";
-    private string _statusMessage = "就緒（第 2 階段）— 可開啟影像，或先建立／載入工作區與專案";
+    private string _statusMessage = "就緒（第 3 階段）— 可開啟影像，或先建立／載入工作區與專案";
+    private string _galleryCountText = "顯示 0 / 共 0";
+    private string _galleryFilterSummary = "未套用篩選";
+    private GallerySortField _selectedSortField = GallerySortField.DisplayIndex;
+    private bool _sortDescending;
     private OpenedProjectItem? _selectedOpenedProject;
 
     private bool _showCrosshair = true;
@@ -52,6 +61,7 @@ public sealed class MainViewModel : ViewModelBase
     public event Action? RequestImportMultipleImagesDialog;
     public event Action? RequestImportFolderDialog;
     public event Action? RequestOpenAboutDialog;
+    public event Action? RequestOpenShortcutsDialog;
     public event Action? RequestOpenReferenceLinksDialog;
     public event Action? RequestExitApp;
     public event Action? RequestCreateWorkspace;
@@ -77,6 +87,7 @@ public sealed class MainViewModel : ViewModelBase
     public ICommand ZoomOutCommand { get; }
     public ICommand NotImplementedCommand { get; }
     public ICommand ShowAboutCommand { get; }
+    public ICommand ShowShortcutsCommand { get; private set; } = null!;
     public ICommand ShowReferenceLinksCommand { get; }
     public ICommand ExitCommand { get; }
 
@@ -99,6 +110,20 @@ public sealed class MainViewModel : ViewModelBase
     public ICommand ManageVersionsCommand { get; }
     public ICommand CleanupProjectCommand { get; }
     public ICommand ReopenProjectCommand { get; }
+    public ICommand OpenGalleryFilterCommand { get; private set; } = null!;
+    public ICommand ResetGalleryCommand { get; private set; } = null!;
+    public ICommand OpenTagManagerCommand { get; private set; } = null!;
+    public ICommand ToggleSortDirectionCommand { get; private set; } = null!;
+    public ICommand ToggleHotkeyTagCommand { get; private set; } = null!;
+    public ICommand SetProjectThumbnailFromSelectionCommand { get; private set; } = null!;
+    public ICommand RevealInExplorerCommand { get; private set; } = null!;
+    public ICommand CopyFileNameCommand { get; private set; } = null!;
+    public ICommand CopyFullPathCommand { get; private set; } = null!;
+    public ICommand ExportSelectedImagesCommand { get; private set; } = null!;
+    public ICommand RemoveSelectedImagesCommand { get; private set; } = null!;
+    public ICommand ShowSelectedImageDetailsCommand { get; private set; } = null!;
+    public ICommand ApplyImageTagCommand { get; private set; } = null!;
+    public ICommand RemoveImageTagCommand { get; private set; } = null!;
 
     public MainViewModel()
     {
@@ -120,6 +145,7 @@ public sealed class MainViewModel : ViewModelBase
         ZoomOutCommand = new RelayCommand(() => RequestZoomOut?.Invoke(), () => CurrentBitmap is not null);
         NotImplementedCommand = new RelayCommand(OnNotImplemented);
         ShowAboutCommand = new RelayCommand(() => RequestOpenAboutDialog?.Invoke());
+        ShowShortcutsCommand = new RelayCommand(() => RequestOpenShortcutsDialog?.Invoke());
         ShowReferenceLinksCommand = new RelayCommand(() => RequestOpenReferenceLinksDialog?.Invoke());
         ExitCommand = new RelayCommand(() => RequestExitApp?.Invoke());
 
@@ -142,6 +168,7 @@ public sealed class MainViewModel : ViewModelBase
         ManageVersionsCommand = new RelayCommand(() => RequestManageVersionsDialog?.Invoke(), () => HasOpenProject);
         CleanupProjectCommand = new RelayCommand(CleanupProject, () => HasOpenProject);
         ReopenProjectCommand = new RelayCommand(ReopenProject, () => HasOpenProject);
+        InitializeGalleryCommands();
     }
 
     public StudioSession Session => _session;
@@ -244,6 +271,59 @@ public sealed class MainViewModel : ViewModelBase
     }
 
     public int GalleryCount => GalleryImages.Count;
+    public int GalleryTotalCount => _sourceImages.Count;
+    public string GalleryCountText
+    {
+        get => _galleryCountText;
+        private set => SetProperty(ref _galleryCountText, value);
+    }
+
+    public string GalleryFilterSummary
+    {
+        get => _galleryFilterSummary;
+        private set => SetProperty(ref _galleryFilterSummary, value);
+    }
+
+    public IReadOnlyList<GallerySortOption> SortFieldOptions { get; } =
+    [
+        new(GallerySortField.DisplayIndex, "預設序號（ID）"),
+        new(GallerySortField.FileName, "檔名（自然排序）"),
+        new(GallerySortField.ImportedUtc, "匯入時間"),
+        new(GallerySortField.FileSize, "檔案大小"),
+        new(GallerySortField.Resolution, "解析度（寬×高）"),
+        new(GallerySortField.TagCount, "Tag 數量"),
+        new(GallerySortField.JudgmentStatus, "判定狀態")
+    ];
+
+    public GallerySortField SelectedSortField
+    {
+        get => _selectedSortField;
+        set
+        {
+            if (SetProperty(ref _selectedSortField, value))
+            {
+                _galleryQuery.SortField = value;
+                ApplyGalleryQuery(keepSelection: true);
+            }
+        }
+    }
+
+    public bool SortDescending
+    {
+        get => _sortDescending;
+        set
+        {
+            if (SetProperty(ref _sortDescending, value))
+            {
+                _galleryQuery.SortDirection = value ? GallerySortDirection.Descending : GallerySortDirection.Ascending;
+                OnPropertyChanged(nameof(SortDirectionText));
+                ApplyGalleryQuery(keepSelection: true);
+            }
+        }
+    }
+
+    public string SortDirectionText => SortDescending ? "降冪" : "升冪";
+    public IReadOnlyList<ImageItem> SelectedGalleryImages => _selectedGalleryImages;
 
     public string ImageInfoSummary
     {
@@ -721,7 +801,7 @@ public sealed class MainViewModel : ViewModelBase
                 continue;
             }
 
-            var existing = GalleryImages.FirstOrDefault(i => i.FilePath.Equals(path, StringComparison.OrdinalIgnoreCase));
+            var existing = _sourceImages.FirstOrDefault(i => i.FilePath.Equals(path, StringComparison.OrdinalIgnoreCase));
             if (existing is not null)
             {
                 firstTarget ??= existing;
@@ -731,8 +811,8 @@ public sealed class MainViewModel : ViewModelBase
             long size = 0;
             try { size = new FileInfo(path).Length; } catch { }
 
-            var item = new ImageItem(GalleryImages.Count + 1, path, size);
-            GalleryImages.Add(item);
+            var item = new ImageItem(_sourceImages.Count + 1, path, size);
+            _sourceImages.Add(item);
             _loadedPaths.Add(path);
             firstTarget ??= item;
             addedCount++;
@@ -740,14 +820,14 @@ public sealed class MainViewModel : ViewModelBase
             _ = LoadThumbnailForItemAsync(item);
         }
 
-        OnPropertyChanged(nameof(GalleryCount));
+        ApplyGalleryQuery(keepSelection: false);
         RelayCommand.RaiseCanExecuteChanged();
 
         if (selectFirstNew && firstTarget is not null)
             SelectedImage = firstTarget;
 
         if (addedCount > 0)
-            StatusMessage = $"已匯入 {addedCount} 張影像，圖庫共 {GalleryImages.Count} 張。";
+            StatusMessage = $"已匯入 {addedCount} 張影像，圖庫共 {_sourceImages.Count} 張。";
         else if (firstTarget is not null)
             StatusMessage = $"已切換至圖庫中現有影像：{firstTarget.FileName}";
 
@@ -765,7 +845,6 @@ public sealed class MainViewModel : ViewModelBase
         if (_session.ActiveProject is null)
             return;
 
-        int id = 1;
         ImageItem? first = null;
         foreach (var record in _session.ActiveProject.Catalog.Images)
         {
@@ -779,16 +858,32 @@ public sealed class MainViewModel : ViewModelBase
                 path = Path.Combine(_session.ActiveProject.RootPath, "images", record.FileName);
             }
 
-            var item = new ImageItem(id++, path, record.FileSizeBytes, record.Id, record.IsMissing || !File.Exists(path));
-            GalleryImages.Add(item);
+            var item = new ImageItem(
+                record.DisplayIndex > 0 ? record.DisplayIndex : _sourceImages.Count + 1,
+                path,
+                record.FileSizeBytes,
+                record.Id,
+                record.IsMissing || !File.Exists(path),
+                record.RelativePath,
+                record.ImportedUtc,
+                record.ContentHash,
+                record.OriginalSourcePath)
+            {
+                Notes = record.Notes ?? "",
+                JudgmentStatus = record.JudgmentStatus,
+                PixelWidth = record.Width,
+                PixelHeight = record.Height
+            };
+            RefreshItemTags(item);
+            _sourceImages.Add(item);
             first ??= item;
             if (!item.IsMissing)
                 _ = LoadThumbnailForItemAsync(item);
         }
 
-        OnPropertyChanged(nameof(GalleryCount));
+        ApplyGalleryQuery(keepSelection: false);
         if (first is not null)
-            SelectedImage = first;
+            SelectedImage = GalleryImages.FirstOrDefault() ?? first;
     }
 
     private async Task LoadThumbnailForItemAsync(ImageItem item)
@@ -806,6 +901,7 @@ public sealed class MainViewModel : ViewModelBase
                 item.DpiX = result.DpiX;
                 item.DpiY = result.DpiY;
                 item.IsThumbnailLoading = false;
+                PersistImageDimensions(item);
                 if (ReferenceEquals(item, SelectedImage))
                     OnPropertyChanged(nameof(ImageInfoSummary));
             });
@@ -885,8 +981,13 @@ public sealed class MainViewModel : ViewModelBase
     {
         SelectedImage = null;
         GalleryImages.Clear();
+        _sourceImages.Clear();
+        _selectedGalleryImages.Clear();
         _loadedPaths.Clear();
+        _thumbnailService.ClearCache();
+        GalleryCountText = "顯示 0 / 共 0";
         OnPropertyChanged(nameof(GalleryCount));
+        OnPropertyChanged(nameof(GalleryTotalCount));
         RelayCommand.RaiseCanExecuteChanged();
     }
 

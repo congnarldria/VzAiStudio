@@ -124,6 +124,7 @@ public sealed class ImageImportService
             AtomicFileWriter.CopyFileAtomic(fullSource, destPath);
 
             var fileSize = new FileInfo(destPath).Length;
+            ImageDimensionReader.TryRead(destPath, out int width, out int height);
             if (replacing)
             {
                 var existing = project.Catalog.Images.First(i => PathGuard.PathComparer.Equals(i.FileName, targetName));
@@ -132,6 +133,8 @@ public sealed class ImageImportService
                 existing.FileSizeBytes = fileSize;
                 existing.ImportedUtc = _clock.UtcNow;
                 existing.IsMissing = false;
+                existing.Width = width;
+                existing.Height = height;
                 existingHashes[hash] = existing;
                 existingSources.Add(fullSource);
                 result.ReplacedCount++;
@@ -149,7 +152,11 @@ public sealed class ImageImportService
                     OriginalSourcePath = fullSource,
                     FileSizeBytes = fileSize,
                     ImportedUtc = _clock.UtcNow,
-                    IsMissing = false
+                    IsMissing = false,
+                    DisplayIndex = CatalogNormalizer.NextDisplayIndex(project.Catalog),
+                    Width = width,
+                    Height = height,
+                    JudgmentStatus = JudgmentStatus.Unknown
                 };
                 project.Catalog.Images.Add(record);
                 existingNames.Add(targetName);

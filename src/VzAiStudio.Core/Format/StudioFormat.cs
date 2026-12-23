@@ -11,6 +11,7 @@ public static class StudioFormat
     public const string ProjectFormatId = "vzproj";
     public const string VersionFormatId = "vzver";
     public const string ImageCatalogFormatId = "vzimg";
+    public const string TagCatalogFormatId = "vztag";
     public const string PendingRollbackFormatId = "vzrollback";
     public const string RecentProjectsFormatId = "vzrecent";
     public const string WorkspaceSettingsFormatId = "vzwsset";
@@ -19,7 +20,9 @@ public static class StudioFormat
     public const string WorkspaceSettingsFileName = "workspace-settings.json";
     public const string ProjectDescriptorFileName = "project.vzproj.json";
     public const string ImageCatalogFileName = "catalog.json";
+    public const string TagCatalogFileName = "tags.json";
     public const string VersionDescriptorFileName = "version.vzver.json";
+    public const string VersionTagCatalogFileName = "tags.json";
     public const string PendingRollbackFileName = "pending-rollback.json";
     public const string ThumbnailFileName = "thumbnail.png";
     public const string RecentProjectsFileName = "recent-projects.json";
@@ -34,4 +37,7 @@ public static class StudioFormat
 
     public const int RecentProjectsLimit = 12;
     public const int MaxNameLength = 80;
+    public const int MinTagHotkeySlot = 1;
+    public const int MaxTagHotkeySlot = 9;
+    public const int GalleryTagCapsuleLimit = 3;
 }

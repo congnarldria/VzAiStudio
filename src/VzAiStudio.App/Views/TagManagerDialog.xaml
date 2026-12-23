@@ -1,0 +1,71 @@
+<Window x:Class="VzAiStudio.App.Views.TagManagerDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Tag 管理"
+        Width="720"
+        Height="560"
+        MinWidth="640"
+        MinHeight="480"
+        WindowStartupLocation="CenterOwner"
+        Background="{StaticResource BgPanelBrush}"
+        Foreground="{StaticResource TextPrimaryBrush}">
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TextBlock Text="Tag 管理與批次設定" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,8" />
+
+        <TabControl Grid.Row="1" x:Name="TagTabs">
+            <TabItem Header="圖像 Tag">
+                <Grid Margin="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="220" />
+                    </Grid.ColumnDefinitions>
+                    <ListBox x:Name="ImageTagList" DisplayMemberPath="DisplayText" SelectionChanged="OnImageTagSelectionChanged" />
+                    <StackPanel Grid.Column="1" Margin="10,0,0,0">
+                        <Button Content="新增圖像 Tag" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,0,6" Click="OnAddImageTagClick" />
+                        <Button Content="重新命名" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,0,6" Click="OnRenameClick" />
+                        <Button Content="修改顏色" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,0,6" Click="OnRecolorClick" />
+                        <Button Content="設定快捷鍵槽位" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,0,6" Click="OnHotkeyClick" />
+                        <Button Content="刪除 Tag" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,0,12" Click="OnDeleteClick" />
+                        <TextBlock Text="對目前選取影像" FontWeight="SemiBold" Margin="0,0,0,6" />
+                        <Button Content="套用到選取影像" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,0,6" Click="OnApplyClick" />
+                        <Button Content="從選取影像移除" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,0,6" Click="OnRemoveClick" />
+                        <Button Content="清空選取影像的全部圖像 Tag" Style="{StaticResource SubtleButtonStyle}" Click="OnClearClick" />
+                    </StackPanel>
+                </Grid>
+            </TabItem>
+            <TabItem Header="視圖 Tag">
+                <Grid Margin="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="220" />
+                    </Grid.ColumnDefinitions>
+                    <DockPanel>
+                        <TextBlock DockPanel.Dock="Top"
+                                   Text="個別視圖的 Tag 指派預計第 5 階段視圖轉換器開放。本階段只管理視圖 Tag 定義與儲存。"
+                                   TextWrapping="Wrap"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   Margin="0,0,0,8" />
+                        <ListBox x:Name="ViewTagList" DisplayMemberPath="DisplayText" />
+                    </DockPanel>
+                    <StackPanel Grid.Column="1" Margin="10,0,0,0">
+                        <Button Content="新增視圖 Tag" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,0,6" Click="OnAddViewTagClick" />
+                        <Button Content="重新命名" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,0,6" Click="OnRenameViewClick" />
+                        <Button Content="修改顏色" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,0,6" Click="OnRecolorViewClick" />
+                        <Button Content="刪除 Tag" Style="{StaticResource SubtleButtonStyle}" Click="OnDeleteViewClick" />
+                    </StackPanel>
+                </Grid>
+            </TabItem>
+        </TabControl>
+
+        <TextBlock Grid.Row="2" x:Name="HintText" Margin="0,8,0,8" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" />
+
+        <Button Grid.Row="3" Content="關閉" Style="{StaticResource PrimaryButtonStyle}" MinWidth="84" HorizontalAlignment="Right" IsCancel="True" Click="OnCloseClick" />
+    </Grid>
+</Window>

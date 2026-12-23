@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:VzAiStudio.App.Controls"
-        Title="VzAiStudio — 工業視覺工作站（第 2 階段：工作區、專案、版本）"
+        Title="VzAiStudio — 工業視覺工作站（第 3 階段：圖庫篩選排序、Tag 與右鍵）"
         Width="1440"
         Height="900"
         MinWidth="1024"
@@ -17,8 +17,17 @@
         <KeyBinding Modifiers="Control+Shift" Key="O" Command="{Binding ImportMultipleImagesCommand}" />
         <KeyBinding Modifiers="Control" Key="D0" Command="{Binding FitToWindowCommand}" />
         <KeyBinding Modifiers="Control" Key="NumPad0" Command="{Binding FitToWindowCommand}" />
-        <KeyBinding Modifiers="Control" Key="D1" Command="{Binding Zoom100Command}" />
+        <KeyBinding Modifiers="Control+Shift" Key="D1" Command="{Binding Zoom100Command}" />
         <KeyBinding Modifiers="Control" Key="NumPad1" Command="{Binding Zoom100Command}" />
+        <KeyBinding Modifiers="Control" Key="D1" Command="{Binding ToggleHotkeyTagCommand}" CommandParameter="1" />
+        <KeyBinding Modifiers="Control" Key="D2" Command="{Binding ToggleHotkeyTagCommand}" CommandParameter="2" />
+        <KeyBinding Modifiers="Control" Key="D3" Command="{Binding ToggleHotkeyTagCommand}" CommandParameter="3" />
+        <KeyBinding Modifiers="Control" Key="D4" Command="{Binding ToggleHotkeyTagCommand}" CommandParameter="4" />
+        <KeyBinding Modifiers="Control" Key="D5" Command="{Binding ToggleHotkeyTagCommand}" CommandParameter="5" />
+        <KeyBinding Modifiers="Control" Key="D6" Command="{Binding ToggleHotkeyTagCommand}" CommandParameter="6" />
+        <KeyBinding Modifiers="Control" Key="D7" Command="{Binding ToggleHotkeyTagCommand}" CommandParameter="7" />
+        <KeyBinding Modifiers="Control" Key="D8" Command="{Binding ToggleHotkeyTagCommand}" CommandParameter="8" />
+        <KeyBinding Modifiers="Control" Key="D9" Command="{Binding ToggleHotkeyTagCommand}" CommandParameter="9" />
         <KeyBinding Modifiers="Control" Key="OemPlus" Command="{Binding ZoomInCommand}" />
         <KeyBinding Modifiers="Control" Key="Add" Command="{Binding ZoomInCommand}" />
         <KeyBinding Modifiers="Control" Key="OemMinus" Command="{Binding ZoomOutCommand}" />
@@ -89,7 +98,7 @@
                 <MenuItem Header="下一張影像" InputGestureText="PageDown" Command="{Binding NextImageCommand}" />
                 <Separator />
                 <MenuItem Header="縮放至適應視窗" InputGestureText="Ctrl+0" Command="{Binding FitToWindowCommand}" />
-                <MenuItem Header="100% 原始比例" InputGestureText="Ctrl+1" Command="{Binding Zoom100Command}" />
+                <MenuItem Header="100% 原始比例" InputGestureText="Ctrl+Shift+1" Command="{Binding Zoom100Command}" />
                 <MenuItem Header="放大" InputGestureText="Ctrl++" Command="{Binding ZoomInCommand}" />
                 <MenuItem Header="縮小" InputGestureText="Ctrl+-" Command="{Binding ZoomOutCommand}" />
                 <Separator />
@@ -141,7 +150,7 @@
                 <MenuItem Header="範例專案" Command="{Binding NotImplementedCommand}" CommandParameter="範例專案|第 14 階段（說明與範例專案）" />
                 <MenuItem Header="顯示卡小工具" Command="{Binding NotImplementedCommand}" CommandParameter="顯示卡小工具|第 14 階段（硬體與 GPU 工具）" />
                 <MenuItem Header="檢視日誌" Command="{Binding NotImplementedCommand}" CommandParameter="檢視日誌|第 14 階段（日誌檢視）" />
-                <MenuItem Header="快捷鍵資訊" Command="{Binding NotImplementedCommand}" CommandParameter="快捷鍵資訊|第 14 階段（完整快捷鍵說明）" />
+                <MenuItem Header="快捷鍵資訊" Command="{Binding ShowShortcutsCommand}" />
                 <Separator />
                 <MenuItem Header="關於 VzAiStudio..." Command="{Binding ShowAboutCommand}" />
             </MenuItem>
@@ -222,7 +231,7 @@
                                 <TextBlock Text="適應視窗" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
-                        <Button Style="{StaticResource ToolbarButtonStyle}" Command="{Binding Zoom100Command}" ToolTip="100% 原始像素比例 (Ctrl+1)">
+                        <Button Style="{StaticResource ToolbarButtonStyle}" Command="{Binding Zoom100Command}" ToolTip="100% 原始像素比例 (Ctrl+Shift+1)">
                             <TextBlock Text="100%" VerticalAlignment="Center" FontFamily="Consolas" />
                         </Button>
                         <Button Style="{StaticResource ToolbarButtonStyle}" Command="{Binding ZoomInCommand}" ToolTip="放大 (Ctrl++)">
@@ -396,7 +405,7 @@
                                         CornerRadius="9"
                                         Padding="7,1"
                                         Margin="8,0,0,0">
-                                    <TextBlock Text="{Binding GalleryCount, StringFormat={}{0} 張}"
+                                    <TextBlock Text="{Binding GalleryCountText}"
                                                FontSize="11"
                                                Foreground="{StaticResource TextSecondaryBrush}" />
                                 </Border>
@@ -414,22 +423,36 @@
                         </DockPanel>
                     </Border>
 
-                    <!-- 圖庫進階控制列（第 3 階段功能占位） -->
+                    <!-- 圖庫進階控制列（第 3 階段：篩選、排序、Tag、重置） -->
                     <Border Grid.Row="1"
-                            Background="#1B1E25"
+                            Background="{StaticResource BgElevatedBrush}"
                             BorderBrush="{StaticResource BorderSubtleBrush}"
                             BorderThickness="0,0,0,1"
                             Padding="8,5">
-                        <UniformGrid Columns="4">
-                            <Button Content="篩選" Margin="2,0" Style="{StaticResource SubtleButtonStyle}"
-                                    Command="{Binding NotImplementedCommand}" CommandParameter="圖庫篩選（且／或／非）|第 3 階段（圖庫篩選排序、Tag、右鍵）" />
-                            <Button Content="排序" Margin="2,0" Style="{StaticResource SubtleButtonStyle}"
-                                    Command="{Binding NotImplementedCommand}" CommandParameter="圖庫排序|第 3 階段（圖庫篩選排序、Tag、右鍵）" />
-                            <Button Content="Tag" Margin="2,0" Style="{StaticResource SubtleButtonStyle}"
-                                    Command="{Binding NotImplementedCommand}" CommandParameter="設定圖像／視圖 Tag|第 3 階段（圖庫篩選排序、Tag、右鍵）" />
-                            <Button Content="重置" Margin="2,0" Style="{StaticResource SubtleButtonStyle}"
-                                    Command="{Binding NotImplementedCommand}" CommandParameter="圖庫一鍵重置|第 3 階段（圖庫篩選排序、Tag、右鍵）" />
-                        </UniformGrid>
+                        <StackPanel>
+                            <DockPanel>
+                                <Button DockPanel.Dock="Left" Content="篩選" Margin="0,0,4,0" Style="{StaticResource SubtleButtonStyle}"
+                                        Command="{Binding OpenGalleryFilterCommand}" />
+                                <Button DockPanel.Dock="Right" Content="重置" Style="{StaticResource SubtleButtonStyle}"
+                                        Command="{Binding ResetGalleryCommand}" />
+                                <Button DockPanel.Dock="Right" Content="Tag" Margin="0,0,4,0" Style="{StaticResource SubtleButtonStyle}"
+                                        Command="{Binding OpenTagManagerCommand}" />
+                                <Button DockPanel.Dock="Right" Content="{Binding SortDirectionText}" Margin="0,0,4,0"
+                                        Style="{StaticResource SubtleButtonStyle}"
+                                        Command="{Binding ToggleSortDirectionCommand}"
+                                        ToolTip="切換升冪／降冪" />
+                                <ComboBox ItemsSource="{Binding SortFieldOptions}"
+                                          DisplayMemberPath="DisplayName"
+                                          SelectedValuePath="Field"
+                                          SelectedValue="{Binding SelectedSortField, Mode=TwoWay}"
+                                          ToolTip="排序欄位。檔名採自然排序：img2 會排在 img10 前面。" />
+                            </DockPanel>
+                            <TextBlock Text="{Binding GalleryFilterSummary}"
+                                       Foreground="{StaticResource TextMutedBrush}"
+                                       FontSize="10.5"
+                                       TextTrimming="CharacterEllipsis"
+                                       Margin="2,4,2,0" />
+                        </StackPanel>
                     </Border>
 
                     <!-- 縮圖清單 -->
@@ -437,12 +460,53 @@
                         <ListBox x:Name="GalleryListBox"
                                  ItemsSource="{Binding GalleryImages}"
                                  SelectedItem="{Binding SelectedImage, Mode=TwoWay}"
+                                 SelectionMode="Extended"
+                                 SelectionChanged="OnGallerySelectionChanged"
                                  Background="Transparent"
                                  BorderThickness="0"
                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                  VirtualizingPanel.IsVirtualizing="True"
+                                 VirtualizingPanel.IsVirtualizingWhenGrouping="True"
+                                 VirtualizingPanel.VirtualizationMode="Recycling"
                                  VirtualizingPanel.ScrollUnit="Pixel"
+                                 ScrollViewer.CanContentScroll="True"
                                  Padding="6">
+                            <ListBox.ContextMenu>
+                                <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+                                    <MenuItem Header="設定／管理圖像 Tag" Command="{Binding OpenTagManagerCommand}" />
+                                    <MenuItem Header="快捷套用圖像 Tag" ItemsSource="{Binding CurrentImageTags}">
+                                        <MenuItem.ItemContainerStyle>
+                                            <Style TargetType="MenuItem">
+                                                <Setter Property="Header" Value="{Binding Name}" />
+                                                <Setter Property="Command" Value="{Binding DataContext.ApplyImageTagCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                                                <Setter Property="CommandParameter" Value="{Binding Id}" />
+                                            </Style>
+                                        </MenuItem.ItemContainerStyle>
+                                    </MenuItem>
+                                    <MenuItem Header="快速移除圖像 Tag" ItemsSource="{Binding CurrentImageTags}">
+                                        <MenuItem.ItemContainerStyle>
+                                            <Style TargetType="MenuItem">
+                                                <Setter Property="Header" Value="{Binding Name}" />
+                                                <Setter Property="Command" Value="{Binding DataContext.RemoveImageTagCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                                                <Setter Property="CommandParameter" Value="{Binding Id}" />
+                                            </Style>
+                                        </MenuItem.ItemContainerStyle>
+                                    </MenuItem>
+                                    <Separator />
+                                    <MenuItem Header="設為專案縮圖" Command="{Binding SetProjectThumbnailFromSelectionCommand}" />
+                                    <MenuItem Header="在檔案總管中顯示" Command="{Binding RevealInExplorerCommand}" />
+                                    <MenuItem Header="複製檔名" Command="{Binding CopyFileNameCommand}" />
+                                    <MenuItem Header="複製完整路徑" Command="{Binding CopyFullPathCommand}" />
+                                    <Separator />
+                                    <MenuItem Header="匯出選取影像..." Command="{Binding ExportSelectedImagesCommand}" />
+                                    <MenuItem Header="從專案移除..." Command="{Binding RemoveSelectedImagesCommand}" />
+                                    <MenuItem Header="檢視影像詳細資訊" Command="{Binding ShowSelectedImageDetailsCommand}" />
+                                    <Separator />
+                                    <MenuItem Header="加入訓練集" Command="{Binding NotImplementedCommand}" CommandParameter="加入訓練集|第 7 階段起（訓練與資料劃分）" />
+                                    <MenuItem Header="標注" Command="{Binding NotImplementedCommand}" CommandParameter="標注|第 6 階段（分割標注工具）" />
+                                    <MenuItem Header="送入工廠模式" Command="{Binding NotImplementedCommand}" CommandParameter="送入工廠模式|第 14 階段（工廠模式、報表、模型匯出）" />
+                                </ContextMenu>
+                            </ListBox.ContextMenu>
                             <ListBox.ItemContainerStyle>
                                 <Style TargetType="ListBoxItem">
                                     <Setter Property="HorizontalContentAlignment" Value="Stretch" />
@@ -466,7 +530,7 @@
                                                         <Setter TargetName="CardBorder" Property="BorderBrush" Value="{StaticResource BorderStrongBrush}" />
                                                     </Trigger>
                                                     <Trigger Property="IsSelected" Value="True">
-                                                        <Setter TargetName="CardBorder" Property="Background" Value="#243B9EFF" />
+                                                        <Setter TargetName="CardBorder" Property="Background" Value="{StaticResource GallerySelectedBrush}" />
                                                         <Setter TargetName="CardBorder" Property="BorderBrush" Value="{StaticResource AccentBlueBrush}" />
                                                         <Setter TargetName="CardBorder" Property="BorderThickness" Value="1.5" />
                                                     </Trigger>
@@ -539,6 +603,24 @@
                                                 <Run Text="  ·  " />
                                                 <Run Text="{Binding FileSizeText, Mode=OneWay}" />
                                             </TextBlock>
+                                            <ItemsControl ItemsSource="{Binding VisibleTagCapsules}" Margin="0,3,0,0">
+                                                <ItemsControl.ItemsPanel>
+                                                    <ItemsPanelTemplate>
+                                                        <WrapPanel />
+                                                    </ItemsPanelTemplate>
+                                                </ItemsControl.ItemsPanel>
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <Border Style="{StaticResource TagCapsuleStyle}" Background="{Binding Background}">
+                                                            <TextBlock Text="{Binding Name}" FontSize="10" Foreground="{Binding Foreground}" />
+                                                        </Border>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                            <TextBlock Text="{Binding ExtraTagCountText}"
+                                                       FontSize="10"
+                                                       Foreground="{StaticResource TextMutedBrush}"
+                                                       Visibility="{Binding HasExtraTags, Converter={StaticResource BoolToVis}}" />
                                         </StackPanel>
                                     </Grid>
                                 </DataTemplate>
@@ -546,7 +628,7 @@
                         </ListBox>
 
                         <!-- 空圖庫提示 -->
-                        <TextBlock Text="圖庫目前為空&#x0a;點擊「匯入影像」或將影像拖曳至畫布"
+                        <TextBlock Text="圖庫目前為空或沒有符合篩選的影像&#x0a;點擊「匯入影像」或將影像拖曳至畫布"
                                    Foreground="{StaticResource TextMutedBrush}"
                                    FontSize="12"
                                    TextAlignment="Center"
@@ -585,7 +667,7 @@
                         <DockPanel>
                             <TextBlock Text="標注與結果統計" FontWeight="SemiBold" FontSize="12.5" />
                             <TextBlock DockPanel.Dock="Right"
-                                       Text="第 3、6、7 階段啟用"
+                                       Text="標注與統計待第 6、7 階段"
                                        FontSize="11"
                                        Foreground="{StaticResource TextMutedBrush}"
                                        VerticalAlignment="Center" />
@@ -598,7 +680,8 @@
                             <Border Background="{StaticResource BgDeepBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="4" Padding="9,7" Margin="0,0,0,7">
                                 <StackPanel>
                                     <TextBlock Text="標籤 / 圖像 Tag / 視圖 Tag" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" />
-                                    <TextBlock Text="尚無標籤與 Tag 資料（將於第 3、6 階段啟用）" FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,4,0,0" TextWrapping="Wrap" />
+                                    <TextBlock Text="圖像 Tag 可在圖庫 Tag 按鈕或右鍵設定。標注管理、標注篩選與標注分佈預計第 6 階段。視圖 Tag 的個別指派預計第 5 階段。" FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,4,0,0" TextWrapping="Wrap" />
+                                    <Button Content="開啟 Tag 管理" Style="{StaticResource SubtleButtonStyle}" Margin="0,6,0,0" HorizontalAlignment="Left" Command="{Binding OpenTagManagerCommand}" />
                                 </StackPanel>
                             </Border>
 
@@ -669,7 +752,7 @@
                                TextAlignment="Right"
                                VerticalAlignment="Center" />
                     <Border Width="1" Height="13" Background="{StaticResource BorderSubtleBrush}" Margin="10,0" />
-                    <TextBlock Text="{Binding GalleryCount, StringFormat=圖庫：{0} 張}"
+                    <TextBlock Text="{Binding GalleryCountText, StringFormat=圖庫：{0}}"
                                FontSize="11.5"
                                Foreground="{StaticResource TextSecondaryBrush}"
                                VerticalAlignment="Center" />

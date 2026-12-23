@@ -71,7 +71,13 @@ public sealed class VersionService
             throw new StudioException($"版本描述檔格式不符：{path}");
         document.Images ??= new List<VersionImageRecord>();
         document.LabelRelativePaths ??= new List<string>();
+        document.Tags ??= new List<TagDefinition>();
         document.Notes ??= "";
+        foreach (var image in document.Images)
+        {
+            image.TagIds ??= new List<string>();
+            image.Notes ??= "";
+        }
         return document;
     }
 
@@ -125,11 +131,25 @@ public sealed class VersionService
                 ContentHash = hash,
                 BlobRelativePath = blobRelative,
                 OriginalSourcePath = image.OriginalSourcePath,
-                FileSizeBytes = image.FileSizeBytes > 0 ? image.FileSizeBytes : new FileInfo(sourcePath).Length
+                FileSizeBytes = image.FileSizeBytes > 0 ? image.FileSizeBytes : new FileInfo(sourcePath).Length,
+                DisplayIndex = image.DisplayIndex,
+                Width = image.Width,
+                Height = image.Height,
+                TagIds = image.TagIds?.ToList() ?? [],
+                JudgmentStatus = image.JudgmentStatus,
+                Notes = image.Notes ?? "",
+                ImportedUtc = image.ImportedUtc
             });
         }
 
+        snapshot.Tags = CloneTags(project.Tags);
         CopyLabelsSnapshot(project.RootPath, versionDir, snapshot);
+        JsonFileStore.Write(ProjectLayout.VersionTagCatalogPath(project.RootPath, versionId), new TagCatalogDocument
+        {
+            Format = StudioFormat.TagCatalogFormatId,
+            FormatVersion = StudioFormat.CurrentFormatVersion,
+            Tags = CloneTags(project.Tags)
+        });
         JsonFileStore.Write(ProjectLayout.VersionDescriptorPath(project.RootPath, versionId), snapshot);
 
         project.Document.CurrentVersionId = versionId;
@@ -207,7 +227,8 @@ public sealed class VersionService
         string projectRoot,
         string versionId,
         ProjectDocument document,
-        ImageCatalogDocument catalog)
+        ImageCatalogDocument catalog,
+        TagCatalogDocument tags)
     {
         var snapshot = Load(projectRoot, versionId);
         var imagesDir = ProjectLayout.ImagesDir(projectRoot);
@@ -234,8 +255,14 @@ public sealed class VersionService
                 ContentHash = image.ContentHash,
                 OriginalSourcePath = image.OriginalSourcePath,
                 FileSizeBytes = image.FileSizeBytes,
-                ImportedUtc = _clock.UtcNow,
-                IsMissing = false
+                ImportedUtc = image.ImportedUtc == default ? _clock.UtcNow : image.ImportedUtc,
+                IsMissing = false,
+                DisplayIndex = image.DisplayIndex,
+                Width = image.Width,
+                Height = image.Height,
+                TagIds = image.TagIds?.ToList() ?? [],
+                JudgmentStatus = image.JudgmentStatus,
+                Notes = image.Notes ?? ""
             });
         }
 
@@ -250,10 +277,49 @@ public sealed class VersionService
 
         catalog.Images = restored;
         RestoreLabelsSnapshot(projectRoot, versionId, snapshot);
+        RestoreTagsSnapshot(projectRoot, versionId, snapshot, tags);
+        CatalogNormalizer.NormalizeCatalog(catalog, tags);
 
         document.Name = string.IsNullOrWhiteSpace(snapshot.ProjectName) ? document.Name : snapshot.ProjectName;
         document.Notes = snapshot.ProjectNotes ?? "";
         document.CurrentVersionId = snapshot.Id;
+    }
+
+    private static List<TagDefinition> CloneTags(TagCatalogDocument? tags)
+    {
+        return (tags?.Tags ?? []).Select(t => new TagDefinition
+        {
+            Id = t.Id,
+            Kind = t.Kind,
+            Name = t.Name,
+            Color = t.Color,
+            HotkeySlot = t.HotkeySlot
+        }).ToList();
+    }
+
+    private static void RestoreTagsSnapshot(
+        string projectRoot,
+        string versionId,
+        VersionDocument snapshot,
+        TagCatalogDocument tags)
+    {
+        var versionTagsPath = ProjectLayout.VersionTagCatalogPath(projectRoot, versionId);
+        TagCatalogDocument restored;
+        if (File.Exists(versionTagsPath))
+        {
+            restored = JsonFileStore.Read<TagCatalogDocument>(versionTagsPath, "版本 Tag 快照");
+            TagService.Validate(restored, versionTagsPath);
+        }
+        else
+        {
+            restored = TagService.CreateEmpty();
+            restored.Tags = CloneTags(new TagCatalogDocument { Tags = snapshot.Tags ?? [] });
+        }
+
+        CatalogNormalizer.NormalizeTags(restored);
+        tags.Format = restored.Format;
+        tags.FormatVersion = restored.FormatVersion;
+        tags.Tags = restored.Tags;
     }
 
     private static void CopyLabelsSnapshot(string projectRoot, string versionDir, VersionDocument snapshot)

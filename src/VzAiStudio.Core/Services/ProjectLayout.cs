@@ -21,6 +21,12 @@ internal static class ProjectLayout
     public static string CatalogPath(string projectRoot) =>
         Path.Combine(projectRoot, StudioFormat.ImagesFolderName, StudioFormat.ImageCatalogFileName);
 
+    public static string TagCatalogPath(string projectRoot) =>
+        Path.Combine(projectRoot, StudioFormat.TagCatalogFileName);
+
+    public static string VersionTagCatalogPath(string projectRoot, string versionId) =>
+        Path.Combine(VersionDir(projectRoot, versionId), StudioFormat.VersionTagCatalogFileName);
+
     public static string ImagesDir(string projectRoot) =>
         Path.Combine(projectRoot, StudioFormat.ImagesFolderName);
 
@@ -96,6 +102,7 @@ internal static class ProjectLayout
         if (!string.Equals(catalog.Format, StudioFormat.ImageCatalogFormatId, StringComparison.OrdinalIgnoreCase))
             throw new Exceptions.StudioException($"影像清單格式不符：{path}");
         catalog.Images ??= new List<ProjectImageRecord>();
+        CatalogNormalizer.NormalizeCatalog(catalog);
     }
 
     public static void CopyDirectory(string sourceDir, string destDir, Func<string, bool>? skipDirectory = null)

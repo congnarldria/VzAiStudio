@@ -9,8 +9,8 @@
     <AssemblyName>VzAiStudio.App</AssemblyName>
     <RootNamespace>VzAiStudio.App</RootNamespace>
     <Product>VzAiStudio</Product>
-    <Description>VzAiStudio 獨立工業視覺工作站（第 2 階段：工作區、專案、版本、匯入圖）</Description>
-    <Version>0.2.0</Version>
+    <Description>VzAiStudio 獨立工業視覺工作站（第 3 階段：圖庫篩選排序、Tag 與右鍵）</Description>
+    <Version>0.3.0</Version>
     <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
 

@@ -18,6 +18,8 @@ public sealed class StudioSession
     private readonly ImageImportService _imports;
     private readonly ProjectCleanupService _cleanup;
     private readonly RecentProjectsService _recent;
+    private readonly TagService _tags;
+    private readonly GalleryOperationService _gallery;
     private readonly Dictionary<string, OpenProjectState> _opened = new(StringComparer.OrdinalIgnoreCase);
 
     public StudioSession(string userSettingsDirectory, IClock? clock = null)
@@ -29,6 +31,8 @@ public sealed class StudioSession
         _imports = new ImageImportService(_clock);
         _cleanup = new ProjectCleanupService();
         _recent = new RecentProjectsService(userSettingsDirectory, _clock);
+        _tags = new TagService(_projects);
+        _gallery = new GalleryOperationService(_projects);
     }
 
     public string? WorkspaceRoot { get; private set; }
@@ -42,6 +46,8 @@ public sealed class StudioSession
     public ProjectService Projects => _projects;
     public VersionService Versions => _versions;
     public RecentProjectsService RecentProjects => _recent;
+    public TagService Tags => _tags;
+    public GalleryOperationService Gallery => _gallery;
 
     public WorkspaceDocument CreateWorkspace(string workspaceRoot, string displayName)
     {
@@ -190,13 +196,14 @@ public sealed class StudioSession
         _opened.Remove(oldPath);
         var reopened = _projects.Peek(newPath);
         // 重新命名不應觸發待回退套用，因此用 Peek 後手動放回工作階段。
-        var tracked = new OpenProjectState
-        {
-            RootPath = newPath,
-            Document = reopened.Document,
-            Catalog = reopened.Catalog,
-            PendingRollback = reopened.PendingRollback
-        };
+            var tracked = new OpenProjectState
+            {
+                RootPath = newPath,
+                Document = reopened.Document,
+                Catalog = reopened.Catalog,
+                Tags = reopened.Tags,
+                PendingRollback = reopened.PendingRollback
+            };
         _opened[newPath] = tracked;
         ActiveProject = tracked;
 
@@ -308,6 +315,13 @@ public sealed class StudioSession
     public CleanupResult CleanupActiveProject()
     {
         return _cleanup.CleanupRebuildableFiles(RequireActiveProject().RootPath);
+    }
+
+    public void SaveActiveProjectCatalog()
+    {
+        var project = RequireActiveProject();
+        CatalogNormalizer.NormalizeCatalog(project.Catalog, project.Tags);
+        _projects.SaveCatalog(project.RootPath, project.Catalog);
     }
 
     public Task<string?> UpdateActiveProjectThumbnailAsync(

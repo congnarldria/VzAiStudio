@@ -1,60 +1,86 @@
-﻿using System.IO;
+﻿using System.Collections.Concurrent;
+using System.IO;
 using System.Windows.Media.Imaging;
 
 namespace VzAiStudio.App.Services;
 
 /// <summary>
-/// 背景非同步產生圖庫低解析度縮圖，避免阻塞 UI 並避免鎖檔。
+/// 背景非同步產生圖庫低解析度縮圖。以快取與同時解碼上限避免圖庫破千張時卡住。
 /// </summary>
 public sealed class ThumbnailService
 {
     public const int DefaultDecodeWidth = 160;
+    public const int MaxConcurrentDecodes = 3;
 
-    public Task<ThumbnailResult> GenerateAsync(string filePath, int decodePixelWidth = DefaultDecodeWidth, CancellationToken cancellationToken = default)
+    private readonly ConcurrentDictionary<string, ThumbnailResult> _cache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly SemaphoreSlim _gate = new(MaxConcurrentDecodes, MaxConcurrentDecodes);
+
+    public async Task<ThumbnailResult> GenerateAsync(string filePath, int decodePixelWidth = DefaultDecodeWidth, CancellationToken cancellationToken = default)
     {
-        return Task.Run(() =>
+        if (_cache.TryGetValue(filePath, out var cached))
+            return cached;
+
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            if (_cache.TryGetValue(filePath, out cached))
+                return cached;
 
-            using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            var result = await Task.Run(() => Decode(filePath, decodePixelWidth, cancellationToken), cancellationToken)
+                .ConfigureAwait(false);
+            _cache[filePath] = result;
+            return result;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
 
-            // 先讀取原圖中繼資料（寬高與格式）
-            var decoder = BitmapDecoder.Create(
-                stream,
-                BitmapCreateOptions.DelayCreation,
-                BitmapCacheOption.None);
+    public void Invalidate(string filePath) => _cache.TryRemove(filePath, out _);
 
-            int origW = 0;
-            int origH = 0;
-            string fmtName = "--";
-            int bpp = 0;
-            double dpiX = 96;
-            double dpiY = 96;
+    public void ClearCache() => _cache.Clear();
 
-            if (decoder.Frames.Count > 0)
-            {
-                var f0 = decoder.Frames[0];
-                origW = f0.PixelWidth;
-                origH = f0.PixelHeight;
-                fmtName = f0.Format.ToString();
-                bpp = f0.Format.BitsPerPixel;
-                dpiX = f0.DpiX;
-                dpiY = f0.DpiY;
-            }
+    private static ThumbnailResult Decode(string filePath, int decodePixelWidth, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
 
-            // 重新從串流解碼縮圖並立即載入記憶體
-            stream.Position = 0;
-            var thumb = new BitmapImage();
-            thumb.BeginInit();
-            thumb.CacheOption = BitmapCacheOption.OnLoad;
-            thumb.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
-            thumb.DecodePixelWidth = decodePixelWidth;
-            thumb.StreamSource = stream;
-            thumb.EndInit();
-            thumb.Freeze();
+        using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
 
-            return new ThumbnailResult(thumb, origW, origH, fmtName, bpp, dpiX, dpiY);
-        }, cancellationToken);
+        var decoder = BitmapDecoder.Create(
+            stream,
+            BitmapCreateOptions.DelayCreation,
+            BitmapCacheOption.None);
+
+        int origW = 0;
+        int origH = 0;
+        string fmtName = "--";
+        int bpp = 0;
+        double dpiX = 96;
+        double dpiY = 96;
+
+        if (decoder.Frames.Count > 0)
+        {
+            var f0 = decoder.Frames[0];
+            origW = f0.PixelWidth;
+            origH = f0.PixelHeight;
+            fmtName = f0.Format.ToString();
+            bpp = f0.Format.BitsPerPixel;
+            dpiX = f0.DpiX;
+            dpiY = f0.DpiY;
+        }
+
+        stream.Position = 0;
+        var thumb = new BitmapImage();
+        thumb.BeginInit();
+        thumb.CacheOption = BitmapCacheOption.OnLoad;
+        thumb.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
+        thumb.DecodePixelWidth = decodePixelWidth;
+        thumb.StreamSource = stream;
+        thumb.EndInit();
+        thumb.Freeze();
+
+        return new ThumbnailResult(thumb, origW, origH, fmtName, bpp, dpiX, dpiY);
     }
 }
 

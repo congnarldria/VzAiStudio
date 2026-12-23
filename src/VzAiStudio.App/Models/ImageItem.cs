@@ -1,12 +1,15 @@
-﻿using System.IO;
+﻿using System.Collections.ObjectModel;
+using System.IO;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using VzAiStudio.App.ViewModels;
 using VzAiStudio.Core.Imaging;
+using VzAiStudio.Core.Models;
 
 namespace VzAiStudio.App.Models;
 
 /// <summary>
-/// 圖庫中的單張影像項目。
+/// 圖庫中的單張影像項目。顯示資料來自 Core 清單，畫面層不自行讀寫專案檔。
 /// </summary>
 public sealed class ImageItem : ViewModelBase
 {
@@ -21,14 +24,29 @@ public sealed class ImageItem : ViewModelBase
     private double _dpiX;
     private double _dpiY;
     private bool _isMissing;
+    private string _notes = "";
+    private JudgmentStatus _judgmentStatus = JudgmentStatus.Unknown;
 
-    public ImageItem(int id, string filePath, long fileSizeBytes, string? projectImageId = null, bool isMissing = false)
+    public ImageItem(
+        int id,
+        string filePath,
+        long fileSizeBytes,
+        string? projectImageId = null,
+        bool isMissing = false,
+        string? relativePath = null,
+        DateTimeOffset? importedUtc = null,
+        string? contentHash = null,
+        string? originalSourcePath = null)
     {
         _id = id;
         FilePath = filePath;
         FileName = Path.GetFileName(filePath);
         FileSizeBytes = fileSizeBytes;
         ProjectImageId = projectImageId;
+        RelativePath = relativePath ?? FileName;
+        ImportedUtc = importedUtc ?? DateTimeOffset.Now;
+        ContentHash = contentHash ?? "";
+        OriginalSourcePath = originalSourcePath;
         _isMissing = isMissing;
         if (isMissing)
         {
@@ -55,10 +73,20 @@ public sealed class ImageItem : ViewModelBase
 
     public long FileSizeBytes { get; }
 
+    public string RelativePath { get; }
+
+    public DateTimeOffset ImportedUtc { get; }
+
+    public string ContentHash { get; }
+
+    public string? OriginalSourcePath { get; }
+
     /// <summary>
     /// 若此項目來自已開啟專案，對應 Core 影像清單中的識別碼。
     /// </summary>
     public string? ProjectImageId { get; }
+
+    public string QueryId => ProjectImageId ?? FilePath;
 
     public bool IsMissing
     {
@@ -70,10 +98,68 @@ public sealed class ImageItem : ViewModelBase
         }
     }
 
+    public string Notes
+    {
+        get => _notes;
+        set => SetProperty(ref _notes, value ?? "");
+    }
+
+    public JudgmentStatus JudgmentStatus
+    {
+        get => _judgmentStatus;
+        set
+        {
+            if (SetProperty(ref _judgmentStatus, value))
+                OnPropertyChanged(nameof(StatusText));
+        }
+    }
+
     /// <summary>
-    /// 第 2 階段尚未接入推論引擎。缺檔時顯示「缺檔」，否則顯示「未判定」。
+    /// 第 3 階段尚未接入推論引擎。缺檔時顯示「缺檔」，否則誠實顯示「未判定」。
     /// </summary>
-    public string StatusText => IsMissing ? "缺檔" : "未判定";
+    public string StatusText => IsMissing ? "缺檔" : JudgmentStatus switch
+    {
+        JudgmentStatus.Ok => "OK",
+        JudgmentStatus.Ng => "NG",
+        _ => "未判定"
+    };
+
+    public ObservableCollection<TagCapsuleItem> VisibleTagCapsules { get; } = new();
+
+    private string _extraTagCountText = "";
+    public string ExtraTagCountText
+    {
+        get => _extraTagCountText;
+        private set => SetProperty(ref _extraTagCountText, value);
+    }
+
+    private bool _hasExtraTags;
+    public bool HasExtraTags
+    {
+        get => _hasExtraTags;
+        private set => SetProperty(ref _hasExtraTags, value);
+    }
+
+    public List<string> TagIds { get; } = new();
+
+    public void ReplaceTags(IEnumerable<TagDefinition> tags, int capsuleLimit)
+    {
+        TagIds.Clear();
+        VisibleTagCapsules.Clear();
+        var list = tags.ToList();
+        foreach (var tag in list)
+            TagIds.Add(tag.Id);
+
+        foreach (var tag in list.Take(capsuleLimit))
+            VisibleTagCapsules.Add(TagCapsuleItem.FromDefinition(tag));
+
+        int extra = Math.Max(0, list.Count - capsuleLimit);
+        HasExtraTags = extra > 0;
+        ExtraTagCountText = extra > 0 ? $"+{extra}" : "";
+        OnPropertyChanged(nameof(TagCount));
+    }
+
+    public int TagCount => TagIds.Count;
 
     public BitmapSource? Thumbnail
     {
@@ -142,4 +228,61 @@ public sealed class ImageItem : ViewModelBase
         : "--";
 
     public string FileSizeText => FileSizeFormatter.Format(FileSizeBytes);
+
+    public VzAiStudio.Core.Gallery.GalleryImageSnapshot ToSnapshot() => new()
+    {
+        Id = QueryId,
+        DisplayIndex = Id,
+        FileName = FileName,
+        RelativePath = RelativePath,
+        Notes = Notes,
+        TagIds = TagIds.ToList(),
+        JudgmentStatus = JudgmentStatus,
+        IsMissing = IsMissing,
+        Width = PixelWidth,
+        Height = PixelHeight,
+        FileSizeBytes = FileSizeBytes,
+        ImportedUtc = ImportedUtc
+    };
+}
+
+/// <summary>
+/// 圖庫列上的 Tag 小膠囊。
+/// </summary>
+public sealed class TagCapsuleItem
+{
+    public required string Name { get; init; }
+    public required Brush Background { get; init; }
+    public required Brush Foreground { get; init; }
+
+    public static TagCapsuleItem FromDefinition(TagDefinition tag)
+    {
+        var brush = ParseBrush(tag.Color);
+        return new TagCapsuleItem
+        {
+            Name = tag.Name,
+            Background = brush,
+            Foreground = Brushes.White
+        };
+    }
+
+    public static Brush ParseBrush(string? color)
+    {
+        try
+        {
+            var converted = ColorConverter.ConvertFromString(color ?? "#3B9EFF");
+            if (converted is Color c)
+            {
+                var brush = new SolidColorBrush(c);
+                brush.Freeze();
+                return brush;
+            }
+        }
+        catch
+        {
+            // 色碼無效時退回主題強調色。
+        }
+
+        return Brushes.SteelBlue;
+    }
 }

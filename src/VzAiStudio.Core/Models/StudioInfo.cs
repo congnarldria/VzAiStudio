@@ -135,5 +135,6 @@ public sealed class OpenProjectState
     public required string RootPath { get; init; }
     public required ProjectDocument Document { get; set; }
     public required ImageCatalogDocument Catalog { get; set; }
+    public TagCatalogDocument Tags { get; set; } = new();
     public PendingRollbackDocument? PendingRollback { get; set; }
 }

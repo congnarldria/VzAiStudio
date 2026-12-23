@@ -11,7 +11,7 @@ public sealed class ImageCatalogDocument
 }
 
 /// <summary>
-/// 專案中的單張影像中繼資料。
+/// 專案中的單張影像中繼資料。第 2 階段欄位全部保留；第 3 階段新增欄位皆有安全預設值。
 /// </summary>
 public sealed class ProjectImageRecord
 {
@@ -23,4 +23,24 @@ public sealed class ProjectImageRecord
     public long FileSizeBytes { get; set; }
     public DateTimeOffset ImportedUtc { get; set; }
     public bool IsMissing { get; set; }
+
+    /// <summary>
+    /// 穩定顯示序號。0 表示舊清單尚未編號，載入時會依清單順序補上。
+    /// </summary>
+    public int DisplayIndex { get; set; }
+
+    /// <summary>影像寬度（像素）。無法讀取檔頭時為 0。</summary>
+    public int Width { get; set; }
+
+    /// <summary>影像高度（像素）。無法讀取檔頭時為 0。</summary>
+    public int Height { get; set; }
+
+    /// <summary>此影像目前套用的圖像 TagId 清單。</summary>
+    public List<string> TagIds { get; set; } = new();
+
+    /// <summary>判定狀態。第 3 階段維持 Unknown（未判定），不假造 OK／NG。</summary>
+    public JudgmentStatus JudgmentStatus { get; set; } = JudgmentStatus.Unknown;
+
+    /// <summary>選填備註，可供關鍵字篩選。</summary>
+    public string Notes { get; set; } = "";
 }

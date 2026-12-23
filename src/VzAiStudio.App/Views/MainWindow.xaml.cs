@@ -9,7 +9,7 @@ using VzAiStudio.Core.Models;
 namespace VzAiStudio.App.Views;
 
 /// <summary>
-/// VzAiStudio 主視窗。第 1 階段畫布能力保留，並接上第 2 階段工程對話框。
+/// VzAiStudio 主視窗。保留畫布與工程能力，並接上第 3 階段圖庫篩選、Tag 與右鍵。
 /// </summary>
 public partial class MainWindow : Window
 {
@@ -87,6 +87,21 @@ public partial class MainWindow : Window
             var dlg = new AboutDialog { Owner = this };
             dlg.ShowDialog();
         };
+        _vm.RequestOpenShortcutsDialog += () =>
+        {
+            var dlg = new ShortcutsDialog { Owner = this };
+            dlg.ShowDialog();
+        };
+        _vm.RequestOpenGalleryFilterDialog += OnOpenGalleryFilter;
+        _vm.RequestOpenTagManagerDialog += OnOpenTagManager;
+        _vm.RequestExportFolderDialog += OnExportSelectedImages;
+        _vm.RequestRemoveSelectedImages += OnRemoveSelectedImages;
+        _vm.RequestCopyText += text =>
+        {
+            try { Clipboard.SetText(text); }
+            catch (Exception ex) { new NoticeDialog("複製失敗", ex.Message, isError: true) { Owner = this }.ShowDialog(); }
+        };
+        _vm.RequestRevealPath += RevealPathInExplorer;
         _vm.RequestOpenReferenceLinksDialog += () =>
         {
             var dlg = new ReferenceLinksDialog { Owner = this };
@@ -273,6 +288,74 @@ public partial class MainWindow : Window
             dlg.Bind(_vm.ListVersions());
         };
         dlg.ShowDialog();
+    }
+
+    private void OnGallerySelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        _vm.SetSelectedGalleryImages(GalleryListBox.SelectedItems.OfType<VzAiStudio.App.Models.ImageItem>());
+    }
+
+    private void OnOpenGalleryFilter()
+    {
+        var tags = _vm.Session.ActiveProject?.Tags.Tags.Where(t => t.Kind == VzAiStudio.Core.Models.TagKind.Image).ToList()
+            ?? [];
+        var dlg = new GalleryFilterDialog(_vm.GalleryQuery, _vm.GetSourceSnapshots(), tags) { Owner = this };
+        if (dlg.ShowDialog() == true)
+            _vm.ApplyFilterFromDialog(dlg.Keyword, dlg.ResultExpression);
+    }
+
+    private void OnOpenTagManager()
+    {
+        var dlg = new TagManagerDialog(_vm.Session, _vm.GetSelectedProjectImageIds(), _vm.HasOpenProject) { Owner = this };
+        dlg.ShowDialog();
+        if (dlg.Changed)
+            _vm.RefreshGalleryTags();
+    }
+
+    private void OnExportSelectedImages()
+    {
+        var dlg = new OpenFolderDialog { Title = "選擇匯出選取影像的目標資料夾" };
+        if (dlg.ShowDialog(this) == true && !string.IsNullOrWhiteSpace(dlg.FolderName))
+            _ = _vm.ExportSelectedImagesAsync(dlg.FolderName);
+    }
+
+    private void OnRemoveSelectedImages()
+    {
+        var ids = _vm.GetSelectedProjectImageIds();
+        if (ids.Count == 0)
+        {
+            new NoticeDialog("從專案移除", "請先選取至少一張影像。", isError: true) { Owner = this }.ShowDialog();
+            return;
+        }
+
+        var dlg = new RemoveImagesDialog(ids.Count) { Owner = this };
+        if (dlg.ShowDialog() == true)
+            _ = _vm.RemoveSelectedImagesAsync(dlg.DeleteProjectCopies);
+    }
+
+    private void RevealPathInExplorer(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true });
+                return;
+            }
+
+            var folder = File.Exists(path) ? Path.GetDirectoryName(path) : Path.GetDirectoryName(path);
+            if (!string.IsNullOrWhiteSpace(folder) && Directory.Exists(folder))
+            {
+                Process.Start(new ProcessStartInfo(folder) { UseShellExecute = true });
+                return;
+            }
+
+            new NoticeDialog("在檔案總管中顯示", $"找不到路徑：\n{path}", isError: true) { Owner = this }.ShowDialog();
+        }
+        catch (Exception ex)
+        {
+            new NoticeDialog("在檔案總管中顯示", $"無法開啟檔案總管：\n{ex.Message}", isError: true) { Owner = this }.ShowDialog();
+        }
     }
 
     private void OnWindowDragOver(object sender, DragEventArgs e)

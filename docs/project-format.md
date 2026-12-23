@@ -48,14 +48,16 @@ ProjectA/
   project.vzproj.json
   thumbnail.png
   pending-rollback.json        僅在已要求回退、尚未重開時存在
+  tags.json                    Tag 定義（圖像 Tag／視圖 Tag）
   images/
     catalog.json               影像清單
     *.png / *.jpg / ...
-  labels/                      標注（第 2 階段先保留目錄）
+  labels/                      標注（第 2、3 階段先保留目錄）
   versions/
     blobs/{hash前2碼}/{sha256} 內容定址的影像快照，避免重複佔空間
     {versionId}/
       version.vzver.json
+      tags.json                該版本的 Tag 定義快照
       labels/                  該版本的標注快照
   cache/                       可重建快取
   temp/                        可重建暫存
@@ -73,9 +75,33 @@ ProjectA/
 | `thumbnailSourceImageId` | 產生縮圖所用的影像識別碼 |
 | `currentVersionId` | 最近儲存或已套用的版本 |
 
+### `tags.json`
+
+| 欄位 | 說明 |
+|---|---|
+| `format` | 固定 `vztag` |
+| `formatVersion` | 目前為 `1` |
+| `tags[]` | Tag 定義：`id`、`kind`（`Image` 或 `View`）、`name`、`color`（`#RRGGBB`）、`hotkeySlot`（僅圖像 Tag，1～9 對應 Ctrl+1～Ctrl+9） |
+
+名稱會去除前後空白，同類型內不區分大小寫且不可重複。顏色在同類型內不可重複。刪除 Tag 時會同步移除所有影像上的該 TagId 引用。
+
+第 2 階段專案若沒有 `tags.json`，開啟時會建立空定義檔，不影響既有影像。
+
+視圖 Tag 本階段只保存定義。個別視圖的 Tag 指派預計第 5 階段視圖轉換器開放。
+
 ### `images/catalog.json`
 
-每筆影像包含：`id`、`fileName`、`relativePath`、`contentHash`（SHA-256）、`originalSourcePath`、`fileSizeBytes`、`importedUtc`、`isMissing`。
+每筆影像保留第 2 階段欄位：`id`、`fileName`、`relativePath`、`contentHash`（SHA-256）、`originalSourcePath`、`fileSizeBytes`、`importedUtc`、`isMissing`。
+
+第 3 階段新增可選欄位（讀取舊清單時給安全預設值，不得遺失既有資料）：
+
+| 欄位 | 預設 | 說明 |
+|---|---|---|
+| `displayIndex` | 依清單順序補號 | 穩定顯示序號 |
+| `width` / `height` | `0` | 像素寬高；無法讀檔頭時維持 0 |
+| `tagIds` | `[]` | 圖像 TagId 清單，以穩定 Id 關聯 |
+| `judgmentStatus` | `Unknown` | 目前誠實維持未判定，不假造 OK／NG |
+| `notes` | `""` | 選填備註 |
 
 匯入規則：
 
@@ -85,9 +111,17 @@ ProjectA/
 
 ## 版本與回退
 
-儲存版本時，會把目前影像內容寫入 `versions/blobs`（相同雜湊只存一份），並寫入該版本的影像與標注快照。
+儲存版本時，會把目前影像內容寫入 `versions/blobs`（相同雜湊只存一份），並寫入該版本的影像、標注與 Tag 快照。
 
-**回退不會立刻覆蓋目前工作內容。** 程式只寫入 `pending-rollback.json`。必須關閉並重新開啟專案後，才會把快照寫回 `images/` 與 `labels/`。介面會提示並提供「立即重開專案」。
+版本目錄內會保存：
+
+- `version.vzver.json`：影像清單快照（含 `tagIds`、解析度、判定、備註、顯示序號）與 Tag 定義
+- `tags.json`：該版本的 Tag 定義複本
+- `labels/`：標注快照
+
+**回退不會立刻覆蓋目前工作內容。** 程式只寫入 `pending-rollback.json`。必須關閉並重新開啟專案後，才會把快照寫回 `images/`、`labels/` 與 `tags.json`。介面會提示並提供「立即重開專案」。
+
+第 2 階段舊版本若沒有 Tag 快照，重開回退後會還原成空的 Tag 定義，避免與當時工作狀態不一致。
 
 ## 體積清理
 
@@ -96,4 +130,4 @@ ProjectA/
 - `images/` 原始影像
 - `labels/` 標注
 - `versions/` 版本快照與 blob
-- `project.vzproj.json`、`thumbnail.png`
+- `project.vzproj.json`、`tags.json`、`thumbnail.png`
