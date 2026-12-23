@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>VzAiStudio.Core</RootNamespace>
+    <AssemblyName>VzAiStudio.Core</AssemblyName>
+    <Product>VzAiStudio</Product>
+    <Description>VzAiStudio 共用核心：工作區、專案、版本、匯入與暫存清理（無 WPF 依賴）</Description>
+    <Version>0.2.0</Version>
+  </PropertyGroup>
+
+</Project>

@@ -103,6 +103,7 @@ AQVision、AIDG、AQCloud 是另外的產品。這支程式不做相機通訊、
 4. `VzAiStudio.Tests`：自動化測試，專測 `VzAiStudio.Core`，以及不需要開視窗的 ViewModel 邏輯。
 
 第 1 階段目前只有 `src\VzAiStudio.App` 一個專案，讀圖、縮圖與圖片資料模型暫時放在裡面；分層從第 2 階段開始落地。
+- （2026-12-23 雲端進度）第 2 階段已新增 `src\VzAiStudio.Core` 與 `tests\VzAiStudio.Tests`，並預留 `src\VzAiStudio.Native`。`App` 仍鎖定 `net10.0-windows`。
 
 ### WPF UI 實作規範
 
@@ -296,6 +297,7 @@ Bot 每次只派一個階段。該階段可獨立打開使用後，再派下一�
    - （2026-12-23 進度）第 1 階段（`VzAiStudio.App` 初始主殼）已完成，並已推上 `main`。
 2. 工作區、專案、版本、匯入圖。專案存成一個資料夾，不要用阿丘專案格式。
    - （2026-12-23 進度）第 2 階段在實作工作區、專案、版本、匯入圖的同時，把共用、與畫面無關的邏輯整理到 `VzAiStudio.Core` 與 `VzAiStudio.Tests`。
+   - （2026-12-23 雲端進度）雲端已完成第 2 階段程式與單元測試，並已開 PR。`VzAiStudio.Core`（`net10.0`）與 `VzAiStudio.Tests` 已在雲端 Linux 編譯、測試通過。WPF 主畫面仍待本機 `DESKTOP-VBD690S` 以 Visual Studio 18 編譯，並手動驗收 UI。雲端**沒有**實測開啟桌面視窗。資料包匯入匯出、舊版 `aqlabel`、Labelme／LabelImg 互轉本階段未做，選單維持「這一階段還沒做」。
 3. 圖庫篩選排序、Tag、右鍵。
 4. 流程節點：輸入、視圖轉換、最新版工具清單裡的每個工具、綜合判定。可新增、刪除、串接、分支、匯總。
 5. 視圖轉換器的畫框、過濾、遮罩、套用。分割的自動切分視圖放在這一段一起做。

@@ -2,28 +2,20 @@
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using VzAiStudio.Core.Imaging;
 
 namespace VzAiStudio.App.Services;
 
 /// <summary>
-/// 影像載入與像素數值讀取服務（不鎖定來源檔案）。
+/// 影像載入與像素數值讀取服務（不鎖定來源檔案）。副檔名判斷改由 Core 共用。
 /// </summary>
 public sealed class ImageLoaderService
 {
-    public static readonly string[] SupportedExtensions =
-    {
-        ".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".gif"
-    };
+    public static readonly string[] SupportedExtensions = SupportedImageFormats.Extensions;
 
-    public const string OpenFileDialogFilter =
-        "支援的影像格式 (*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.gif)|*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.gif|所有檔案 (*.*)|*.*";
+    public const string OpenFileDialogFilter = SupportedImageFormats.OpenFileDialogFilter;
 
-    public static bool IsSupportedFile(string path)
-    {
-        if (string.IsNullOrWhiteSpace(path)) return false;
-        var ext = Path.GetExtension(path);
-        return SupportedExtensions.Any(e => e.Equals(ext, StringComparison.OrdinalIgnoreCase));
-    }
+    public static bool IsSupportedFile(string path) => SupportedImageFormats.IsSupportedFile(path);
 
     /// <summary>
     /// 同步載入完整解析度影像並 Freeze，確保不鎖定原始檔案且可跨執行緒使用。

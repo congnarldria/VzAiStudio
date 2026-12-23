@@ -1,6 +1,7 @@
 ﻿using System.IO;
 using System.Windows.Media.Imaging;
 using VzAiStudio.App.ViewModels;
+using VzAiStudio.Core.Imaging;
 
 namespace VzAiStudio.App.Models;
 
@@ -19,13 +20,21 @@ public sealed class ImageItem : ViewModelBase
     private int _bitsPerPixel;
     private double _dpiX;
     private double _dpiY;
+    private bool _isMissing;
 
-    public ImageItem(int id, string filePath, long fileSizeBytes)
+    public ImageItem(int id, string filePath, long fileSizeBytes, string? projectImageId = null, bool isMissing = false)
     {
         _id = id;
         FilePath = filePath;
         FileName = Path.GetFileName(filePath);
         FileSizeBytes = fileSizeBytes;
+        ProjectImageId = projectImageId;
+        _isMissing = isMissing;
+        if (isMissing)
+        {
+            _isThumbnailLoading = false;
+            _loadError = "缺檔";
+        }
     }
 
     public int Id
@@ -47,9 +56,24 @@ public sealed class ImageItem : ViewModelBase
     public long FileSizeBytes { get; }
 
     /// <summary>
-    /// 第 1 階段尚未接入推論引擎，狀態誠實顯示為「未判定」。
+    /// 若此項目來自已開啟專案，對應 Core 影像清單中的識別碼。
     /// </summary>
-    public string StatusText => "未判定";
+    public string? ProjectImageId { get; }
+
+    public bool IsMissing
+    {
+        get => _isMissing;
+        set
+        {
+            if (SetProperty(ref _isMissing, value))
+                OnPropertyChanged(nameof(StatusText));
+        }
+    }
+
+    /// <summary>
+    /// 第 2 階段尚未接入推論引擎。缺檔時顯示「缺檔」，否則顯示「未判定」。
+    /// </summary>
+    public string StatusText => IsMissing ? "缺檔" : "未判定";
 
     public BitmapSource? Thumbnail
     {
@@ -117,13 +141,5 @@ public sealed class ImageItem : ViewModelBase
         ? $"{PixelWidth} × {PixelHeight}"
         : "--";
 
-    public string FileSizeText => FormatFileSize(FileSizeBytes);
-
-    public static string FormatFileSize(long bytes)
-    {
-        if (bytes < 1024) return $"{bytes} B";
-        if (bytes < 1024 * 1024) return $"{bytes / 1024.0:F1} KB";
-        if (bytes < 1024L * 1024 * 1024) return $"{bytes / (1024.0 * 1024.0):F2} MB";
-        return $"{bytes / (1024.0 * 1024.0 * 1024.0):F2} GB";
-    }
+    public string FileSizeText => FileSizeFormatter.Format(FileSizeBytes);
 }

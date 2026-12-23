@@ -14,7 +14,7 @@
                        FontSize="18"
                        FontWeight="Bold"
                        Foreground="{StaticResource TextPrimaryBrush}" />
-            <TextBlock Text="版本 0.1.0 — 第 1 階段主殼（net10.0-windows / C# WPF）"
+            <TextBlock Text="版本 0.2.0 — 第 2 階段：工作區、專案、版本、匯入圖（net10.0-windows / C# WPF）"
                        FontSize="12"
                        Foreground="{StaticResource AccentBlueBrush}"
                        Margin="0,4,0,14" />
@@ -33,7 +33,7 @@
                     <TextBlock TextWrapping="Wrap" Foreground="{StaticResource TextSecondaryBrush}" LineHeight="20" Margin="0,8,0,0">
                         • 本程式並非阿丘科技官方軟體，不含任何官方授權鎖或假授權畫面。
                         • 未複製任何外部軟體之執行檔、DLL、模型權重（.vfmodel）、圖示或說明書圖片。
-                        • 本階段僅實作第 1 階段主殼（選單、深色佈局、空流程列、互動影像畫布與圖庫縮圖）。
+                        • 本階段已實作工作區、專案、版本與匯入圖；圖庫篩選、流程節點、訓練推理等仍待後續階段。
                     </TextBlock>
                 </StackPanel>
             </Border>

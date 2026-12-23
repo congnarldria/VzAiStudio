@@ -1,0 +1,359 @@
+using VzAiStudio.Core.Abstractions;
+using VzAiStudio.Core.Exceptions;
+using VzAiStudio.Core.IO;
+using VzAiStudio.Core.Models;
+
+namespace VzAiStudio.Core.Services;
+
+/// <summary>
+/// 應用程式工作階段：追蹤目前工作區、已開啟專案與作用中專案。
+/// 畫面層只應透過此類別操作工程資料，避免把檔案讀寫散落在 ViewModel。
+/// </summary>
+public sealed class StudioSession
+{
+    private readonly IClock _clock;
+    private readonly WorkspaceService _workspaces;
+    private readonly ProjectService _projects;
+    private readonly VersionService _versions;
+    private readonly ImageImportService _imports;
+    private readonly ProjectCleanupService _cleanup;
+    private readonly RecentProjectsService _recent;
+    private readonly Dictionary<string, OpenProjectState> _opened = new(StringComparer.OrdinalIgnoreCase);
+
+    public StudioSession(string userSettingsDirectory, IClock? clock = null)
+    {
+        _clock = clock ?? new SystemClock();
+        _workspaces = new WorkspaceService(_clock);
+        _projects = new ProjectService(_clock);
+        _versions = new VersionService(_clock);
+        _imports = new ImageImportService(_clock);
+        _cleanup = new ProjectCleanupService();
+        _recent = new RecentProjectsService(userSettingsDirectory, _clock);
+    }
+
+    public string? WorkspaceRoot { get; private set; }
+    public WorkspaceDocument? Workspace { get; private set; }
+    public WorkspaceSettingsDocument? WorkspaceSettings { get; private set; }
+    public OpenProjectState? ActiveProject { get; private set; }
+
+    public IReadOnlyCollection<OpenProjectState> OpenedProjects => _opened.Values.ToList();
+
+    public WorkspaceService Workspaces => _workspaces;
+    public ProjectService Projects => _projects;
+    public VersionService Versions => _versions;
+    public RecentProjectsService RecentProjects => _recent;
+
+    public WorkspaceDocument CreateWorkspace(string workspaceRoot, string displayName)
+    {
+        var document = _workspaces.Create(workspaceRoot, displayName);
+        AttachWorkspace(PathGuard.NormalizeRoot(workspaceRoot, "工作區"), document);
+        return document;
+    }
+
+    public WorkspaceDocument LoadWorkspace(string workspaceRoot)
+    {
+        var document = _workspaces.Load(workspaceRoot);
+        AttachWorkspace(PathGuard.NormalizeRoot(workspaceRoot, "工作區"), document);
+        return document;
+    }
+
+    public void RenameWorkspace(string newDisplayName)
+    {
+        EnsureWorkspace();
+        _workspaces.Rename(WorkspaceRoot!, Workspace!, newDisplayName);
+    }
+
+    public string SaveWorkspaceAs(string destinationParent, string newDisplayName)
+    {
+        EnsureWorkspace();
+        return _workspaces.SaveAs(WorkspaceRoot!, destinationParent, newDisplayName);
+    }
+
+    public void DeleteWorkspace(string confirmationName)
+    {
+        EnsureWorkspace();
+        var root = WorkspaceRoot!;
+        CloseAllProjects();
+        _workspaces.Delete(root, confirmationName);
+        WorkspaceRoot = null;
+        Workspace = null;
+        WorkspaceSettings = null;
+    }
+
+    public WorkspaceInfo GetWorkspaceInfo()
+    {
+        EnsureWorkspace();
+        return _workspaces.GetInfo(WorkspaceRoot!);
+    }
+
+    public IReadOnlyList<WorkspaceProjectListItem> ListWorkspaceProjects()
+    {
+        EnsureWorkspace();
+        return _workspaces.ListProjects(WorkspaceRoot!, Workspace);
+    }
+
+    public OpenProjectState CreateProject(string displayName, string? notes = null)
+    {
+        OpenProjectState project;
+        if (WorkspaceRoot is not null && Workspace is not null)
+        {
+            project = _workspaces.CreateProjectInWorkspace(WorkspaceRoot, Workspace, displayName, notes);
+        }
+        else
+        {
+            throw new StudioException("請先載入或建立工作區，再新建專案。");
+        }
+
+        return OpenProject(project.RootPath);
+    }
+
+    public OpenProjectState OpenProject(string projectRoot)
+    {
+        var full = PathGuard.NormalizeRoot(projectRoot, "專案");
+        if (_opened.TryGetValue(full, out var existing))
+        {
+            SetActiveProject(existing);
+            RememberRecent(existing);
+            return existing;
+        }
+
+        var state = _projects.Open(full);
+        _opened[state.RootPath] = state;
+        SetActiveProject(state);
+        RememberRecent(state);
+
+        if (WorkspaceRoot is not null && Workspace is not null && PathGuard.IsInside(WorkspaceRoot, state.RootPath))
+            _workspaces.RegisterProject(WorkspaceRoot, Workspace, state);
+
+        PersistOpenedProjects();
+        return state;
+    }
+
+    /// <summary>
+    /// 在目前工作區內打開全部可開啟的專案，並維持目前作用中專案。
+    /// </summary>
+    public IReadOnlyList<OpenProjectState> OpenAllProjectsInWorkspace()
+    {
+        EnsureWorkspace();
+        var opened = new List<OpenProjectState>();
+        foreach (var item in ListWorkspaceProjects())
+        {
+            if (item.IsMissing || item.DescriptorCorrupt)
+                continue;
+            opened.Add(OpenProject(item.FullPath));
+        }
+
+        return opened;
+    }
+
+    public void SetActiveProject(OpenProjectState project)
+    {
+        if (!_opened.ContainsKey(project.RootPath))
+            throw new StudioException("只能切換到已開啟的專案。");
+        ActiveProject = project;
+        PersistOpenedProjects();
+    }
+
+    public void SetActiveProjectById(string projectId)
+    {
+        var match = _opened.Values.FirstOrDefault(p =>
+            string.Equals(p.Document.Id, projectId, StringComparison.OrdinalIgnoreCase));
+        if (match is null)
+            throw new StudioException("找不到已開啟的專案，無法切換。");
+        SetActiveProject(match);
+    }
+
+    public void CloseCurrentProject()
+    {
+        if (ActiveProject is null)
+            throw new StudioException("目前沒有開啟中的專案。");
+
+        var closing = ActiveProject;
+        _opened.Remove(closing.RootPath);
+        ActiveProject = _opened.Values.LastOrDefault();
+        PersistOpenedProjects();
+    }
+
+    public void CloseAllProjects()
+    {
+        _opened.Clear();
+        ActiveProject = null;
+        PersistOpenedProjects();
+    }
+
+    public string RenameActiveProject(string newDisplayName)
+    {
+        var project = RequireActiveProject();
+        var oldPath = project.RootPath;
+        var newPath = _projects.Rename(project, newDisplayName);
+
+        _opened.Remove(oldPath);
+        var reopened = _projects.Peek(newPath);
+        // 重新命名不應觸發待回退套用，因此用 Peek 後手動放回工作階段。
+        var tracked = new OpenProjectState
+        {
+            RootPath = newPath,
+            Document = reopened.Document,
+            Catalog = reopened.Catalog,
+            PendingRollback = reopened.PendingRollback
+        };
+        _opened[newPath] = tracked;
+        ActiveProject = tracked;
+
+        if (WorkspaceRoot is not null && Workspace is not null)
+        {
+            var oldRelative = Path.GetRelativePath(WorkspaceRoot, oldPath).Replace('\\', '/');
+            var newRelative = Path.GetRelativePath(WorkspaceRoot, newPath).Replace('\\', '/');
+            var item = Workspace.Projects.FirstOrDefault(p =>
+                string.Equals(p.Id, tracked.Document.Id, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(p.RelativePath.Replace('\\', '/'), oldRelative, StringComparison.OrdinalIgnoreCase));
+            if (item is not null)
+            {
+                item.RelativePath = newRelative;
+                item.DisplayName = tracked.Document.Name;
+                _workspaces.Save(WorkspaceRoot, Workspace);
+            }
+        }
+
+        _recent.UpdatePath(oldPath, newPath, tracked.Document.Name);
+        PersistOpenedProjects();
+        return newPath;
+    }
+
+    public void UpdateActiveProjectNotes(string? notes)
+    {
+        _projects.UpdateNotes(RequireActiveProject(), notes);
+    }
+
+    public ProjectInfo GetActiveProjectInfo()
+    {
+        return _projects.GetInfo(RequireActiveProject().RootPath);
+    }
+
+    public ProjectRefreshResult RefreshActiveProject()
+    {
+        var project = RequireActiveProject();
+        return _projects.Refresh(project);
+    }
+
+    public void DeleteActiveProject(string confirmationName)
+    {
+        var project = RequireActiveProject();
+        var id = project.Document.Id;
+        var path = project.RootPath;
+        _projects.Delete(path, confirmationName);
+        _opened.Remove(path);
+        ActiveProject = _opened.Values.LastOrDefault();
+        _recent.Remove(path);
+
+        if (WorkspaceRoot is not null && Workspace is not null)
+            _workspaces.UnregisterProject(WorkspaceRoot, Workspace, id);
+
+        PersistOpenedProjects();
+    }
+
+    public ImageImportResult ImportImages(IEnumerable<string> paths, ImportConflictPolicy policy = ImportConflictPolicy.Rename)
+    {
+        return _imports.ImportFiles(RequireActiveProject(), paths, policy);
+    }
+
+    public ImageImportResult ImportFolder(string folderPath, ImportConflictPolicy policy = ImportConflictPolicy.Rename)
+    {
+        return _imports.ImportFolder(RequireActiveProject(), folderPath, policy);
+    }
+
+    public VersionDocument SaveActiveProjectVersion(string versionName, string? notes = null)
+    {
+        return _versions.SaveCurrent(RequireActiveProject(), versionName, notes);
+    }
+
+    public RollbackRequestResult RollbackActiveProject(string versionId)
+    {
+        return _versions.RequestRollback(RequireActiveProject(), versionId);
+    }
+
+    public RollbackRequestResult RollbackActiveProjectToLatest()
+    {
+        return _versions.RequestRollbackToLatest(RequireActiveProject());
+    }
+
+    /// <summary>
+    /// 關閉並重新開啟目前專案。若先前已要求回退，此時才會套用快照。
+    /// </summary>
+    public OpenProjectState ReopenActiveProject()
+    {
+        var project = RequireActiveProject();
+        var path = project.RootPath;
+        _opened.Remove(path);
+        if (ReferenceEquals(ActiveProject, project))
+            ActiveProject = null;
+        return OpenProject(path);
+    }
+
+    public IReadOnlyList<VersionListItem> ListActiveProjectVersions()
+    {
+        return _versions.List(RequireActiveProject().RootPath);
+    }
+
+    public void UpdateActiveProjectVersion(string versionId, string newName, string? notes)
+    {
+        _versions.UpdateMetadata(RequireActiveProject().RootPath, versionId, newName, notes);
+    }
+
+    public void DeleteActiveProjectVersion(string versionId, string confirmationName)
+    {
+        _versions.Delete(RequireActiveProject().RootPath, versionId, confirmationName);
+    }
+
+    public CleanupResult CleanupActiveProject()
+    {
+        return _cleanup.CleanupRebuildableFiles(RequireActiveProject().RootPath);
+    }
+
+    public Task<string?> UpdateActiveProjectThumbnailAsync(
+        IProjectThumbnailWriter writer,
+        string? imageId = null,
+        CancellationToken cancellationToken = default)
+    {
+        return _projects.UpdateThumbnailAsync(RequireActiveProject(), writer, imageId, cancellationToken);
+    }
+
+    public IReadOnlyList<RecentProjectEntry> ListRecentProjects(bool keepMissing = false) =>
+        _recent.List(keepMissing);
+
+    public bool HasPendingRollback =>
+        ActiveProject is not null && File.Exists(Path.Combine(ActiveProject.RootPath, Format.StudioFormat.PendingRollbackFileName));
+
+    private void AttachWorkspace(string root, WorkspaceDocument document)
+    {
+        WorkspaceRoot = root;
+        Workspace = document;
+        WorkspaceSettings = _workspaces.LoadSettings(root);
+    }
+
+    private void RememberRecent(OpenProjectState project)
+    {
+        _recent.Remember(project.Document.Id, project.Document.Name, project.RootPath);
+    }
+
+    private void PersistOpenedProjects()
+    {
+        if (WorkspaceRoot is null || WorkspaceSettings is null)
+            return;
+
+        WorkspaceSettings.OpenedProjectIds = _opened.Values.Select(p => p.Document.Id).ToList();
+        WorkspaceSettings.LastActiveProjectId = ActiveProject?.Document.Id;
+        _workspaces.SaveSettings(WorkspaceRoot, WorkspaceSettings);
+    }
+
+    private void EnsureWorkspace()
+    {
+        if (WorkspaceRoot is null || Workspace is null)
+            throw new StudioException("目前尚未載入工作區。");
+    }
+
+    private OpenProjectState RequireActiveProject()
+    {
+        return ActiveProject ?? throw new StudioException("目前沒有開啟中的專案。");
+    }
+}
