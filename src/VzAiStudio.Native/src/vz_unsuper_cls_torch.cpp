@@ -327,7 +327,7 @@ EngineResult train_unsuper_cls(
         curve << "]";
 
         model->eval();
-        torch::NoGradGuard ng;
+        torch::NoGradGuard no_grad;
         torch::Tensor center;
         int n = 0;
         for (const auto& s : samples) {
@@ -419,7 +419,7 @@ EngineResult infer_unsuper_cls(
         s.image.assign(image, image + width * height * channels);
         if (cfg.channel_mode == "Gray" || cfg.channel_mode == "Grayscale") to_gray(s);
 
-        torch::NoGradGuard ng;
+        torch::NoGradGuard no_grad;
         auto input = sample_to_input(s, cfg.input_w, cfg.input_h).unsqueeze(0).to(choice.device);
         if (cfg.use_fp16 && choice.use_cuda) input = input.to(torch::kFloat16);
         else input = input.to(torch::kFloat32);
