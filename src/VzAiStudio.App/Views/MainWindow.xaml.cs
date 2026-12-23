@@ -9,7 +9,7 @@ using VzAiStudio.Core.Models;
 namespace VzAiStudio.App.Views;
 
 /// <summary>
-/// VzAiStudio 主視窗。保留畫布與工程能力，並接上第 3 階段圖庫篩選、Tag 與右鍵。
+/// VzAiStudio 主視窗。保留畫布、工程與圖庫能力，並接上第 4 階段流程節點與算法畫布。
 /// </summary>
 public partial class MainWindow : Window
 {
@@ -108,9 +108,132 @@ public partial class MainWindow : Window
             dlg.ShowDialog();
         };
         _vm.RequestExitApp += Close;
+        WireFlowCanvas();
 
         DragOver += OnWindowDragOver;
         Drop += OnWindowDrop;
+        RefreshFlowCanvas();
+    }
+
+    private void WireFlowCanvas()
+    {
+        FlowCanvas.NodeSelected += id => _vm.SelectFlowNode(id);
+        FlowCanvas.RequestAddNode += OnAddFlowNode;
+        FlowCanvas.RequestAddChild += OnAddFlowChild;
+        FlowCanvas.RequestAddIntegration += OnAddIntegration;
+        FlowCanvas.RequestRename += OnRenameFlowNode;
+        FlowCanvas.RequestNotes += OnFlowNodeNotes;
+        FlowCanvas.RequestToggleEnabled += id => _vm.ToggleFlowNodeEnabled(id);
+        FlowCanvas.RequestManageLinks += OnManageFlowLinks;
+        FlowCanvas.RequestDelete += OnDeleteFlowNode;
+        FlowCanvas.RequestOpenShell += OnOpenNodeShell;
+        FlowCanvas.RequestConnect += (from, to) => _vm.HandleFlowConnect(from, to);
+        FlowCanvas.RequestUndo += () => _vm.UndoFlow();
+        FlowCanvas.RequestRedo += () => _vm.RedoFlow();
+        FlowCanvas.RequestAutoLayout += () => _vm.AutoLayoutFlow();
+        FlowCanvas.DocumentEdited += () => _vm.HandleFlowEdited();
+        FlowCanvas.StatusHint += hint => _vm.StatusMessage = hint;
+
+        _vm.RequestRefreshFlowCanvas += RefreshFlowCanvas;
+        _vm.RequestAddFlowNodeDialog += OnAddFlowNode;
+        _vm.RequestAddIntegrationDialog += OnAddIntegration;
+        _vm.RequestOpenNodeShell += OnOpenNodeShell;
+    }
+
+    private void RefreshFlowCanvas()
+    {
+        FlowCanvas.Bind(_vm.FlowEditor, _vm.FlowHintText);
+    }
+
+    private void OnAddFlowNode()
+    {
+        var fromId = _vm.FlowEditor.SelectedNodeId ?? _vm.FlowEditor.Document.Nodes.FirstOrDefault()?.Id;
+        OnAddFlowChild(fromId ?? "");
+    }
+
+    private void OnAddFlowChild(string fromNodeId)
+    {
+        var dlg = new ToolPickerDialog { Owner = this };
+        if (dlg.ShowDialog() != true || dlg.SelectedTool is null)
+            return;
+        _vm.AddFlowNodeOfType(dlg.SelectedTool.TypeId, fromNodeId);
+    }
+
+    private void OnAddIntegration(string fromNodeId)
+    {
+        var scope = new IntegrationScopeDialog(_vm.FlowEditor.Document, integrationNodeId: null, preselected: new[] { fromNodeId })
+        {
+            Owner = this
+        };
+        if (scope.ShowDialog() == true)
+            _vm.AddIntegrationWithScope(fromNodeId, scope.SelectedUpstreamIds);
+    }
+
+    private void OnEditIntegrationScope(string nodeId)
+    {
+        var current = VzAiStudio.Core.Flow.FlowGraph.Incoming(_vm.FlowEditor.Document, nodeId).Select(e => e.FromNodeId);
+        var scope = new IntegrationScopeDialog(_vm.FlowEditor.Document, nodeId, current) { Owner = this };
+        if (scope.ShowDialog() == true)
+            _vm.ApplyIntegrationScope(nodeId, scope.SelectedUpstreamIds);
+    }
+
+    private void OnRenameFlowNode(string nodeId)
+    {
+        var node = _vm.FindFlowNode(nodeId);
+        if (node is null) return;
+        var input = new TextInputDialog("重新命名節點", "請輸入節點顯示名稱：", node.DisplayName) { Owner = this };
+        if (input.ShowDialog() == true)
+            _vm.RenameFlowNode(nodeId, input.Value);
+    }
+
+    private void OnFlowNodeNotes(string nodeId)
+    {
+        var node = _vm.FindFlowNode(nodeId);
+        if (node is null) return;
+        var input = new TextInputDialog("節點備註", "請輸入備註（可空白）：", node.Notes) { Owner = this };
+        if (input.ShowDialog() == true)
+            _vm.SetFlowNodeNotes(nodeId, input.Value);
+    }
+
+    private void OnManageFlowLinks(string nodeId)
+    {
+        var node = _vm.FindFlowNode(nodeId);
+        if (node is null) return;
+        if (string.Equals(node.TypeId, VzAiStudio.Core.Flow.ToolRegistry.IntegrationTypeId, StringComparison.OrdinalIgnoreCase))
+        {
+            OnEditIntegrationScope(nodeId);
+            return;
+        }
+
+        var dlg = new UpstreamLinksDialog(_vm.FlowEditor, nodeId) { Owner = this };
+        dlg.ShowDialog();
+        if (dlg.Changed)
+            _vm.HandleFlowEdited();
+    }
+
+    private void OnDeleteFlowNode(string nodeId)
+    {
+        var node = _vm.FindFlowNode(nodeId);
+        if (node is null) return;
+        var dlg = new DeleteNodeDialog(node.DisplayName) { Owner = this };
+        if (dlg.ShowDialog() == true)
+            _vm.DeleteFlowNode(nodeId, dlg.SelectedMode);
+    }
+
+    private void OnOpenNodeShell(string nodeId)
+    {
+        var node = _vm.FindFlowNode(nodeId);
+        if (node is null) return;
+        if (!VzAiStudio.Core.Flow.ToolRegistry.TryGet(node.TypeId, out var descriptor))
+        {
+            new NoticeDialog("節點面板", "此節點類型不在統一註冊表中。", isError: true) { Owner = this }.ShowDialog();
+            return;
+        }
+
+        var up = VzAiStudio.Core.Flow.FlowGraph.Incoming(_vm.FlowEditor.Document, node.Id).Count;
+        var down = VzAiStudio.Core.Flow.FlowGraph.Outgoing(_vm.FlowEditor.Document, node.Id).Count;
+        var dlg = new NodeShellDialog(node, descriptor, up, down) { Owner = this };
+        dlg.ShowDialog();
     }
 
     private void OnOpenSingleImage()

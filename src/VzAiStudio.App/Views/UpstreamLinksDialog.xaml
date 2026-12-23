@@ -1,0 +1,33 @@
+<Window x:Class="VzAiStudio.App.Views.UpstreamLinksDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="管理上游連線"
+        Width="520"
+        Height="420"
+        WindowStartupLocation="CenterOwner"
+        Background="{StaticResource BgPanelBrush}"
+        Foreground="{StaticResource TextPrimaryBrush}">
+    <Border Padding="16" BorderBrush="{StaticResource BorderStrongBrush}" BorderThickness="1">
+        <DockPanel>
+            <TextBlock x:Name="HintText"
+                       DockPanel.Dock="Top"
+                       TextWrapping="Wrap"
+                       Foreground="{StaticResource TextSecondaryBrush}"
+                       Margin="0,0,0,8" />
+            <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+                <Button DockPanel.Dock="Right" Content="關閉" Style="{StaticResource PrimaryButtonStyle}" MinWidth="84" IsCancel="True" Click="OnCloseClick" />
+                <Button x:Name="DisconnectButton" DockPanel.Dock="Right" Content="斷開選取連線" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,8,0" Click="OnDisconnectClick" />
+                <Button x:Name="ConnectButton" DockPanel.Dock="Left" Content="連入選取上游" Style="{StaticResource SubtleButtonStyle}" Click="OnConnectClick" />
+            </DockPanel>
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="8" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <ListBox x:Name="IncomingList" Grid.Row="0" />
+                <ListBox x:Name="CandidateList" Grid.Row="2" />
+            </Grid>
+        </DockPanel>
+    </Border>
+</Window>

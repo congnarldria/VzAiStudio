@@ -1,0 +1,62 @@
+<Window x:Class="VzAiStudio.App.Views.ToolPickerDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="選擇工具／節點"
+        Width="720"
+        Height="560"
+        WindowStartupLocation="CenterOwner"
+        Background="{StaticResource BgPanelBrush}"
+        Foreground="{StaticResource TextPrimaryBrush}">
+    <Border Padding="16" BorderBrush="{StaticResource BorderStrongBrush}" BorderThickness="1">
+        <DockPanel>
+            <TextBlock DockPanel.Dock="Top"
+                       Text="選擇工具／節點"
+                       FontSize="15"
+                       FontWeight="SemiBold"
+                       Margin="0,0,0,8" />
+            <TextBlock DockPanel.Dock="Top"
+                       Text="清單完全來自統一註冊表。智能標注與 AI Agent 是附屬能力，不能當成獨立流程節點加入。"
+                       Foreground="{StaticResource TextSecondaryBrush}"
+                       TextWrapping="Wrap"
+                       Margin="0,0,0,8" />
+            <TextBox x:Name="SearchBox"
+                     DockPanel.Dock="Top"
+                     Margin="0,0,0,8"
+                     TextChanged="OnSearchChanged" />
+            <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+                <Button DockPanel.Dock="Right"
+                        Content="取消"
+                        Style="{StaticResource SubtleButtonStyle}"
+                        MinWidth="84"
+                        IsCancel="True"
+                        Click="OnCancelClick" />
+                <Button x:Name="OkButton"
+                        DockPanel.Dock="Right"
+                        Content="加入流程"
+                        Style="{StaticResource PrimaryButtonStyle}"
+                        MinWidth="96"
+                        Margin="0,0,8,0"
+                        IsDefault="True"
+                        Click="OnOkClick" />
+                <TextBlock x:Name="HintText"
+                           Foreground="{StaticResource TextMutedBrush}"
+                           VerticalAlignment="Center"
+                           TextWrapping="Wrap" />
+            </DockPanel>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="180" />
+                    <ColumnDefinition Width="8" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <ListBox x:Name="CategoryList"
+                         Grid.Column="0"
+                         SelectionChanged="OnCategoryChanged" />
+                <ListBox x:Name="ItemList"
+                         Grid.Column="2"
+                         SelectionChanged="OnItemChanged"
+                         MouseDoubleClick="OnItemDoubleClick" />
+            </Grid>
+        </DockPanel>
+    </Border>
+</Window>

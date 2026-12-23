@@ -34,7 +34,7 @@ public sealed partial class MainViewModel : ViewModelBase
     private double _zoom = 1.0;
     private string _cursorCoordsText = "X: --  Y: --";
     private string _cursorPixelValueText = "像素值: --";
-    private string _statusMessage = "就緒（第 3 階段）— 可開啟影像，或先建立／載入工作區與專案";
+    private string _statusMessage = "就緒（第 4 階段）— 可開啟影像，或先建立／載入工作區與專案後編輯流程圖";
     private string _galleryCountText = "顯示 0 / 共 0";
     private string _galleryFilterSummary = "未套用篩選";
     private GallerySortField _selectedSortField = GallerySortField.DisplayIndex;
@@ -169,6 +169,7 @@ public sealed partial class MainViewModel : ViewModelBase
         CleanupProjectCommand = new RelayCommand(CleanupProject, () => HasOpenProject);
         ReopenProjectCommand = new RelayCommand(ReopenProject, () => HasOpenProject);
         InitializeGalleryCommands();
+        InitializeFlowCommands();
     }
 
     public StudioSession Session => _session;
@@ -426,6 +427,7 @@ public sealed partial class MainViewModel : ViewModelBase
         {
             _session.OpenProject(folder);
             ReloadGalleryFromProject();
+            ReloadFlowFromSession();
             RefreshProjectUi();
             StatusMessage = $"已開啟專案：{_session.ActiveProject!.Document.Name}";
             MaybeWarnPendingRollback();
@@ -438,6 +440,7 @@ public sealed partial class MainViewModel : ViewModelBase
         {
             var opened = _session.OpenAllProjectsInWorkspace();
             ReloadGalleryFromProject();
+            ReloadFlowFromSession();
             RefreshProjectUi();
             StatusMessage = $"已打開工作區內 {opened.Count} 個專案。";
         });
@@ -547,6 +550,7 @@ public sealed partial class MainViewModel : ViewModelBase
         {
             _session.ReopenActiveProject();
             ReloadGalleryFromProject();
+            ReloadFlowFromSession();
             RefreshProjectUi();
             StatusMessage = $"已重新開啟專案：{_session.ActiveProject!.Document.Name}";
         });
@@ -560,6 +564,7 @@ public sealed partial class MainViewModel : ViewModelBase
         {
             _session.CreateProject(input.Value.Value, input.Value.Second);
             ReloadGalleryFromProject();
+            ReloadFlowFromSession();
             RefreshProjectUi();
             StatusMessage = $"已新建並開啟專案：{_session.ActiveProject!.Document.Name}";
         });
@@ -574,6 +579,7 @@ public sealed partial class MainViewModel : ViewModelBase
                 ReloadGalleryFromProject();
             else
                 ClearGalleryInternal();
+            ReloadFlowFromSession();
             RefreshProjectUi();
             StatusMessage = HasOpenProject
                 ? $"已關閉專案，目前工程：{_session.ActiveProject!.Document.Name}"
@@ -587,6 +593,7 @@ public sealed partial class MainViewModel : ViewModelBase
         {
             _session.CloseAllProjects();
             ClearGalleryInternal();
+            ReloadFlowFromSession();
             RefreshProjectUi();
             StatusMessage = "已關閉所有專案。";
         });
@@ -606,6 +613,7 @@ public sealed partial class MainViewModel : ViewModelBase
                 ReloadGalleryFromProject();
             else
                 ClearGalleryInternal();
+            ReloadFlowFromSession();
             RefreshProjectUi();
             StatusMessage = "目前專案已刪除。";
         });
@@ -620,6 +628,7 @@ public sealed partial class MainViewModel : ViewModelBase
         {
             _session.RenameActiveProject(input.Value.Value);
             ReloadGalleryFromProject();
+            ReloadFlowFromSession();
             RefreshProjectUi();
             StatusMessage = $"專案已重新命名為：{_session.ActiveProject!.Document.Name}";
         });
@@ -730,6 +739,7 @@ public sealed partial class MainViewModel : ViewModelBase
         {
             _session.SetActiveProjectById(projectId);
             ReloadGalleryFromProject();
+            ReloadFlowFromSession();
             RefreshProjectUi();
             StatusMessage = $"已切換目前工程：{_session.ActiveProject!.Document.Name}";
             MaybeWarnPendingRollback();

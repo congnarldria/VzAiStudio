@@ -6,7 +6,7 @@ using VzAiStudio.Core.Models;
 namespace VzAiStudio.Core.Services;
 
 /// <summary>
-/// 專案體積清理。只刪除 cache/ 與 temp/ 內可重建的暫存檔，絕不碰影像、標注或版本快照。
+/// 專案體積清理。只刪除 cache/ 與 temp/ 內可重建的暫存檔，絕不碰影像、標注、流程圖或版本快照。
 /// </summary>
 public sealed class ProjectCleanupService
 {
@@ -84,6 +84,7 @@ public sealed class ProjectCleanupService
             relative.StartsWith(StudioFormat.VersionsFolderName + "/", StringComparison.OrdinalIgnoreCase) ||
             relative.Equals(StudioFormat.ProjectDescriptorFileName, StringComparison.OrdinalIgnoreCase) ||
             relative.Equals(StudioFormat.TagCatalogFileName, StringComparison.OrdinalIgnoreCase) ||
+            relative.Equals(StudioFormat.FlowFileName, StringComparison.OrdinalIgnoreCase) ||
             relative.Equals(StudioFormat.ThumbnailFileName, StringComparison.OrdinalIgnoreCase))
         {
             throw new StudioException($"清理程序拒絕刪除受保護檔案：{relative}");

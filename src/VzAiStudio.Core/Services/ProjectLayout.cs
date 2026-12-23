@@ -24,6 +24,12 @@ internal static class ProjectLayout
     public static string TagCatalogPath(string projectRoot) =>
         Path.Combine(projectRoot, StudioFormat.TagCatalogFileName);
 
+    public static string FlowPath(string projectRoot) =>
+        Path.Combine(projectRoot, StudioFormat.FlowFileName);
+
+    public static string VersionFlowPath(string projectRoot, string versionId) =>
+        Path.Combine(VersionDir(projectRoot, versionId), StudioFormat.VersionFlowFileName);
+
     public static string VersionTagCatalogPath(string projectRoot, string versionId) =>
         Path.Combine(VersionDir(projectRoot, versionId), StudioFormat.VersionTagCatalogFileName);
 

@@ -144,6 +144,7 @@ public sealed class VersionService
 
         snapshot.Tags = CloneTags(project.Tags);
         CopyLabelsSnapshot(project.RootPath, versionDir, snapshot);
+        CopyFlowSnapshot(project, versionId);
         JsonFileStore.Write(ProjectLayout.VersionTagCatalogPath(project.RootPath, versionId), new TagCatalogDocument
         {
             Format = StudioFormat.TagCatalogFormatId,
@@ -278,11 +279,41 @@ public sealed class VersionService
         catalog.Images = restored;
         RestoreLabelsSnapshot(projectRoot, versionId, snapshot);
         RestoreTagsSnapshot(projectRoot, versionId, snapshot, tags);
+        RestoreFlowSnapshot(projectRoot, versionId);
         CatalogNormalizer.NormalizeCatalog(catalog, tags);
 
         document.Name = string.IsNullOrWhiteSpace(snapshot.ProjectName) ? document.Name : snapshot.ProjectName;
         document.Notes = snapshot.ProjectNotes ?? "";
         document.CurrentVersionId = snapshot.Id;
+    }
+
+    /// <summary>
+    /// 把目前工作流程圖寫入版本目錄。若工作複本尚無流程檔，先建立預設輸入節點再快照。
+    /// </summary>
+    private static void CopyFlowSnapshot(OpenProjectState project, string versionId)
+    {
+        var flows = new FlowService();
+        var flow = project.Flow ?? flows.LoadOrCreate(project.RootPath);
+        flows.Save(project.RootPath, flow);
+        JsonFileStore.Write(ProjectLayout.VersionFlowPath(project.RootPath, versionId), Flow.FlowGraph.Clone(flow));
+    }
+
+    /// <summary>
+    /// 回退重開時還原流程圖。舊版本若沒有流程快照，恢復成只含輸入節點的預設流程，避免沿用回退前的節點。
+    /// </summary>
+    private static void RestoreFlowSnapshot(string projectRoot, string versionId)
+    {
+        var versionFlowPath = ProjectLayout.VersionFlowPath(projectRoot, versionId);
+        var flows = new FlowService();
+        if (File.Exists(versionFlowPath))
+        {
+            var snapshot = JsonFileStore.Read<Flow.FlowDocument>(versionFlowPath, "版本流程圖快照");
+            FlowService.ValidateFormat(snapshot, versionFlowPath);
+            flows.Save(projectRoot, snapshot);
+            return;
+        }
+
+        flows.Save(projectRoot, Flow.FlowGraph.CreateDefault());
     }
 
     private static List<TagDefinition> CloneTags(TagCatalogDocument? tags)

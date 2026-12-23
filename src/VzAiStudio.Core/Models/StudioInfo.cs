@@ -136,5 +136,6 @@ public sealed class OpenProjectState
     public required ProjectDocument Document { get; set; }
     public required ImageCatalogDocument Catalog { get; set; }
     public TagCatalogDocument Tags { get; set; } = new();
+    public Flow.FlowDocument Flow { get; set; } = new();
     public PendingRollbackDocument? PendingRollback { get; set; }
 }

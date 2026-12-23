@@ -1,0 +1,235 @@
+using System.Windows.Input;
+using VzAiStudio.Core.Flow;
+
+namespace VzAiStudio.App.ViewModels;
+
+/// <summary>
+/// 第 4 階段流程畫布的 ViewModel。檔案讀寫交給 StudioSession，規則交給 FlowEditorState。
+/// </summary>
+public sealed partial class MainViewModel
+{
+    private FlowEditorState _flowEditor = new();
+    private string _flowHintText = "請先開啟或建立專案以永久儲存流程圖。目前為記憶體預覽。";
+    private string _flowSelectionSummary = "尚未選取流程節點";
+    private CancellationTokenSource? _flowSaveCts;
+
+    public event Action? RequestRefreshFlowCanvas;
+    public event Action? RequestAddFlowNodeDialog;
+    public event Action<string>? RequestAddIntegrationDialog;
+    public event Action<string>? RequestOpenNodeShell;
+
+    public ICommand AddFlowNodeCommand { get; private set; } = null!;
+    public ICommand AutoLayoutFlowCommand { get; private set; } = null!;
+    public ICommand UndoFlowCommand { get; private set; } = null!;
+    public ICommand RedoFlowCommand { get; private set; } = null!;
+    public ICommand OpenToolCatalogCommand { get; private set; } = null!;
+    public ICommand AddToolFromMenuCommand { get; private set; } = null!;
+    public ICommand OpenSelectedNodeShellCommand { get; private set; } = null!;
+
+    public FlowEditorState FlowEditor => _flowEditor;
+
+    public string FlowHintText
+    {
+        get => _flowHintText;
+        private set => SetProperty(ref _flowHintText, value);
+    }
+
+    public string FlowSelectionSummary
+    {
+        get => _flowSelectionSummary;
+        private set => SetProperty(ref _flowSelectionSummary, value);
+    }
+
+    public IReadOnlyList<ToolDescriptor> MenuFlowTools => ToolRegistry.FlowNodeTypes
+        .Where(t => !t.IsSingletonInput)
+        .ToList();
+
+    private void InitializeFlowCommands()
+    {
+        AddFlowNodeCommand = new RelayCommand(() => RequestAddFlowNodeDialog?.Invoke());
+        AutoLayoutFlowCommand = new RelayCommand(AutoLayoutFlow);
+        UndoFlowCommand = new RelayCommand(UndoFlow);
+        RedoFlowCommand = new RelayCommand(RedoFlow);
+        OpenToolCatalogCommand = new RelayCommand(() => RequestAddFlowNodeDialog?.Invoke());
+        AddToolFromMenuCommand = new RelayCommand(AddToolFromMenu);
+        OpenSelectedNodeShellCommand = new RelayCommand(OpenSelectedNodeShell, () => !string.IsNullOrWhiteSpace(_flowEditor.SelectedNodeId));
+        ReloadFlowFromSession();
+    }
+
+    public void ReloadFlowFromSession()
+    {
+        if (_session.ActiveProject is not null)
+        {
+            _flowEditor = new FlowEditorState(_session.ActiveProject.Flow);
+            _flowEditor.SelectedNodeId = FlowGraph.FindInputNode(_flowEditor.Document)?.Id;
+            FlowHintText = $"專案流程：{_session.ActiveProject.Document.Name}";
+        }
+        else
+        {
+            _flowEditor = new FlowEditorState();
+            _flowEditor.SelectedNodeId = FlowGraph.FindInputNode(_flowEditor.Document)?.Id;
+            FlowHintText = "請先開啟或建立專案以永久儲存流程圖。目前為記憶體預覽。";
+        }
+
+        RefreshFlowSummary();
+        RequestRefreshFlowCanvas?.Invoke();
+    }
+
+    public void SelectFlowNode(string? nodeId)
+    {
+        _flowEditor.SelectedNodeId = string.IsNullOrWhiteSpace(nodeId) ? null : nodeId;
+        RefreshFlowSummary();
+    }
+
+    public void HandleFlowConnect(string fromNodeId, string toNodeId)
+    {
+        ApplyFlowResult(_flowEditor.Connect(fromNodeId, toNodeId));
+    }
+
+    public void HandleFlowEdited()
+    {
+        PersistFlowSoon();
+        RefreshFlowSummary();
+        RequestRefreshFlowCanvas?.Invoke();
+    }
+
+    public void AddFlowNodeOfType(string typeId, string? fromNodeId, IReadOnlyList<string>? integrationScope = null)
+    {
+        if (string.Equals(typeId, ToolRegistry.IntegrationTypeId, StringComparison.OrdinalIgnoreCase))
+        {
+            RequestAddIntegrationDialog?.Invoke(fromNodeId ?? _flowEditor.SelectedNodeId ?? FlowGraph.FindInputNode(_flowEditor.Document)?.Id ?? "");
+            return;
+        }
+
+        ApplyFlowResult(_flowEditor.AddNode(typeId, fromNodeId ?? _flowEditor.SelectedNodeId));
+    }
+
+    public void AddIntegrationWithScope(string fromNodeId, IReadOnlyList<string> upstreamIds)
+    {
+        ApplyFlowResult(_flowEditor.AddNode(ToolRegistry.IntegrationTypeId, fromNodeId, integrationUpstreamIds: upstreamIds));
+    }
+
+    public void ApplyIntegrationScope(string nodeId, IReadOnlyList<string> upstreamIds)
+    {
+        ApplyFlowResult(_flowEditor.SetIntegrationScope(nodeId, upstreamIds));
+    }
+
+    public void RenameFlowNode(string nodeId, string name) => ApplyFlowResult(_flowEditor.RenameNode(nodeId, name));
+
+    public void SetFlowNodeNotes(string nodeId, string notes) => ApplyFlowResult(_flowEditor.SetNodeNotes(nodeId, notes));
+
+    public void ToggleFlowNodeEnabled(string nodeId)
+    {
+        var node = FlowGraph.FindNode(_flowEditor.Document, nodeId);
+        if (node is null)
+            return;
+        ApplyFlowResult(_flowEditor.SetNodeEnabled(nodeId, !node.Enabled));
+    }
+
+    public void DeleteFlowNode(string nodeId, FlowDeleteMode mode) => ApplyFlowResult(_flowEditor.DeleteNode(nodeId, mode));
+
+    public void AutoLayoutFlow() => ApplyFlowResult(_flowEditor.AutoLayout());
+
+    public void UndoFlow() => ApplyFlowResult(_flowEditor.Undo());
+
+    public void RedoFlow() => ApplyFlowResult(_flowEditor.Redo());
+
+    public FlowNodeRecord? FindFlowNode(string nodeId) => FlowGraph.FindNode(_flowEditor.Document, nodeId);
+
+    private void AddToolFromMenu(object? parameter)
+    {
+        var typeId = parameter?.ToString();
+        if (string.IsNullOrWhiteSpace(typeId))
+        {
+            RequestAddFlowNodeDialog?.Invoke();
+            return;
+        }
+
+        if (!ToolRegistry.TryGet(typeId, out var descriptor))
+        {
+            RequestShowError?.Invoke("工具選單", $"未知的工具類型：{typeId}");
+            return;
+        }
+
+        if (descriptor.Role != ToolItemRole.FlowNode)
+        {
+            RequestShowNotice?.Invoke(
+                descriptor.DisplayName,
+                $"「{descriptor.DisplayName}」是附屬能力，不能作為獨立流程節點。\n\n這一階段還沒做（預計第 {descriptor.PlannedStage} 階段）。");
+            return;
+        }
+
+        AddFlowNodeOfType(typeId, _flowEditor.SelectedNodeId);
+    }
+
+    private void OpenSelectedNodeShell()
+    {
+        if (!string.IsNullOrWhiteSpace(_flowEditor.SelectedNodeId))
+            RequestOpenNodeShell?.Invoke(_flowEditor.SelectedNodeId);
+    }
+
+    private void ApplyFlowResult(FlowOperationResult result)
+    {
+        if (!result.Success)
+        {
+            RequestShowError?.Invoke("流程操作", result.Message);
+            RequestRefreshFlowCanvas?.Invoke();
+            return;
+        }
+
+        StatusMessage = result.Message;
+        PersistFlowSoon();
+        RefreshFlowSummary();
+        RequestRefreshFlowCanvas?.Invoke();
+    }
+
+    private void PersistFlowSoon()
+    {
+        if (_session.ActiveProject is null)
+        {
+            FlowHintText = "請先開啟或建立專案以永久儲存流程圖。目前為記憶體預覽。";
+            return;
+        }
+
+        _session.ActiveProject.Flow = FlowGraph.Clone(_flowEditor.Document);
+        _flowSaveCts?.Cancel();
+        _flowSaveCts = new CancellationTokenSource();
+        var token = _flowSaveCts.Token;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(250, token).ConfigureAwait(false);
+                if (token.IsCancellationRequested)
+                    return;
+                _session.SaveActiveProjectFlow();
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                RequestShowError?.Invoke("儲存流程圖", ex.Message);
+            }
+        }, token);
+    }
+
+    private void RefreshFlowSummary()
+    {
+        var report = _flowEditor.Validate();
+        var node = string.IsNullOrWhiteSpace(_flowEditor.SelectedNodeId)
+            ? null
+            : FlowGraph.FindNode(_flowEditor.Document, _flowEditor.SelectedNodeId);
+
+        if (node is null || !ToolRegistry.TryGet(node.TypeId, out var descriptor))
+        {
+            FlowSelectionSummary = $"未選取節點 ｜ 節點 {_flowEditor.Document.Nodes.Count} ｜ 連線 {_flowEditor.Document.Edges.Count} ｜ {report.SummaryText}";
+            return;
+        }
+
+        int up = FlowGraph.Incoming(_flowEditor.Document, node.Id).Count;
+        int down = FlowGraph.Outgoing(_flowEditor.Document, node.Id).Count;
+        FlowSelectionSummary =
+            $"{node.DisplayName}（{descriptor.DisplayName}／{descriptor.VersionSourceDisplayName}）｜ 上游 {up} ｜ 下游 {down} ｜ {report.SummaryText}";
+    }
+}

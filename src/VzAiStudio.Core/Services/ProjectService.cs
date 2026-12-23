@@ -56,16 +56,19 @@ public sealed class ProjectService
         };
 
         var tags = TagService.CreateEmpty();
+        var flow = Flow.FlowGraph.CreateDefault();
         SaveDocument(projectRoot, document);
         SaveCatalog(projectRoot, catalog);
         new TagService(this).Save(projectRoot, tags);
+        new FlowService().Save(projectRoot, flow);
 
         return new OpenProjectState
         {
             RootPath = projectRoot,
             Document = document,
             Catalog = catalog,
-            Tags = tags
+            Tags = tags,
+            Flow = flow
         };
     }
 
@@ -78,6 +81,7 @@ public sealed class ProjectService
         var document = LoadDocument(root);
         var tags = new TagService(this).Load(root);
         var catalog = LoadCatalog(root, tags);
+        var flow = new FlowService().LoadOrCreate(root);
         RefreshCatalogAgainstDisk(root, catalog, persist: true);
 
         PendingRollbackDocument? pending = null;
@@ -90,6 +94,7 @@ public sealed class ProjectService
             document = LoadDocument(root);
             tags = new TagService(this).Load(root);
             catalog = LoadCatalog(root, tags);
+            flow = new FlowService().LoadOrCreate(root);
         }
 
         return new OpenProjectState
@@ -98,6 +103,7 @@ public sealed class ProjectService
             Document = document,
             Catalog = catalog,
             Tags = tags,
+            Flow = flow,
             PendingRollback = pending
         };
     }
@@ -111,6 +117,7 @@ public sealed class ProjectService
         var document = LoadDocument(root);
         var tags = new TagService(this).Load(root);
         var catalog = LoadCatalog(root, tags);
+        var flow = new FlowService().PeekOrDefault(root);
         RefreshCatalogAgainstDisk(root, catalog, persist: false);
 
         PendingRollbackDocument? pending = null;
@@ -124,6 +131,7 @@ public sealed class ProjectService
             Document = document,
             Catalog = catalog,
             Tags = tags,
+            Flow = flow,
             PendingRollback = pending
         };
     }

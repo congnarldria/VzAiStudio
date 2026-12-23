@@ -1,0 +1,40 @@
+using System.Windows;
+using VzAiStudio.Core.Flow;
+
+namespace VzAiStudio.App.Views;
+
+/// <summary>
+/// 共用節點外殼預覽。演算法、標注、訓練推理一律誠實標示尚未完成。
+/// </summary>
+public partial class NodeShellDialog : Window
+{
+    public NodeShellDialog(FlowNodeRecord node, ToolDescriptor descriptor, int upstreamCount, int downstreamCount)
+    {
+        InitializeComponent();
+        TitleText.Text = $"{node.DisplayName}（{descriptor.DisplayName}）";
+        var curve = descriptor.SupportsTrainingCurve
+            ? "後續會有深度學習訓練曲線面板"
+            : descriptor.TrainingKind == FlowTrainingKind.TrainingFree
+                ? "傳統／幾何／工具類面板，不套用深度學習訓練曲線"
+                : "結構節點，沒有訓練曲線";
+
+        BodyBox.Text =
+            $"顯示名稱：{node.DisplayName}\n" +
+            $"類型：{descriptor.DisplayName}（{descriptor.TypeId}）\n" +
+            $"分類：{descriptor.CategoryDisplayName}\n" +
+            $"版本來源：{descriptor.VersionSourceDisplayName}\n" +
+            $"輸出形態：{descriptor.OutputKindDisplayName}\n" +
+            $"訓練需求：{descriptor.TrainingKindDisplayName}\n" +
+            $"面板類型：{curve}\n" +
+            $"強制前置視圖轉換器：{(descriptor.RequiresPrecedingViewConverter ? "是" : "否")}\n" +
+            $"上游數量：{upstreamCount}    下游數量：{downstreamCount}\n" +
+            $"啟用狀態：{(node.Enabled ? "啟用" : "已停用（Bypass）")}\n" +
+            $"備註：{(string.IsNullOrWhiteSpace(node.Notes) ? "（無）" : node.Notes)}\n\n" +
+            $"{descriptor.Description}\n\n" +
+            $"這一階段還沒做（預計第 {descriptor.PlannedStage} 階段）。\n" +
+            $"{descriptor.PlannedStageText}。\n" +
+            "第 4 階段只完成流程節點外殼、串接、分支與匯總，尚未實作畫框、標注、訓練、推理或綜合判定條件。";
+    }
+
+    private void OnCloseClick(object sender, RoutedEventArgs e) => Close();
+}

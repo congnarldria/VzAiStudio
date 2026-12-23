@@ -49,6 +49,7 @@ ProjectA/
   thumbnail.png
   pending-rollback.json        僅在已要求回退、尚未重開時存在
   tags.json                    Tag 定義（圖像 Tag／視圖 Tag）
+  flow.vzflow.json             流程圖（第 4 階段）
   images/
     catalog.json               影像清單
     *.png / *.jpg / ...
@@ -58,6 +59,7 @@ ProjectA/
     {versionId}/
       version.vzver.json
       tags.json                該版本的 Tag 定義快照
+      flow.vzflow.json         該版本的流程圖快照
       labels/                  該版本的標注快照
   cache/                       可重建快取
   temp/                        可重建暫存
@@ -89,6 +91,27 @@ ProjectA/
 
 視圖 Tag 本階段只保存定義。個別視圖的 Tag 指派預計第 5 階段視圖轉換器開放。
 
+### `flow.vzflow.json`
+
+第 4 階段新增。格式識別 `vzflow`，`formatVersion` 目前為 `1`。寫入同樣走原子替換。
+
+| 欄位 | 說明 |
+|---|---|
+| `format` | 固定 `vzflow` |
+| `formatVersion` | 目前為 `1` |
+| `nodes[]` | `id`、`typeId`、`displayName`、`notes`、`enabled`、`x`、`y` |
+| `edges[]` | `id`、`fromNodeId`、`toNodeId` |
+
+規則摘要：
+
+- 每個流程固定有且只有一個 `input` 節點，不可刪除、不可停用、不可有入邊。
+- 全部 23 個演算法與工具節點都強制前置 `view-converter`，不能跳過。影像預處理、區域計算／區域建模也屬於此類。
+- `integration`（綜合判定）不強制前置視圖轉換器，但輸入節點固定連入且不可取消。
+- 區域計算可在已有前置視圖轉換器後匯總其他上游分支。
+- 第 2、3 階段舊專案若沒有 `flow.vzflow.json`，開啟時自動建立只含單一輸入節點的預設空流程，不報錯、不遺失既有影像與 Tag。
+
+`typeId` 必須來自統一註冊表。智能標注、AI Agent 只登記為附屬能力，不會寫成流程節點。
+
 ### `images/catalog.json`
 
 每筆影像保留第 2 階段欄位：`id`、`fileName`、`relativePath`、`contentHash`（SHA-256）、`originalSourcePath`、`fileSizeBytes`、`importedUtc`、`isMissing`。
@@ -111,17 +134,20 @@ ProjectA/
 
 ## 版本與回退
 
-儲存版本時，會把目前影像內容寫入 `versions/blobs`（相同雜湊只存一份），並寫入該版本的影像、標注與 Tag 快照。
+儲存版本時，會把目前影像內容寫入 `versions/blobs`（相同雜湊只存一份），並寫入該版本的影像、標注、Tag 與流程圖快照。
 
 版本目錄內會保存：
 
 - `version.vzver.json`：影像清單快照（含 `tagIds`、解析度、判定、備註、顯示序號）與 Tag 定義
 - `tags.json`：該版本的 Tag 定義複本
+- `flow.vzflow.json`：該版本的流程圖快照
 - `labels/`：標注快照
 
-**回退不會立刻覆蓋目前工作內容。** 程式只寫入 `pending-rollback.json`。必須關閉並重新開啟專案後，才會把快照寫回 `images/`、`labels/` 與 `tags.json`。介面會提示並提供「立即重開專案」。
+**回退不會立刻覆蓋目前工作內容。** 程式只寫入 `pending-rollback.json`。必須關閉並重新開啟專案後，才會把快照寫回 `images/`、`labels/`、`tags.json` 與 `flow.vzflow.json`。介面會提示並提供「立即重開專案」。
 
 第 2 階段舊版本若沒有 Tag 快照，重開回退後會還原成空的 Tag 定義，避免與當時工作狀態不一致。
+
+第 2、3 階段舊版本若沒有流程圖快照，重開回退後會還原成只含輸入節點的預設流程，避免沿用回退前的節點。
 
 ## 體積清理
 
@@ -130,4 +156,4 @@ ProjectA/
 - `images/` 原始影像
 - `labels/` 標注
 - `versions/` 版本快照與 blob
-- `project.vzproj.json`、`tags.json`、`thumbnail.png`
+- `project.vzproj.json`、`tags.json`、`flow.vzflow.json`、`thumbnail.png`

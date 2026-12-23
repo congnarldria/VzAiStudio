@@ -20,6 +20,7 @@ public sealed class StudioSession
     private readonly RecentProjectsService _recent;
     private readonly TagService _tags;
     private readonly GalleryOperationService _gallery;
+    private readonly FlowService _flows;
     private readonly Dictionary<string, OpenProjectState> _opened = new(StringComparer.OrdinalIgnoreCase);
 
     public StudioSession(string userSettingsDirectory, IClock? clock = null)
@@ -33,6 +34,7 @@ public sealed class StudioSession
         _recent = new RecentProjectsService(userSettingsDirectory, _clock);
         _tags = new TagService(_projects);
         _gallery = new GalleryOperationService(_projects);
+        _flows = new FlowService();
     }
 
     public string? WorkspaceRoot { get; private set; }
@@ -48,6 +50,7 @@ public sealed class StudioSession
     public RecentProjectsService RecentProjects => _recent;
     public TagService Tags => _tags;
     public GalleryOperationService Gallery => _gallery;
+    public FlowService Flows => _flows;
 
     public WorkspaceDocument CreateWorkspace(string workspaceRoot, string displayName)
     {
@@ -202,6 +205,7 @@ public sealed class StudioSession
                 Document = reopened.Document,
                 Catalog = reopened.Catalog,
                 Tags = reopened.Tags,
+                Flow = reopened.Flow,
                 PendingRollback = reopened.PendingRollback
             };
         _opened[newPath] = tracked;
@@ -322,6 +326,15 @@ public sealed class StudioSession
         var project = RequireActiveProject();
         CatalogNormalizer.NormalizeCatalog(project.Catalog, project.Tags);
         _projects.SaveCatalog(project.RootPath, project.Catalog);
+    }
+
+    /// <summary>
+    /// 把目前作用中專案的流程圖寫回 flow.vzflow.json。
+    /// </summary>
+    public void SaveActiveProjectFlow()
+    {
+        var project = RequireActiveProject();
+        _flows.Save(project.RootPath, project.Flow);
     }
 
     public Task<string?> UpdateActiveProjectThumbnailAsync(

@@ -3,7 +3,7 @@ using System.Windows;
 namespace VzAiStudio.App.Views;
 
 /// <summary>
-/// 第 3 階段快捷鍵說明。完整自訂快捷鍵仍待第 14 階段。
+/// 第 4 階段快捷鍵說明。完整自訂快捷鍵仍待第 14 階段。
 /// </summary>
 public partial class ShortcutsDialog : Window
 {
