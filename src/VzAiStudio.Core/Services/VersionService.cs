@@ -146,6 +146,7 @@ public sealed class VersionService
         CopyLabelsSnapshot(project.RootPath, versionDir, snapshot);
         CopyFlowSnapshot(project, versionId);
         CopyViewsSnapshot(project, versionId);
+        CopyModelsSnapshot(project, versionId);
         JsonFileStore.Write(ProjectLayout.VersionTagCatalogPath(project.RootPath, versionId), new TagCatalogDocument
         {
             Format = StudioFormat.TagCatalogFormatId,
@@ -282,6 +283,7 @@ public sealed class VersionService
         RestoreTagsSnapshot(projectRoot, versionId, snapshot, tags);
         RestoreFlowSnapshot(projectRoot, versionId);
         RestoreViewsSnapshot(projectRoot, versionId);
+        RestoreModelsSnapshot(projectRoot, versionId);
         CatalogNormalizer.NormalizeCatalog(catalog, tags);
 
         document.Name = string.IsNullOrWhiteSpace(snapshot.ProjectName) ? document.Name : snapshot.ProjectName;
@@ -361,6 +363,47 @@ public sealed class VersionService
         foreach (var file in Directory.GetFiles(snapshotDir, "*" + StudioFormat.ViewFileSuffix))
         {
             var dest = Path.Combine(viewsDir, Path.GetFileName(file));
+            File.Copy(file, dest, overwrite: true);
+        }
+    }
+
+    /// <summary>把目前 models/ 寫入版本快照。舊專案沒有 models/ 時寫入空目錄。</summary>
+    private static void CopyModelsSnapshot(OpenProjectState project, string versionId)
+    {
+        var training = new Training.SegmentationTrainingService();
+        training.SyncWithFlow(project);
+        var sourceDir = ProjectLayout.ModelsDir(project.RootPath);
+        var destDir = ProjectLayout.VersionModelsDir(project.RootPath, versionId);
+        Directory.CreateDirectory(destDir);
+        if (!Directory.Exists(sourceDir))
+            return;
+        CopyDirectoryContents(sourceDir, destDir);
+    }
+
+    /// <summary>回退重開時還原 models/。舊版本沒有模型快照時清空目前 models/。</summary>
+    private static void RestoreModelsSnapshot(string projectRoot, string versionId)
+    {
+        var modelsDir = ProjectLayout.ModelsDir(projectRoot);
+        if (Directory.Exists(modelsDir))
+            Directory.Delete(modelsDir, recursive: true);
+        Directory.CreateDirectory(modelsDir);
+
+        var snapshotDir = ProjectLayout.VersionModelsDir(projectRoot, versionId);
+        if (!Directory.Exists(snapshotDir))
+            return;
+        CopyDirectoryContents(snapshotDir, modelsDir);
+    }
+
+    private static void CopyDirectoryContents(string sourceDir, string destDir)
+    {
+        Directory.CreateDirectory(destDir);
+        foreach (var file in DirectorySize.EnumerateFilesSafe(sourceDir))
+        {
+            var relative = Path.GetRelativePath(sourceDir, file);
+            if (relative.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Any(s => s is "." or ".."))
+                continue;
+            var dest = Path.Combine(destDir, relative);
+            Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
             File.Copy(file, dest, overwrite: true);
         }
     }

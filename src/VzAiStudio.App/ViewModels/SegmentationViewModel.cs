@@ -78,6 +78,7 @@ public sealed class SegmentationViewModel : ViewModelBase
     public event Action<string, string>? RequestNotice;
     public event Action<AnnotationComponentInfo>? RequestFocusComponent;
     public event Action? RequestRoiSelect;
+    public event Action? RequestOpenTraining;
 
     public ObservableCollection<SegmentationImageItem> Images { get; } = new();
     public ObservableCollection<SegmentationViewChoice> Views { get; } = new();
@@ -109,6 +110,7 @@ public sealed class SegmentationViewModel : ViewModelBase
     public ICommand SaveAndNextCommand { get; private set; } = null!;
     public ICommand SaveOkAndNextCommand { get; private set; } = null!;
     public ICommand SaveTestResultCommand { get; private set; } = null!;
+    public ICommand OpenTrainingCommand { get; private set; } = null!;
     public ICommand UndoCommand { get; private set; } = null!;
     public ICommand RedoCommand { get; private set; } = null!;
     public ICommand InvertCommand { get; private set; } = null!;
@@ -315,6 +317,7 @@ public sealed class SegmentationViewModel : ViewModelBase
         SaveAndNextCommand = new RelayCommand(() => SaveCurrent(jumpNext: true, asOk: false));
         SaveOkAndNextCommand = new RelayCommand(() => SaveCurrent(jumpNext: true, asOk: true));
         SaveTestResultCommand = new RelayCommand(SaveTestResult);
+        OpenTrainingCommand = new RelayCommand(() => RequestOpenTraining?.Invoke());
         UndoCommand = new RelayCommand(() => { if (_editor.Undo()) { StatusText = "已復原。"; RequestRefresh?.Invoke(); } });
         RedoCommand = new RelayCommand(() => { if (_editor.Redo()) { StatusText = "已重做。"; RequestRefresh?.Invoke(); } });
         InvertCommand = new RelayCommand(() => { _editor.Invert(); StatusText = "已反選目前圖層。"; RequestRefresh?.Invoke(); });
@@ -550,8 +553,28 @@ public sealed class SegmentationViewModel : ViewModelBase
 
     private void SaveTestResult()
     {
-        var result = SaveTestResultAsLabel.Execute();
+        var project = _session.ActiveProject;
+        if (project is null || SelectedImage is null)
+        {
+            var none = SaveTestResultAsLabel.Execute();
+            RequestNotice?.Invoke("保存測試結果為標注", none.Message);
+            return;
+        }
+
+        var infer = _session.Training.LoadThresholdsOrDefault(project.RootPath, _nodeId);
+        var result = SaveTestResultAsLabel.Execute(
+            _session.Training,
+            _session.Segmentations,
+            project,
+            _document,
+            SelectedImage.ImageId,
+            _editor.CurrentViewId,
+            _editor.Canvas,
+            _editor,
+            infer);
         RequestNotice?.Invoke("保存測試結果為標注", result.Message);
+        StatusText = result.Message;
+        RequestRefresh?.Invoke();
     }
 
     private void PreviewSmart()

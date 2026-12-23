@@ -1,5 +1,55 @@
-# VzAiStudio.Native（預留）
+# VzAiStudio.Native
 
-此目錄預留給後續階段的 C／C++ 原生 DLL（影像前處理、幾何、標注光柵、LibTorch 訓練與推理）。
+第 7 階段唯一原生 DLL：`VzAiStudio.Native.dll`（Linux 建置產物為 `VzAiStudio.Native.so`）。
 
-第 4 階段仍未建立原生專案，請勿在此放入阿丘 AIDI 的執行檔、DLL 或模型。
+對外只暴露 C ABI（`include/vz_native_api.h`）：
+
+- `vz_get_api_version`
+- `vz_get_last_error`
+- `vz_free_string`
+- `vz_probe_device`
+- `vz_train_segmentation`
+- `vz_infer_segmentation`
+- `vz_run_self_test`
+
+## 建置原則
+
+- 純 C++17，**不要編譯任何 `.cu` 檔**。本機 `nvcc` 可能是 11.2，LibTorch 可能是 `cu126`；只要連結預先建好的 `torch_cuda` 即可使用 RTX 2080 Ti。
+- 以 `VZ_LIBTORCH_DIR` 或 `CMAKE_PREFIX_PATH` 尋找 LibTorch。Windows 若 `find_package(Torch)` 因找不到 CUDA 12.6 Toolkit 失敗，會改為直接匯入：
+  - `include/`
+  - `include/torch/csrc/api/include/`
+  - `lib/torch.lib`、`torch_cpu.lib`、`torch_cuda.lib`、`c10.lib`、`c10_cuda.lib`
+- 找不到 LibTorch 時仍可建置 stub，`vz_probe_device` 會誠實回報 `hasLibTorch=false`，訓練／推理會失敗，不會產生假曲線。
+- **無顯卡／CPU 是一等公民**：訓練與推理都必須能在 CPU 以 `float32` 完成。裝置可選 `auto`／`cuda`／`cpu`。`auto` 在沒有可用 CUDA 時會顯示「未偵測到可用 CUDA 顯卡，自動改用 CPU 執行」。`cuda` 在無顯卡時誠實失敗。CPU 會停用 FP16，並可用 `cpuThreads` 設定 `at::set_num_threads`。
+- CMake 會偵測 `libtorch/lib` 是否有 `torch_cuda.lib`／`c10_cuda.lib`（或 Linux 對應 `.so`），定義 `VZ_LIBTORCH_HAS_CUDA`。CPU-only 套件（例如 `libtorch-win-shared-with-deps-2.9.1+cpu.zip`）不必改 CMake 就能編成同一顆 `VzAiStudio.Native.dll`。
+- CUDA 版在 MSVC 會 delay-load `torch_cuda.dll`／`c10_cuda.dll`。無 NVIDIA 驅動的電腦仍建議直接部署 CPU-only LibTorch。C# 會區分找不到 `nvcuda.dll` 與原生 DLL 載入失敗。
+- 權重存成 `model.vzseg.pt`（CPU 張量）。載入時以 `map_location` 對應目標 `torch::Device`，GPU 訓練後可拿到純 CPU 機器推理。
+- **不要**把 LibTorch 檔案或任何 `.dll` 放進 git。
+
+## Linux（無 LibTorch）
+
+```bash
+cmake -S src/VzAiStudio.Native -B /tmp/vz-native-build -DVZ_WITH_LIBTORCH=OFF
+cmake --build /tmp/vz-native-build
+```
+
+## Windows（DESKTOP-VBD690S，LibTorch 在專案外）
+
+```bat
+cmake -S src/VzAiStudio.Native -B build/native -G "Visual Studio 18 2026" -A x64 -DVZ_LIBTORCH_DIR=D:/third_party/libtorch
+cmake --build build/native --config Release
+```
+
+若產生器名稱不同，改用本機 Visual Studio 18 對應的 CMake 產生器。執行時請把 `D:\third_party\libtorch\lib` 加入 PATH，或設定環境變數 `VZ_LIBTORCH_DIR=D:\third_party\libtorch`。
+
+本機 `DESKTOP-VBD690S` 已解壓官方 `libtorch-win-shared-with-deps-2.9.1+cu126.zip` 到 `D:\third_party\libtorch`。無顯卡電腦請改放 CPU-only 套件到同一路徑或另設 `VZ_LIBTORCH_DIR`。
+
+自我測試可指定裝置：
+
+```text
+vz_run_self_test("{\"workDir\":\"D:/tmp/vz-self\",\"device\":\"cpu\"}")
+vz_run_self_test("{\"workDir\":\"D:/tmp/vz-self\",\"device\":\"cuda\"}")
+vz_run_self_test("{\"workDir\":\"D:/tmp/vz-self\",\"device\":\"auto\"}")
+```
+
+請勿在此目錄放入阿丘 AIDI 的執行檔、DLL 或模型。

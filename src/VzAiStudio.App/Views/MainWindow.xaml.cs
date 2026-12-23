@@ -127,6 +127,7 @@ public partial class MainWindow : Window
         FlowCanvas.RequestManageLinks += OnManageFlowLinks;
         FlowCanvas.RequestDelete += OnDeleteFlowNode;
         FlowCanvas.RequestOpenShell += OnOpenNodeShell;
+        FlowCanvas.RequestOpenTraining += OnOpenSegmentationTraining;
         FlowCanvas.RequestConnect += (from, to) => _vm.HandleFlowConnect(from, to);
         FlowCanvas.RequestUndo += () => _vm.UndoFlow();
         FlowCanvas.RequestRedo += () => _vm.RedoFlow();
@@ -138,6 +139,7 @@ public partial class MainWindow : Window
         _vm.RequestAddFlowNodeDialog += OnAddFlowNode;
         _vm.RequestAddIntegrationDialog += OnAddIntegration;
         _vm.RequestOpenNodeShell += OnOpenNodeShell;
+        _vm.RequestOpenSegmentationTraining += OnOpenSegmentationTraining;
     }
 
     private void RefreshFlowCanvas()
@@ -246,6 +248,27 @@ public partial class MainWindow : Window
         var down = VzAiStudio.Core.Flow.FlowGraph.Outgoing(_vm.FlowEditor.Document, node.Id).Count;
         var dlg = new NodeShellDialog(node, descriptor, up, down) { Owner = this };
         dlg.ShowDialog();
+    }
+
+    private void OnOpenSegmentationTraining(string nodeId)
+    {
+        if (!_vm.HasOpenProject || _vm.Session.ActiveProject is null)
+        {
+            new NoticeDialog("分割訓練", "請先開啟或建立專案，才能訓練與評估分割模型。", isError: true) { Owner = this }.ShowDialog();
+            return;
+        }
+
+        try
+        {
+            _vm.Session.ActiveProject.Flow = VzAiStudio.Core.Flow.FlowGraph.Clone(_vm.FlowEditor.Document);
+            _vm.Session.SaveActiveProjectFlow();
+            var dlg = new SegmentationTrainingWindow(_vm.Session, nodeId) { Owner = this };
+            dlg.ShowDialog();
+        }
+        catch (Exception ex)
+        {
+            new NoticeDialog("分割訓練", ex.Message, isError: true) { Owner = this }.ShowDialog();
+        }
     }
 
     private void OnOpenSegmentation(string nodeId)

@@ -1,0 +1,195 @@
+<Window x:Class="VzAiStudio.App.Views.SegmentationTrainingWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="分割訓練與評估"
+        Width="1280"
+        Height="860"
+        MinWidth="1080"
+        MinHeight="700"
+        WindowStartupLocation="CenterOwner"
+        Background="{StaticResource BgDeepBrush}"
+        Foreground="{StaticResource TextPrimaryBrush}">
+    <DockPanel>
+        <Border DockPanel.Dock="Top" Background="{StaticResource BgPanelBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="0,0,0,1" Padding="10,8">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Content="關閉" Style="{StaticResource SubtleButtonStyle}" Command="{Binding CloseCommand}" MinWidth="80" />
+                <StackPanel>
+                    <TextBlock Text="{Binding NodeTitle}" FontSize="16" FontWeight="SemiBold" />
+                    <TextBlock Text="{Binding DeviceText}" Foreground="{StaticResource TextMutedBrush}" FontSize="11.5" TextWrapping="Wrap" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+        <Border DockPanel.Dock="Bottom" Background="{StaticResource BgPanelBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="0,1,0,0" Padding="10,4">
+            <TextBlock Text="{Binding StatusText}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11.5" />
+        </Border>
+        <TabControl Margin="8">
+            <TabItem Header="資料劃分與推薦">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="12">
+                    <StackPanel>
+                        <TextBlock Text="資料劃分" FontWeight="SemiBold" Margin="0,0,0,8" />
+                        <ComboBox ItemsSource="{Binding SplitModeNames}" SelectedIndex="{Binding SplitModeIndex}" Width="200" HorizontalAlignment="Left" Margin="0,0,0,8" />
+                        <WrapPanel Margin="0,0,0,8">
+                            <TextBlock Text="訓練比例" VerticalAlignment="Center" Margin="0,0,6,0" />
+                            <TextBox Width="60" Text="{Binding TrainRatio}" Margin="0,0,12,0" />
+                            <Button Content="比例劃分" Style="{StaticResource SubtleButtonStyle}" Command="{Binding SplitRatioCommand}" Margin="0,0,12,0" />
+                            <TextBlock Text="訓練數量" VerticalAlignment="Center" Margin="0,0,6,0" />
+                            <TextBox Width="60" Text="{Binding TrainCount}" Margin="0,0,12,0" />
+                            <Button Content="數量劃分" Style="{StaticResource SubtleButtonStyle}" Command="{Binding SplitCountCommand}" Margin="0,0,12,0" />
+                            <TextBlock Text="類間預算" VerticalAlignment="Center" Margin="0,0,6,0" />
+                            <TextBox Width="60" Text="{Binding ClassBudget}" Margin="0,0,12,0" />
+                            <Button Content="自動類間均衡" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding SplitBalanceCommand}" />
+                        </WrapPanel>
+                        <TextBlock Text="{Binding SplitSummary}" Margin="0,0,0,12" />
+                        <TextBlock Text="訓練集推薦" FontWeight="SemiBold" />
+                        <TextBlock Text="{Binding RecommendHint}" TextWrapping="Wrap" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,6,0,8" />
+                        <WrapPanel>
+                            <Button Content="挑選推薦集（預設 5%）" Style="{StaticResource SubtleButtonStyle}" Command="{Binding RecommendCommand}" Margin="0,0,8,0" />
+                            <Button Content="清空推薦集" Style="{StaticResource SubtleButtonStyle}" Command="{Binding ClearRecommendCommand}" />
+                        </WrapPanel>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+            <TabItem Header="訓練參數與曲線">
+                <Grid Margin="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="420" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto">
+                        <StackPanel>
+                            <Button Content="重新探測 GPU／LibTorch" Style="{StaticResource SubtleButtonStyle}" Command="{Binding ProbeCommand}" Margin="0,0,0,6" HorizontalAlignment="Left" />
+                            <WrapPanel Margin="0,0,0,8">
+                                <Button Content="自我測試（Auto）" Style="{StaticResource SubtleButtonStyle}" Command="{Binding SelfTestAutoCommand}" Margin="0,0,6,0" />
+                                <Button Content="自我測試（CPU）" Style="{StaticResource SubtleButtonStyle}" Command="{Binding SelfTestCpuCommand}" Margin="0,0,6,0" />
+                                <Button Content="自我測試（CUDA）" Style="{StaticResource SubtleButtonStyle}" Command="{Binding SelfTestCudaCommand}" />
+                            </WrapPanel>
+                            <Label Content="運算裝置（無顯卡請用 Auto 或 CPU）" />
+                            <ComboBox ItemsSource="{Binding DeviceModeNames}" SelectedIndex="{Binding DeviceModeIndex}" Margin="0,0,0,6" />
+                            <Label Content="CPU 執行緒數（0＝自動）" /><TextBox Text="{Binding CpuThreads}" />
+                            <CheckBox Content="灰階基準通道" IsChecked="{Binding ChannelGray}" Margin="0,0,0,4" />
+                            <CheckBox Content="增量訓練（從既有權重接續）" IsChecked="{Binding Incremental}" Margin="0,0,0,4" />
+                            <Label Content="訓練次數（1～20000）" /><TextBox Text="{Binding Epochs}" />
+                            <Label Content="訓練批次（1～512）" /><TextBox Text="{Binding BatchSize}" />
+                            <Label Content="難例採樣率（0～1）" /><Slider Minimum="0" Maximum="1" Value="{Binding HardExampleRate}" />
+                            <CheckBox Content="自動推薦精度等級" IsChecked="{Binding AutoPrecision}" Margin="0,6,0,4" />
+                            <Label Content="人工精度等級（1～20）" /><TextBox Text="{Binding PrecisionLevel}" />
+                            <Label Content="自訂輸入寬（0＝不用）" /><TextBox Text="{Binding CustomWidth}" />
+                            <Label Content="自訂輸入高（0＝不用）" /><TextBox Text="{Binding CustomHeight}" />
+                            <Label Content="模型架構" />
+                            <ComboBox ItemsSource="{Binding ArchitectureNames}" SelectedIndex="{Binding ArchitectureIndex}" />
+                            <CheckBox Content="穩定變換（約慢 20%）" IsChecked="{Binding StableTransform}" Margin="0,6,0,8" />
+                            <TextBlock Text="幾何增強" FontWeight="SemiBold" />
+                            <CheckBox Content="垂直翻轉" IsChecked="{Binding FlipV}" />
+                            <CheckBox Content="水平翻轉" IsChecked="{Binding FlipH}" />
+                            <CheckBox Content="垂直旋轉（90° 倍數）" IsChecked="{Binding Rot90}" />
+                            <CheckBox Content="中心對稱旋轉（180°）" IsChecked="{Binding Rot180}" />
+                            <CheckBox Content="裁剪溢位區域" IsChecked="{Binding CropOverflow}" />
+                            <CheckBox Content="輕微旋轉" IsChecked="{Binding SlightRotate}" />
+                            <CheckBox Content="垂直移動" IsChecked="{Binding ShiftV}" />
+                            <CheckBox Content="水平移動" IsChecked="{Binding ShiftH}" />
+                            <CheckBox Content="縮放" IsChecked="{Binding ScaleAug}" />
+                            <CheckBox Content="扭曲" IsChecked="{Binding Distort}" Margin="0,0,0,8" />
+                            <TextBlock Text="圖像預處理增強" FontWeight="SemiBold" />
+                            <Label Content="光照變化 0～2" /><Slider Minimum="0" Maximum="2" Value="{Binding Lighting}" />
+                            <Label Content="對比度變化 0～2" /><Slider Minimum="0" Maximum="2" Value="{Binding Contrast}" />
+                            <Label Content="雜訊 0～2" /><Slider Minimum="0" Maximum="2" Value="{Binding Noise}" />
+                            <Label Content="平滑／銳化 -1～1" /><Slider Minimum="-1" Maximum="1" Value="{Binding Sharpen}" />
+                            <Label Content="顏色濾鏡 0～2（僅彩色）" /><Slider Minimum="0" Maximum="2" Value="{Binding ColorFilter}" />
+                            <Label Content="光照漸變 0～2" /><Slider Minimum="0" Maximum="2" Value="{Binding LightingGradient}" />
+                            <WrapPanel Margin="0,10,0,0">
+                                <Button Content="開始訓練" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding StartTrainCommand}" Margin="0,0,8,0" />
+                                <Button Content="停止訓練" Style="{StaticResource SubtleButtonStyle}" Command="{Binding StopTrainCommand}" />
+                            </WrapPanel>
+                        </StackPanel>
+                    </ScrollViewer>
+                    <DockPanel Grid.Column="1" Margin="12,0,0,0">
+                        <TextBlock DockPanel.Dock="Top" Text="{Binding CurveSummary}" Margin="0,0,0,6" />
+                        <TextBlock DockPanel.Dock="Top" Text="{Binding TimingText}" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,6" />
+                        <Canvas x:Name="CurveCanvas" Background="{StaticResource BgCanvasBrush}" />
+                    </DockPanel>
+                </Grid>
+            </TabItem>
+            <TabItem Header="測試與閾值">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="12">
+                    <StackPanel>
+                        <TextBlock Text="{Binding InferNote}" TextWrapping="Wrap" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,8" />
+                        <Label Content="推理批次大小" /><TextBox Width="80" HorizontalAlignment="Left" Text="{Binding InferBatch}" />
+                        <Label Content="推理裝置（CPU 一律 float32，不啟用 FP16）" />
+                        <ComboBox Width="240" HorizontalAlignment="Left" ItemsSource="{Binding DeviceModeNames}" SelectedIndex="{Binding InferDeviceModeIndex}" />
+                        <Label Content="推理模式" />
+                        <ComboBox Width="240" HorizontalAlignment="Left" ItemsSource="{Binding InferModeNames}" SelectedIndex="{Binding InferModeIndex}" />
+                        <CheckBox Content="高解析自動切塊推理（第 5 階段 AutoSplitSettings）" IsChecked="{Binding AutoSplitEnabled}" Margin="0,8,0,8" />
+                        <Label Content="像素閾值 0～1" />
+                        <Slider Minimum="0" Maximum="1" Value="{Binding PixelThreshold}" />
+                        <Label Content="區域閾值 0～1（整塊保留或整塊刪除）" />
+                        <Slider Minimum="0" Maximum="1" Value="{Binding RegionThreshold}" />
+                        <TextBlock Text="特徵閾值（按類別，可啟用面積／長邊／短邊）" FontWeight="SemiBold" Margin="0,8,0,4" />
+                        <ItemsControl ItemsSource="{Binding FeatureRows}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <WrapPanel Margin="0,2">
+                                        <TextBlock Text="{Binding ClassId}" Width="30" VerticalAlignment="Center" />
+                                        <CheckBox Content="啟用" IsChecked="{Binding Enabled}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                        <TextBlock Text="面積" VerticalAlignment="Center" />
+                                        <TextBox Width="50" Text="{Binding MinArea}" Margin="4,0" />
+                                        <TextBox Width="50" Text="{Binding MaxArea}" Margin="0,0,8,0" />
+                                        <TextBlock Text="長邊" VerticalAlignment="Center" />
+                                        <TextBox Width="50" Text="{Binding MinLongSide}" Margin="4,0" />
+                                        <TextBox Width="50" Text="{Binding MaxLongSide}" Margin="0,0,8,0" />
+                                        <TextBlock Text="短邊" VerticalAlignment="Center" />
+                                        <TextBox Width="50" Text="{Binding MinShortSide}" Margin="4,0" />
+                                        <TextBox Width="50" Text="{Binding MaxShortSide}" />
+                                    </WrapPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <WrapPanel Margin="0,12,0,0">
+                            <Button Content="執行推理" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding InferCommand}" Margin="0,0,8,0" />
+                            <Button Content="即時重算評估（不重跑 GPU）" Style="{StaticResource SubtleButtonStyle}" Command="{Binding RecalcCommand}" Margin="0,0,8,0" />
+                            <Button Content="保存測試結果為標注" Style="{StaticResource SubtleButtonStyle}" Command="{Binding SaveAsLabelCommand}" />
+                        </WrapPanel>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+            <TabItem Header="評估與混淆矩陣">
+                <Grid Margin="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="280" />
+                    </Grid.ColumnDefinitions>
+                    <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto">
+                        <StackPanel>
+                            <Button Content="重新評估" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding EvaluateCommand}" HorizontalAlignment="Left" Margin="0,0,0,8" />
+                            <TextBlock Text="{Binding EvalSummary}" TextWrapping="Wrap" Margin="0,0,0,8" />
+                            <WrapPanel Margin="0,0,0,8">
+                                <Button Content="正確預測清單" Style="{StaticResource SubtleButtonStyle}" Command="{Binding JumpCorrectCommand}" Margin="0,0,6,0" />
+                                <Button Content="錯誤預測清單" Style="{StaticResource SubtleButtonStyle}" Command="{Binding JumpWrongCommand}" Margin="0,0,6,0" />
+                                <Button Content="漏檢清單" Style="{StaticResource SubtleButtonStyle}" Command="{Binding JumpMissCommand}" Margin="0,0,6,0" />
+                                <Button Content="過檢清單" Style="{StaticResource SubtleButtonStyle}" Command="{Binding JumpOverCommand}" />
+                            </WrapPanel>
+                            <WrapPanel Margin="0,0,0,8">
+                                <ComboBox Width="120" ItemsSource="{Binding ScopeNames}" SelectedIndex="{Binding ScopeIndex}" Margin="0,0,6,0" />
+                                <ComboBox Width="100" ItemsSource="{Binding LevelNames}" SelectedIndex="{Binding LevelIndex}" Margin="0,0,6,0" />
+                                <ComboBox Width="100" ItemsSource="{Binding DisplayNames}" SelectedIndex="{Binding DisplayIndex}" Margin="0,0,6,0" />
+                                <TextBox Width="120" Text="{Binding NameQuery, UpdateSourceTrigger=PropertyChanged}" ToolTip="名稱檢索" Margin="0,0,6,0" />
+                                <ComboBox Width="120" ItemsSource="{Binding ImageTags}" DisplayMemberPath="Name" SelectedValuePath="Id" SelectedValue="{Binding SelectedImageTagId}" Margin="0,0,6,0" />
+                                <ComboBox Width="120" ItemsSource="{Binding ViewTags}" DisplayMemberPath="Name" SelectedValuePath="Id" SelectedValue="{Binding SelectedViewTagId}" />
+                            </WrapPanel>
+                            <TextBlock Text="混淆矩陣（縱向＝人工標注、橫向＝推理結果）。點擊格子可跳轉影像清單。" Margin="0,0,0,6" />
+                            <ListBox ItemsSource="{Binding MatrixCells}" DisplayMemberPath="Caption" SelectionChanged="OnMatrixSelectionChanged" Height="220" />
+                            <TextBlock Text="類別概覽" FontWeight="SemiBold" Margin="0,10,0,4" />
+                            <DataGrid ItemsSource="{Binding ClassRows}" AutoGenerateColumns="True" IsReadOnly="True" Height="140" />
+                            <TextBlock Text="更多" FontWeight="SemiBold" Margin="0,10,0,4" />
+                            <TextBlock Text="{Binding MoreTableText}" TextWrapping="Wrap" />
+                            <TextBlock Text="{Binding TimingText}" Margin="0,8,0,0" Foreground="{StaticResource TextSecondaryBrush}" />
+                        </StackPanel>
+                    </ScrollViewer>
+                    <DockPanel Grid.Column="1" Margin="8,0,0,0">
+                        <TextBlock DockPanel.Dock="Top" Text="{Binding JumpHint}" TextWrapping="Wrap" Margin="0,0,0,6" />
+                        <ListBox ItemsSource="{Binding JumpImages}" />
+                    </DockPanel>
+                </Grid>
+            </TabItem>
+        </TabControl>
+    </DockPanel>
+</Window>

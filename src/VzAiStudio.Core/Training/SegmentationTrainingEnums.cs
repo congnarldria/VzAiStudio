@@ -1,0 +1,87 @@
+namespace VzAiStudio.Core.Training;
+
+/// <summary>基準通道。</summary>
+public enum ChannelMode
+{
+    Color = 0,
+    Grayscale = 1
+}
+
+/// <summary>訓練模式。</summary>
+public enum TrainMode
+{
+    /// <summary>常規訓練：從頭開始。</summary>
+    Regular = 0,
+
+    /// <summary>增量訓練：從既有權重接續。</summary>
+    Incremental = 1
+}
+
+/// <summary>分割模型架構。</summary>
+public enum SegmentationArchitecture
+{
+    SmallDefect = 0,
+    Comprehensive = 1,
+    Contrast = 2
+}
+
+/// <summary>精度等級模式。</summary>
+public enum PrecisionLevelMode
+{
+    AutoRecommend = 0,
+    Manual = 1
+}
+
+/// <summary>推理模式。未連結 TensorRT，僅以批次／FP16／穩定變換誠實對應。CPU 上一律 float32。</summary>
+public enum InferMode
+{
+    FastStart = 0,
+    UltraFastHighPrecision = 1,
+    UltraFast = 2
+}
+
+/// <summary>
+/// 運算裝置。無顯卡／CPU 是一等公民路徑，後續階段沿用。
+/// Auto：有可用 CUDA 就用 CUDA，否則自動改用 CPU。
+/// Cuda：無可用顯卡時誠實失敗，不假裝用 GPU。
+/// Cpu：強制 CPU，即使機器有顯卡也可切換驗證。
+/// </summary>
+public enum ComputeDeviceMode
+{
+    Auto = 0,
+    Cuda = 1,
+    Cpu = 2
+}
+
+/// <summary>資料劃分方式。</summary>
+public enum DatasetSplitMode
+{
+    Ratio = 0,
+    Count = 1,
+    ClassBalance = 2
+}
+
+/// <summary>混淆矩陣範圍篩選。</summary>
+public enum ConfusionScope
+{
+    All = 0,
+    NameSearch = 1,
+    ViewTag = 2,
+    ImageTag = 3,
+    TrainSet = 4,
+    TestSet = 5
+}
+
+/// <summary>混淆矩陣層級。</summary>
+public enum ConfusionLevel
+{
+    Image = 0,
+    Region = 1
+}
+
+/// <summary>混淆矩陣顯示模式。</summary>
+public enum ConfusionDisplayMode
+{
+    Count = 0,
+    Probability = 1
+}

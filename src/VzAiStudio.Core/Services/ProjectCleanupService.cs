@@ -6,7 +6,7 @@ using VzAiStudio.Core.Models;
 namespace VzAiStudio.Core.Services;
 
 /// <summary>
-/// 專案體積清理。只刪除 cache/ 與 temp/ 內可重建的暫存檔，絕不碰影像、標注、流程圖或版本快照。
+/// 專案體積清理。只刪除 cache/ 與 temp/ 內可重建的暫存檔，絕不碰影像、標注、模型、流程圖或版本快照。
 /// </summary>
 public sealed class ProjectCleanupService
 {
@@ -82,6 +82,7 @@ public sealed class ProjectCleanupService
         if (relative.StartsWith(StudioFormat.ImagesFolderName + "/", StringComparison.OrdinalIgnoreCase) ||
             relative.StartsWith(StudioFormat.LabelsFolderName + "/", StringComparison.OrdinalIgnoreCase) ||
             relative.StartsWith(StudioFormat.ViewsFolderName + "/", StringComparison.OrdinalIgnoreCase) ||
+            relative.StartsWith(StudioFormat.ModelsFolderName + "/", StringComparison.OrdinalIgnoreCase) ||
             relative.StartsWith(StudioFormat.VersionsFolderName + "/", StringComparison.OrdinalIgnoreCase) ||
             relative.Equals(StudioFormat.ProjectDescriptorFileName, StringComparison.OrdinalIgnoreCase) ||
             relative.Equals(StudioFormat.TagCatalogFileName, StringComparison.OrdinalIgnoreCase) ||

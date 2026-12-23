@@ -180,7 +180,7 @@ public sealed class SmartSegmentationPreview
     public int SelectedPixels { get; init; }
 }
 
-/// <summary>保存測試結果為標注的回傳。第 6 階段固定為尚未啟用。</summary>
+/// <summary>保存測試結果為標注的回傳。</summary>
 public sealed class SaveTestResultAsLabelResult
 {
     public SaveTestResultStatus Status { get; init; } = SaveTestResultStatus.NotAvailableUntilInference;

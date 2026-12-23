@@ -1,0 +1,61 @@
+#include "vz_seg_engine.h"
+
+namespace vz {
+namespace {
+
+EngineResult no_torch(const char* action) {
+    EngineResult r;
+    r.code = 10;
+    r.error = std::string("目前建置未連結 LibTorch，無法") + action +
+              "。請在 Windows 以 VZ_LIBTORCH_DIR 指向 D:\\third_party\\libtorch 後重新編譯 VzAiStudio.Native.dll。";
+    r.json = std::string("{\"ok\":false,\"hasLibTorch\":false,\"message\":\"") + r.error + "\"}";
+    return r;
+}
+
+}  // namespace
+
+EngineResult probe_device() {
+    EngineResult r;
+    r.code = 0;
+    r.json =
+        "{"
+        "\"hasLibTorch\":false,"
+        "\"torchVersion\":\"\","
+        "\"cudaAvailable\":false,"
+        "\"deviceCount\":0,"
+        "\"deviceName\":\"\","
+        "\"vramTotalMb\":0,"
+        "\"vramFreeMb\":0,"
+        "\"libtorchHasCuda\":false,"
+        "\"resolvedDevice\":\"CPU\","
+        "\"message\":\"此 VzAiStudio.Native 為未連結 LibTorch 的 stub，無法使用 GPU／CPU 訓練。無顯卡時請連結 CPU-only LibTorch。\""
+        "}";
+    return r;
+}
+
+EngineResult train_segmentation(
+    const std::string&,
+    const std::string&,
+    const std::string&,
+    volatile int*,
+    vz_progress_cb,
+    void*) {
+    return no_torch("訓練分割模型");
+}
+
+EngineResult infer_segmentation(
+    const std::string&,
+    const unsigned char*,
+    int,
+    int,
+    int,
+    float*,
+    int) {
+    return no_torch("執行分割推理");
+}
+
+EngineResult run_self_test(const std::string&) {
+    return no_torch("執行 LibTorch 自我測試");
+}
+
+}  // namespace vz

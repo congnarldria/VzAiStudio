@@ -41,6 +41,7 @@ public partial class FlowCanvasControl : UserControl
     public event Action<string>? RequestManageLinks;
     public event Action<string>? RequestDelete;
     public event Action<string>? RequestOpenShell;
+    public event Action<string>? RequestOpenTraining;
     public event Action<string, string>? RequestConnect;
     public event Action? RequestUndo;
     public event Action? RequestRedo;
@@ -393,6 +394,8 @@ public partial class FlowCanvasControl : UserControl
                     ? "開啟分割標注工作區"
                     : "打開節點面板",
             () => RequestOpenShell?.Invoke(node.Id)));
+        if (string.Equals(node.TypeId, "segment", StringComparison.OrdinalIgnoreCase))
+            menu.Items.Add(CreateMenu("開啟訓練／測試／評估", () => RequestOpenTraining?.Invoke(node.Id)));
         menu.IsOpen = true;
         e.Handled = true;
     }

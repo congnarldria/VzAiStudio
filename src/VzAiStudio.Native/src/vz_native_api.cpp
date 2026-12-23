@@ -1,0 +1,101 @@
+#include "vz_native_api.h"
+#include "vz_seg_engine.h"
+
+#include <cstdlib>
+#include <cstring>
+#include <string>
+
+namespace {
+
+thread_local std::string g_last_error;
+
+char* dup_utf8(const std::string& s) {
+    char* p = static_cast<char*>(std::malloc(s.size() + 1));
+    if (!p)
+        return nullptr;
+    std::memcpy(p, s.c_str(), s.size() + 1);
+    return p;
+}
+
+int finish(const vz::EngineResult& r, char** out_json) {
+    if (out_json)
+        *out_json = nullptr;
+    if (r.code != 0) {
+        g_last_error = r.error.empty() ? "原生引擎失敗。" : r.error;
+        return r.code;
+    }
+    g_last_error.clear();
+    if (out_json) {
+        *out_json = dup_utf8(r.json.empty() ? "{}" : r.json);
+        if (!*out_json) {
+            g_last_error = "無法配置回傳 JSON。";
+            return 2;
+        }
+    }
+    return 0;
+}
+
+}  // namespace
+
+extern "C" {
+
+int vz_get_api_version(void) {
+    return 1;
+}
+
+const char* vz_get_last_error(void) {
+    return g_last_error.c_str();
+}
+
+void vz_free_string(char* s) {
+    std::free(s);
+}
+
+int vz_probe_device(char** out_json) {
+    return finish(vz::probe_device(), out_json);
+}
+
+int vz_train_segmentation(
+    const char* config_json,
+    const char* samples_json,
+    const char* output_dir,
+    volatile int* stop_flag,
+    vz_progress_cb progress,
+    void* user,
+    char** out_json) {
+    if (!config_json || !samples_json || !output_dir) {
+        g_last_error = "訓練參數不可為空。";
+        return 1;
+    }
+    return finish(
+        vz::train_segmentation(config_json, samples_json, output_dir, stop_flag, progress, user),
+        out_json);
+}
+
+int vz_infer_segmentation(
+    const char* config_json,
+    const unsigned char* image,
+    int width,
+    int height,
+    int channels,
+    float* out_prob,
+    int out_prob_len,
+    char** out_json) {
+    if (!config_json || !image || !out_prob) {
+        g_last_error = "推理參數不可為空。";
+        return 1;
+    }
+    return finish(
+        vz::infer_segmentation(config_json, image, width, height, channels, out_prob, out_prob_len),
+        out_json);
+}
+
+int vz_run_self_test(const char* work_dir, char** out_json) {
+    if (!work_dir) {
+        g_last_error = "自我測試工作目錄不可為空。";
+        return 1;
+    }
+    return finish(vz::run_self_test(work_dir), out_json);
+}
+
+}  // extern "C"

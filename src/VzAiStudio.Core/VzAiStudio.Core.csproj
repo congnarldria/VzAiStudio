@@ -7,8 +7,8 @@
     <RootNamespace>VzAiStudio.Core</RootNamespace>
     <AssemblyName>VzAiStudio.Core</AssemblyName>
     <Product>VzAiStudio</Product>
-    <Description>VzAiStudio 共用核心：工作區、專案、版本、匯入、圖庫篩選排序、Tag、流程圖、視圖轉換器與分割標注（無 WPF 依賴）</Description>
-    <Version>0.6.0</Version>
+    <Description>VzAiStudio 共用核心：工作區、專案、版本、匯入、圖庫、流程圖、視圖轉換器、分割標注與分割訓練評估（無 WPF 依賴）</Description>
+    <Version>0.7.0</Version>
   </PropertyGroup>
 
 </Project>

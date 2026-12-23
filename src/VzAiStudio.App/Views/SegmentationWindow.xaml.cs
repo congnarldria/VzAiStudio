@@ -32,6 +32,11 @@ public partial class SegmentationWindow : Window
             new NoticeDialog(title, message, isError: false) { Owner = this }.ShowDialog();
         };
         _vm.RequestFocusComponent += info => Canvas.FocusComponent(info);
+        _vm.RequestOpenTraining += () =>
+        {
+            var train = new SegmentationTrainingWindow(session, nodeId) { Owner = this };
+            train.ShowDialog();
+        };
         _vm.RequestRoiSelect += () =>
         {
             Canvas.RoiSelecting = true;

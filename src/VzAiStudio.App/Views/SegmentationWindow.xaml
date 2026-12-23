@@ -20,7 +20,7 @@
                 <Button DockPanel.Dock="Right" Content="返回主流程" Style="{StaticResource SubtleButtonStyle}" MinWidth="96" Command="{Binding BackCommand}" />
                 <StackPanel>
                     <TextBlock Text="{Binding NodeTitle}" FontSize="16" FontWeight="SemiBold" />
-                    <TextBlock Text="第 6 階段：分割標注與智能標注。訓練與推理尚未啟用。" Foreground="{StaticResource TextMutedBrush}" FontSize="11.5" />
+                    <TextBlock Text="第 7 階段：分割標注、訓練、推理、閾值與評估。" Foreground="{StaticResource TextMutedBrush}" FontSize="11.5" />
                 </StackPanel>
             </DockPanel>
         </Border>
@@ -52,7 +52,8 @@
                 <Button Content="保存" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,4,4" Command="{Binding SaveCommand}" />
                 <Button Content="保存並下一張" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding SaveAndNextCommand}" />
                 <Button Content="保存為 OK 並下一張" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding SaveOkAndNextCommand}" />
-                <Button Content="保存測試結果為標注" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding SaveTestResultCommand}" ToolTip="第 7 階段完成推理後啟用" />
+                <Button Content="保存測試結果為標注" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding SaveTestResultCommand}" ToolTip="有推理結果時寫回標注；無結果時誠實提示" />
+                <Button Content="訓練／測試／評估" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,4,4" Command="{Binding OpenTrainingCommand}" />
             </WrapPanel>
         </Border>
 

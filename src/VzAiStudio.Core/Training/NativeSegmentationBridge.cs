@@ -1,0 +1,413 @@
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.Json;
+
+namespace VzAiStudio.Core.Training;
+
+/// <summary>
+/// 呼叫唯一原生 DLL VzAiStudio.Native。缺 DLL 或無 LibTorch 時誠實回報，絕不產生假訓練結果。
+/// </summary>
+public sealed class NativeSegmentationBridge
+{
+    public const string DllName = "VzAiStudio.Native";
+    private static readonly object Gate = new();
+    private static bool _resolverSet;
+
+    public NativeSegmentationBridge()
+    {
+        EnsureResolver();
+    }
+
+    public NativeDeviceProbe Probe()
+    {
+        var probe = new NativeDeviceProbe();
+        try
+        {
+            EnsureResolver();
+            int rc = Native.vz_probe_device(out var ptr);
+            var json = PtrToStringAndFree(ptr);
+            if (rc != 0)
+            {
+                probe.DllLoaded = true;
+                probe.HasLibTorch = false;
+                probe.Message = ReadLastError() ?? "探測原生裝置失敗。";
+                return probe;
+            }
+
+            using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(json) ? "{}" : json);
+            var root = doc.RootElement;
+            probe.DllLoaded = true;
+            probe.HasLibTorch = root.TryGetProperty("hasLibTorch", out var h) && h.GetBoolean();
+            probe.TorchVersion = root.TryGetProperty("torchVersion", out var v) ? v.GetString() ?? "" : "";
+            probe.CudaAvailable = root.TryGetProperty("cudaAvailable", out var c) && c.GetBoolean();
+            probe.DeviceCount = root.TryGetProperty("deviceCount", out var d) ? d.GetInt32() : 0;
+            probe.DeviceName = root.TryGetProperty("deviceName", out var n) ? n.GetString() ?? "" : "";
+            probe.VramTotalMb = root.TryGetProperty("vramTotalMb", out var vt) ? vt.GetDouble() : 0;
+            probe.VramFreeMb = root.TryGetProperty("vramFreeMb", out var vf) ? vf.GetDouble() : 0;
+            probe.Message = root.TryGetProperty("message", out var m) ? m.GetString() ?? "" : "";
+            probe.LibTorchHasCuda = root.TryGetProperty("libtorchHasCuda", out var hc) && hc.GetBoolean();
+            probe.ResolvedDevice = root.TryGetProperty("resolvedDevice", out var rd) ? rd.GetString() ?? "" : "";
+            probe.NvCudaPresent = IsNvCudaPresent();
+            if (!probe.HasLibTorch && string.IsNullOrWhiteSpace(probe.Message))
+                probe.Message = "已載入 VzAiStudio.Native，但未連結 LibTorch，無法訓練或推理。";
+            if (probe.HasLibTorch && !probe.CudaAvailable)
+            {
+                if (!probe.NvCudaPresent && probe.LibTorchHasCuda)
+                    probe.Message = "已載入 CUDA 版 LibTorch，但找不到 nvcuda.dll（沒有 NVIDIA 驅動）。Auto 會改用 CPU；無顯卡電腦建議部署 CPU-only LibTorch。";
+                else if (string.IsNullOrWhiteSpace(probe.Message) || probe.Message.Contains("CPU", StringComparison.Ordinal))
+                    probe.Message = ComputeDeviceSelector.AutoFallbackMessage;
+            }
+
+            return probe;
+        }
+        catch (DllNotFoundException ex)
+        {
+            probe.DllLoaded = false;
+            probe.HasLibTorch = false;
+            probe.NvCudaPresent = IsNvCudaPresent();
+            probe.Message = DescribeLoadFailure(ex);
+            probe.LoadFailureKind = ClassifyLoadFailure();
+            return probe;
+        }
+        catch (Exception ex)
+        {
+            probe.DllLoaded = false;
+            probe.HasLibTorch = false;
+            probe.NvCudaPresent = IsNvCudaPresent();
+            probe.LoadFailureKind = ClassifyLoadFailure();
+            probe.Message = "載入原生引擎失敗：" + ex.Message + "。" + DescribeLoadFailure(ex);
+            return probe;
+        }
+    }
+
+    public NativeCallResult EnsureReadyForCompute()
+    {
+        var probe = Probe();
+        if (!probe.DllLoaded)
+            return new NativeCallResult { Success = false, Message = probe.Message };
+        if (!probe.HasLibTorch)
+            return new NativeCallResult { Success = false, Message = string.IsNullOrWhiteSpace(probe.Message) ? "目前沒有 LibTorch，已拒絕產生假訓練結果。" : probe.Message };
+        return new NativeCallResult { Success = true, Message = probe.Message, Json = "" };
+    }
+
+    public NativeCallResult Train(
+        string configJson,
+        string samplesJson,
+        string outputDir,
+        Func<bool>? shouldStop,
+        Action<int, int, double, double, double>? progress)
+    {
+        var ready = EnsureReadyForCompute();
+        if (!ready.Success)
+            return ready;
+
+        var stop = new int[1];
+        Native.vz_progress_cb? cb = null;
+        if (progress is not null)
+        {
+            cb = (epoch, total, loss, recall, precision, json, user) =>
+            {
+                progress(epoch, total, loss, recall, precision);
+            };
+        }
+
+        using var cts = new CancellationTokenSource();
+        var watcher = Task.Run(() =>
+        {
+            while (!cts.IsCancellationRequested)
+            {
+                if (shouldStop?.Invoke() == true)
+                {
+                    stop[0] = 1;
+                    break;
+                }
+
+                Thread.Sleep(50);
+            }
+        });
+
+        try
+        {
+            int rc = Native.vz_train_segmentation(configJson, samplesJson, outputDir, stop, cb, IntPtr.Zero, out var ptr);
+            var json = PtrToStringAndFree(ptr);
+            if (rc != 0)
+                return new NativeCallResult { Success = false, Message = ReadLastError() ?? "訓練失敗。", Json = json ?? "" };
+            return new NativeCallResult { Success = true, Message = "訓練完成。", Json = json ?? "" };
+        }
+        catch (Exception ex)
+        {
+            return new NativeCallResult { Success = false, Message = "呼叫原生訓練失敗：" + ex.Message };
+        }
+        finally
+        {
+            cts.Cancel();
+            try { watcher.Wait(200); } catch { /* 忽略 */ }
+        }
+    }
+
+    public NativeCallResult Infer(string configJson, byte[] image, int width, int height, int channels, float[] outProb)
+    {
+        var ready = EnsureReadyForCompute();
+        if (!ready.Success)
+            return ready;
+        try
+        {
+            int rc = Native.vz_infer_segmentation(configJson, image, width, height, channels, outProb, outProb.Length, out var ptr);
+            var json = PtrToStringAndFree(ptr);
+            if (rc != 0)
+                return new NativeCallResult { Success = false, Message = ReadLastError() ?? "推理失敗。", Json = json ?? "" };
+            return new NativeCallResult { Success = true, Message = "推理完成。", Json = json ?? "" };
+        }
+        catch (Exception ex)
+        {
+            return new NativeCallResult { Success = false, Message = "呼叫原生推理失敗：" + ex.Message };
+        }
+    }
+
+    public NativeCallResult RunSelfTest(string workDir, string deviceMode = "auto")
+    {
+        var ready = EnsureReadyForCompute();
+        if (!ready.Success)
+            return ready;
+        try
+        {
+            var payload = "{\"workDir\":\"" + workDir.Replace("\\", "\\\\").Replace("\"", "\\\"") +
+                          "\",\"device\":\"" + (deviceMode ?? "auto") + "\"}";
+            int rc = Native.vz_run_self_test(payload, out var ptr);
+            var json = PtrToStringAndFree(ptr);
+            if (rc != 0)
+                return new NativeCallResult { Success = false, Message = ReadLastError() ?? "自我測試失敗。", Json = json ?? "" };
+            return new NativeCallResult { Success = true, Message = "自我測試完成。", Json = json ?? "" };
+        }
+        catch (Exception ex)
+        {
+            return new NativeCallResult { Success = false, Message = "呼叫自我測試失敗：" + ex.Message };
+        }
+    }
+
+    public static IEnumerable<string> CandidateNativePaths()
+    {
+        var names = OperatingSystem.IsWindows()
+            ? new[] { "VzAiStudio.Native.dll" }
+            : new[] { "VzAiStudio.Native.so", "libVzAiStudio.Native.so" };
+
+        var dirs = new List<string>();
+        var baseDir = AppContext.BaseDirectory;
+        if (!string.IsNullOrWhiteSpace(baseDir))
+            dirs.Add(baseDir);
+
+        var env = Environment.GetEnvironmentVariable("VZ_LIBTORCH_DIR");
+        if (!string.IsNullOrWhiteSpace(env))
+        {
+            dirs.Add(env);
+            dirs.Add(Path.Combine(env, "lib"));
+        }
+
+        dirs.Add(@"D:\third_party\libtorch\lib");
+        dirs.Add(@"D:\third_party\libtorch");
+
+        foreach (var dir in dirs.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            foreach (var name in names)
+                yield return Path.Combine(dir, name);
+        }
+    }
+
+    /// <summary>Windows 檢查 nvcuda.dll；其他系統檢查 libcuda。用來區分「沒有 NVIDIA 驅動」與 DLL 載入失敗。</summary>
+    public static bool IsNvCudaPresent()
+    {
+        try
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                var system = Environment.SystemDirectory;
+                if (!string.IsNullOrWhiteSpace(system) && File.Exists(Path.Combine(system, "nvcuda.dll")))
+                    return true;
+                var path = Environment.GetEnvironmentVariable("PATH") ?? "";
+                foreach (var dir in path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    if (File.Exists(Path.Combine(dir.Trim(), "nvcuda.dll")))
+                        return true;
+                }
+
+                return false;
+            }
+
+            return File.Exists("/usr/lib/x86_64-linux-gnu/libcuda.so") ||
+                   File.Exists("/usr/lib/x86_64-linux-gnu/libcuda.so.1") ||
+                   File.Exists("/usr/lib64/libcuda.so") ||
+                   File.Exists("/usr/lib64/libcuda.so.1");
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static bool CudaLibTorchPresent()
+    {
+        foreach (var dir in CandidateTorchLibDirs())
+        {
+            if (File.Exists(Path.Combine(dir, "torch_cuda.dll")) ||
+                File.Exists(Path.Combine(dir, "libtorch_cuda.so")) ||
+                File.Exists(Path.Combine(dir, "c10_cuda.dll")))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public static string ClassifyLoadFailure()
+    {
+        bool nativeExists = CandidateNativePaths().Any(File.Exists);
+        if (!nativeExists)
+            return "MissingNativeDll";
+        if (!IsNvCudaPresent() && CudaLibTorchPresent())
+            return "MissingNvCuda";
+        return "DllLoadFailed";
+    }
+
+    private static string DescribeLoadFailure(Exception ex)
+    {
+        var kind = ClassifyLoadFailure();
+        if (kind == "MissingNativeDll")
+            return "找不到 VzAiStudio.Native.dll。請先編譯原生專案，並確認程式目錄或 VZ_LIBTORCH_DIR。";
+        if (kind == "MissingNvCuda")
+            return "找不到 nvcuda.dll（沒有 NVIDIA 驅動）。這與 VzAiStudio.Native.dll 遺失不同。無顯卡電腦請部署 CPU-only LibTorch（例如 libtorch-win-shared-with-deps-2.9.1+cpu.zip），並讓程式載入對應的 torch_cpu／c10。";
+        return "VzAiStudio.Native.dll 或其相依檔載入失敗：" + ex.Message + "。請確認 VZ_LIBTORCH_DIR\\lib 已加入搜尋路徑。";
+    }
+
+    public static IEnumerable<string> CandidateTorchLibDirs()
+    {
+        var env = Environment.GetEnvironmentVariable("VZ_LIBTORCH_DIR");
+        if (!string.IsNullOrWhiteSpace(env))
+        {
+            yield return Path.Combine(env, "lib");
+            yield return env;
+        }
+
+        yield return @"D:\third_party\libtorch\lib";
+    }
+
+    private static void EnsureResolver()
+    {
+        lock (Gate)
+        {
+            if (_resolverSet)
+                return;
+            NativeLibrary.SetDllImportResolver(typeof(Native).Assembly, Resolve);
+            TryPrependTorchPath();
+            _resolverSet = true;
+        }
+    }
+
+    private static IntPtr Resolve(string libraryName, Assembly assembly, DllImportSearchPath? searchPath)
+    {
+        if (!libraryName.Equals(DllName, StringComparison.OrdinalIgnoreCase) &&
+            !libraryName.Equals(DllName + ".dll", StringComparison.OrdinalIgnoreCase))
+        {
+            return IntPtr.Zero;
+        }
+
+        foreach (var path in CandidateNativePaths())
+        {
+            if (File.Exists(path) && NativeLibrary.TryLoad(path, out var handle))
+                return handle;
+        }
+
+        return IntPtr.Zero;
+    }
+
+    private static void TryPrependTorchPath()
+    {
+        try
+        {
+            var extra = CandidateTorchLibDirs().Where(Directory.Exists).ToList();
+            if (extra.Count == 0)
+                return;
+            var path = Environment.GetEnvironmentVariable("PATH") ?? "";
+            foreach (var dir in extra)
+            {
+                if (path.IndexOf(dir, StringComparison.OrdinalIgnoreCase) < 0)
+                    path = dir + Path.PathSeparator + path;
+            }
+
+            Environment.SetEnvironmentVariable("PATH", path);
+        }
+        catch
+        {
+            // PATH 調整失敗不應讓探測直接崩潰，後續會誠實回報缺 DLL。
+        }
+    }
+
+    private static string? PtrToStringAndFree(IntPtr ptr)
+    {
+        if (ptr == IntPtr.Zero)
+            return null;
+        try
+        {
+            return Marshal.PtrToStringUTF8(ptr);
+        }
+        finally
+        {
+            Native.vz_free_string(ptr);
+        }
+    }
+
+    private static string? ReadLastError()
+    {
+        try
+        {
+            var ptr = Native.vz_get_last_error();
+            return ptr == IntPtr.Zero ? null : Marshal.PtrToStringUTF8(ptr);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static class Native
+    {
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate void vz_progress_cb(int epoch, int total, double loss, double recall, double precision, IntPtr json, IntPtr user);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int vz_probe_device(out IntPtr outJson);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern IntPtr vz_get_last_error();
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern void vz_free_string(IntPtr s);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
+        public static extern int vz_train_segmentation(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string configJson,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string samplesJson,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string outputDir,
+            int[] stopFlag,
+            vz_progress_cb? progress,
+            IntPtr user,
+            out IntPtr outJson);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int vz_infer_segmentation(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string configJson,
+            byte[] image,
+            int width,
+            int height,
+            int channels,
+            float[] outProb,
+            int outProbLen,
+            out IntPtr outJson);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int vz_run_self_test(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string workDir,
+            out IntPtr outJson);
+    }
+}

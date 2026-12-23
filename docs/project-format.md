@@ -61,6 +61,16 @@ ProjectA/
       masks/{imageId}/{viewId}.ignore.vzrle
   views/
     {nodeId}.vzview.json       視圖轉換器設定（第 5 階段）
+  models/
+    {nodeId}/                  分割模型（第 7 階段）
+      model.pt                 LibTorch 權重（本程式自有格式，不是 .vfmodel）
+      model-meta.json          架構、通道、輸入尺寸、版本與指紋
+      split.json               訓練／測試劃分與推薦集
+      thresholds.json          像素／區域／特徵閾值與推理參數
+      curves.json              每輪 Loss／像素召回／像素精確率
+      eval-report.json         綜合指標、類別概覽、耗時、「更多」表
+      predictions/
+        {imageId}.vzprd        機率圖緊湊快取，改閾值可重算不必重跑 GPU
   versions/
     blobs/{hash前2碼}/{sha256} 內容定址的影像快照，避免重複佔空間
     {versionId}/
@@ -162,6 +172,20 @@ ProjectA/
 
 刪除流程中的分割節點時，對應目錄會移到 `temp/deleted-labels/`。若復原刪除，目錄會還原。
 
+### `models/{nodeId}/`
+
+第 7 階段新增。每個分割節點對應一個子目錄。`nodeId` 與 `imageId` 必須是安全檔名片段，不可含路徑穿越。寫入走原子替換。
+
+舊專案若沒有 `models/` 目錄，開啟時不報錯。第一次訓練或保存劃分時才建立。
+
+刪除流程中的分割節點時，對應目錄會移到 `temp/deleted-models/`。若復原刪除，目錄會還原。
+
+原生引擎只有一個 DLL：`VzAiStudio.Native.dll`。LibTorch 放在專案外，例如 `D:\third_party\libtorch`，以環境變數 `VZ_LIBTORCH_DIR` 指向該目錄。有 NVIDIA 顯卡時，執行環境需能找到 `VZ_LIBTORCH_DIR\lib` 內的 `torch_cuda.dll` 等相依檔。無顯卡電腦可部署 CPU-only LibTorch，訓練與推理仍須能跑。找不到 DLL 或未連結 LibTorch 時，程式會誠實報錯，不會產生假訓練曲線。
+
+權重檔為 `model.vzseg.pt`，內容是 CPU 張量。載入時一律 map 到目標裝置，因此 GPU 訓練後可在純 CPU 機器推理。舊檔 `model.pt` 若存在仍可讀取。
+
+裝置模式：`Auto`（有 CUDA 用 GPU，否則自動改用 CPU）、`CUDA`（無顯卡時誠實失敗）、`CPU`（強制 float32）。後續階段沿用同一規則。
+
 ### `images/catalog.json`
 
 每筆影像保留第 2 階段欄位：`id`、`fileName`、`relativePath`、`contentHash`（SHA-256）、`originalSourcePath`、`fileSizeBytes`、`importedUtc`、`isMissing`。
@@ -184,7 +208,7 @@ ProjectA/
 
 ## 版本與回退
 
-儲存版本時，會把目前影像內容寫入 `versions/blobs`（相同雜湊只存一份），並寫入該版本的影像、標注（含 `labels/{nodeId}/`）、Tag、流程圖與 `views/` 快照。
+儲存版本時，會把目前影像內容寫入 `versions/blobs`（相同雜湊只存一份），並寫入該版本的影像、標注（含 `labels/{nodeId}/`）、模型（含 `models/{nodeId}/`）、Tag、流程圖與 `views/` 快照。
 
 版本目錄內會保存：
 
@@ -193,8 +217,9 @@ ProjectA/
 - `flow.vzflow.json`：該版本的流程圖快照
 - `views/`：該版本的視圖轉換器快照
 - `labels/`：標注快照
+- `models/`：分割模型快照
 
-**回退不會立刻覆蓋目前工作內容。** 程式只寫入 `pending-rollback.json`。必須關閉並重新開啟專案後，才會把快照寫回 `images/`、`labels/`、`tags.json`、`flow.vzflow.json` 與 `views/`。介面會提示並提供「立即重開專案」。
+**回退不會立刻覆蓋目前工作內容。** 程式只寫入 `pending-rollback.json`。必須關閉並重新開啟專案後，才會把快照寫回 `images/`、`labels/`、`models/`、`tags.json`、`flow.vzflow.json` 與 `views/`。介面會提示並提供「立即重開專案」。
 
 第 2 階段舊版本若沒有 Tag 快照，重開回退後會還原成空的 Tag 定義，避免與當時工作狀態不一致。
 
@@ -204,12 +229,15 @@ ProjectA/
 
 第 2～5 階段舊版本若沒有分割標注快照，重開回退後 `labels/` 會依該版本內容還原；若當時沒有標注檔，工作複本會回到空的標注目錄，不報錯。
 
+第 2～6 階段舊版本若沒有 `models/` 快照，重開回退後會清空目前 `models/`，不報錯。
+
 ## 體積清理
 
 「專案體積最佳化」只刪除 `cache/` 與 `temp/` 內的檔案，回傳刪除檔數與釋放位元組數。不會刪除：
 
 - `images/` 原始影像
 - `labels/` 標注
+- `models/` 分割模型與推理快取
 - `versions/` 版本快照與 blob
 - `views/` 視圖轉換器設定
 - `project.vzproj.json`、`tags.json`、`flow.vzflow.json`、`thumbnail.png`

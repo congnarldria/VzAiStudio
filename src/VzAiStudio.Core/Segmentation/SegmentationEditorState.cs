@@ -231,6 +231,19 @@ public sealed class SegmentationEditorState
         return SegmentationOperationResult.Ok($"已刪除類別「{label.Name}」並清理遮罩。");
     }
 
+    /// <summary>把推理遮罩寫入缺陷圖層，並記入 Undo。</summary>
+    public void ApplyPredictionMask(ushort[] mask)
+    {
+        ArgumentNullException.ThrowIfNull(mask);
+        if (mask.Length != Canvas.Defect.Length)
+            throw new Exceptions.StudioException("推理遮罩尺寸與目前畫布不符。");
+        Mutate(() =>
+        {
+            Array.Copy(mask, Canvas.Defect, mask.Length);
+            return new MaskRect(0, 0, Canvas.Width, Canvas.Height);
+        });
+    }
+
     public SegmentationOperationResult ValidateFocusSave()
     {
         if (!Canvas.HasAnyDefect())

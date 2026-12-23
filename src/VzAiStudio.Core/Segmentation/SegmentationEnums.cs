@@ -72,8 +72,10 @@ public enum AnnotationCollectionKind
     Ignore = 5
 }
 
-/// <summary>保存測試結果為標注的誠實狀態。第 6 階段尚無推理結果。</summary>
+/// <summary>保存測試結果為標注的狀態。</summary>
 public enum SaveTestResultStatus
 {
-    NotAvailableUntilInference = 0
+    NotAvailableUntilInference = 0,
+    NoInferenceResult = 1,
+    Applied = 2
 }

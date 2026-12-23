@@ -33,7 +33,7 @@ public partial class NodeShellDialog : Window
             $"{descriptor.Description}\n\n" +
             (descriptor.AlgorithmImplemented
                 ? (string.Equals(descriptor.TypeId, "segment", StringComparison.OrdinalIgnoreCase)
-                    ? "此節點的第 6 階段標注功能已完成，請從流程畫布開啟分割標注工作區。訓練與推理預計第 7 階段。\n"
+                    ? "此節點的標注與第 7 階段訓練／推理／評估已完成，請從流程畫布開啟分割標注工作區或訓練視窗。\n"
                     : "此節點的本階段功能已完成，請從流程畫布開啟對應工作區。\n")
                 : $"這一階段還沒做（預計第 {descriptor.PlannedStage} 階段）。\n") +
             $"{descriptor.PlannedStageText}。\n" +

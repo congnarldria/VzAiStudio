@@ -126,9 +126,9 @@ public static class ToolRegistry
                 version: ToolVersionSource.V31),
 
             Algorithm("segment", "分割", ToolCategory.Core31, ToolVersionSource.V31,
-                "像素級缺陷分割。第 6 階段已完成全部標注工具、智能標注、重點學習區、不學習區與標注管理。訓練推理預計第 7 階段。",
+                "像素級缺陷分割。第 6 階段已完成標注；第 7 階段已完成訓練、推理、閾值、評估與曲線。",
                 "IconFlowSegment", FlowOutputKind.Region, FlowTrainingKind.DeepLearning, true, 7,
-                "第 6 階段標注已完成、第 7 階段訓練推理",
+                "第 7 階段（分割訓練、推理與評估）",
                 algorithmImplemented: true),
 
             Algorithm("unsuper-segment", "非監督分割", ToolCategory.Core31, ToolVersionSource.V31,

@@ -17,6 +17,7 @@ public sealed partial class MainViewModel
     public event Action? RequestAddFlowNodeDialog;
     public event Action<string>? RequestAddIntegrationDialog;
     public event Action<string>? RequestOpenNodeShell;
+    public event Action<string>? RequestOpenSegmentationTraining;
 
     public ICommand AddFlowNodeCommand { get; private set; } = null!;
     public ICommand AutoLayoutFlowCommand { get; private set; } = null!;
@@ -25,6 +26,7 @@ public sealed partial class MainViewModel
     public ICommand OpenToolCatalogCommand { get; private set; } = null!;
     public ICommand AddToolFromMenuCommand { get; private set; } = null!;
     public ICommand OpenSelectedNodeShellCommand { get; private set; } = null!;
+    public ICommand OpenSegmentationTrainingCommand { get; private set; } = null!;
 
     public FlowEditorState FlowEditor => _flowEditor;
 
@@ -53,6 +55,7 @@ public sealed partial class MainViewModel
         OpenToolCatalogCommand = new RelayCommand(() => RequestAddFlowNodeDialog?.Invoke());
         AddToolFromMenuCommand = new RelayCommand(AddToolFromMenu);
         OpenSelectedNodeShellCommand = new RelayCommand(OpenSelectedNodeShell, () => !string.IsNullOrWhiteSpace(_flowEditor.SelectedNodeId));
+        OpenSegmentationTrainingCommand = new RelayCommand(OpenSegmentationTraining);
         ReloadFlowFromSession();
     }
 
@@ -166,6 +169,27 @@ public sealed partial class MainViewModel
     {
         if (!string.IsNullOrWhiteSpace(_flowEditor.SelectedNodeId))
             RequestOpenNodeShell?.Invoke(_flowEditor.SelectedNodeId);
+    }
+
+    private void OpenSegmentationTraining()
+    {
+        var selected = string.IsNullOrWhiteSpace(_flowEditor.SelectedNodeId)
+            ? null
+            : FlowGraph.FindNode(_flowEditor.Document, _flowEditor.SelectedNodeId);
+        if (selected is not null && string.Equals(selected.TypeId, "segment", StringComparison.OrdinalIgnoreCase))
+        {
+            RequestOpenSegmentationTraining?.Invoke(selected.Id);
+            return;
+        }
+
+        var first = _flowEditor.Document.Nodes.FirstOrDefault(n => string.Equals(n.TypeId, "segment", StringComparison.OrdinalIgnoreCase));
+        if (first is null)
+        {
+            RequestShowNotice?.Invoke("分割訓練", "目前流程沒有分割節點。請先新增分割模組。");
+            return;
+        }
+
+        RequestOpenSegmentationTraining?.Invoke(first.Id);
     }
 
     private void ApplyFlowResult(FlowOperationResult result)

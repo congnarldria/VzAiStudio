@@ -307,6 +307,8 @@ Bot 每次只派一個階段。該階段可獨立打開使用後，再派下一�
 6. 分割標注工具全部做完，含智能標注，先不訓練。
    - （2026-12-23 雲端進度）雲端已完成第 6 階段程式與單元測試：分割標注工具（圓／方筆、線筆、鋼筆／鉛筆填充、兩點圓、魔術棒含 ROI 與填孔、純影像智能標注、三種橡皮擦、反選、腐蝕膨脹）、唯一顏色標籤、重點學習區、不學習區、標注管理列表／篩選／分佈統計、RLE 遮罩持久化、`labels/{nodeId}/` 與版本快照。`VzAiStudio.Core`（`net10.0`）與 `VzAiStudio.Tests` 已在雲端 Linux 編譯、測試通過；WPF 專案已用 `EnableWindowsTargeting` 做編譯檢查。主畫面仍待本機 `DESKTOP-VBD690S` 以 Visual Studio 18 編譯，並手動驗收 UI。雲端**沒有**實測開啟桌面視窗，也**沒有**完成本機 Windows 驗收。訓練、推理、閾值、評估、曲線本階段未做；「保存測試結果為標注」會誠實提示第 7 階段完成推理後啟用。智能標注目前為純影像演算法，不依賴訓練模型。
 7. 分割訓練、推理、閾值、評估、曲線。訓練和推理在 C++／LibTorch，模型存成這支程式自己的格式。
+   - **無顯卡也要能跑 CPU。** 這是第 7 階段與後續所有訓練／推理階段的硬規則：CPU 是一等公民。裝置可選 Auto／CUDA／CPU；Auto 沒有可用 CUDA 時自動改用 CPU 並顯示「未偵測到可用 CUDA 顯卡，自動改用 CPU 執行」；CUDA 在無顯卡時誠實失敗；CPU 強制 float32、停用 FP16，並可設定執行緒數。權重 `model.vzseg.pt` 以 CPU 張量保存，載入時 map 到目標裝置，GPU 訓練後可在純 CPU 機器推理。CMake 同時支援 CUDA 與 CPU-only LibTorch。
+   - （2026-12-23 雲端進度）雲端已完成第 7 階段程式與單元測試：唯一原生 DLL `VzAiStudio.Native`（C ABI、LibTorch 可選連結、無 LibTorch 時誠實 stub）、CPU／CUDA／Auto 裝置選擇、分割訓練參數與 9+6 增強、Ignore 排除損失、Focus 難例加權、三種架構、常規／增量訓練、資料劃分與推薦（模型異動自動清空）、像素／區域／特徵閾值（區域整塊過濾）、自動切塊羽化拼接、綜合指標／混淆矩陣／類別概覽／耗時／曲線與「更多」表、`models/{nodeId}/` 持久化與版本快照、保存測試結果為標注。`VzAiStudio.Core`（`net10.0`）與 `VzAiStudio.Tests` 已在雲端 Linux 編譯、測試通過；WPF 專案已用 `EnableWindowsTargeting` 做編譯檢查。Linux 已驗證無 LibTorch 的原生 stub 建置。主畫面、RTX 2080 Ti、CPU 模式與本機已解壓的 `D:\third_party\libtorch`（`libtorch-win-shared-with-deps-2.9.1+cu126`）實測仍待 `DESKTOP-VBD690S`。雲端**沒有**實測開啟桌面視窗，也**沒有**在本機跑 CUDA 或 CPU 的 LibTorch 訓練。檢測、分類本階段未做。
 8. 檢測、分類。含簡單／中等／複雜網路、高精度、精細分類、資料劃分、訓練集推薦、中斷續訓。
 9. 定位、幾何匹配、裝配檢查、EL 裝配檢查、OCR、EL OCR。
 10. 非監督分割、非監督分類、EL 非監督分割、EL 分類、EL 非監督分類、EL 異常分類、得分分布圖。
