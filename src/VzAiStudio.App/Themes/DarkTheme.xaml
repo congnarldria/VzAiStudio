@@ -120,11 +120,6 @@
         <Setter Property="Cursor" Value="Cross" />
     </Style>
 
-    <Style x:Key="FlowToolbarButtonStyle" TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
-        <Setter Property="Margin" Value="0,0,4,0" />
-        <Setter Property="Padding" Value="8,3" />
-    </Style>
-
     <!-- 視窗預設字型 -->
     <Style TargetType="Window">
         <Setter Property="Background" Value="{StaticResource BgDeepBrush}" />
@@ -397,6 +392,12 @@
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
+    </Style>
+
+    <!-- 必須放在 SubtleButtonStyle 之後：StaticResource 不能往後參照同一份字典裡尚未定義的 key。 -->
+    <Style x:Key="FlowToolbarButtonStyle" TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
+        <Setter Property="Margin" Value="0,0,4,0" />
+        <Setter Property="Padding" Value="8,3" />
     </Style>
 
     <!-- 深色捲軸 -->
