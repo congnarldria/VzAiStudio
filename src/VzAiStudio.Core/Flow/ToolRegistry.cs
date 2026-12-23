@@ -11,6 +11,11 @@ public static class ToolRegistry
     public const string IntegrationTypeId = "integration";
     public const string RegionCalcTypeId = "region-calc";
     public const string ImagePreprocessTypeId = "image-preprocess";
+    public const string BlobAnalysisTypeId = "blob-analysis";
+    public const string MeasurementTypeId = "measurement";
+    public const string BarcodeTypeId = "barcode";
+    public const string CameraCalibrationTypeId = "camera-calibration";
+    public const string CustomRegionTypeId = "custom-region";
     public const string SmartLabelTypeId = "smart-label";
     public const string AiAgentTypeId = "ai-agent";
 
@@ -222,40 +227,47 @@ public static class ToolRegistry
                 "第 13 階段（VLM 檢測）"),
 
             Algorithm(RegionCalcTypeId, "區域計算／區域建模", ToolCategory.TraditionalPreprocess, ToolVersionSource.V33,
-                "把上游多個工具的區域做交集、聯集、差集與篩選。可匯總多條分支，但仍須先有前置視圖轉換器。",
+                "把上游多個工具的區域做交集、聯集、差集、對稱差集與特徵篩選。可匯總多條分支，但仍須先有前置視圖轉換器。第 12 階段已完成。",
                 "IconFlowRegion", FlowOutputKind.Region, FlowTrainingKind.TrainingFree, false, 12,
                 "第 12 階段（區域計算、預處理、斑點、測量、讀碼、標定、自訂區域）",
-                inputArity: FlowPortArity.Multiple),
+                inputArity: FlowPortArity.Multiple,
+                algorithmImplemented: true),
 
             Algorithm(ImagePreprocessTypeId, "影像預處理", ToolCategory.TraditionalPreprocess, ToolVersionSource.Sdk,
-                "在演算法前做亮度、對比、濾波、二值化等，輸出仍是影像。仍須前置視圖轉換器。",
+                "可排序、可開關的亮度、對比、濾波、二值化步驟鏈，輸出仍是影像。第 12 階段已完成。",
                 "IconFlowPreprocess", FlowOutputKind.Image, FlowTrainingKind.TrainingFree, false, 12,
-                "第 12 階段（區域計算、預處理、斑點、測量、讀碼、標定、自訂區域）"),
+                "第 12 階段（區域計算、預處理、斑點、測量、讀碼、標定、自訂區域）",
+                algorithmImplemented: true),
 
-            Algorithm("blob-analysis", "斑點分析", ToolCategory.TraditionalPreprocess, ToolVersionSource.Sdk,
-                "二值化、形態學、連通與特徵篩選，輸出區域。",
+            Algorithm(BlobAnalysisTypeId, "斑點分析", ToolCategory.TraditionalPreprocess, ToolVersionSource.Sdk,
+                "二值化、形態學、連通與特徵篩選，輸出區域。可改寫 C# 腳本。第 12 階段已完成。不使用深度學習訓練曲線。",
                 "IconFlowBlob", FlowOutputKind.Region, FlowTrainingKind.TrainingFree, false, 12,
-                "第 12 階段（區域計算、預處理、斑點、測量、讀碼、標定、自訂區域）"),
+                "第 12 階段（區域計算、預處理、斑點、測量、讀碼、標定、自訂區域）",
+                algorithmImplemented: true),
 
-            Algorithm("measurement", "測量", ToolCategory.TraditionalPreprocess, ToolVersionSource.Sdk,
-                "找線、找圓、卡尺、凹凸點。可寫條件腳本。",
+            Algorithm(MeasurementTypeId, "測量", ToolCategory.TraditionalPreprocess, ToolVersionSource.Sdk,
+                "找線、找圓、卡尺、凹凸點。可寫條件腳本，可開異常抑制。第 12 階段已完成。",
                 "IconFlowMeasure", FlowOutputKind.Numeric, FlowTrainingKind.TrainingFree, false, 12,
-                "第 12 階段（區域計算、預處理、斑點、測量、讀碼、標定、自訂區域）"),
+                "第 12 階段（區域計算、預處理、斑點、測量、讀碼、標定、自訂區域）",
+                algorithmImplemented: true),
 
-            Algorithm("barcode", "讀碼", ToolCategory.TraditionalPreprocess, ToolVersionSource.Sdk,
-                "一維碼、二維碼，含 DataMatrix。",
+            Algorithm(BarcodeTypeId, "讀碼", ToolCategory.TraditionalPreprocess, ToolVersionSource.Sdk,
+                "一維碼、二維碼，含 DataMatrix。第 12 階段已完成，使用純 .NET 的 ZXing.Net。",
                 "IconFlowBarcode", FlowOutputKind.Character, FlowTrainingKind.TrainingFree, false, 12,
-                "第 12 階段（區域計算、預處理、斑點、測量、讀碼、標定、自訂區域）"),
+                "第 12 階段（區域計算、預處理、斑點、測量、讀碼、標定、自訂區域）",
+                algorithmImplemented: true),
 
-            Algorithm("camera-calibration", "相機標定", ToolCategory.TraditionalPreprocess, ToolVersionSource.Sdk,
-                "像素座標轉物理座標，並做畸變與姿態校正，輸出校正後的圖。",
+            Algorithm(CameraCalibrationTypeId, "相機標定", ToolCategory.TraditionalPreprocess, ToolVersionSource.Sdk,
+                "像素座標轉物理座標，並做畸變與姿態校正，輸出校正後的圖。第 12 階段已完成。",
                 "IconFlowCalib", FlowOutputKind.Image, FlowTrainingKind.TrainingFree, false, 12,
-                "第 12 階段（區域計算、預處理、斑點、測量、讀碼、標定、自訂區域）"),
+                "第 12 階段（區域計算、預處理、斑點、測量、讀碼、標定、自訂區域）",
+                algorithmImplemented: true),
 
-            Algorithm("custom-region", "自訂區域", ToolCategory.LargeModelCustom, ToolVersionSource.Sdk,
-                "使用者提供 C# 或 C++ 訓練與推理程式，接入自己的區域檢測模型。",
-                "IconFlowCustom", FlowOutputKind.Region, FlowTrainingKind.DeepLearning, true, 12,
-                "第 12 階段（區域計算、預處理、斑點、測量、讀碼、標定、自訂區域）"),
+            Algorithm(CustomRegionTypeId, "自訂區域", ToolCategory.LargeModelCustom, ToolVersionSource.Sdk,
+                "使用者以 C# 腳本撰寫 Train／Infer 區域檢測。C/C++ 插件只記錄 ABI 規格與路徑，不自動載入未驗證 DLL。第 12 階段已完成。不套用深度學習訓練曲線。",
+                "IconFlowCustom", FlowOutputKind.Region, FlowTrainingKind.TrainingFree, false, 12,
+                "第 12 階段（區域計算、預處理、斑點、測量、讀碼、標定、自訂區域）",
+                algorithmImplemented: true),
 
             Attached(SmartLabelTypeId, "智能標注", ToolVersionSource.V33,
                 "標注輔助：分割與檢測模組已提供純影像演算法智能標注。目前不依賴訓練模型。不可作為獨立流程節點。",

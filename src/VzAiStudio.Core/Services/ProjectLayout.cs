@@ -92,6 +92,7 @@ internal static class ProjectLayout
         Directory.CreateDirectory(ViewsDir(projectRoot));
         Directory.CreateDirectory(ModelsDir(projectRoot));
         Directory.CreateDirectory(Path.Combine(projectRoot, StudioFormat.JudgmentsFolderName));
+        Directory.CreateDirectory(Path.Combine(projectRoot, StudioFormat.ToolsFolderName));
         Directory.CreateDirectory(VersionsDir(projectRoot));
         Directory.CreateDirectory(BlobsDir(projectRoot));
         Directory.CreateDirectory(CacheDir(projectRoot));

@@ -308,6 +308,12 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (VzAiStudio.Core.Services.VisionToolService.IsVisionTool(node.TypeId))
+        {
+            OnOpenVisionTool(node.Id);
+            return;
+        }
+
         var up = VzAiStudio.Core.Flow.FlowGraph.Incoming(_vm.FlowEditor.Document, node.Id).Count;
         var down = VzAiStudio.Core.Flow.FlowGraph.Outgoing(_vm.FlowEditor.Document, node.Id).Count;
         var dlg = new NodeShellDialog(node, descriptor, up, down) { Owner = this };
@@ -373,6 +379,12 @@ public partial class MainWindow : Window
             if (node is not null && IsPhase10Type(node.TypeId))
             {
                 OnOpenPhase10(nodeId, node.TypeId);
+                return;
+            }
+
+            if (node is not null && VzAiStudio.Core.Services.VisionToolService.IsVisionTool(node.TypeId))
+            {
+                OnOpenVisionTool(nodeId);
                 return;
             }
 
@@ -442,6 +454,26 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             new NoticeDialog(assembly ? "裝配檢查" : "定位標注", ex.Message, isError: true) { Owner = this }.ShowDialog();
+        }
+    }
+
+    private void OnOpenVisionTool(string nodeId)
+    {
+        if (!_vm.HasOpenProject || _vm.Session.ActiveProject is null)
+        {
+            new NoticeDialog("傳統視覺工具", "請先開啟或建立專案。", isError: true) { Owner = this }.ShowDialog();
+            return;
+        }
+
+        try
+        {
+            _vm.Session.ActiveProject.Flow = VzAiStudio.Core.Flow.FlowGraph.Clone(_vm.FlowEditor.Document);
+            _vm.Session.SaveActiveProjectFlow();
+            new VisionToolWorkbenchWindow(_vm.Session, nodeId) { Owner = this }.ShowDialog();
+        }
+        catch (Exception ex)
+        {
+            new NoticeDialog("傳統視覺工具", ex.Message, isError: true) { Owner = this }.ShowDialog();
         }
     }
 

@@ -151,6 +151,7 @@ public sealed class VersionService
         CopyViewsSnapshot(project, versionId);
         CopyModelsSnapshot(project, versionId);
         CopyJudgmentsSnapshot(project, versionId);
+        CopyToolsSnapshot(project, versionId);
         JsonFileStore.Write(ProjectLayout.VersionTagCatalogPath(project.RootPath, versionId), new TagCatalogDocument
         {
             Format = StudioFormat.TagCatalogFormatId,
@@ -289,6 +290,7 @@ public sealed class VersionService
         RestoreViewsSnapshot(projectRoot, versionId);
         RestoreModelsSnapshot(projectRoot, versionId);
         RestoreJudgmentsSnapshot(projectRoot, versionId);
+        RestoreToolsSnapshot(projectRoot, versionId);
         CatalogNormalizer.NormalizeCatalog(catalog, tags);
 
         document.Name = string.IsNullOrWhiteSpace(snapshot.ProjectName) ? document.Name : snapshot.ProjectName;
@@ -424,6 +426,32 @@ public sealed class VersionService
         if (!Directory.Exists(snapshotDir))
             return;
         CopyDirectoryContents(snapshotDir, judgmentsDir);
+    }
+
+    /// <summary>把目前 tools/ 寫入版本快照。舊專案沒有傳統視覺設定時寫入空目錄。</summary>
+    private static void CopyToolsSnapshot(OpenProjectState project, string versionId)
+    {
+        new VisionToolService().SyncWithFlow(project);
+        var sourceDir = VisionToolService.ToolsDir(project.RootPath);
+        var destDir = Path.Combine(ProjectLayout.VersionDir(project.RootPath, versionId), StudioFormat.ToolsFolderName);
+        Directory.CreateDirectory(destDir);
+        if (!Directory.Exists(sourceDir))
+            return;
+        CopyDirectoryContents(sourceDir, destDir);
+    }
+
+    /// <summary>回退重開時還原 tools/。舊版本沒有傳統視覺快照時清空目前 tools/。</summary>
+    private static void RestoreToolsSnapshot(string projectRoot, string versionId)
+    {
+        var toolsDir = VisionToolService.ToolsDir(projectRoot);
+        if (Directory.Exists(toolsDir))
+            Directory.Delete(toolsDir, recursive: true);
+        Directory.CreateDirectory(toolsDir);
+
+        var snapshotDir = Path.Combine(ProjectLayout.VersionDir(projectRoot, versionId), StudioFormat.ToolsFolderName);
+        if (!Directory.Exists(snapshotDir))
+            return;
+        CopyDirectoryContents(snapshotDir, toolsDir);
     }
 
     /// <summary>回退重開時還原 models/。舊版本沒有模型快照時清空目前 models/。</summary>

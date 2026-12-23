@@ -49,7 +49,14 @@ public sealed class ToolRegistryTests
                 item.TypeId == "el-anomaly-classify" ||
                 item.TypeId == ToolRegistry.IntegrationTypeId ||
                 item.TypeId == ToolRegistry.AiAgentTypeId ||
-                item.TypeId == ToolRegistry.SmartLabelTypeId)
+                item.TypeId == ToolRegistry.SmartLabelTypeId ||
+                item.TypeId == ToolRegistry.RegionCalcTypeId ||
+                item.TypeId == ToolRegistry.ImagePreprocessTypeId ||
+                item.TypeId == ToolRegistry.BlobAnalysisTypeId ||
+                item.TypeId == ToolRegistry.MeasurementTypeId ||
+                item.TypeId == ToolRegistry.BarcodeTypeId ||
+                item.TypeId == ToolRegistry.CameraCalibrationTypeId ||
+                item.TypeId == ToolRegistry.CustomRegionTypeId)
                 Assert.True(item.AlgorithmImplemented);
             else
                 Assert.False(item.AlgorithmImplemented);

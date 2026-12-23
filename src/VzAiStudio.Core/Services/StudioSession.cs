@@ -42,6 +42,7 @@ public sealed class StudioSession
     private readonly JudgmentService _judgments;
     private readonly Judgment.JudgmentFunctionLibrary _judgmentFunctions;
     private readonly Judgment.JudgmentAiAgentService _judgmentAgent;
+    private readonly VisionToolService _visionTools;
     private readonly Dictionary<string, OpenProjectState> _opened = new(StringComparer.OrdinalIgnoreCase);
 
     public StudioSession(string userSettingsDirectory, IClock? clock = null)
@@ -77,6 +78,7 @@ public sealed class StudioSession
         _judgments = new JudgmentService();
         _judgmentFunctions = new Judgment.JudgmentFunctionLibrary(userSettingsDirectory);
         _judgmentAgent = new Judgment.JudgmentAiAgentService(userSettingsDirectory);
+        _visionTools = new VisionToolService();
     }
 
     public string? WorkspaceRoot { get; private set; }
@@ -114,6 +116,7 @@ public sealed class StudioSession
     public JudgmentService Judgments => _judgments;
     public Judgment.JudgmentFunctionLibrary JudgmentFunctions => _judgmentFunctions;
     public Judgment.JudgmentAiAgentService JudgmentAgent => _judgmentAgent;
+    public VisionToolService VisionTools => _visionTools;
 
     public WorkspaceDocument CreateWorkspace(string workspaceRoot, string displayName)
     {
@@ -417,6 +420,7 @@ public sealed class StudioSession
         _unsuperSegTraining.SyncWithFlow(project);
         _unsuperClsTraining.SyncWithFlow(project);
         _judgments.SyncWithFlow(project);
+        _visionTools.SyncWithFlow(project);
         Judgment.JudgmentFunctionLibrary.SaveProjectSnapshot(project.RootPath, _judgmentFunctions.LoadShared());
     }
 

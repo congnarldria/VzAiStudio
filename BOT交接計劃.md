@@ -318,6 +318,7 @@ Bot 每次只派一個階段。該階段可獨立打開使用後，再派下一�
 11. 綜合判定條件 UI、C# 腳本、判定函數庫、AI Agent、圖形化編輯。
    - （2026-12-23 雲端進度）雲端已完成第 11 階段程式與單元測試：綜合判定可掛在任意節點後、輸入節點固定參與、最終類別新增／刪除／重新命名／優先順序／顯示色、14 種條件欄位（含位置多區與聚集度兩點圓）、條件內與條件之間預設且、支援非／存在、條件 UI 與 C# 腳本嚴格二選一、從 UI 自動產生 C#、Roslyn 沙箱（危險 API 封鎖、逾時、編譯錯誤繁中行號、collectible AssemblyLoadContext）、判定標準函數庫 CRUD／註冊並於腳本編譯時併入、AI Agent 預設離線中文規則產生器（誠實標示未連接阿丘雲端、未假裝已接 LLM）、可選本機 OpenAI-compatible 端點（金鑰只讀環境變數或本機設定）、圖形化編輯可在無 AI 時獨立使用、主畫布疊合相連模組結果、空白鍵輪切全部疊圖與單模組、左下角顯示最終類別。綜合判定腳本一律 C#，沒有 Python 腳本編輯器。原生層維持單一 `VzAiStudio.Native.dll` 與 `vz_get_api_version() == 4`。`VzAiStudio.Core` 與測試已在雲端 Linux 編譯、測試通過；WPF 已用 `EnableWindowsTargeting` 做編譯檢查。主畫面仍待本機 `DESKTOP-VBD690S` 以 Visual Studio 18 編譯，並手動驗收綜合判定工作區、繪製工具、Space 輪切與左下角類別。雲端**沒有**實測開啟桌面視窗。
 12. 區域計算、影像預處理、斑點分析、測量、讀碼、相機標定、自訂區域。
+   - （2026-12-23 雲端進度）雲端已完成第 12 階段程式與單元測試：區域計算聯集／交集／差集／對稱差集與特徵篩選、可排序預處理步驟鏈（含 Otsu）、斑點二值化／形態學／4-8 連通與 C# 腳本模式、測量找線／找圓／卡尺／凹凸點（單項遮罩、異常抑制、C# 條件腳本）、ZXing.Net 讀碼（Code 128／39、EAN-13、QR、DataMatrix，純 byte[]、無 System.Drawing）、相機標定（棋盤格／手動對應、DLT 單應性、k1/k2/p1/p2、Pixel↔World、校正影像、JSON 匯入匯出）、自訂區域 C# Train／Infer 與原生插件 ABI 規格（不自動載入未驗證 DLL）。七個工具皆為傳統視覺，不套用深度學習訓練曲線；腳本複用第 11 階段 Roslyn 沙箱與 collectible AssemblyLoadContext。原生層維持單一 `VzAiStudio.Native.dll` 與 `vz_get_api_version() == 4`。`VzAiStudio.Core` 與測試已在雲端 Linux 編譯、測試通過；WPF 已用 `EnableWindowsTargeting` 做編譯檢查。主畫面仍待本機 `DESKTOP-VBD690S` 以 Visual Studio 18 編譯，並手動驗收七個工具工作視窗。雲端**沒有**實測開啟桌面視窗。VLM、工廠模式、二次開發本階段未做，相關選單維持「這一階段還沒做」。
 13. VLM 檢測：標注、推理、過濾、指標。微調只做這台機器跑得動的公開模型。
 14. 工廠模式、報表、模型匯出、GPU 設定、快捷鍵、說明選單。
 15. C# 可呼叫的推理介面。

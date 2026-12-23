@@ -10,6 +10,7 @@ using VzAiStudio.Core.Models;
 using VzAiStudio.Core.Ocr;
 using VzAiStudio.Core.Segmentation;
 using VzAiStudio.Core.Services;
+using VzAiStudio.Core.Tooling;
 using VzAiStudio.Core.Training;
 
 namespace VzAiStudio.Core.Judgment;
@@ -87,6 +88,21 @@ public static class JudgmentSampleBuilder
                     break;
                 case "el-assembly-check":
                     FillElAssembly(project, node, imageId, result);
+                    break;
+                case "region-calc":
+                case "blob-analysis":
+                case "custom-region":
+                    FillVisionRegions(project, node, imageId, result);
+                    break;
+                case "measurement":
+                    FillMeasurement(project, node, imageId, result);
+                    break;
+                case "barcode":
+                    FillBarcode(project, node, imageId, result);
+                    break;
+                case "image-preprocess":
+                case "camera-calibration":
+                    FillVisionImageTool(project, node, imageId, result);
                     break;
                 default:
                     result.SourceNote = "此節點沒有可匯總的檢出結果。";
@@ -436,6 +452,114 @@ public static class JudgmentSampleBuilder
         result.ClassResult = new JudgmentClassResult { NodeId = node.Id, ClassName = "", Judgment = "" };
         result.SourceNote = "尚無非監督／EL 分類推理結果。";
     }
+
+    private static void FillVisionRegions(OpenProjectState project, FlowNodeRecord node, string imageId, JudgmentNodeResult result)
+    {
+        var loaded = new VisionToolService().TryLoadResult(project.RootPath, node.Id, imageId);
+        if (loaded is null)
+        {
+            result.SourceNote = "尚無區域計算／斑點／自訂區域結果。";
+            return;
+        }
+
+        foreach (var region in loaded.Regions)
+            result.Regions.Add(ToJudgmentRegion(node.Id, region));
+        result.SourceNote = loaded.Regions.Count > 0 ? "使用傳統視覺區域結果。" : "傳統視覺工具沒有輸出區域。";
+    }
+
+    private static void FillMeasurement(OpenProjectState project, FlowNodeRecord node, string imageId, JudgmentNodeResult result)
+    {
+        var loaded = new VisionToolService().TryLoadResult(project.RootPath, node.Id, imageId);
+        if (loaded is null)
+        {
+            result.SourceNote = "尚無測量結果。";
+            return;
+        }
+
+        foreach (var item in loaded.Measurements)
+        {
+            result.Regions.Add(new JudgmentRegion
+            {
+                NodeId = node.Id,
+                ClassName = item.Name,
+                Area = item.Value,
+                LongSide = item.Value,
+                ShortSide = item.Radius > 0 ? item.Radius : item.Value,
+                AngleDeg = item.AngleDeg,
+                Score = item.Success ? 1 : 0,
+                X = item.X,
+                Y = item.Y,
+                Width = Math.Max(1, Math.Abs(item.X2 - item.X)),
+                Height = Math.Max(1, Math.Abs(item.Y2 - item.Y)),
+                CenterX = item.X,
+                CenterY = item.Y
+            });
+        }
+
+        result.ClassResult = new JudgmentClassResult
+        {
+            NodeId = node.Id,
+            ClassName = loaded.Judgment,
+            Judgment = loaded.Judgment,
+            Score = loaded.Success ? 1 : 0
+        };
+        result.SourceNote = "使用測量結果。";
+    }
+
+    private static void FillBarcode(OpenProjectState project, FlowNodeRecord node, string imageId, JudgmentNodeResult result)
+    {
+        var loaded = new VisionToolService().TryLoadResult(project.RootPath, node.Id, imageId);
+        if (loaded is null)
+        {
+            result.SourceNote = "尚無讀碼結果。";
+            return;
+        }
+
+        foreach (var hit in loaded.Barcodes)
+        {
+            double x = hit.Points.Count > 0 ? hit.Points.Min(p => p.X) : 0;
+            double y = hit.Points.Count > 0 ? hit.Points.Min(p => p.Y) : 0;
+            result.OcrChars.Add(new JudgmentOcrChar
+            {
+                NodeId = node.Id,
+                Text = hit.Text,
+                ClassName = hit.Format,
+                X = x,
+                Y = y,
+                AngleDeg = hit.AngleDeg,
+                Score = 1
+            });
+            result.OcrStrings.Add(hit.Text);
+        }
+
+        result.SourceNote = loaded.Barcodes.Count > 0 ? "使用讀碼結果。" : "讀碼沒有輸出內容。";
+    }
+
+    private static void FillVisionImageTool(OpenProjectState project, FlowNodeRecord node, string imageId, JudgmentNodeResult result)
+    {
+        var loaded = new VisionToolService().TryLoadResult(project.RootPath, node.Id, imageId);
+        result.SourceNote = loaded is null
+            ? "尚無預處理或標定輸出影像。"
+            : loaded.Message;
+    }
+
+    private static JudgmentRegion ToJudgmentRegion(string nodeId, VisionRegion region) => new()
+    {
+        NodeId = nodeId,
+        ClassName = region.ClassName,
+        Area = region.Area,
+        LongSide = region.LongSide,
+        ShortSide = region.ShortSide,
+        AngleDeg = region.AngleDeg,
+        Score = region.Score,
+        X = region.MinX,
+        Y = region.MinY,
+        Width = region.Width,
+        Height = region.Height,
+        CenterX = region.CentroidX,
+        CenterY = region.CentroidY,
+        MeanGray = region.MeanGray
+    };
 
     private static ushort[] ProbabilityToMask(ProbabilityMap map)
     {

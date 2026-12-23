@@ -99,6 +99,9 @@ ProjectA/
   judgments/
     {nodeId}.vzjudge.json      綜合判定條件、模式與 C# 腳本（第 11 階段）
     function-library.vzjfn.json 判定標準函數庫專案快照
+  tools/
+    {nodeId}.vztool.json       傳統視覺工具設定（第 12 階段）
+    {nodeId}/results/{imageId}.vzres.json  單張影像執行結果
   models/
     {nodeId}/                  分割模型（第 7 階段）
       model.pt                 LibTorch 權重（本程式自有格式，不是 .vfmodel）
@@ -271,6 +274,10 @@ ProjectA/
 
 第 11 階段新增。每個綜合判定節點對應 `judgments/{nodeId}.vzjudge.json`（格式識別 `vzjudge`）。檔內保存最終類別、條件規則、參與模組（輸入節點固定參與）、執行模式（條件 UI 或 C# 腳本，二者互斥）與腳本原文。判定標準函數庫的共用檔放在使用者設定目錄 `judgment-functions.vzjfn.json`；專案內另存 `judgments/function-library.vzjfn.json` 快照，供版本回退與重現。舊專案沒有 `judgments/` 時，開啟不報錯；第一次開啟綜合判定工作區才建立預設 NG／OK。刪除綜合判定節點時，對應檔移到 `temp/deleted-judgments/`；復原刪除時還原。版本快照會一併保存 `judgments/`。
 
+### `tools/`
+
+第 12 階段新增。每個區域計算、影像預處理、斑點分析、測量、讀碼、相機標定、自訂區域節點對應 `tools/{nodeId}.vztool.json`（格式識別 `vztool`）。單張結果寫入 `tools/{nodeId}/results/{imageId}.vzres.json`。預處理與標定的輸出影像以 24-bit BMP 寫入 `cache/tools/{nodeId}/{imageId}.bmp`，可供前後對比；清理暫存時可刪除快取，設定與結果仍保留。舊專案沒有 `tools/` 時，開啟不報錯。刪除節點時，設定與結果移到 `temp/deleted-tools/`；復原刪除時還原。版本快照會一併保存 `tools/`。綜合判定會讀取區域計算、斑點、測量、讀碼與自訂區域的結果。
+
 裝置模式：`Auto`（有 CUDA 用 GPU，否則自動改用 CPU）、`CUDA`（無顯卡時誠實失敗）、`CPU`（強制 float32）。後續階段沿用同一規則。
 
 ### `images/catalog.json`
@@ -295,7 +302,7 @@ ProjectA/
 
 ## 版本與回退
 
-儲存版本時，會把目前影像內容寫入 `versions/blobs`（相同雜湊只存一份），並寫入該版本的影像、標注（含 `labels/{nodeId}/`）、模型（含 `models/{nodeId}/`）、Tag、流程圖與 `views/` 快照。
+儲存版本時，會把目前影像內容寫入 `versions/blobs`（相同雜湊只存一份），並寫入該版本的影像、標注（含 `labels/{nodeId}/`）、模型（含 `models/{nodeId}/`）、Tag、流程圖、`views/`、`judgments/` 與 `tools/` 快照。
 
 版本目錄內會保存：
 
@@ -305,8 +312,10 @@ ProjectA/
 - `views/`：該版本的視圖轉換器快照
 - `labels/`：標注快照
 - `models/`：分割、檢測、分類、定位、OCR 與 EL 輕量模型快照（含續訓檢查點）
+- `judgments/`：綜合判定快照
+- `tools/`：第 12 階段傳統視覺設定與結果快照
 
-**回退不會立刻覆蓋目前工作內容。** 程式只寫入 `pending-rollback.json`。必須關閉並重新開啟專案後，才會把快照寫回 `images/`、`labels/`、`models/`、`tags.json`、`flow.vzflow.json` 與 `views/`。介面會提示並提供「立即重開專案」。
+**回退不會立刻覆蓋目前工作內容。** 程式只寫入 `pending-rollback.json`。必須關閉並重新開啟專案後，才會把快照寫回 `images/`、`labels/`、`models/`、`tags.json`、`flow.vzflow.json`、`views/`、`judgments/` 與 `tools/`。介面會提示並提供「立即重開專案」。
 
 第 2 階段舊版本若沒有 Tag 快照，重開回退後會還原成空的 Tag 定義，避免與當時工作狀態不一致。
 
@@ -325,6 +334,8 @@ ProjectA/
 - `images/` 原始影像
 - `labels/` 標注
 - `models/` 分割模型與推理快取
+- `judgments/` 綜合判定
+- `tools/` 傳統視覺設定與結果
 - `versions/` 版本快照與 blob
 - `views/` 視圖轉換器設定
 - `project.vzproj.json`、`tags.json`、`flow.vzflow.json`、`thumbnail.png`
