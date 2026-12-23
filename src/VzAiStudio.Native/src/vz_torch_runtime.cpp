@@ -182,8 +182,35 @@ void convert_floating_dtype(torch::nn::Module& module, torch::ScalarType dtype) 
     }
 }
 
+std::filesystem::path utf8_to_path(const std::string& path) {
+#if defined(_WIN32)
+    if (path.empty()) return {};
+    int wlen = MultiByteToWideChar(CP_UTF8, 0, path.data(), static_cast<int>(path.size()), nullptr, 0);
+    if (wlen <= 0) return std::filesystem::path(path);
+    std::wstring w(static_cast<size_t>(wlen), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, path.data(), static_cast<int>(path.size()), w.data(), wlen);
+    return std::filesystem::path(w);
+#else
+    return std::filesystem::path(path);
+#endif
+}
+
+std::string path_to_utf8(const std::filesystem::path& path) {
+#if defined(_WIN32)
+    const std::wstring w = path.wstring();
+    if (w.empty()) return {};
+    int ulen = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
+    if (ulen <= 0) return {};
+    std::string out(static_cast<size_t>(ulen), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), out.data(), ulen, nullptr, nullptr);
+    return out;
+#else
+    return path.string();
+#endif
+}
+
 bool read_file_bytes(const std::string& path, std::vector<uint8_t>& out) {
-    std::ifstream in(path, std::ios::binary);
+    std::ifstream in(utf8_to_path(path), std::ios::binary);
     if (!in)
         return false;
     in.seekg(0, std::ios::end);

@@ -166,12 +166,12 @@ void save_module(VlmAdapterNet& model, const std::string& path) {
     model->to(torch::kCPU);
     torch::serialize::OutputArchive archive;
     model->save(archive);
-    archive.save_to(path);
+    { std::ofstream out(utf8_to_path(path), std::ios::binary); if (!out) throw std::runtime_error("無法寫入 VLM 模型檔：" + path); archive.save_to(out); }
 }
 
 void load_module(VlmAdapterNet& model, const std::string& path, const torch::Device& device) {
     torch::serialize::InputArchive archive;
-    archive.load_from(path, device);
+    { std::ifstream in(utf8_to_path(path), std::ios::binary); if (!in) throw std::runtime_error("無法讀取 VLM 模型檔：" + path); archive.load_from(in, device); }
     model->load(archive);
     model->to(device);
 }
@@ -241,7 +241,7 @@ torch::Tensor sample_to_input(const Sample& s, int dw, int dh) {
     return t.permute({2, 0, 1}).to(torch::kFloat32).div(255.0);
 }
 
-void draw_gaussian(std::vector<float>& hm, int hw, int hh, int cx, int cy, float sigma) {
+void draw_gaussian(float* hm, int hw, int hh, int cx, int cy, float sigma) {
     int r = std::max(1, static_cast<int>(std::ceil(sigma * 3)));
     for (int y = std::max(0, cy - r); y <= std::min(hh - 1, cy + r); ++y) {
         for (int x = std::max(0, cx - r); x <= std::min(hw - 1, cx + r); ++x) {
@@ -337,7 +337,7 @@ TrainConfig parse_train(const Json& js) {
 }
 
 int read_completed_epochs(const std::string& output_dir) {
-    auto path = fs::path(output_dir) / "resume-meta.json";
+    auto path = utf8_to_path(output_dir) / "resume-meta.json";
     if (!fs::exists(path)) return 0;
     std::ifstream in(path);
     std::stringstream ss;
@@ -348,7 +348,7 @@ int read_completed_epochs(const std::string& output_dir) {
 }
 
 std::string previous_curves_json(const std::string& output_dir) {
-    auto path = fs::path(output_dir) / "resume-meta.json";
+    auto path = utf8_to_path(output_dir) / "resume-meta.json";
     if (!fs::exists(path)) return "[]";
     std::ifstream in(path);
     std::stringstream ss;
@@ -393,26 +393,26 @@ EngineResult train_vlm_adapter(
     }
 
     try {
-        fs::create_directories(output_dir);
+        fs::create_directories(utf8_to_path(output_dir));
         auto choice = resolve_device(cfg.device_mode, cfg.device_mode != "cpu", false, cfg.cpu_threads);
         if (!choice.ok) { result.code = 1; result.error = choice.error; return result; }
         auto device = choice.device;
         int in_ch = (cfg.channel_mode == "Gray" || cfg.channel_mode == "Grayscale") ? 1 : 3;
         auto model = VlmAdapterNet(in_ch, cfg.num_classes, cfg.architecture);
-        std::string weights_out = cfg.weights_out.empty() ? (fs::path(output_dir) / "model.vzvlm.pt").string() : cfg.weights_out;
-        std::string optim_out = cfg.optimizer_out.empty() ? (fs::path(output_dir) / "optim.vzvlm.pt").string() : cfg.optimizer_out;
+        std::string weights_out = cfg.weights_out.empty() ? path_to_utf8(utf8_to_path(output_dir) / "model.vzvlm.pt") : cfg.weights_out;
+        std::string optim_out = cfg.optimizer_out.empty() ? path_to_utf8(utf8_to_path(output_dir) / "optim.vzvlm.pt") : cfg.optimizer_out;
         int start_epoch = 0;
         int inherited = 0;
         std::string inherit_note;
         if (!cfg.inherit_weights.empty()) {
-            if (!fs::exists(cfg.inherit_weights)) {
+            if (!fs::exists(utf8_to_path(cfg.inherit_weights))) {
                 result.code = 1; result.error = "找不到要繼承的上次模型：" + cfg.inherit_weights; return result;
             }
             inherited = inherit_backbone(model, cfg.inherit_weights, device);
             inherit_note = cfg.inherit_weights;
         }
         if (cfg.resume) {
-            if (!fs::exists(weights_out) || !fs::exists(optim_out)) {
+            if (!fs::exists(utf8_to_path(weights_out)) || !fs::exists(utf8_to_path(optim_out))) {
                 result.code = 1; result.error = "找不到 VLM 微調續訓檢查點（model.vzvlm.pt、optim.vzvlm.pt）。"; return result;
             }
             load_module(model, weights_out, device);
@@ -422,8 +422,8 @@ EngineResult train_vlm_adapter(
         convert_floating_dtype(*model, torch::kFloat32);
         model->train();
         torch::optim::Adam optimizer(model->parameters(), torch::optim::AdamOptions(1e-3));
-        if (cfg.resume && fs::exists(optim_out))
-            torch::load(optimizer, optim_out);
+        if (cfg.resume && fs::exists(utf8_to_path(optim_out)))
+            { std::ifstream in(utf8_to_path(optim_out), std::ios::binary); if (!in) throw std::runtime_error("無法讀取 VLM 最佳化器：" + optim_out); torch::load(optimizer, in); }
 
         unsigned seed = cfg.seed != 0 ? static_cast<unsigned>(cfg.seed) : 13u;
         std::mt19937 rng{seed};
@@ -515,7 +515,7 @@ EngineResult train_vlm_adapter(
         }
         curve << "]";
         save_module(model, weights_out);
-        torch::save(optimizer, optim_out);
+        { std::ofstream out(utf8_to_path(optim_out), std::ios::binary); if (!out) throw std::runtime_error("無法寫入 VLM 最佳化器：" + optim_out); torch::save(optimizer, out); }
         auto t1 = std::chrono::steady_clock::now();
         double total_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
         std::ostringstream resume;
@@ -527,7 +527,7 @@ EngineResult train_vlm_adapter(
                << ",\"inheritWeightsPath\":\"" << json_escape(inherit_note)
                << "\",\"inheritedTensors\":" << inherited
                << ",\"curves\":" << curve.str() << "}";
-        { std::ofstream rf(fs::path(output_dir) / "resume-meta.json"); rf << resume.str(); }
+        { std::ofstream rf(utf8_to_path(output_dir) / "resume-meta.json"); rf << resume.str(); }
         std::ostringstream meta;
         meta << "{\"format\":\"vzmodel\",\"module\":\"vlm-adapter\",\"honesty\":\"本機輕量視覺提示微調模型（LibTorch，非大型 Qwen/VLM 權重）\""
              << ",\"architecture\":\"" << json_escape(cfg.architecture)
@@ -535,7 +535,7 @@ EngineResult train_vlm_adapter(
              << ",\"inputWidth\":" << cfg.input_w << ",\"inputHeight\":" << cfg.input_h
              << ",\"weightsFile\":\"model.vzvlm.pt\",\"inheritWeightsPath\":\"" << json_escape(inherit_note)
              << "\",\"inheritedTensors\":" << inherited << "}";
-        { std::ofstream mf(fs::path(output_dir) / "model-meta.json"); mf << meta.str(); }
+        { std::ofstream mf(utf8_to_path(output_dir) / "model-meta.json"); mf << meta.str(); }
         std::ostringstream os;
         os << "{\"ok\":true,\"stopped\":" << ((stop_flag && *stop_flag) ? "true" : "false")
            << ",\"epochsFinished\":" << finished << ",\"targetEpochs\":" << target
@@ -581,7 +581,7 @@ EngineResult infer_vlm_adapter(
     if (!image || width <= 0 || height <= 0 || (channels != 1 && channels != 3)) {
         result.code = 1; result.error = "VLM 微調推理影像尺寸或通道無效。"; return result;
     }
-    if (cfg.weights.empty() || !fs::exists(cfg.weights)) {
+    if (cfg.weights.empty() || !fs::exists(utf8_to_path(cfg.weights))) {
         result.code = 1; result.error = "找不到 VLM 微調模型權重：" + cfg.weights; return result;
     }
     try {
@@ -687,7 +687,7 @@ EngineResult run_vlm_adapter_self_test(const std::string& work_dir_or_json) {
         if (work_dir.empty()) { result.code = 1; result.error = "VLM 自我測試工作目錄不可為空。"; return result; }
         auto choice = resolve_device(device_mode, device_mode != "cpu", false, 0);
         if (!choice.ok) { result.code = 1; result.error = choice.error; return result; }
-        fs::create_directories(work_dir);
+        fs::create_directories(utf8_to_path(work_dir));
         const int W = 32, H = 32;
         auto write_raw = [&](const fs::path& p, const std::vector<uint8_t>& d) {
             std::ofstream o(p, std::ios::binary);
@@ -704,17 +704,17 @@ EngineResult run_vlm_adapter_self_test(const std::string& work_dir_or_json) {
                     img[i * 3] = 220; img[i * 3 + 1] = 48; img[i * 3 + 2] = 48;
                 }
             ign[(H - 1) * W + (W - 1)] = 1;
-            auto ip = fs::path(work_dir) / ("v" + std::to_string(n) + ".rgb");
-            auto gp = fs::path(work_dir) / ("v" + std::to_string(n) + ".ign");
+            auto ip = utf8_to_path(work_dir) / ("v" + std::to_string(n) + ".rgb");
+            auto gp = utf8_to_path(work_dir) / ("v" + std::to_string(n) + ".ign");
             write_raw(ip, img); write_raw(gp, ign);
             if (n) samples << ",";
-            samples << "{\"width\":32,\"height\":32,\"channels\":3,\"imagePath\":\"" << json_escape(ip.string())
-                    << "\",\"ignorePath\":\"" << json_escape(gp.string())
+            samples << "{\"width\":32,\"height\":32,\"channels\":3,\"imagePath\":\"" << json_escape(path_to_utf8(ip))
+                    << "\",\"ignorePath\":\"" << json_escape(path_to_utf8(gp))
                     << "\",\"boxes\":[{\"classId\":1,\"className\":\"刮痕\",\"x\":" << x0 << ",\"y\":" << y0 << ",\"w\":10,\"h\":10}]}";
         }
         samples << "]}";
-        auto weights = (fs::path(work_dir) / "model.vzvlm.pt").string();
-        auto optim = (fs::path(work_dir) / "optim.vzvlm.pt").string();
+        auto weights = path_to_utf8(utf8_to_path(work_dir) / "model.vzvlm.pt");
+        auto optim = path_to_utf8(utf8_to_path(work_dir) / "optim.vzvlm.pt");
         std::ostringstream cfg;
         cfg << "{\"architecture\":\"Simple\",\"channelMode\":\"Color\",\"epochs\":4,"
             << "\"batchSize\":2,\"inputWidth\":128,\"inputHeight\":128,\"numClasses\":1,\"seed\":11,"
@@ -754,10 +754,10 @@ EngineResult run_vlm_adapter_self_test(const std::string& work_dir_or_json) {
         auto resumed = train_vlm_adapter(rcfg.str(), samples.str(), work_dir, nullptr, nullptr, nullptr);
         if (resumed.code != 0) return resumed;
 
-        auto inherit_dir = (fs::path(work_dir) / "inherit").string();
-        fs::create_directories(inherit_dir);
-        auto inherit_w = (fs::path(inherit_dir) / "model.vzvlm.pt").string();
-        auto inherit_o = (fs::path(inherit_dir) / "optim.vzvlm.pt").string();
+        auto inherit_dir = path_to_utf8(utf8_to_path(work_dir) / "inherit");
+        fs::create_directories(utf8_to_path(inherit_dir));
+        auto inherit_w = path_to_utf8(utf8_to_path(inherit_dir) / "model.vzvlm.pt");
+        auto inherit_o = path_to_utf8(utf8_to_path(inherit_dir) / "optim.vzvlm.pt");
         std::ostringstream icfg2;
         icfg2 << "{\"architecture\":\"Simple\",\"channelMode\":\"Color\",\"epochs\":2,"
               << "\"batchSize\":2,\"inputWidth\":128,\"inputHeight\":128,\"numClasses\":2,\"seed\":11,"
