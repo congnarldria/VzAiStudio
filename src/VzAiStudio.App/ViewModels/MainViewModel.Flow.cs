@@ -179,6 +179,7 @@ public sealed partial class MainViewModel
         if (selected is not null &&
             (string.Equals(selected.TypeId, "segment", StringComparison.OrdinalIgnoreCase) ||
              string.Equals(selected.TypeId, "detection", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(selected.TypeId, "vlm-detection", StringComparison.OrdinalIgnoreCase) ||
              string.Equals(selected.TypeId, "classify", StringComparison.OrdinalIgnoreCase) ||
              string.Equals(selected.TypeId, "location", StringComparison.OrdinalIgnoreCase) ||
              string.Equals(selected.TypeId, "assembly-check", StringComparison.OrdinalIgnoreCase) ||
@@ -194,6 +195,7 @@ public sealed partial class MainViewModel
         var first = _flowEditor.Document.Nodes.FirstOrDefault(n =>
             string.Equals(n.TypeId, "segment", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(n.TypeId, "detection", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(n.TypeId, "vlm-detection", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(n.TypeId, "classify", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(n.TypeId, "location", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(n.TypeId, "assembly-check", StringComparison.OrdinalIgnoreCase) ||

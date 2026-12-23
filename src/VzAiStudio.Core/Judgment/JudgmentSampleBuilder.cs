@@ -12,6 +12,7 @@ using VzAiStudio.Core.Segmentation;
 using VzAiStudio.Core.Services;
 using VzAiStudio.Core.Tooling;
 using VzAiStudio.Core.Training;
+using VzAiStudio.Core.VlmDetection;
 
 namespace VzAiStudio.Core.Judgment;
 
@@ -63,6 +64,9 @@ public static class JudgmentSampleBuilder
                     break;
                 case "detection":
                     FillDetection(project, node, imageId, image, result);
+                    break;
+                case "vlm-detection":
+                    FillVlm(project, node, imageId, image, result);
                     break;
                 case "location":
                     FillLocation(project, node, imageId, result);
@@ -218,6 +222,57 @@ public static class JudgmentSampleBuilder
         foreach (var box in boxes)
         {
             var name = palette?.Classes.FirstOrDefault(c => c.Id == box.ClassId)?.Name ?? $"類別{box.ClassId}";
+            result.Regions.Add(new JudgmentRegion
+            {
+                NodeId = node.Id,
+                ClassName = name,
+                X = box.X,
+                Y = box.Y,
+                Width = box.Width,
+                Height = box.Height,
+                Area = box.Area,
+                LongSide = box.LongSide,
+                ShortSide = box.ShortSide,
+                CenterX = box.CenterX,
+                CenterY = box.CenterY,
+                Score = box.Score
+            });
+        }
+    }
+
+    private static void FillVlm(OpenProjectState project, FlowNodeRecord node, string imageId, JudgmentImage image, JudgmentNodeResult result)
+    {
+        var pred = new VlmTrainingService().TryLoadPrediction(project.RootPath, node.Id, imageId);
+        VlmPalette? palette = null;
+        try { palette = new VlmDetectionService().LoadOrCreate(project, node.Id).Palette; } catch { /* 尚無調色盤 */ }
+
+        IEnumerable<VlmBox> boxes = [];
+        if (pred is not null)
+        {
+            var infer = new VlmTrainingService().LoadThresholdsOrDefault(project.RootPath, node.Id);
+            boxes = VlmFilterEngine.Apply(pred.RawBoxes, infer);
+            result.SourceNote = string.IsNullOrWhiteSpace(pred.Error)
+                ? "使用 VLM 檢測推理快取（過濾後）。"
+                : "VLM 檢測推理失敗：" + pred.Error;
+        }
+        else
+        {
+            try
+            {
+                boxes = new VlmDetectionService().LoadBoxes(project.RootPath, node.Id, imageId, "full");
+                result.SourceNote = "尚無推理快取，暫用 VLM 檢測標注。";
+            }
+            catch
+            {
+                result.SourceNote = "尚無 VLM 檢測推理或標注結果。";
+            }
+        }
+
+        foreach (var box in boxes)
+        {
+            var name = !string.IsNullOrWhiteSpace(box.ClassName)
+                ? box.ClassName
+                : palette?.Classes.FirstOrDefault(c => c.Id == box.ClassId)?.Name ?? $"類別{box.ClassId}";
             result.Regions.Add(new JudgmentRegion
             {
                 NodeId = node.Id,

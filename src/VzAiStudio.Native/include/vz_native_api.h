@@ -25,7 +25,8 @@ typedef void (*vz_progress_cb)(
     void* user);
 
 /// C ABI 版本。第 7 階段為 1；第 8 階段檢測／分類升為 2；第 9 階段定位／幾何匹配／OCR 升為 3；
-/// 第 10 階段非監督分割／分類升為 4。第 7、8、9 階段所有 API 完全相容不變。
+/// 第 10 階段非監督分割／分類升為 4；第 13 階段 VLM 本機輕量視覺提示微調升為 5。
+/// 第 7～10 階段所有 API 完全相容不變。
 VZ_NATIVE_API int vz_get_api_version(void);
 
 /// 最近一次錯誤的 UTF-8 字串。無錯誤時回傳空字串。指標由 DLL 持有，勿釋放。
@@ -215,6 +216,31 @@ VZ_NATIVE_API int vz_infer_unsuper_cls(
 
 /// 非監督分類自我測試（含續訓與 CPU 重載）。無 LibTorch 時誠實失敗。
 VZ_NATIVE_API int vz_run_unsuper_cls_self_test(const char* work_dir, char** out_json);
+
+/// 本機輕量視覺提示微調模型訓練（LibTorch，非大型 Qwen／VLM 權重）。
+/// 支援 Simple／Complex、推理尺寸 128..1024、resume=true 續訓、inheritWeightsPath 繼承上次模型、
+/// device=auto|cpu|cuda。CPU 強制 float32。
+VZ_NATIVE_API int vz_train_vlm_adapter(
+    const char* config_json,
+    const char* samples_json,
+    const char* output_dir,
+    volatile int* stop_flag,
+    vz_progress_cb progress,
+    void* user,
+    char** out_json);
+
+/// 本機輕量視覺提示微調模型推理。成功時 *out_json 含候選框（座標已夾限在影像邊界）。
+VZ_NATIVE_API int vz_infer_vlm_adapter(
+    const char* config_json,
+    const unsigned char* image,
+    int width,
+    int height,
+    int channels,
+    char** out_json);
+
+/// VLM adapter 自我測試（train → resume → inherit → cpuReloadOk，並回傳真實遞減 loss 曲線）。
+/// 無 LibTorch 時誠實失敗。
+VZ_NATIVE_API int vz_run_vlm_adapter_self_test(const char* work_dir, char** out_json);
 
 #ifdef __cplusplus
 }

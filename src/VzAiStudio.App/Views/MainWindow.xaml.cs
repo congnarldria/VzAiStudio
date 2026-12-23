@@ -254,6 +254,12 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (string.Equals(node.TypeId, "vlm-detection", StringComparison.OrdinalIgnoreCase))
+        {
+            OnOpenVlmDetection(node.Id);
+            return;
+        }
+
         if (string.Equals(node.TypeId, "classify", StringComparison.OrdinalIgnoreCase))
         {
             OnOpenClassification(node.Id);
@@ -339,6 +345,12 @@ public partial class MainWindow : Window
                 return;
             }
 
+            if (node is not null && string.Equals(node.TypeId, "vlm-detection", StringComparison.OrdinalIgnoreCase))
+            {
+                OnOpenVlmDetection(nodeId);
+                return;
+            }
+
             if (node is not null && string.Equals(node.TypeId, "classify", StringComparison.OrdinalIgnoreCase))
             {
                 new ClassificationTrainingWindow(_vm.Session, nodeId) { Owner = this }.ShowDialog();
@@ -394,6 +406,26 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             new NoticeDialog("訓練評估", ex.Message, isError: true) { Owner = this }.ShowDialog();
+        }
+    }
+
+    private void OnOpenVlmDetection(string nodeId)
+    {
+        if (!_vm.HasOpenProject || _vm.Session.ActiveProject is null)
+        {
+            new NoticeDialog("VLM 檢測", "請先開啟或建立專案，才能永久儲存 VLM 檢測標注。", isError: true) { Owner = this }.ShowDialog();
+            return;
+        }
+
+        try
+        {
+            _vm.Session.ActiveProject.Flow = VzAiStudio.Core.Flow.FlowGraph.Clone(_vm.FlowEditor.Document);
+            _vm.Session.SaveActiveProjectFlow();
+            new VlmDetectionWindow(_vm.Session, nodeId) { Owner = this }.ShowDialog();
+        }
+        catch (Exception ex)
+        {
+            new NoticeDialog("VLM 檢測", ex.Message, isError: true) { Owner = this }.ShowDialog();
         }
     }
 

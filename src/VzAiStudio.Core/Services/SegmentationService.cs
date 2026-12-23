@@ -263,7 +263,8 @@ public sealed class SegmentationService
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var liveOther = project.Flow.Nodes
             .Where(n => string.Equals(n.TypeId, "detection", StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(n.TypeId, "classify", StringComparison.OrdinalIgnoreCase))
+                        string.Equals(n.TypeId, "classify", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(n.TypeId, "vlm-detection", StringComparison.OrdinalIgnoreCase))
             .Select(n => n.Id)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
@@ -294,7 +295,8 @@ public sealed class SegmentationService
             File.Exists(Path.Combine(dir, Format.StudioFormat.ElUnsuperSegDocumentFileName)) ||
             File.Exists(Path.Combine(dir, Format.StudioFormat.ElClassifyDocumentFileName)) ||
             File.Exists(Path.Combine(dir, Format.StudioFormat.ElUnsuperClsDocumentFileName)) ||
-            File.Exists(Path.Combine(dir, Format.StudioFormat.ElAnomalyDocumentFileName)))
+            File.Exists(Path.Combine(dir, Format.StudioFormat.ElAnomalyDocumentFileName)) ||
+            File.Exists(Path.Combine(dir, Format.StudioFormat.VlmDocumentFileName)))
             return false;
         return File.Exists(Path.Combine(dir, Format.StudioFormat.SegmentationDocumentFileName)) ||
                Directory.Exists(Path.Combine(dir, "masks"));

@@ -133,4 +133,19 @@ EngineResult infer_unsuper_cls(
     int out_score_len);
 EngineResult run_unsuper_cls_self_test(const std::string& work_dir);
 
+EngineResult train_vlm_adapter(
+    const std::string& config_json,
+    const std::string& samples_json,
+    const std::string& output_dir,
+    volatile int* stop_flag,
+    vz_progress_cb progress,
+    void* user);
+EngineResult infer_vlm_adapter(
+    const std::string& config_json,
+    const unsigned char* image,
+    int width,
+    int height,
+    int channels);
+EngineResult run_vlm_adapter_self_test(const std::string& work_dir);
+
 }  // namespace vz

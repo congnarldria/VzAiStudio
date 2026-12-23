@@ -1,0 +1,125 @@
+<Window x:Class="VzAiStudio.App.Views.VlmDetectionWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:VzAiStudio.App.Controls"
+        Title="VLM 檢測工作區"
+        Width="1520" Height="920" MinWidth="1200" MinHeight="740"
+        WindowStartupLocation="CenterOwner"
+        Background="{StaticResource BgDeepBrush}"
+        Foreground="{StaticResource TextPrimaryBrush}">
+    <DockPanel>
+        <Border DockPanel.Dock="Top" Background="{StaticResource BgPanelBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="0,0,0,1" Padding="10,8">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Content="返回主流程" Style="{StaticResource SubtleButtonStyle}" Command="{Binding BackCommand}" MinWidth="96" />
+                <StackPanel>
+                    <TextBlock Text="{Binding NodeTitle}" FontSize="16" FontWeight="SemiBold" />
+                    <TextBlock Text="{Binding HonestyText}" Foreground="{StaticResource AccentBlueBrush}" FontSize="11.5" TextWrapping="Wrap" />
+                    <TextBlock Text="第 13 階段：框選、獨特類別色、不學習區、類別提示詞、雙軌推理、過濾即時重算、評估、本機微調／續訓／繼承上次模型。" Foreground="{StaticResource TextMutedBrush}" FontSize="11.5" TextWrapping="Wrap" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+        <Border DockPanel.Dock="Top" Background="{StaticResource BgElevatedBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="0,0,0,1" Padding="8,6">
+            <WrapPanel>
+                <Button Content="自由框" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding ToolCommand}" CommandParameter="FreeBox" />
+                <Button Content="不學習區" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding ToolCommand}" CommandParameter="IgnoreBrush" />
+                <Button Content="選取" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding ToolCommand}" CommandParameter="Select" />
+                <Button Content="平移" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,8,4" Command="{Binding ToolCommand}" CommandParameter="Pan" />
+                <Button Content="復原" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding UndoCommand}" />
+                <Button Content="重做" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,8,4" Command="{Binding RedoCommand}" />
+                <Button Content="保存" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,4,4" Command="{Binding SaveCommand}" />
+                <Button Content="保存為 OK" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,8,4" Command="{Binding SaveOkCommand}" />
+                <Button Content="推理" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,4,4" Command="{Binding InferCommand}" />
+                <Button Content="過濾重算" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding RecalcCommand}" />
+                <Button Content="評估" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding EvaluateCommand}" />
+                <Button Content="本機微調" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,4,4" Command="{Binding TrainCommand}" />
+                <Button Content="中斷續訓" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding ResumeCommand}" />
+                <Button Content="適應視窗" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding FitCommand}" />
+            </WrapPanel>
+        </Border>
+        <Border DockPanel.Dock="Bottom" Background="{StaticResource BgPanelBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="0,1,0,0" Padding="10,4">
+            <TextBlock Text="{Binding StatusText}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11.5" TextWrapping="Wrap" />
+        </Border>
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="220" />
+                <ColumnDefinition Width="4" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="4" />
+                <ColumnDefinition Width="360" />
+            </Grid.ColumnDefinitions>
+            <DockPanel Grid.Column="0" Margin="8">
+                <TextBlock DockPanel.Dock="Top" Text="圖像清單" FontWeight="SemiBold" Margin="0,0,0,6" />
+                <ListBox ItemsSource="{Binding Images}" DisplayMemberPath="DisplayText" SelectedItem="{Binding SelectedImage}" />
+            </DockPanel>
+            <GridSplitter Grid.Column="1" Width="4" />
+            <controls:VlmCanvasControl Grid.Column="2" x:Name="Canvas" Margin="4" />
+            <GridSplitter Grid.Column="3" Width="4" />
+            <TabControl Grid.Column="4" Margin="8">
+                <TabItem Header="類別提示詞">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8">
+                        <StackPanel>
+                            <TextBlock Text="每個類別可填繁中或英文提示詞，供 VLM 端點與本機提示模型共用。顏色不可重複。" Foreground="{StaticResource TextMutedBrush}" FontSize="11" TextWrapping="Wrap" />
+                            <ListBox ItemsSource="{Binding Labels}" DisplayMemberPath="DisplayText" SelectedItem="{Binding SelectedLabel}" Height="140" />
+                            <Label Content="名稱" /><TextBox Text="{Binding NewLabelName}" />
+                            <Label Content="唯一顏色（#RRGGBB）" /><TextBox Text="{Binding NewLabelColor}" />
+                            <Label Content="文字提示詞" /><TextBox Text="{Binding SelectedPrompt}" TextWrapping="Wrap" AcceptsReturn="True" Height="64" />
+                            <Button Content="新增類別" Style="{StaticResource SubtleButtonStyle}" Margin="0,8,0,4" Command="{Binding AddLabelCommand}" />
+                            <Button Content="套用提示詞" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,0,8" Command="{Binding ApplyPromptCommand}" />
+                            <TextBlock Text="標注框" FontWeight="SemiBold" Margin="0,8,0,4" />
+                            <ListBox ItemsSource="{Binding BoxList}" Height="100" />
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+                <TabItem Header="推理與過濾">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8">
+                        <StackPanel>
+                            <Label Content="後端（OpenAiCompatible / LocalLibTorchAdapter）" />
+                            <TextBox Text="{Binding Backend}" />
+                            <TextBlock Text="OpenAiCompatible＝外部／本機 OpenAI-compatible VLM 端點。LocalLibTorchAdapter＝本機輕量視覺提示微調模型（LibTorch，非大型 Qwen/VLM 權重）。" Foreground="{StaticResource TextMutedBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,8" />
+                            <Label Content="推理尺寸（256／512／768／1024；本機可 128）" /><TextBox Text="{Binding InferSize}" />
+                            <Label Content="裝置（Auto／Cuda／Cpu）" /><TextBox Text="{Binding DeviceMode}" />
+                            <Label Content="此類別分數閾值" /><TextBox Text="{Binding ClassScore}" />
+                            <Label Content="NMS IoU" /><TextBox Text="{Binding NmsIou}" />
+                            <Label Content="最小面積" /><TextBox Text="{Binding MinArea}" />
+                            <Label Content="最大面積" /><TextBox Text="{Binding MaxArea}" />
+                            <Label Content="最小長寬比" /><TextBox Text="{Binding MinAspect}" />
+                            <Label Content="最大長寬比" /><TextBox Text="{Binding MaxAspect}" />
+                            <Label Content="Top-N" /><TextBox Text="{Binding TopN}" />
+                            <Label Content="評估 IoU 閾值" /><TextBox Text="{Binding EvalIou}" />
+                            <TextBlock Text="變更過濾後請按「過濾重算」，不會重跑 GPU 或 VLM API。" Foreground="{StaticResource TextMutedBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,8,0,4" />
+                            <ListBox ItemsSource="{Binding PredList}" Height="120" />
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+                <TabItem Header="VLM 端點">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8">
+                        <StackPanel>
+                            <TextBlock Text="金鑰只讀環境變數或本機設定，不進版控、不明文硬編碼。失敗時誠實顯示錯誤，絕不產生假檢測框。" Foreground="{StaticResource TextMutedBrush}" FontSize="11" TextWrapping="Wrap" />
+                            <Label Content="Base URL（例如 http://127.0.0.1:11434/v1）" /><TextBox Text="{Binding BaseUrl}" />
+                            <Label Content="模型名稱（例如 qwen2.5vl:7b）" /><TextBox Text="{Binding ModelName}" />
+                            <Label Content="逾時秒數" /><TextBox Text="{Binding TimeoutSeconds}" />
+                            <Label Content="API Key 環境變數名稱" /><TextBox Text="{Binding ApiKeyEnv}" />
+                            <Button Content="保存端點設定" Style="{StaticResource PrimaryButtonStyle}" Margin="0,8,0,0" Command="{Binding SaveEndpointCommand}" />
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+                <TabItem Header="本機微調">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8">
+                        <StackPanel>
+                            <TextBlock Text="本機輕量視覺提示微調模型（LibTorch，非大型 Qwen/VLM 權重）。可在 RTX 2080 Ti 與純 CPU 上訓練。CPU 強制 float32。" Foreground="{StaticResource TextMutedBrush}" FontSize="11" TextWrapping="Wrap" />
+                            <Label Content="架構（Simple／Complex）" /><TextBox Text="{Binding Architecture}" />
+                            <Label Content="訓練輪次／續訓追加輪次" /><TextBox Text="{Binding Epochs}" />
+                            <Label Content="繼承上次模型路徑（inheritWeightsPath，可空）" /><TextBox Text="{Binding InheritPath}" />
+                            <TextBlock Text="{Binding CurveSummary}" TextWrapping="Wrap" Margin="0,8,0,0" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" />
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+                <TabItem Header="評估">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8">
+                        <TextBlock Text="{Binding EvalSummary}" TextWrapping="Wrap" />
+                    </ScrollViewer>
+                </TabItem>
+            </TabControl>
+        </Grid>
+    </DockPanel>
+</Window>

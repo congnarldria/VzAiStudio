@@ -39,6 +39,8 @@ public sealed class StudioSession
     private readonly ElLightweightService _elLightweight;
     private readonly Training.UnsupervisedSegTrainingService _unsuperSegTraining;
     private readonly Training.UnsupervisedClsTrainingService _unsuperClsTraining;
+    private readonly VlmDetectionService _vlmDetections;
+    private readonly Training.VlmTrainingService _vlmTraining;
     private readonly JudgmentService _judgments;
     private readonly Judgment.JudgmentFunctionLibrary _judgmentFunctions;
     private readonly Judgment.JudgmentAiAgentService _judgmentAgent;
@@ -75,6 +77,8 @@ public sealed class StudioSession
         _elLightweight = new ElLightweightService();
         _unsuperSegTraining = new Training.UnsupervisedSegTrainingService();
         _unsuperClsTraining = new Training.UnsupervisedClsTrainingService();
+        _vlmDetections = new VlmDetectionService();
+        _vlmTraining = new Training.VlmTrainingService(settingsDirectory: userSettingsDirectory);
         _judgments = new JudgmentService();
         _judgmentFunctions = new Judgment.JudgmentFunctionLibrary(userSettingsDirectory);
         _judgmentAgent = new Judgment.JudgmentAiAgentService(userSettingsDirectory);
@@ -113,6 +117,8 @@ public sealed class StudioSession
     public ElLightweightService ElLightweight => _elLightweight;
     public Training.UnsupervisedSegTrainingService UnsuperSegTraining => _unsuperSegTraining;
     public Training.UnsupervisedClsTrainingService UnsuperClsTraining => _unsuperClsTraining;
+    public VlmDetectionService VlmDetections => _vlmDetections;
+    public Training.VlmTrainingService VlmTraining => _vlmTraining;
     public JudgmentService Judgments => _judgments;
     public Judgment.JudgmentFunctionLibrary JudgmentFunctions => _judgmentFunctions;
     public Judgment.JudgmentAiAgentService JudgmentAgent => _judgmentAgent;
@@ -419,6 +425,8 @@ public sealed class StudioSession
         _elLightweight.SyncWithFlow(project);
         _unsuperSegTraining.SyncWithFlow(project);
         _unsuperClsTraining.SyncWithFlow(project);
+        _vlmDetections.SyncWithFlow(project);
+        _vlmTraining.SyncWithFlow(project);
         _judgments.SyncWithFlow(project);
         _visionTools.SyncWithFlow(project);
         Judgment.JudgmentFunctionLibrary.SaveProjectSnapshot(project.RootPath, _judgmentFunctions.LoadShared());

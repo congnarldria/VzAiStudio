@@ -394,6 +394,8 @@ public partial class FlowCanvasControl : UserControl
                     ? "開啟分割標注工作區"
                     : string.Equals(node.TypeId, "detection", StringComparison.OrdinalIgnoreCase)
                         ? "開啟檢測標注工作區"
+                    : string.Equals(node.TypeId, "vlm-detection", StringComparison.OrdinalIgnoreCase)
+                        ? "開啟 VLM 檢測工作區"
                         : string.Equals(node.TypeId, "classify", StringComparison.OrdinalIgnoreCase)
                             ? "開啟分類標注與樣本分佈"
                             : string.Equals(node.TypeId, ToolRegistry.IntegrationTypeId, StringComparison.OrdinalIgnoreCase)
@@ -402,7 +404,8 @@ public partial class FlowCanvasControl : UserControl
             () => RequestOpenShell?.Invoke(node.Id)));
         if (string.Equals(node.TypeId, "segment", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(node.TypeId, "detection", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(node.TypeId, "classify", StringComparison.OrdinalIgnoreCase))
+            string.Equals(node.TypeId, "classify", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(node.TypeId, "vlm-detection", StringComparison.OrdinalIgnoreCase))
             menu.Items.Add(CreateMenu("開啟訓練／測試／評估", () => RequestOpenTraining?.Invoke(node.Id)));
         menu.IsOpen = true;
         e.Handled = true;

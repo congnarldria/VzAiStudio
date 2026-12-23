@@ -9,8 +9,8 @@
     <AssemblyName>VzAiStudio.App</AssemblyName>
     <RootNamespace>VzAiStudio.App</RootNamespace>
     <Product>VzAiStudio</Product>
-    <Description>VzAiStudio 獨立工業視覺工作站（第 12 階段：傳統視覺與自訂工具）</Description>
-    <Version>0.12.0</Version>
+    <Description>VzAiStudio 獨立工業視覺工作站（第 13 階段：VLM 檢測）</Description>
+    <Version>0.13.0</Version>
     <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
 

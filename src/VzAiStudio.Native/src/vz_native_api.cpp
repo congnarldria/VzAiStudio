@@ -40,7 +40,7 @@ int finish(const vz::EngineResult& r, char** out_json) {
 extern "C" {
 
 int vz_get_api_version(void) {
-    return 4;
+    return 5;
 }
 
 const char* vz_get_last_error(void) {
@@ -356,6 +356,45 @@ int vz_run_unsuper_cls_self_test(const char* work_dir, char** out_json) {
         return 1;
     }
     return finish(vz::run_unsuper_cls_self_test(work_dir), out_json);
+}
+
+int vz_train_vlm_adapter(
+    const char* config_json,
+    const char* samples_json,
+    const char* output_dir,
+    volatile int* stop_flag,
+    vz_progress_cb progress,
+    void* user,
+    char** out_json) {
+    if (!config_json || !samples_json || !output_dir) {
+        g_last_error = "VLM 微調訓練參數不可為空。";
+        return 1;
+    }
+    return finish(
+        vz::train_vlm_adapter(config_json, samples_json, output_dir, stop_flag, progress, user),
+        out_json);
+}
+
+int vz_infer_vlm_adapter(
+    const char* config_json,
+    const unsigned char* image,
+    int width,
+    int height,
+    int channels,
+    char** out_json) {
+    if (!config_json || !image) {
+        g_last_error = "VLM 微調推理參數不可為空。";
+        return 1;
+    }
+    return finish(vz::infer_vlm_adapter(config_json, image, width, height, channels), out_json);
+}
+
+int vz_run_vlm_adapter_self_test(const char* work_dir, char** out_json) {
+    if (!work_dir) {
+        g_last_error = "VLM 微調自我測試工作目錄不可為空。";
+        return 1;
+    }
+    return finish(vz::run_vlm_adapter_self_test(work_dir), out_json);
 }
 
 }  // extern "C"

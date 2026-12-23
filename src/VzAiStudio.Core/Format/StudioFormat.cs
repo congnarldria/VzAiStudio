@@ -29,6 +29,7 @@ public static class StudioFormat
     public const string ElClassifyFormatId = "vzelcls";
     public const string ElUnsuperClsFormatId = "vzelucls";
     public const string ElAnomalyFormatId = "vzelanom";
+    public const string VlmFormatId = "vzvlm";
     public const string JudgmentFormatId = "vzjudge";
     public const string JudgmentFunctionFormatId = "vzjfn";
     public const string VisionToolFormatId = "vztool";
@@ -82,6 +83,11 @@ public static class StudioFormat
     public const string UnsuperClsOptimizerFileName = "optim.vzucls.pt";
     public const string UnsuperSegPredictionSuffix = ".vzusegprd.json";
     public const string UnsuperClsPredictionSuffix = ".vzuclsprd.json";
+    public const string VlmDocumentFileName = "palette.vzvlm.json";
+    public const string VlmBoxSuffix = ".vzvlmbox.json";
+    public const string VlmWeightsFileName = "model.vzvlm.pt";
+    public const string VlmOptimizerFileName = "optim.vzvlm.pt";
+    public const string VlmPredictionSuffix = ".vzvlmprd.json";
     public const string ElUnsuperSegDocumentFileName = "eluseg.vzeluseg.json";
     public const string ElClassifyDocumentFileName = "elcls.vzelcls.json";
     public const string ElUnsuperClsDocumentFileName = "elucls.vzelucls.json";

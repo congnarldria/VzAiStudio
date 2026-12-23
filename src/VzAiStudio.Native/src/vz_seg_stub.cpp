@@ -202,5 +202,28 @@ EngineResult run_unsuper_cls_self_test(const std::string&) {
     return no_torch("執行非監督分類 LibTorch 自我測試");
 }
 
+EngineResult train_vlm_adapter(
+    const std::string&,
+    const std::string&,
+    const std::string&,
+    volatile int*,
+    vz_progress_cb,
+    void*) {
+    return no_torch("訓練本機輕量視覺提示微調模型");
+}
+
+EngineResult infer_vlm_adapter(
+    const std::string&,
+    const unsigned char*,
+    int,
+    int,
+    int) {
+    return no_torch("執行本機輕量視覺提示微調模型推理");
+}
+
+EngineResult run_vlm_adapter_self_test(const std::string&) {
+    return no_torch("執行 VLM adapter LibTorch 自我測試");
+}
+
 }  // namespace vz
 

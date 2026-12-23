@@ -94,6 +94,10 @@ ProjectA/
       elucls.vzelucls.json     少量 OK 圖與 NG 閾值
     {nodeId}/                  EL 異常分類（第 10 階段）
       elanom.vzelanom.json     分塊空間網格、閾值與正常得分
+    {nodeId}/                  VLM 檢測（第 13 階段）
+      palette.vzvlm.json       類別調色盤、文字提示詞、各圖狀態
+      boxes/{imageId}/{viewId}.vzvlmbox.json
+      masks/{imageId}/{viewId}.ignore.vzrle
   views/
     {nodeId}.vzview.json       視圖轉換器設定（第 5 階段）
   judgments/
@@ -269,6 +273,8 @@ ProjectA/
 第 9 階段起，定位節點使用 `palette.vzloc.json` 與 `points/{imageId}/{viewId}.vzpts.json`；裝配檢查使用 `palette.vzasm.json`；幾何匹配使用 `geom.vzgeo.json`；OCR 使用 `palette.vzocr.json` 與 `chars/{imageId}/{viewId}.vzocr.json`。定位／裝配檢查權重為 `model.vzloc.pt`，OCR 權重為 `model.vzocr.pt`，續訓另存對應 optimizer 與 `resume-meta.json`。EL 裝配與 EL OCR 的輕量模型以 JSON 保存，無 LibTorch 也可訓練與推理。舊專案沒有這些檔時，開啟不報錯。
 
 第 10 階段起，非監督分割使用 `palette.vzuseg.json`，權重 `model.vzuseg.pt`，續訓另存 `optim.vzuseg.pt` 與 `resume-meta.json`。非監督分類使用 `palette.vzucls.json`，權重 `model.vzucls.pt`，續訓另存 `optim.vzucls.pt`。推理得分圖快取後，變更像素／區域／NG 閾值只重算統計，不重跑 GPU。EL 非監督分割、EL 分類、EL 非監督分類、EL 異常分類的輕量模型以 JSON 保存，無顯卡、無 LibTorch 也可建模與推理。舊專案沒有這些檔時，開啟不報錯。
+
+第 13 階段起，VLM 檢測節點使用 `palette.vzvlm.json`（格式識別 `vzvlm`）與 `boxes/{imageId}/{viewId}.vzvlmbox.json`，並可保存不學習遮罩。每個類別含文字提示詞。本機輕量視覺提示微調權重為 `model.vzvlm.pt`，續訓另存 `optim.vzvlm.pt` 與 `resume-meta.json`；繼承上次模型時另寫 `inherit-meta.json` 記錄 `inheritWeightsPath`。推理候選框快取為 `predictions/{imageId}.vzvlmprd.json`，變更分數／NMS／面積／長寬比／Top-N 只重算，不重跑 GPU 或 VLM API。OpenAI-compatible 端點的 Base URL、模型名稱、逾時與 API Key 環境變數名稱存在使用者設定目錄 `vlm-endpoint-settings.json`，金鑰本身不進專案、不進版控。舊專案沒有這些檔時，開啟不報錯。
 
 ### `judgments/`
 

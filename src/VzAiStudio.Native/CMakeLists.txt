@@ -122,6 +122,7 @@ if(VZ_LIBTORCH_FOUND)
     src/vz_ocr_torch.cpp
     src/vz_unsuper_seg_torch.cpp
     src/vz_unsuper_cls_torch.cpp
+    src/vz_vlm_torch.cpp
   )
   target_compile_definitions(VzAiStudio.Native PRIVATE VZ_WITH_LIBTORCH=1)
   target_compile_definitions(VzAiStudio.Native PRIVATE VZ_LIBTORCH_HAS_CUDA=${VZ_LIBTORCH_HAS_CUDA})

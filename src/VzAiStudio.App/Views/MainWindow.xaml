@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:VzAiStudio.App.Controls"
-        Title="VzAiStudio — 工業視覺工作站（第 12 階段：傳統視覺與自訂工具）"
+        Title="VzAiStudio — 工業視覺工作站（第 13 階段：VLM 檢測）"
         Width="1440"
         Height="900"
         MinWidth="1024"
@@ -91,6 +91,7 @@
                 <MenuItem Header="開啟分類標注與樣本分佈" Command="{Binding OpenSelectedNodeShellCommand}" />
                 <MenuItem Header="開啟定位／裝配／OCR／幾何匹配工作區" Command="{Binding OpenSelectedNodeShellCommand}" />
                 <MenuItem Header="開啟傳統視覺工作區" Command="{Binding OpenSelectedNodeShellCommand}" />
+                <MenuItem Header="開啟 VLM 檢測工作區" Command="{Binding OpenSelectedNodeShellCommand}" />
                 <MenuItem Header="開啟目前模組訓練／測試／評估" Command="{Binding OpenSegmentationTrainingCommand}" />
                 <MenuItem Header="綜合判定工具" Command="{Binding AddToolFromMenuCommand}" CommandParameter="integration" />
                 <MenuItem Header="開啟綜合判定工作區" Command="{Binding OpenJudgmentWorkbenchCommand}" />

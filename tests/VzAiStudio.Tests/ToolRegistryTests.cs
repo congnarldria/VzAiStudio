@@ -56,7 +56,8 @@ public sealed class ToolRegistryTests
                 item.TypeId == ToolRegistry.MeasurementTypeId ||
                 item.TypeId == ToolRegistry.BarcodeTypeId ||
                 item.TypeId == ToolRegistry.CameraCalibrationTypeId ||
-                item.TypeId == ToolRegistry.CustomRegionTypeId)
+                item.TypeId == ToolRegistry.CustomRegionTypeId ||
+                item.TypeId == "vlm-detection")
                 Assert.True(item.AlgorithmImplemented);
             else
                 Assert.False(item.AlgorithmImplemented);

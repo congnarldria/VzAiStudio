@@ -146,6 +146,7 @@ public sealed class VersionService
         new UnsupervisedSegService().SyncWithFlow(project);
         new UnsupervisedClsService().SyncWithFlow(project);
         new ElLightweightService().SyncWithFlow(project);
+        new VlmDetectionService().SyncWithFlow(project);
         CopyLabelsSnapshot(project.RootPath, versionDir, snapshot);
         CopyFlowSnapshot(project, versionId);
         CopyViewsSnapshot(project, versionId);
@@ -394,6 +395,8 @@ public sealed class VersionService
         new ElLightweightService().SyncWithFlow(project);
         new Training.UnsupervisedSegTrainingService().SyncWithFlow(project);
         new Training.UnsupervisedClsTrainingService().SyncWithFlow(project);
+        new VlmDetectionService().SyncWithFlow(project);
+        new Training.VlmTrainingService().SyncWithFlow(project);
         var sourceDir = ProjectLayout.ModelsDir(project.RootPath);
         var destDir = ProjectLayout.VersionModelsDir(project.RootPath, versionId);
         Directory.CreateDirectory(destDir);

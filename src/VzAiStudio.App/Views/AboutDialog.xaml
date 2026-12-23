@@ -14,7 +14,7 @@
                        FontSize="18"
                        FontWeight="Bold"
                        Foreground="{StaticResource TextPrimaryBrush}" />
-            <TextBlock Text="版本 0.12.0 — 第 12 階段：傳統視覺與自訂工具（net10.0-windows / C# WPF）"
+            <TextBlock Text="版本 0.13.0 — 第 13 階段：VLM 檢測（net10.0-windows / C# WPF）"
                        FontSize="12"
                        Foreground="{StaticResource AccentBlueBrush}"
                        Margin="0,4,0,14" />
@@ -33,7 +33,7 @@
                     <TextBlock TextWrapping="Wrap" Foreground="{StaticResource TextSecondaryBrush}" LineHeight="20" Margin="0,8,0,0">
                         • 本程式並非阿丘科技官方軟體，不含任何官方授權鎖或假授權畫面。
                         • 未複製任何外部軟體之執行檔、DLL、模型權重（.vfmodel）、圖示或說明書圖片。
-                        • 本階段已實作工作區、專案、版本、匯入圖、圖庫、流程節點、視圖轉換器、分割／檢測／分類／定位／OCR／非監督與 EL 異常分析、綜合判定，以及區域計算、影像預處理、斑點、測量、讀碼、相機標定與自訂區域。未連接阿丘雲端，也未假裝已接 LLM。
+                        • 本階段已實作工作區、專案、版本、匯入圖、圖庫、流程節點、視圖轉換器、分割／檢測／分類／定位／OCR／非監督與 EL 異常分析、綜合判定、傳統視覺工具，以及 VLM 檢測（OpenAI-compatible 端點與本機輕量視覺提示微調模型）。未連接阿丘雲端，也未假裝本機微調模型是大型 Qwen／VLM 權重。
                     </TextBlock>
                 </StackPanel>
             </Border>

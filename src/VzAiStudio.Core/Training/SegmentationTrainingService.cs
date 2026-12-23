@@ -389,7 +389,8 @@ public sealed class SegmentationTrainingService
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var liveOther = project.Flow.Nodes
             .Where(n => string.Equals(n.TypeId, "detection", StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(n.TypeId, "classify", StringComparison.OrdinalIgnoreCase))
+                        string.Equals(n.TypeId, "classify", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(n.TypeId, "vlm-detection", StringComparison.OrdinalIgnoreCase))
             .Select(n => n.Id)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
@@ -430,7 +431,13 @@ public sealed class SegmentationTrainingService
             File.Exists(Path.Combine(dir, "el-unsuper-seg-model.json")) ||
             File.Exists(Path.Combine(dir, "el-classify-model.json")) ||
             File.Exists(Path.Combine(dir, "el-unsuper-cls-model.json")) ||
-            File.Exists(Path.Combine(dir, "el-anomaly-cls-model.json")))
+            File.Exists(Path.Combine(dir, "el-anomaly-cls-model.json")) ||
+            File.Exists(Path.Combine(dir, StudioFormat.VlmWeightsFileName)) ||
+            File.Exists(Path.Combine(dir, StudioFormat.VlmOptimizerFileName)) ||
+            File.Exists(Path.Combine(dir, "inherit-meta.json")))
+            return false;
+        var vlmPred = Path.Combine(dir, StudioFormat.PredictionsFolderName);
+        if (Directory.Exists(vlmPred) && Directory.GetFiles(vlmPred, "*" + StudioFormat.VlmPredictionSuffix).Length > 0)
             return false;
         return File.Exists(Path.Combine(dir, StudioFormat.ModelWeightsFileName)) ||
                File.Exists(Path.Combine(dir, StudioFormat.LegacyModelWeightsFileName)) ||

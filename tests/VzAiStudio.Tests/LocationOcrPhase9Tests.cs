@@ -356,7 +356,7 @@ public sealed class LocationOcrPhase9Tests
         var probe = bridge.Probe();
         int api = bridge.GetApiVersion();
         if (probe.DllLoaded)
-            Assert.Equal(4, api);
+            Assert.Equal(5, api);
         else
             Assert.Equal(0, api);
 
