@@ -148,16 +148,6 @@ struct CenterNetImpl : torch::nn::Module {
         torch::Tensor feat = e2;
         if (scales >= 2) {
             feat = fpn3->forward(torch::cat({up_to(e4, e2), e2}, 1));
-        } else {
-            feat = torch::nn::functional::interpolate(
-                e4,
-                torch::nn::functional::InterpolateFuncOptions()
-                    .size(std::vector<int64_t>{e2.size(2), e2.size(3)})
-                    .mode(torch::kBilinear)
-                    .align_corners(false));
-            feat = torch::cat({feat, e2}, 1);
-            // 單尺度：把通道壓回 b*2 以符合 head。用 1x1 不另建模組，改以平均近似：直接再走一次不需要。
-            // e2 通道是 b*2，e4 是 b*4，cat 後是 b*6。為了 head 輸入 b*2，改走較單純路徑：
         }
         std::vector<torch::Tensor> heads;
         auto emit = [&](torch::Tensor f, torch::nn::Conv2d& hmc, torch::nn::Conv2d& whc, torch::nn::Conv2d& offc) {
@@ -172,7 +162,7 @@ struct CenterNetImpl : torch::nn::Module {
             emit(e2, hm, wh, off);
         } else {
             emit(feat, hm, wh, off);
-            auto feat2 = torch::nn::functional::max_pool2d(feat, 2);
+            auto feat2 = torch::nn::functional::max_pool2d(feat, torch::nn::functional::MaxPool2dFuncOptions(2));
             emit(feat2, hm2, wh2, off2);
             if (scales >= 3) {
                 auto fine = fpn2->forward(torch::cat({up_to(feat, e1), e1}, 1));
@@ -923,9 +913,13 @@ EngineResult infer_detection(
                     float bh = std::max(1.f, wa[0][1][y][x] * height / static_cast<float>(hh));
                     if (!first) boxes << ",";
                     first = false;
+                    float bx0 = std::clamp(cx - bw * 0.5f, 0.f, std::max(0.f, static_cast<float>(width) - 1.f));
+                    float by0 = std::clamp(cy - bh * 0.5f, 0.f, std::max(0.f, static_cast<float>(height) - 1.f));
+                    float bx1 = std::clamp(cx + bw * 0.5f, bx0 + 1.f, static_cast<float>(width));
+                    float by1 = std::clamp(cy + bh * 0.5f, by0 + 1.f, static_cast<float>(height));
                     boxes << "{\"classId\":" << (c + 1) << ",\"score\":" << score
-                          << ",\"x\":" << (cx - bw * 0.5f) << ",\"y\":" << (cy - bh * 0.5f)
-                          << ",\"w\":" << bw << ",\"h\":" << bh << "}";
+                          << ",\"x\":" << bx0 << ",\"y\":" << by0
+                          << ",\"w\":" << (bx1 - bx0) << ",\"h\":" << (by1 - by0) << "}";
                 }
             }
         }

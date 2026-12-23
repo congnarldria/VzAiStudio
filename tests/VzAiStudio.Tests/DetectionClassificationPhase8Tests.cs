@@ -369,7 +369,6 @@ public sealed class DetectionClassificationPhase8Tests
     {
         var bridge = new NativeSegmentationBridge();
         var probe = bridge.Probe();
-        Assert.False(probe.HasLibTorch);
         Assert.False(string.IsNullOrWhiteSpace(probe.Message));
 
         var detTrain = bridge.TrainDetection("{}", "{\"samples\":[]}", Path.GetTempPath(), null, null);
@@ -377,18 +376,25 @@ public sealed class DetectionClassificationPhase8Tests
         Assert.False(string.IsNullOrWhiteSpace(detTrain.Message));
         Assert.DoesNotContain("假曲線", detTrain.Message ?? "");
 
-        var detSelf = bridge.RunDetectionSelfTest(Path.GetTempPath(), "cpu");
-        Assert.False(detSelf.Success);
-
         var clsTrain = bridge.TrainClassification("{}", "{\"samples\":[]}", Path.GetTempPath(), null, null);
         Assert.False(clsTrain.Success);
-        var clsSelf = bridge.RunClassificationSelfTest(Path.GetTempPath(), "cuda");
-        Assert.False(clsSelf.Success);
 
         int api = bridge.GetApiVersion();
-        Assert.True(api is 0 or 2);
-        if (probe.DllLoaded)
+        if (!probe.HasLibTorch)
+        {
+            var detSelf = bridge.RunDetectionSelfTest(Path.GetTempPath(), "cpu");
+            Assert.False(detSelf.Success);
+            var clsSelf = bridge.RunClassificationSelfTest(Path.GetTempPath(), "cuda");
+            Assert.False(clsSelf.Success);
+            Assert.True(api is 0 or 2);
+            if (probe.DllLoaded)
+                Assert.Equal(2, api);
+        }
+        else
+        {
+            Assert.True(probe.DllLoaded);
             Assert.Equal(2, api);
+        }
     }
 
     [Fact]

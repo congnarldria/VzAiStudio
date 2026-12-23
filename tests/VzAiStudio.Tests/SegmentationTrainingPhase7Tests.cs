@@ -325,11 +325,18 @@ public sealed class SegmentationTrainingPhase7Tests
     {
         var bridge = new NativeSegmentationBridge();
         var probe = bridge.Probe();
-        Assert.False(probe.HasLibTorch);
         Assert.False(string.IsNullOrWhiteSpace(probe.Message));
         var ready = bridge.EnsureReadyForCompute();
-        Assert.False(ready.Success);
         Assert.DoesNotContain("假", ready.Message ?? "");
+        if (!probe.HasLibTorch)
+        {
+            Assert.False(ready.Success);
+        }
+        else
+        {
+            Assert.True(probe.DllLoaded);
+            Assert.True(ready.Success);
+        }
         var train = bridge.Train("{}", "{\"samples\":[]}", Path.GetTempPath(), null, null);
         Assert.False(train.Success);
         Assert.False(string.IsNullOrWhiteSpace(train.Message));
@@ -373,11 +380,15 @@ public sealed class SegmentationTrainingPhase7Tests
         Assert.Contains(kind, new[] { "MissingNativeDll", "MissingNvCuda", "DllLoadFailed" });
         var bridge = new NativeSegmentationBridge();
         var probe = bridge.Probe();
-        Assert.False(probe.HasLibTorch);
+        Assert.False(string.IsNullOrWhiteSpace(probe.Message));
         if (!probe.DllLoaded)
         {
+            Assert.False(probe.HasLibTorch);
             Assert.False(string.IsNullOrWhiteSpace(probe.LoadFailureKind));
-            Assert.False(string.IsNullOrWhiteSpace(probe.Message));
+        }
+        else if (probe.HasLibTorch)
+        {
+            Assert.True(bridge.GetApiVersion() >= 1);
         }
     }
 

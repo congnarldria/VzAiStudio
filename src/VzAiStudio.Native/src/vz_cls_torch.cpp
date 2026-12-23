@@ -778,8 +778,8 @@ EngineResult run_classification_self_test(const std::string& work_dir_or_json) {
         auto weights = (fs::path(work_dir) / "model.vzcls.pt").string();
         auto optim = (fs::path(work_dir) / "optim.vzcls.pt").string();
         std::ostringstream cfg;
-        cfg << "{\"architecture\":\"Fast\",\"trainMode\":\"Regular\",\"channelMode\":\"Color\",\"epochs\":4,"
-            << "\"batchSize\":2,\"inputWidth\":32,\"inputHeight\":32,\"numClasses\":2,\"seed\":11,"
+        cfg << "{\"architecture\":\"Fast\",\"trainMode\":\"Regular\",\"channelMode\":\"Color\",\"epochs\":6,"
+            << "\"batchSize\":6,\"inputWidth\":32,\"inputHeight\":32,\"numClasses\":2,\"seed\":11,"
             << "\"deviceMode\":\"" << json_escape(choice.requested) << "\","
             << "\"weightsOut\":\"" << json_escape(weights) << "\",\"optimizerOut\":\"" << json_escape(optim) << "\"}";
         auto trained = train_classification(cfg.str(), samples.str(), work_dir, nullptr, nullptr, nullptr);
@@ -805,7 +805,7 @@ EngineResult run_classification_self_test(const std::string& work_dir_or_json) {
             result.code = 4; result.error = "分類自我測試失敗：CAM 熱力圖沒有有效激活。"; return result;
         }
         std::ostringstream rcfg;
-        rcfg << "{\"architecture\":\"Fast\",\"trainMode\":\"Resume\",\"resume\":true,\"epochs\":1,\"batchSize\":2,"
+        rcfg << "{\"architecture\":\"Fast\",\"trainMode\":\"Resume\",\"resume\":true,\"epochs\":1,\"batchSize\":6,"
              << "\"inputWidth\":32,\"inputHeight\":32,\"numClasses\":2,\"deviceMode\":\"" << json_escape(choice.requested)
              << "\",\"weightsOut\":\"" << json_escape(weights) << "\",\"optimizerOut\":\"" << json_escape(optim) << "\"}";
         auto resumed = train_classification(rcfg.str(), samples.str(), work_dir, nullptr, nullptr, nullptr);
