@@ -372,6 +372,10 @@ public sealed class VersionService
     {
         var training = new Training.SegmentationTrainingService();
         training.SyncWithFlow(project);
+        new DetectionService().SyncWithFlow(project);
+        new ClassificationService().SyncWithFlow(project);
+        new Training.DetectionTrainingService().SyncWithFlow(project);
+        new Training.ClassificationTrainingService().SyncWithFlow(project);
         var sourceDir = ProjectLayout.ModelsDir(project.RootPath);
         var destDir = ProjectLayout.VersionModelsDir(project.RootPath, versionId);
         Directory.CreateDirectory(destDir);

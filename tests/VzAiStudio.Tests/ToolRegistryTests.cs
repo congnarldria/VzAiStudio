@@ -33,6 +33,8 @@ public sealed class ToolRegistryTests
             Assert.InRange(item.PlannedStage, 4, 15);
             if (item.TypeId == ToolRegistry.ViewConverterTypeId ||
                 item.TypeId == "segment" ||
+                item.TypeId == "detection" ||
+                item.TypeId == "classify" ||
                 item.TypeId == ToolRegistry.SmartLabelTypeId)
                 Assert.True(item.AlgorithmImplemented);
             else

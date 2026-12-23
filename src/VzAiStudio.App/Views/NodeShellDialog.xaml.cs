@@ -34,7 +34,11 @@ public partial class NodeShellDialog : Window
             (descriptor.AlgorithmImplemented
                 ? (string.Equals(descriptor.TypeId, "segment", StringComparison.OrdinalIgnoreCase)
                     ? "此節點的標注與第 7 階段訓練／推理／評估已完成，請從流程畫布開啟分割標注工作區或訓練視窗。\n"
-                    : "此節點的本階段功能已完成，請從流程畫布開啟對應工作區。\n")
+                    : string.Equals(descriptor.TypeId, "detection", StringComparison.OrdinalIgnoreCase)
+                        ? "此節點的第 8 階段檢測標注、訓練、推理、閾值與評估已完成，請從流程畫布開啟檢測工作區。\n"
+                        : string.Equals(descriptor.TypeId, "classify", StringComparison.OrdinalIgnoreCase)
+                            ? "此節點的第 8 階段分類標注、樣本分佈、訓練、CAM 熱力圖與評估已完成，請從流程畫布開啟分類工作區。\n"
+                            : "此節點的本階段功能已完成，請從流程畫布開啟對應工作區。\n")
                 : $"這一階段還沒做（預計第 {descriptor.PlannedStage} 階段）。\n") +
             $"{descriptor.PlannedStageText}。\n" +
             "標注、訓練、推理或綜合判定條件仍待後續階段。";

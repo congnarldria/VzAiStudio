@@ -137,9 +137,10 @@ public static class ToolRegistry
                 "第 10 階段（非監督與 EL 系列、得分分布圖）"),
 
             Algorithm("detection", "檢測", ToolCategory.Core31, ToolVersionSource.V31,
-                "目標檢測。後續含簡單／中等／複雜網路、高精度與中斷續訓。",
+                "目標檢測。第 8 階段已完成自由框／標準框、簡單／中等／複雜網路、高精度、資料劃分與中斷續訓。",
                 "IconFlowDetection", FlowOutputKind.Box, FlowTrainingKind.DeepLearning, true, 8,
-                "第 8 階段（檢測、分類）"),
+                "第 8 階段（檢測、分類）",
+                algorithmImplemented: true),
 
             Algorithm("location", "定位", ToolCategory.Core31, ToolVersionSource.V31,
                 "關鍵點與姿態定位。",
@@ -152,9 +153,10 @@ public static class ToolRegistry
                 "第 9 階段（定位、幾何匹配、裝配、OCR）"),
 
             Algorithm("classify", "分類", ToolCategory.Core31, ToolVersionSource.V31,
-                "整張或整個視圖一個類別。後續保留快速、高精度，並加入精細分類。",
+                "整張或整個視圖一個類別。第 8 階段已完成點標籤、樣本分佈、快速／高精度／精細分類、CAM 熱力圖與中斷續訓。",
                 "IconFlowClassify", FlowOutputKind.Classification, FlowTrainingKind.DeepLearning, true, 8,
-                "第 8 階段（檢測、分類）"),
+                "第 8 階段（檢測、分類）",
+                algorithmImplemented: true),
 
             Algorithm("unsuper-classify", "非監督分類", ToolCategory.Core31, ToolVersionSource.V31,
                 "只學 OK 圖，輸出整張 OK／NG。",
@@ -243,7 +245,7 @@ public static class ToolRegistry
                 "第 12 階段（區域計算、預處理、斑點、測量、讀碼、標定、自訂區域）"),
 
             Attached(SmartLabelTypeId, "智能標注", ToolVersionSource.V33,
-                "標注輔助：分割模組已提供純影像演算法智能標注（增加筆／刪除筆／預覽／套用）。目前不依賴訓練模型；檢測智能標注預計第 8 階段。不可作為獨立流程節點。",
+                "標注輔助：分割與檢測模組已提供純影像演算法智能標注。目前不依賴訓練模型。不可作為獨立流程節點。",
                 "IconFlowSmartLabel", 6, "第 6 階段（分割標注工具，含智能標注）",
                 algorithmImplemented: true),
 

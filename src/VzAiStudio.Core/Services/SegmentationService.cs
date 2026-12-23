@@ -259,6 +259,11 @@ public sealed class SegmentationService
             .Where(n => string.Equals(n.TypeId, SegmentTypeId, StringComparison.OrdinalIgnoreCase))
             .Select(n => n.Id)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var liveOther = project.Flow.Nodes
+            .Where(n => string.Equals(n.TypeId, "detection", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(n.TypeId, "classify", StringComparison.OrdinalIgnoreCase))
+            .Select(n => n.Id)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         var labelsDir = ProjectLayout.LabelsDir(project.RootPath);
         if (Directory.Exists(labelsDir))
@@ -266,13 +271,25 @@ public sealed class SegmentationService
             foreach (var dir in Directory.GetDirectories(labelsDir))
             {
                 var nodeId = Path.GetFileName(dir);
-                if (!live.Contains(nodeId))
+                if (live.Contains(nodeId) || liveOther.Contains(nodeId))
+                    continue;
+                // 只封存分割節點目錄，避免誤刪第 8 階段檢測／分類標注。
+                if (LooksLikeSegmentLabels(dir))
                     ArchiveDeletedNode(project.RootPath, nodeId);
             }
         }
 
         foreach (var nodeId in live)
             RestoreDeletedNode(project.RootPath, nodeId);
+    }
+
+    private static bool LooksLikeSegmentLabels(string dir)
+    {
+        if (File.Exists(Path.Combine(dir, Format.StudioFormat.DetectionDocumentFileName)) ||
+            File.Exists(Path.Combine(dir, Format.StudioFormat.ClassificationDocumentFileName)))
+            return false;
+        return File.Exists(Path.Combine(dir, Format.StudioFormat.SegmentationDocumentFileName)) ||
+               Directory.Exists(Path.Combine(dir, "masks"));
     }
 
     public void RemapClassOnDisk(string projectRoot, SegmentationAnnotationDocument document, byte fromId, byte toId)

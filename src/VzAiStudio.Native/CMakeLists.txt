@@ -112,7 +112,12 @@ set_target_properties(VzAiStudio.Native PROPERTIES
 )
 
 if(VZ_LIBTORCH_FOUND)
-  target_sources(VzAiStudio.Native PRIVATE src/vz_seg_torch.cpp)
+  target_sources(VzAiStudio.Native PRIVATE
+    src/vz_seg_torch.cpp
+    src/vz_torch_runtime.cpp
+    src/vz_det_torch.cpp
+    src/vz_cls_torch.cpp
+  )
   target_compile_definitions(VzAiStudio.Native PRIVATE VZ_WITH_LIBTORCH=1)
   target_compile_definitions(VzAiStudio.Native PRIVATE VZ_LIBTORCH_HAS_CUDA=${VZ_LIBTORCH_HAS_CUDA})
 

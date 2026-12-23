@@ -9,8 +9,8 @@
     <AssemblyName>VzAiStudio.App</AssemblyName>
     <RootNamespace>VzAiStudio.App</RootNamespace>
     <Product>VzAiStudio</Product>
-    <Description>VzAiStudio 獨立工業視覺工作站（第 7 階段：分割訓練、推理與評估）</Description>
-    <Version>0.7.0</Version>
+    <Description>VzAiStudio 獨立工業視覺工作站（第 8 階段：檢測與分類）</Description>
+    <Version>0.8.0</Version>
     <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
 

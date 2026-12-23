@@ -58,4 +58,53 @@ EngineResult run_self_test(const std::string&) {
     return no_torch("執行 LibTorch 自我測試");
 }
 
+EngineResult train_detection(
+    const std::string&,
+    const std::string&,
+    const std::string&,
+    volatile int*,
+    vz_progress_cb,
+    void*) {
+    return no_torch("訓練檢測模型");
+}
+
+EngineResult infer_detection(
+    const std::string&,
+    const unsigned char*,
+    int,
+    int,
+    int) {
+    return no_torch("執行檢測推理");
+}
+
+EngineResult run_detection_self_test(const std::string&) {
+    return no_torch("執行檢測 LibTorch 自我測試");
+}
+
+EngineResult train_classification(
+    const std::string&,
+    const std::string&,
+    const std::string&,
+    volatile int*,
+    vz_progress_cb,
+    void*) {
+    return no_torch("訓練分類模型");
+}
+
+EngineResult infer_classification(
+    const std::string&,
+    const unsigned char*,
+    int,
+    int,
+    int,
+    float*,
+    int) {
+    return no_torch("執行分類推理");
+}
+
+EngineResult run_classification_self_test(const std::string&) {
+    return no_torch("執行分類 LibTorch 自我測試");
+}
+
 }  // namespace vz
+

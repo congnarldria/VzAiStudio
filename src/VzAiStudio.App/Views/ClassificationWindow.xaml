@@ -1,0 +1,89 @@
+<Window x:Class="VzAiStudio.App.Views.ClassificationWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:VzAiStudio.App.Controls"
+        Title="分類標注與樣本分佈"
+        Width="1400" Height="860" MinWidth="1100" MinHeight="700"
+        WindowStartupLocation="CenterOwner"
+        Background="{StaticResource BgDeepBrush}"
+        Foreground="{StaticResource TextPrimaryBrush}">
+    <DockPanel>
+        <Border DockPanel.Dock="Top" Background="{StaticResource BgPanelBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="0,0,0,1" Padding="10,8">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Content="返回主流程" Style="{StaticResource SubtleButtonStyle}" Command="{Binding BackCommand}" MinWidth="96" />
+                <StackPanel>
+                    <TextBlock Text="{Binding NodeTitle}" FontSize="16" FontWeight="SemiBold" />
+                    <TextBlock Text="第 8 階段：點標籤即可分類。不做像素標注。可畫不學習區，並疊加真實 CAM 熱力圖。" Foreground="{StaticResource TextMutedBrush}" FontSize="11.5" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+        <Border DockPanel.Dock="Top" Background="{StaticResource BgElevatedBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="0,0,0,1" Padding="8,6">
+            <WrapPanel>
+                <Button Content="不學習區畫筆" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding ToggleIgnoreCommand}" />
+                <TextBlock Text="畫筆大小" VerticalAlignment="Center" Margin="8,0,6,4" />
+                <TextBox Width="48" Text="{Binding BrushSize}" Margin="0,0,8,4" />
+                <Button Content="保存" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,4,4" Command="{Binding SaveCommand}" />
+                <Button Content="保存並跳轉" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding SaveAndNextCommand}" />
+                <Button Content="訓練／測試／評估" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,4,4" Command="{Binding OpenTrainingCommand}" />
+                <Button Content="適應視窗" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding FitCommand}" />
+            </WrapPanel>
+        </Border>
+        <Border DockPanel.Dock="Bottom" Background="{StaticResource BgPanelBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="0,1,0,0" Padding="10,4">
+            <TextBlock Text="{Binding StatusText}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11.5" />
+        </Border>
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="240" />
+                <ColumnDefinition Width="4" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="4" />
+                <ColumnDefinition Width="340" />
+            </Grid.ColumnDefinitions>
+            <DockPanel Grid.Column="0" Margin="8">
+                <TextBlock DockPanel.Dock="Top" Text="圖像清單" FontWeight="SemiBold" Margin="0,0,0,6" />
+                <ListBox ItemsSource="{Binding Images}" DisplayMemberPath="DisplayText" SelectedItem="{Binding SelectedImage}" />
+            </DockPanel>
+            <GridSplitter Grid.Column="1" Width="4" />
+            <controls:ClassificationCanvasControl Grid.Column="2" x:Name="Canvas" Margin="4" />
+            <GridSplitter Grid.Column="3" Width="4" />
+            <TabControl Grid.Column="4" Margin="8">
+                <TabItem Header="標籤">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8">
+                        <StackPanel>
+                            <TextBlock Text="點選標籤即可為目前影像指定類別。" Foreground="{StaticResource TextMutedBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,6" />
+                            <ListBox ItemsSource="{Binding Labels}" DisplayMemberPath="DisplayText" SelectedItem="{Binding SelectedLabel}" Height="180" />
+                            <Label Content="名稱" /><TextBox Text="{Binding NewLabelName}" />
+                            <Label Content="唯一顏色（#RRGGBB）" /><TextBox Text="{Binding NewLabelColor}" />
+                            <Button Content="新增類別" Style="{StaticResource SubtleButtonStyle}" Margin="0,8,0,0" Command="{Binding AddLabelCommand}" />
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+                <TabItem Header="樣本分佈">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8">
+                        <StackPanel>
+                            <TextBlock Text="{Binding DistributionSummary}" TextWrapping="Wrap" Margin="0,0,0,8" />
+                            <Button Content="重新整理分佈" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,0,8" HorizontalAlignment="Left" Command="{Binding RefreshDistributionCommand}" />
+                            <ItemsControl ItemsSource="{Binding DistributionRows}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Margin="0,0,0,8">
+                                            <TextBlock Text="{Binding Caption}" />
+                                            <DockPanel Margin="0,2">
+                                                <TextBlock DockPanel.Dock="Left" Text="訓" Width="20" Foreground="{StaticResource StatusOkBrush}" />
+                                                <Border Height="10" Background="{StaticResource StatusOkBrush}" Width="{Binding TrainWidth}" HorizontalAlignment="Left" />
+                                            </DockPanel>
+                                            <DockPanel Margin="0,2">
+                                                <TextBlock DockPanel.Dock="Left" Text="測" Width="20" Foreground="{StaticResource StatusNgBrush}" />
+                                                <Border Height="10" Background="{StaticResource StatusNgBrush}" Width="{Binding TestWidth}" HorizontalAlignment="Left" />
+                                            </DockPanel>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+            </TabControl>
+        </Grid>
+    </DockPanel>
+</Window>

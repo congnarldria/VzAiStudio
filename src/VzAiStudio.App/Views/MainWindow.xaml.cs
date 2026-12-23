@@ -244,6 +244,18 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (string.Equals(node.TypeId, "detection", StringComparison.OrdinalIgnoreCase))
+        {
+            OnOpenDetection(node.Id);
+            return;
+        }
+
+        if (string.Equals(node.TypeId, "classify", StringComparison.OrdinalIgnoreCase))
+        {
+            OnOpenClassification(node.Id);
+            return;
+        }
+
         var up = VzAiStudio.Core.Flow.FlowGraph.Incoming(_vm.FlowEditor.Document, node.Id).Count;
         var down = VzAiStudio.Core.Flow.FlowGraph.Outgoing(_vm.FlowEditor.Document, node.Id).Count;
         var dlg = new NodeShellDialog(node, descriptor, up, down) { Owner = this };
@@ -254,7 +266,7 @@ public partial class MainWindow : Window
     {
         if (!_vm.HasOpenProject || _vm.Session.ActiveProject is null)
         {
-            new NoticeDialog("分割訓練", "請先開啟或建立專案，才能訓練與評估分割模型。", isError: true) { Owner = this }.ShowDialog();
+            new NoticeDialog("訓練評估", "請先開啟或建立專案，才能訓練與評估模型。", isError: true) { Owner = this }.ShowDialog();
             return;
         }
 
@@ -262,12 +274,65 @@ public partial class MainWindow : Window
         {
             _vm.Session.ActiveProject.Flow = VzAiStudio.Core.Flow.FlowGraph.Clone(_vm.FlowEditor.Document);
             _vm.Session.SaveActiveProjectFlow();
+            var node = _vm.FindFlowNode(nodeId);
+            if (node is not null && string.Equals(node.TypeId, "detection", StringComparison.OrdinalIgnoreCase))
+            {
+                new DetectionTrainingWindow(_vm.Session, nodeId) { Owner = this }.ShowDialog();
+                return;
+            }
+
+            if (node is not null && string.Equals(node.TypeId, "classify", StringComparison.OrdinalIgnoreCase))
+            {
+                new ClassificationTrainingWindow(_vm.Session, nodeId) { Owner = this }.ShowDialog();
+                return;
+            }
+
             var dlg = new SegmentationTrainingWindow(_vm.Session, nodeId) { Owner = this };
             dlg.ShowDialog();
         }
         catch (Exception ex)
         {
-            new NoticeDialog("分割訓練", ex.Message, isError: true) { Owner = this }.ShowDialog();
+            new NoticeDialog("訓練評估", ex.Message, isError: true) { Owner = this }.ShowDialog();
+        }
+    }
+
+    private void OnOpenDetection(string nodeId)
+    {
+        if (!_vm.HasOpenProject || _vm.Session.ActiveProject is null)
+        {
+            new NoticeDialog("檢測標注", "請先開啟或建立專案，才能永久儲存檢測標注。", isError: true) { Owner = this }.ShowDialog();
+            return;
+        }
+
+        try
+        {
+            _vm.Session.ActiveProject.Flow = VzAiStudio.Core.Flow.FlowGraph.Clone(_vm.FlowEditor.Document);
+            _vm.Session.SaveActiveProjectFlow();
+            new DetectionWindow(_vm.Session, nodeId) { Owner = this }.ShowDialog();
+        }
+        catch (Exception ex)
+        {
+            new NoticeDialog("檢測標注", ex.Message, isError: true) { Owner = this }.ShowDialog();
+        }
+    }
+
+    private void OnOpenClassification(string nodeId)
+    {
+        if (!_vm.HasOpenProject || _vm.Session.ActiveProject is null)
+        {
+            new NoticeDialog("分類標注", "請先開啟或建立專案，才能永久儲存分類標注。", isError: true) { Owner = this }.ShowDialog();
+            return;
+        }
+
+        try
+        {
+            _vm.Session.ActiveProject.Flow = VzAiStudio.Core.Flow.FlowGraph.Clone(_vm.FlowEditor.Document);
+            _vm.Session.SaveActiveProjectFlow();
+            new ClassificationWindow(_vm.Session, nodeId) { Owner = this }.ShowDialog();
+        }
+        catch (Exception ex)
+        {
+            new NoticeDialog("分類標注", ex.Message, isError: true) { Owner = this }.ShowDialog();
         }
     }
 

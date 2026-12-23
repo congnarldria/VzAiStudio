@@ -24,6 +24,10 @@ public sealed class StudioSession
     private readonly ViewConverterService _viewConverters;
     private readonly SegmentationService _segmentations;
     private readonly Training.SegmentationTrainingService _training;
+    private readonly DetectionService _detections;
+    private readonly ClassificationService _classifications;
+    private readonly Training.DetectionTrainingService _detectionTraining;
+    private readonly Training.ClassificationTrainingService _classificationTraining;
     private readonly Dictionary<string, OpenProjectState> _opened = new(StringComparer.OrdinalIgnoreCase);
 
     public StudioSession(string userSettingsDirectory, IClock? clock = null)
@@ -41,6 +45,10 @@ public sealed class StudioSession
         _viewConverters = new ViewConverterService();
         _segmentations = new SegmentationService();
         _training = new Training.SegmentationTrainingService(labels: _segmentations);
+        _detections = new DetectionService();
+        _classifications = new ClassificationService();
+        _detectionTraining = new Training.DetectionTrainingService();
+        _classificationTraining = new Training.ClassificationTrainingService();
     }
 
     public string? WorkspaceRoot { get; private set; }
@@ -60,6 +68,10 @@ public sealed class StudioSession
     public ViewConverterService ViewConverters => _viewConverters;
     public SegmentationService Segmentations => _segmentations;
     public Training.SegmentationTrainingService Training => _training;
+    public DetectionService Detections => _detections;
+    public ClassificationService Classifications => _classifications;
+    public Training.DetectionTrainingService DetectionTraining => _detectionTraining;
+    public Training.ClassificationTrainingService ClassificationTraining => _classificationTraining;
 
     public WorkspaceDocument CreateWorkspace(string workspaceRoot, string displayName)
     {
@@ -347,6 +359,10 @@ public sealed class StudioSession
         _viewConverters.SyncWithFlow(project);
         _segmentations.SyncWithFlow(project);
         _training.SyncWithFlow(project);
+        _detections.SyncWithFlow(project);
+        _classifications.SyncWithFlow(project);
+        _detectionTraining.SyncWithFlow(project);
+        _classificationTraining.SyncWithFlow(project);
     }
 
     public Task<string?> UpdateActiveProjectThumbnailAsync(

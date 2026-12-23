@@ -59,6 +59,13 @@ ProjectA/
       masks/{imageId}/{viewId}.defect.vzrle
       masks/{imageId}/{viewId}.focus.vzrle
       masks/{imageId}/{viewId}.ignore.vzrle
+    {nodeId}/                  檢測標注（第 8 階段）
+      palette.vzdet.json       標籤調色盤、繪製顏色、標準框尺寸、各圖狀態
+      boxes/{imageId}/{viewId}.vzbox.json
+      masks/{imageId}/{viewId}.ignore.vzrle
+    {nodeId}/                  分類標注（第 8 階段）
+      palette.vzcls.json       類別調色盤與各圖類別
+      masks/{imageId}/{viewId}.ignore.vzrle
   views/
     {nodeId}.vzview.json       視圖轉換器設定（第 5 階段）
   models/
@@ -71,6 +78,17 @@ ProjectA/
       eval-report.json         綜合指標、類別概覽、耗時、「更多」表
       predictions/
         {imageId}.vzprd        機率圖緊湊快取，改閾值可重算不必重跑 GPU
+    {nodeId}/                  檢測模型（第 8 階段）
+      model.vzdet.pt           CPU 張量權重
+      optim.vzdet.pt           優化器狀態，供中斷續訓
+      resume-meta.json         已完成 epoch、目標輪次、曲線、種子、裝置
+      split.json / thresholds.json / curves.json / model-meta.json
+      predictions/{imageId}.vzdetprd.json   低分候選框快取，改閾值可重算
+    {nodeId}/                  分類模型（第 8 階段）
+      model.vzcls.pt
+      optim.vzcls.pt
+      resume-meta.json
+      predictions/{imageId}.vzclsprd.json   類別分數與 CAM 熱力圖
   versions/
     blobs/{hash前2碼}/{sha256} 內容定址的影像快照，避免重複佔空間
     {versionId}/
@@ -172,6 +190,8 @@ ProjectA/
 
 刪除流程中的分割節點時，對應目錄會移到 `temp/deleted-labels/`。若復原刪除，目錄會還原。
 
+第 8 階段起，檢測節點使用 `palette.vzdet.json` 與 `boxes/{imageId}/{viewId}.vzbox.json`；分類節點使用 `palette.vzcls.json`。兩者都可保存不學習遮罩。舊專案沒有這些檔時，開啟不報錯；第一次開啟對應工作區才建立預設調色盤。刪除檢測或分類節點時，標注目錄同樣移到 `temp/deleted-labels/`。
+
 ### `models/{nodeId}/`
 
 第 7 階段新增。每個分割節點對應一個子目錄。`nodeId` 與 `imageId` 必須是安全檔名片段，不可含路徑穿越。寫入走原子替換。
@@ -183,6 +203,8 @@ ProjectA/
 原生引擎只有一個 DLL：`VzAiStudio.Native.dll`。LibTorch 放在專案外，例如 `D:\third_party\libtorch`，以環境變數 `VZ_LIBTORCH_DIR` 指向該目錄。有 NVIDIA 顯卡時，執行環境需能找到 `VZ_LIBTORCH_DIR\lib` 內的 `torch_cuda.dll` 等相依檔。無顯卡電腦可部署 CPU-only LibTorch，訓練與推理仍須能跑。找不到 DLL 或未連結 LibTorch 時，程式會誠實報錯，不會產生假訓練曲線。
 
 權重檔為 `model.vzseg.pt`，內容是 CPU 張量。載入時一律 map 到目標裝置，因此 GPU 訓練後可在純 CPU 機器推理。舊檔 `model.pt` 若存在仍可讀取。
+
+第 8 階段檢測權重為 `model.vzdet.pt`，分類權重為 `model.vzcls.pt`，同樣以 CPU 張量保存。中斷續訓另存 `optim.vzdet.pt`／`optim.vzcls.pt` 與 `resume-meta.json`。刪除節點時模型目錄移到 `temp/deleted-models/`。
 
 裝置模式：`Auto`（有 CUDA 用 GPU，否則自動改用 CPU）、`CUDA`（無顯卡時誠實失敗）、`CPU`（強制 float32）。後續階段沿用同一規則。
 
@@ -217,7 +239,7 @@ ProjectA/
 - `flow.vzflow.json`：該版本的流程圖快照
 - `views/`：該版本的視圖轉換器快照
 - `labels/`：標注快照
-- `models/`：分割模型快照
+- `models/`：分割、檢測與分類模型快照（含續訓檢查點）
 
 **回退不會立刻覆蓋目前工作內容。** 程式只寫入 `pending-rollback.json`。必須關閉並重新開啟專案後，才會把快照寫回 `images/`、`labels/`、`models/`、`tags.json`、`flow.vzflow.json` 與 `views/`。介面會提示並提供「立即重開專案」。
 

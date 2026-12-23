@@ -176,16 +176,22 @@ public sealed partial class MainViewModel
         var selected = string.IsNullOrWhiteSpace(_flowEditor.SelectedNodeId)
             ? null
             : FlowGraph.FindNode(_flowEditor.Document, _flowEditor.SelectedNodeId);
-        if (selected is not null && string.Equals(selected.TypeId, "segment", StringComparison.OrdinalIgnoreCase))
+        if (selected is not null &&
+            (string.Equals(selected.TypeId, "segment", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(selected.TypeId, "detection", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(selected.TypeId, "classify", StringComparison.OrdinalIgnoreCase)))
         {
             RequestOpenSegmentationTraining?.Invoke(selected.Id);
             return;
         }
 
-        var first = _flowEditor.Document.Nodes.FirstOrDefault(n => string.Equals(n.TypeId, "segment", StringComparison.OrdinalIgnoreCase));
+        var first = _flowEditor.Document.Nodes.FirstOrDefault(n =>
+            string.Equals(n.TypeId, "segment", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(n.TypeId, "detection", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(n.TypeId, "classify", StringComparison.OrdinalIgnoreCase));
         if (first is null)
         {
-            RequestShowNotice?.Invoke("分割訓練", "目前流程沒有分割節點。請先新增分割模組。");
+            RequestShowNotice?.Invoke("訓練評估", "目前流程沒有分割、檢測或分類節點。請先新增對應模組。");
             return;
         }
 

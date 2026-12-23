@@ -186,6 +186,168 @@ public sealed class NativeSegmentationBridge
         }
     }
 
+    public int GetApiVersion()
+    {
+        try
+        {
+            EnsureResolver();
+            return Native.vz_get_api_version();
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
+    public NativeCallResult TrainDetection(
+        string configJson,
+        string samplesJson,
+        string outputDir,
+        Func<bool>? shouldStop,
+        Action<int, int, double, double, double>? progress) =>
+        RunTrain(Native.vz_train_detection, configJson, samplesJson, outputDir, shouldStop, progress, "檢測訓練");
+
+    public NativeCallResult InferDetection(string configJson, byte[] image, int width, int height, int channels)
+    {
+        var ready = EnsureReadyForCompute();
+        if (!ready.Success)
+            return ready;
+        try
+        {
+            int rc = Native.vz_infer_detection(configJson, image, width, height, channels, out var ptr);
+            var json = PtrToStringAndFree(ptr);
+            if (rc != 0)
+                return new NativeCallResult { Success = false, Message = ReadLastError() ?? "檢測推理失敗。", Json = json ?? "" };
+            return new NativeCallResult { Success = true, Message = "檢測推理完成。", Json = json ?? "" };
+        }
+        catch (Exception ex)
+        {
+            return new NativeCallResult { Success = false, Message = "呼叫原生檢測推理失敗：" + ex.Message };
+        }
+    }
+
+    public NativeCallResult RunDetectionSelfTest(string workDir, string deviceMode = "auto") =>
+        RunNamedSelfTest(Native.vz_run_detection_self_test, workDir, deviceMode, "檢測自我測試");
+
+    public NativeCallResult TrainClassification(
+        string configJson,
+        string samplesJson,
+        string outputDir,
+        Func<bool>? shouldStop,
+        Action<int, int, double, double, double>? progress) =>
+        RunTrain(Native.vz_train_classification, configJson, samplesJson, outputDir, shouldStop, progress, "分類訓練");
+
+    public NativeCallResult InferClassification(string configJson, byte[] image, int width, int height, int channels, float[] cam)
+    {
+        var ready = EnsureReadyForCompute();
+        if (!ready.Success)
+            return ready;
+        try
+        {
+            int rc = Native.vz_infer_classification(configJson, image, width, height, channels, cam, cam.Length, out var ptr);
+            var json = PtrToStringAndFree(ptr);
+            if (rc != 0)
+                return new NativeCallResult { Success = false, Message = ReadLastError() ?? "分類推理失敗。", Json = json ?? "" };
+            return new NativeCallResult { Success = true, Message = "分類推理完成。", Json = json ?? "" };
+        }
+        catch (Exception ex)
+        {
+            return new NativeCallResult { Success = false, Message = "呼叫原生分類推理失敗：" + ex.Message };
+        }
+    }
+
+    public NativeCallResult RunClassificationSelfTest(string workDir, string deviceMode = "auto") =>
+        RunNamedSelfTest(Native.vz_run_classification_self_test, workDir, deviceMode, "分類自我測試");
+
+    private NativeCallResult RunTrain(
+        TrainFn fn,
+        string configJson,
+        string samplesJson,
+        string outputDir,
+        Func<bool>? shouldStop,
+        Action<int, int, double, double, double>? progress,
+        string role)
+    {
+        var ready = EnsureReadyForCompute();
+        if (!ready.Success)
+            return ready;
+
+        var stop = new int[1];
+        Native.vz_progress_cb? cb = null;
+        if (progress is not null)
+        {
+            cb = (epoch, total, loss, recall, precision, json, user) =>
+            {
+                progress(epoch, total, loss, recall, precision);
+            };
+        }
+
+        using var cts = new CancellationTokenSource();
+        var watcher = Task.Run(() =>
+        {
+            while (!cts.IsCancellationRequested)
+            {
+                if (shouldStop?.Invoke() == true)
+                {
+                    stop[0] = 1;
+                    break;
+                }
+
+                Thread.Sleep(50);
+            }
+        });
+
+        try
+        {
+            int rc = fn(configJson, samplesJson, outputDir, stop, cb, IntPtr.Zero, out var ptr);
+            var json = PtrToStringAndFree(ptr);
+            if (rc != 0)
+                return new NativeCallResult { Success = false, Message = ReadLastError() ?? (role + "失敗。"), Json = json ?? "" };
+            return new NativeCallResult { Success = true, Message = role + "完成。", Json = json ?? "" };
+        }
+        catch (Exception ex)
+        {
+            return new NativeCallResult { Success = false, Message = "呼叫原生" + role + "失敗：" + ex.Message };
+        }
+        finally
+        {
+            cts.Cancel();
+            try { watcher.Wait(200); } catch { /* 忽略 */ }
+        }
+    }
+
+    private NativeCallResult RunNamedSelfTest(SelfTestFn fn, string workDir, string deviceMode, string role)
+    {
+        var ready = EnsureReadyForCompute();
+        if (!ready.Success)
+            return ready;
+        try
+        {
+            var payload = "{\"workDir\":\"" + workDir.Replace("\\", "\\\\").Replace("\"", "\\\"") +
+                          "\",\"device\":\"" + (deviceMode ?? "auto") + "\"}";
+            int rc = fn(payload, out var ptr);
+            var json = PtrToStringAndFree(ptr);
+            if (rc != 0)
+                return new NativeCallResult { Success = false, Message = ReadLastError() ?? (role + "失敗。"), Json = json ?? "" };
+            return new NativeCallResult { Success = true, Message = role + "完成。", Json = json ?? "" };
+        }
+        catch (Exception ex)
+        {
+            return new NativeCallResult { Success = false, Message = "呼叫" + role + "失敗：" + ex.Message };
+        }
+    }
+
+    private delegate int TrainFn(
+        string configJson,
+        string samplesJson,
+        string outputDir,
+        int[] stopFlag,
+        Native.vz_progress_cb? progress,
+        IntPtr user,
+        out IntPtr outJson);
+
+    private delegate int SelfTestFn(string workDir, out IntPtr outJson);
+
     public static IEnumerable<string> CandidateNativePaths()
     {
         var names = OperatingSystem.IsWindows()
@@ -376,6 +538,9 @@ public sealed class NativeSegmentationBridge
         public delegate void vz_progress_cb(int epoch, int total, double loss, double recall, double precision, IntPtr json, IntPtr user);
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int vz_get_api_version();
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int vz_probe_device(out IntPtr outJson);
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
@@ -407,6 +572,56 @@ public sealed class NativeSegmentationBridge
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int vz_run_self_test(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string workDir,
+            out IntPtr outJson);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
+        public static extern int vz_train_detection(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string configJson,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string samplesJson,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string outputDir,
+            int[] stopFlag,
+            vz_progress_cb? progress,
+            IntPtr user,
+            out IntPtr outJson);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int vz_infer_detection(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string configJson,
+            byte[] image,
+            int width,
+            int height,
+            int channels,
+            out IntPtr outJson);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int vz_run_detection_self_test(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string workDir,
+            out IntPtr outJson);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
+        public static extern int vz_train_classification(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string configJson,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string samplesJson,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string outputDir,
+            int[] stopFlag,
+            vz_progress_cb? progress,
+            IntPtr user,
+            out IntPtr outJson);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int vz_infer_classification(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string configJson,
+            byte[] image,
+            int width,
+            int height,
+            int channels,
+            float[] outCam,
+            int outCamLen,
+            out IntPtr outJson);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int vz_run_classification_self_test(
             [MarshalAs(UnmanagedType.LPUTF8Str)] string workDir,
             out IntPtr outJson);
     }

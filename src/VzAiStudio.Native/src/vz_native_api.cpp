@@ -40,7 +40,7 @@ int finish(const vz::EngineResult& r, char** out_json) {
 extern "C" {
 
 int vz_get_api_version(void) {
-    return 1;
+    return 2;
 }
 
 const char* vz_get_last_error(void) {
@@ -96,6 +96,88 @@ int vz_run_self_test(const char* work_dir, char** out_json) {
         return 1;
     }
     return finish(vz::run_self_test(work_dir), out_json);
+}
+
+int vz_train_detection(
+    const char* config_json,
+    const char* samples_json,
+    const char* output_dir,
+    volatile int* stop_flag,
+    vz_progress_cb progress,
+    void* user,
+    char** out_json) {
+    if (!config_json || !samples_json || !output_dir) {
+        g_last_error = "檢測訓練參數不可為空。";
+        return 1;
+    }
+    return finish(
+        vz::train_detection(config_json, samples_json, output_dir, stop_flag, progress, user),
+        out_json);
+}
+
+int vz_infer_detection(
+    const char* config_json,
+    const unsigned char* image,
+    int width,
+    int height,
+    int channels,
+    char** out_json) {
+    if (!config_json || !image) {
+        g_last_error = "檢測推理參數不可為空。";
+        return 1;
+    }
+    return finish(vz::infer_detection(config_json, image, width, height, channels), out_json);
+}
+
+int vz_run_detection_self_test(const char* work_dir, char** out_json) {
+    if (!work_dir) {
+        g_last_error = "檢測自我測試工作目錄不可為空。";
+        return 1;
+    }
+    return finish(vz::run_detection_self_test(work_dir), out_json);
+}
+
+int vz_train_classification(
+    const char* config_json,
+    const char* samples_json,
+    const char* output_dir,
+    volatile int* stop_flag,
+    vz_progress_cb progress,
+    void* user,
+    char** out_json) {
+    if (!config_json || !samples_json || !output_dir) {
+        g_last_error = "分類訓練參數不可為空。";
+        return 1;
+    }
+    return finish(
+        vz::train_classification(config_json, samples_json, output_dir, stop_flag, progress, user),
+        out_json);
+}
+
+int vz_infer_classification(
+    const char* config_json,
+    const unsigned char* image,
+    int width,
+    int height,
+    int channels,
+    float* out_cam,
+    int out_cam_len,
+    char** out_json) {
+    if (!config_json || !image || !out_cam) {
+        g_last_error = "分類推理參數不可為空。";
+        return 1;
+    }
+    return finish(
+        vz::infer_classification(config_json, image, width, height, channels, out_cam, out_cam_len),
+        out_json);
+}
+
+int vz_run_classification_self_test(const char* work_dir, char** out_json) {
+    if (!work_dir) {
+        g_last_error = "分類自我測試工作目錄不可為空。";
+        return 1;
+    }
+    return finish(vz::run_classification_self_test(work_dir), out_json);
 }
 
 }  // extern "C"

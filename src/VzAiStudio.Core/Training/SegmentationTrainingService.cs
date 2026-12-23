@@ -387,6 +387,11 @@ public sealed class SegmentationTrainingService
             .Where(n => string.Equals(n.TypeId, SegmentTypeId, StringComparison.OrdinalIgnoreCase))
             .Select(n => n.Id)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var liveOther = project.Flow.Nodes
+            .Where(n => string.Equals(n.TypeId, "detection", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(n.TypeId, "classify", StringComparison.OrdinalIgnoreCase))
+            .Select(n => n.Id)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         var modelsDir = ProjectLayout.ModelsDir(project.RootPath);
         if (Directory.Exists(modelsDir))
@@ -394,7 +399,10 @@ public sealed class SegmentationTrainingService
             foreach (var dir in Directory.GetDirectories(modelsDir))
             {
                 var nodeId = Path.GetFileName(dir);
-                if (!live.Contains(nodeId))
+                if (live.Contains(nodeId) || liveOther.Contains(nodeId))
+                    continue;
+                // 只封存分割模型目錄，避免誤刪檢測／分類權重與續訓檢查點。
+                if (LooksLikeSegmentModels(dir))
                     ArchiveDeletedNode(project.RootPath, nodeId);
             }
         }
@@ -409,6 +417,21 @@ public sealed class SegmentationTrainingService
         var meta = TryLoadMeta(projectRoot, nodeId);
         DatasetSplitService.ClearRecommendationsIfModelChanged(split, DatasetSplitService.BuildFingerprint(meta) + "|changed|" + Guid.NewGuid().ToString("N"));
         SaveSplit(projectRoot, split);
+    }
+
+    private static bool LooksLikeSegmentModels(string dir)
+    {
+        if (File.Exists(Path.Combine(dir, StudioFormat.DetectionWeightsFileName)) ||
+            File.Exists(Path.Combine(dir, StudioFormat.ClassificationWeightsFileName)) ||
+            File.Exists(Path.Combine(dir, StudioFormat.DetectionOptimizerFileName)) ||
+            File.Exists(Path.Combine(dir, StudioFormat.ClassificationOptimizerFileName)))
+            return false;
+        return File.Exists(Path.Combine(dir, StudioFormat.ModelWeightsFileName)) ||
+               File.Exists(Path.Combine(dir, StudioFormat.LegacyModelWeightsFileName)) ||
+               File.Exists(Path.Combine(dir, StudioFormat.ModelMetaFileName)) ||
+               File.Exists(Path.Combine(dir, StudioFormat.SplitFileName)) ||
+               File.Exists(Path.Combine(dir, StudioFormat.ThresholdsFileName)) ||
+               File.Exists(Path.Combine(dir, StudioFormat.CurvesFileName));
     }
 
     private (bool Success, NativeCallResult Result, ProbabilityMap? Map) InferOnce(

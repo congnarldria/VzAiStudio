@@ -1,0 +1,280 @@
+using VzAiStudio.Core.Segmentation;
+
+namespace VzAiStudio.Core.Detection;
+
+/// <summary>檢測類別（顏色唯一不可重複）。</summary>
+public sealed class DetectionLabelClass
+{
+    public byte Id { get; set; }
+    public string Name { get; set; } = "";
+    public string Color { get; set; } = "#E74C3C";
+    public bool Visible { get; set; } = true;
+}
+
+/// <summary>檢測標籤調色盤與繪製屬性。</summary>
+public sealed class DetectionPalette
+{
+    public List<DetectionLabelClass> Classes { get; set; } = new();
+    public string DrawingColor { get; set; } = "#FFFFFF";
+    public double StrokeWidth { get; set; } = 2;
+    public bool UseDefaultLabel { get; set; } = true;
+    public byte DefaultLabelId { get; set; } = 1;
+    public byte SelectedLabelId { get; set; } = 1;
+    public double StandardBoxWidth { get; set; } = 32;
+    public double StandardBoxHeight { get; set; } = 32;
+}
+
+/// <summary>單一檢測框（影像座標，左上＋寬高）。</summary>
+public sealed class DetectionBox
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public byte ClassId { get; set; } = 1;
+    public double X { get; set; }
+    public double Y { get; set; }
+    public double Width { get; set; }
+    public double Height { get; set; }
+    public double Score { get; set; } = 1;
+    public bool Visible { get; set; } = true;
+
+    public double CenterX => X + Width * 0.5;
+    public double CenterY => Y + Height * 0.5;
+    public double Area => Math.Max(0, Width) * Math.Max(0, Height);
+    public double LongSide => Math.Max(Width, Height);
+    public double ShortSide => Math.Min(Width, Height);
+    public double Right => X + Width;
+    public double Bottom => Y + Height;
+
+    public DetectionBox Clone() => (DetectionBox)MemberwiseClone();
+
+    public void Normalize()
+    {
+        if (Width < 0)
+        {
+            X += Width;
+            Width = -Width;
+        }
+
+        if (Height < 0)
+        {
+            Y += Height;
+            Height = -Height;
+        }
+    }
+
+    public void ClampTo(int imageWidth, int imageHeight)
+    {
+        Normalize();
+        X = Math.Clamp(X, 0, Math.Max(0, imageWidth - 1));
+        Y = Math.Clamp(Y, 0, Math.Max(0, imageHeight - 1));
+        Width = Math.Clamp(Width, 1, Math.Max(1, imageWidth - X));
+        Height = Math.Clamp(Height, 1, Math.Max(1, imageHeight - Y));
+    }
+}
+
+/// <summary>單一視圖的檢測框清單。</summary>
+public sealed class DetectionViewRecord
+{
+    public string ViewId { get; set; } = "full";
+    public int Width { get; set; }
+    public int Height { get; set; }
+    public List<DetectionBox> Boxes { get; set; } = new();
+    public bool HasIgnore { get; set; }
+}
+
+/// <summary>單張影像的檢測狀態。</summary>
+public sealed class DetectionImageRecord
+{
+    public string ImageId { get; set; } = "";
+    public DetectionImageStatus Status { get; set; } = DetectionImageStatus.Unlabeled;
+    public bool HasIgnore { get; set; }
+    public Dictionary<string, DetectionViewRecord> Views { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+}
+
+/// <summary>檢測標注文件（palette.vzdet.json）。框清單另存 boxes/。</summary>
+public sealed class DetectionAnnotationDocument
+{
+    public string Format { get; set; } = "vzdet";
+    public int FormatVersion { get; set; } = 1;
+    public string NodeId { get; set; } = "";
+    public DetectionPalette Palette { get; set; } = new();
+    public Dictionary<string, DetectionImageRecord> Images { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+}
+
+/// <summary>視圖框檔。</summary>
+public sealed class DetectionBoxFile
+{
+    public string Format { get; set; } = "vzdetbox";
+    public int FormatVersion { get; set; } = 1;
+    public string ImageId { get; set; } = "";
+    public string ViewId { get; set; } = "full";
+    public int Width { get; set; }
+    public int Height { get; set; }
+    public List<DetectionBox> Boxes { get; set; } = new();
+}
+
+/// <summary>按類別的得分與特徵閾值。</summary>
+public sealed class DetectionClassThreshold
+{
+    public byte ClassId { get; set; }
+    public double ScoreThreshold { get; set; } = 0.3;
+    public bool FeatureEnabled { get; set; }
+    public int MinArea { get; set; }
+    public int MaxArea { get; set; } = int.MaxValue;
+    public double MinLongSide { get; set; }
+    public double MaxLongSide { get; set; } = double.MaxValue;
+    public double MinShortSide { get; set; }
+    public double MaxShortSide { get; set; } = double.MaxValue;
+}
+
+/// <summary>檢測訓練參數。</summary>
+public sealed class DetectionTrainConfig
+{
+    public Training.ChannelMode ChannelMode { get; set; } = Training.ChannelMode.Color;
+    public int Epochs { get; set; } = 20;
+    public int BatchSize { get; set; } = 4;
+    public Training.TrainMode TrainMode { get; set; } = Training.TrainMode.Regular;
+    public DetectionArchitecture Architecture { get; set; } = DetectionArchitecture.Simple;
+    public bool HighPrecision { get; set; }
+    public int MaxSide { get; set; } = 512;
+    public int? CustomInputWidth { get; set; }
+    public int? CustomInputHeight { get; set; }
+    public int ExtraEpochs { get; set; }
+    public Training.GeometryAugmentConfig Geometry { get; set; } = new();
+    public Training.PreprocessAugmentConfig Preprocess { get; set; } = new();
+    public Training.ComputeDeviceMode DeviceMode { get; set; } = Training.ComputeDeviceMode.Auto;
+    public int CpuThreads { get; set; }
+    public int Seed { get; set; }
+
+    public void Clamp()
+    {
+        Epochs = Math.Clamp(Epochs, 1, 20000);
+        BatchSize = Math.Clamp(BatchSize, 1, 512);
+        MaxSide = Math.Clamp(MaxSide, 64, 99999);
+        ExtraEpochs = Math.Clamp(ExtraEpochs, 0, 20000);
+        Geometry ??= new Training.GeometryAugmentConfig();
+        Preprocess ??= new Training.PreprocessAugmentConfig();
+        Preprocess.Lighting = Math.Clamp(Preprocess.Lighting, 0, 2);
+        Preprocess.Contrast = Math.Clamp(Preprocess.Contrast, 0, 2);
+        Preprocess.Noise = Math.Clamp(Preprocess.Noise, 0, 2);
+        Preprocess.Sharpen = Math.Clamp(Preprocess.Sharpen, -1, 1);
+        Preprocess.ColorFilter = Math.Clamp(Preprocess.ColorFilter, 0, 2);
+        Preprocess.LightingGradient = Math.Clamp(Preprocess.LightingGradient, 0, 2);
+        if (ChannelMode == Training.ChannelMode.Grayscale)
+            Preprocess.ColorFilter = 0;
+        CpuThreads = CpuThreads <= 0 ? 0 : Math.Clamp(CpuThreads, 1, 256);
+        if (CustomInputWidth is int cw)
+            CustomInputWidth = Math.Clamp(cw, 32, 99999);
+        if (CustomInputHeight is int ch)
+            CustomInputHeight = Math.Clamp(ch, 32, 99999);
+    }
+}
+
+/// <summary>檢測推理與後處理參數。改閾值只重算，不重跑 GPU。</summary>
+public sealed class DetectionInferConfig
+{
+    public int BatchSize { get; set; } = 1;
+    public Training.InferMode InferMode { get; set; } = Training.InferMode.FastStart;
+    public double ConfidenceThreshold { get; set; } = 0.3;
+    public double MinObjectSize { get; set; } = 2;
+    public int MaxObjects { get; set; } = 100;
+    public double NmsIou { get; set; } = 0.5;
+    public List<DetectionClassThreshold> ClassThresholds { get; set; } = new();
+    public Training.ComputeDeviceMode DeviceMode { get; set; } = Training.ComputeDeviceMode.Auto;
+    public int CpuThreads { get; set; }
+
+    public void Clamp()
+    {
+        BatchSize = Math.Clamp(BatchSize, 1, 512);
+        ConfidenceThreshold = Math.Clamp(ConfidenceThreshold, 0, 1);
+        MinObjectSize = Math.Max(0, MinObjectSize);
+        MaxObjects = Math.Clamp(MaxObjects, 1, 10000);
+        NmsIou = Math.Clamp(NmsIou, 0.05, 0.95);
+        ClassThresholds ??= new List<DetectionClassThreshold>();
+        CpuThreads = CpuThreads <= 0 ? 0 : Math.Clamp(CpuThreads, 1, 256);
+        if (InferMode == Training.InferMode.FastStart)
+            BatchSize = Math.Max(1, BatchSize);
+    }
+
+    public bool UseFp16 => InferMode == Training.InferMode.UltraFast;
+
+    public string InferModeHonestyNote =>
+        "未連結 TensorRT。快速啟動＝批次 1／FP32；極速推理（高精度）＝較大批次／FP32；極速推理＝較大批次，且僅 CUDA 才用 FP16。CPU 一律 float32。";
+}
+
+/// <summary>原生推理快取（低閾值候選框，供即時重算）。</summary>
+public sealed class DetectionPredictionCache
+{
+    public string Format { get; set; } = "vzdetprd";
+    public int FormatVersion { get; set; } = 1;
+    public string ImageId { get; set; } = "";
+    public int Width { get; set; }
+    public int Height { get; set; }
+    public double ElapsedMs { get; set; }
+    public List<DetectionBox> RawBoxes { get; set; } = new();
+}
+
+/// <summary>續訓檢查點中繼資料。</summary>
+public sealed class ResumeMetaDocument
+{
+    public string Format { get; set; } = "vzresume";
+    public int FormatVersion { get; set; } = 1;
+    public string NodeId { get; set; } = "";
+    public string Module { get; set; } = "";
+    public int CompletedEpochs { get; set; }
+    public int TargetEpochs { get; set; }
+    public int Seed { get; set; }
+    public string Device { get; set; } = "";
+    public string DeviceMode { get; set; } = "";
+    public string Architecture { get; set; } = "";
+    public string WeightsFile { get; set; } = "";
+    public string OptimizerFile { get; set; } = "";
+    public List<Training.TrainingCurvePoint> Curves { get; set; } = new();
+}
+
+/// <summary>智能標注提案。</summary>
+public sealed class DetectionSmartProposal
+{
+    public bool Success { get; set; }
+    public string Message { get; set; } = "";
+    public DetectionBox? Box { get; set; }
+    public byte[] Mask { get; set; } = [];
+    public int Width { get; set; }
+    public int Height { get; set; }
+}
+
+/// <summary>操作結果。</summary>
+public sealed class DetectionOperationResult
+{
+    public bool Success { get; init; }
+    public string Message { get; init; } = "";
+
+    public static DetectionOperationResult Ok(string message) => new() { Success = true, Message = message };
+    public static DetectionOperationResult Fail(string message) => new() { Success = false, Message = message };
+}
+
+/// <summary>把分割 LabelClass 對應到檢測類別顯示。</summary>
+public static class DetectionPaletteConvert
+{
+    public static LabelPalette ToSegmentationPalette(DetectionPalette palette)
+    {
+        var dest = new LabelPalette
+        {
+            DrawingColor = palette.DrawingColor,
+            UseDefaultLabel = palette.UseDefaultLabel,
+            DefaultLabelId = palette.DefaultLabelId,
+            SelectedLabelId = palette.SelectedLabelId
+        };
+        foreach (var c in palette.Classes)
+        {
+            dest.Classes.Add(new LabelClass
+            {
+                Id = c.Id,
+                Name = c.Name,
+                Color = c.Color,
+                Visible = c.Visible
+            });
+        }
+
+        return dest;
+    }
+}

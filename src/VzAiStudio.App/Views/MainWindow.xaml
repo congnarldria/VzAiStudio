@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:VzAiStudio.App.Controls"
-        Title="VzAiStudio — 工業視覺工作站（第 7 階段：分割訓練、推理與評估）"
+        Title="VzAiStudio — 工業視覺工作站（第 8 階段：檢測與分類）"
         Width="1440"
         Height="900"
         MinWidth="1024"
@@ -87,6 +87,9 @@
                 <MenuItem Header="開啟視圖轉換器" Command="{Binding OpenSelectedNodeShellCommand}" />
                 <MenuItem Header="開啟分割標注工作區" Command="{Binding OpenSelectedNodeShellCommand}" />
                 <MenuItem Header="開啟分割訓練／測試／評估" Command="{Binding OpenSegmentationTrainingCommand}" />
+                <MenuItem Header="開啟檢測標注工作區" Command="{Binding OpenSelectedNodeShellCommand}" />
+                <MenuItem Header="開啟分類標注與樣本分佈" Command="{Binding OpenSelectedNodeShellCommand}" />
+                <MenuItem Header="開啟目前模組訓練／測試／評估" Command="{Binding OpenSegmentationTrainingCommand}" />
                 <MenuItem Header="綜合判定工具" Command="{Binding AddToolFromMenuCommand}" CommandParameter="integration" />
                 <MenuItem Header="流程演算法工具清單" Command="{Binding OpenToolCatalogCommand}" />
                 <Separator />
@@ -686,7 +689,7 @@
                         <DockPanel>
                             <TextBlock Text="標注與結果統計" FontWeight="SemiBold" FontSize="12.5" />
                             <TextBlock DockPanel.Dock="Right"
-                                       Text="標注請開啟分割工作區；訓練／測試／評估請開啟分割訓練視窗"
+                                       Text="標注請雙擊分割／檢測／分類節點；訓練／測試／評估請開啟對應訓練視窗"
                                        FontSize="11"
                                        Foreground="{StaticResource TextMutedBrush}"
                                        VerticalAlignment="Center" />
@@ -699,7 +702,7 @@
                             <Border Background="{StaticResource BgDeepBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="4" Padding="9,7" Margin="0,0,0,7">
                                 <StackPanel>
                                     <TextBlock Text="標籤 / 圖像 Tag / 視圖 Tag" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" />
-                                    <TextBlock Text="圖像 Tag 可在圖庫 Tag 按鈕或右鍵設定。視圖 Tag 請在視圖轉換器中對個別視圖指派。分割標注、標注管理、篩選與分佈請雙擊分割節點開啟工作區。" FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,4,0,0" TextWrapping="Wrap" />
+                                    <TextBlock Text="圖像 Tag 可在圖庫 Tag 按鈕或右鍵設定。視圖 Tag 請在視圖轉換器中對個別視圖指派。分割、檢測、分類標注請雙擊對應節點開啟工作區。" FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,4,0,0" TextWrapping="Wrap" />
                                     <Button Content="開啟 Tag 管理" Style="{StaticResource SubtleButtonStyle}" Margin="0,6,0,0" HorizontalAlignment="Left" Command="{Binding OpenTagManagerCommand}" />
                                 </StackPanel>
                             </Border>
@@ -724,7 +727,7 @@
                                     <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding GalleryCount}" FontSize="11.5" FontFamily="Consolas" Foreground="{StaticResource TextPrimaryBrush}" />
 
                                     <TextBlock Grid.Row="2" Grid.Column="0" Text="OK / NG 統計" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" Margin="0,3,0,0" />
-                                    <TextBlock Grid.Row="2" Grid.Column="1" Text="0 / 0（第 7 階段）" FontSize="11.5" FontFamily="Consolas, Microsoft JhengHei UI" Foreground="{StaticResource TextMutedBrush}" Margin="0,3,0,0" />
+                                    <TextBlock Grid.Row="2" Grid.Column="1" Text="0 / 0（第 8 階段）" FontSize="11.5" FontFamily="Consolas, Microsoft JhengHei UI" Foreground="{StaticResource TextMutedBrush}" Margin="0,3,0,0" />
 
                                     <TextBlock Grid.Row="3" Grid.Column="0" Text="單圖耗時" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" Margin="0,3,0,0" />
                                     <TextBlock Grid.Row="3" Grid.Column="1" Text="-- ms" FontSize="11.5" FontFamily="Consolas" Foreground="{StaticResource TextMutedBrush}" Margin="0,3,0,0" />

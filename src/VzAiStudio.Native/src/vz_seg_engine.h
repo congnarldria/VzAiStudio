@@ -30,4 +30,36 @@ EngineResult infer_segmentation(
     int out_prob_len);
 EngineResult run_self_test(const std::string& work_dir);
 
+EngineResult train_detection(
+    const std::string& config_json,
+    const std::string& samples_json,
+    const std::string& output_dir,
+    volatile int* stop_flag,
+    vz_progress_cb progress,
+    void* user);
+EngineResult infer_detection(
+    const std::string& config_json,
+    const unsigned char* image,
+    int width,
+    int height,
+    int channels);
+EngineResult run_detection_self_test(const std::string& work_dir);
+
+EngineResult train_classification(
+    const std::string& config_json,
+    const std::string& samples_json,
+    const std::string& output_dir,
+    volatile int* stop_flag,
+    vz_progress_cb progress,
+    void* user);
+EngineResult infer_classification(
+    const std::string& config_json,
+    const unsigned char* image,
+    int width,
+    int height,
+    int channels,
+    float* out_cam,
+    int out_cam_len);
+EngineResult run_classification_self_test(const std::string& work_dir);
+
 }  // namespace vz

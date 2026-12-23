@@ -1,0 +1,482 @@
+using System.Text;
+using System.Text.Json;
+using VzAiStudio.Core.Detection;
+using VzAiStudio.Core.Exceptions;
+using VzAiStudio.Core.Flow;
+using VzAiStudio.Core.Format;
+using VzAiStudio.Core.IO;
+using VzAiStudio.Core.Models;
+using VzAiStudio.Core.Services;
+
+namespace VzAiStudio.Core.Training;
+
+/// <summary>檢測模型持久化、訓練、續訓、推理快取與閾值重算。</summary>
+public sealed class DetectionTrainingService
+{
+    public const string TypeId = "detection";
+    private readonly NativeSegmentationBridge _native;
+
+    public DetectionTrainingService(NativeSegmentationBridge? native = null)
+    {
+        _native = native ?? new NativeSegmentationBridge();
+    }
+
+    public NativeSegmentationBridge Native => _native;
+
+    public static string NodeDir(string projectRoot, string nodeId)
+    {
+        var safeId = SegmentationService.ValidateId(nodeId, "檢測節點識別碼");
+        return PathGuard.ResolveInside(ProjectLayout.ModelsDir(projectRoot), safeId, "檢測節點識別碼");
+    }
+
+    public static string DeletedArchiveDir(string projectRoot, string nodeId)
+    {
+        var safeId = SegmentationService.ValidateId(nodeId, "檢測節點識別碼");
+        var dir = Path.Combine(ProjectLayout.TempDir(projectRoot), StudioFormat.DeletedModelsFolderName);
+        return PathGuard.ResolveInside(dir, safeId, "已刪除檢測模型識別碼");
+    }
+
+    public void EnsureNodeDir(string projectRoot, string nodeId) => Directory.CreateDirectory(NodeDir(projectRoot, nodeId));
+
+    public DatasetSplitDocument LoadSplitOrDefault(string projectRoot, string nodeId)
+    {
+        var path = Path.Combine(NodeDir(projectRoot, nodeId), StudioFormat.SplitFileName);
+        if (!File.Exists(path))
+            return new DatasetSplitDocument { NodeId = nodeId };
+        var doc = JsonFileStore.Read<DatasetSplitDocument>(path, "資料劃分檔");
+        doc.TrainImageIds ??= [];
+        doc.TestImageIds ??= [];
+        doc.RecommendedImageIds ??= [];
+        return doc;
+    }
+
+    public void SaveSplit(string projectRoot, DatasetSplitDocument document)
+    {
+        document.NodeId = SegmentationService.ValidateId(document.NodeId, "檢測節點識別碼");
+        document.Format = StudioFormat.SplitFormatId;
+        EnsureNodeDir(projectRoot, document.NodeId);
+        JsonFileStore.Write(Path.Combine(NodeDir(projectRoot, document.NodeId), StudioFormat.SplitFileName), document);
+    }
+
+    public DetectionInferConfig LoadThresholdsOrDefault(string projectRoot, string nodeId)
+    {
+        var path = Path.Combine(NodeDir(projectRoot, nodeId), StudioFormat.ThresholdsFileName);
+        if (!File.Exists(path))
+            return new DetectionInferConfig();
+        var cfg = JsonFileStore.Read<DetectionInferConfig>(path, "檢測閾值檔");
+        cfg.Clamp();
+        return cfg;
+    }
+
+    public void SaveThresholds(string projectRoot, string nodeId, DetectionInferConfig config)
+    {
+        config.Clamp();
+        EnsureNodeDir(projectRoot, nodeId);
+        JsonFileStore.Write(Path.Combine(NodeDir(projectRoot, nodeId), StudioFormat.ThresholdsFileName), config);
+    }
+
+    public DetectionPredictionCache? TryLoadPrediction(string projectRoot, string nodeId, string imageId)
+    {
+        var path = PredictionPath(projectRoot, nodeId, imageId);
+        if (!File.Exists(path))
+            return null;
+        return JsonFileStore.Read<DetectionPredictionCache>(path, "檢測推理快取");
+    }
+
+    public void SavePrediction(string projectRoot, string nodeId, DetectionPredictionCache cache)
+    {
+        var path = PredictionPath(projectRoot, nodeId, cache.ImageId);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        JsonFileStore.Write(path, cache);
+    }
+
+    public List<DetectionBox> RecalcFromCache(string projectRoot, string nodeId, string imageId, DetectionInferConfig infer)
+    {
+        var cache = TryLoadPrediction(projectRoot, nodeId, imageId)
+                    ?? throw new StudioException("沒有檢測推理快取，無法只改閾值重算。請先執行推理。");
+        return DetectionNmsEngine.Apply(cache.RawBoxes, infer);
+    }
+
+    public NativeCallResult Train(
+        OpenProjectState project,
+        string nodeId,
+        DetectionTrainConfig config,
+        IReadOnlyList<DetectionTrainSample> samples,
+        Func<bool>? shouldStop = null,
+        Action<int, int, double, double, double>? progress = null)
+    {
+        config.Clamp();
+        RequireNode(project, nodeId);
+        var ready = _native.EnsureReadyForCompute();
+        if (!ready.Success)
+            return ready;
+        var probe = _native.Probe();
+        var device = ComputeDeviceSelector.Resolve(config.DeviceMode, probe.CudaAvailable, false, config.CpuThreads);
+        if (!device.Success)
+            return new NativeCallResult { Success = false, Message = device.Message };
+        if (samples.Count == 0)
+            return new NativeCallResult { Success = false, Message = "沒有檢測訓練樣本。" };
+
+        EnsureNodeDir(project.RootPath, nodeId);
+        var dir = NodeDir(project.RootPath, nodeId);
+        if (config.TrainMode == TrainMode.Resume &&
+            !ResumeCheckpointStore.CanResume(dir, StudioFormat.DetectionWeightsFileName, StudioFormat.DetectionOptimizerFileName))
+        {
+            return new NativeCallResult { Success = false, Message = "找不到完整續訓檢查點（model.vzdet.pt、optim.vzdet.pt、resume-meta.json），無法繼續訓練。" };
+        }
+
+        var work = Path.Combine(ProjectLayout.TempDir(project.RootPath), "train-det-" + nodeId);
+        Directory.CreateDirectory(work);
+        var sampleJson = WriteSamples(work, samples);
+        var first = samples[0];
+        var size = ResolveInput(config, first.Width, first.Height);
+        int numClasses = Math.Max(1, samples.SelectMany(s => s.Boxes).Select(b => (int)b.ClassId).DefaultIfEmpty(1).Max());
+        var json = BuildTrainJson(config, numClasses, size.w, size.h, dir, device);
+        var result = _native.TrainDetection(json, sampleJson, dir, shouldStop, progress);
+        if (!result.Success)
+            return result;
+
+        PersistTrainResult(project.RootPath, nodeId, config, result, device);
+        return result;
+    }
+
+    public NativeCallResult InferImage(
+        OpenProjectState project,
+        string nodeId,
+        string imageId,
+        byte[] image,
+        int width,
+        int height,
+        int channels,
+        DetectionInferConfig infer,
+        DetectionTrainConfig? hint = null)
+    {
+        RequireNode(project, nodeId);
+        infer.Clamp();
+        var weights = Path.Combine(NodeDir(project.RootPath, nodeId), StudioFormat.DetectionWeightsFileName);
+        if (!File.Exists(weights))
+            return new NativeCallResult { Success = false, Message = "尚未訓練檢測模型，無法推理。" };
+        var ready = _native.EnsureReadyForCompute();
+        if (!ready.Success)
+            return ready;
+        var probe = _native.Probe();
+        var device = ComputeDeviceSelector.Resolve(infer.DeviceMode, probe.CudaAvailable, infer.UseFp16, infer.CpuThreads);
+        if (!device.Success)
+            return new NativeCallResult { Success = false, Message = device.Message };
+
+        var metaPath = Path.Combine(NodeDir(project.RootPath, nodeId), StudioFormat.ModelMetaFileName);
+        int numClasses = 1, iw = 256, ih = 256;
+        string arch = "Simple";
+        bool hp = false;
+        if (File.Exists(metaPath))
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(metaPath));
+            var root = doc.RootElement;
+            numClasses = root.TryGetProperty("numClasses", out var nc) ? nc.GetInt32() : 1;
+            iw = root.TryGetProperty("inputWidth", out var w) ? w.GetInt32() : 256;
+            ih = root.TryGetProperty("inputHeight", out var h) ? h.GetInt32() : 256;
+            arch = root.TryGetProperty("architecture", out var a) ? a.GetString() ?? "Simple" : "Simple";
+            hp = root.TryGetProperty("highPrecision", out var hpv) && hpv.GetBoolean();
+        }
+
+        bool fp16 = ComputeDeviceSelector.ShouldUseFp16(device.Resolved, infer.UseFp16);
+        var cfg = $$"""
+            {
+              "weights": "{{Escape(weights)}}",
+              "architecture": "{{arch}}",
+              "highPrecision": {{(hp ? "true" : "false")}},
+              "channelMode": "{{(hint?.ChannelMode == ChannelMode.Grayscale ? "Gray" : "Color")}}",
+              "numClasses": {{numClasses}},
+              "inputWidth": {{iw}},
+              "inputHeight": {{ih}},
+              "inferMode": "{{infer.InferMode}}",
+              "batchSize": {{infer.BatchSize}},
+              "useFp16": {{(fp16 ? "true" : "false")}},
+              "deviceMode": "{{DeviceModeName(infer.DeviceMode)}}",
+              "cpuThreads": {{device.CpuThreads}},
+              "scoreFloor": 0.05
+            }
+            """;
+        var call = _native.InferDetection(cfg, image, width, height, channels);
+        if (!call.Success)
+            return call;
+
+        var cache = ParseDetectionCache(imageId, width, height, call.Json);
+        SavePrediction(project.RootPath, nodeId, cache);
+        return call;
+    }
+
+    public void ArchiveDeletedNode(string projectRoot, string nodeId)
+    {
+        var source = NodeDir(projectRoot, nodeId);
+        if (!Directory.Exists(source))
+            return;
+        var dest = DeletedArchiveDir(projectRoot, nodeId);
+        Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+        if (Directory.Exists(dest))
+            Directory.Delete(dest, recursive: true);
+        Directory.Move(source, dest);
+    }
+
+    public void RestoreDeletedNode(string projectRoot, string nodeId)
+    {
+        var archive = DeletedArchiveDir(projectRoot, nodeId);
+        if (!Directory.Exists(archive))
+            return;
+        Directory.CreateDirectory(ProjectLayout.ModelsDir(projectRoot));
+        var dest = NodeDir(projectRoot, nodeId);
+        if (Directory.Exists(dest))
+            Directory.Delete(dest, recursive: true);
+        Directory.Move(archive, dest);
+    }
+
+    public void SyncWithFlow(OpenProjectState project)
+    {
+        var live = project.Flow.Nodes.Where(n => string.Equals(n.TypeId, TypeId, StringComparison.OrdinalIgnoreCase)).Select(n => n.Id)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var modelsDir = ProjectLayout.ModelsDir(project.RootPath);
+        if (Directory.Exists(modelsDir))
+        {
+            foreach (var dir in Directory.GetDirectories(modelsDir))
+            {
+                var nodeId = Path.GetFileName(dir);
+                if (!live.Contains(nodeId) && File.Exists(Path.Combine(dir, StudioFormat.DetectionWeightsFileName)))
+                    ArchiveDeletedNode(project.RootPath, nodeId);
+            }
+        }
+
+        foreach (var nodeId in live)
+            RestoreDeletedNode(project.RootPath, nodeId);
+    }
+
+    private void PersistTrainResult(string projectRoot, string nodeId, DetectionTrainConfig config, NativeCallResult result, ComputeDeviceDecision device)
+    {
+        using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(result.Json) ? "{}" : result.Json);
+        var root = doc.RootElement;
+        var curves = new TrainingCurveDocument { NodeId = nodeId };
+        if (root.TryGetProperty("curves", out var arr) && arr.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var p in arr.EnumerateArray())
+            {
+                curves.Points.Add(new TrainingCurvePoint
+                {
+                    Epoch = p.GetProperty("epoch").GetInt32(),
+                    Loss = p.GetProperty("loss").GetDouble(),
+                    PixelRecall = p.TryGetProperty("recall", out var r) ? r.GetDouble() : 0,
+                    PixelPrecision = p.TryGetProperty("precision", out var pr) ? pr.GetDouble() : 0,
+                    ElapsedMs = p.TryGetProperty("elapsedMs", out var em) ? em.GetDouble() : 0
+                });
+            }
+        }
+
+        if (curves.Points.Count == 0)
+            throw new StudioException("檢測訓練沒有產生真實曲線，已拒絕寫入假結果。");
+
+        JsonFileStore.Write(Path.Combine(NodeDir(projectRoot, nodeId), StudioFormat.CurvesFileName), curves);
+        int finished = root.TryGetProperty("epochsFinished", out var ef) ? ef.GetInt32() : curves.Points.Count;
+        int target = root.TryGetProperty("targetEpochs", out var te) ? te.GetInt32() : config.Epochs;
+        var meta = new
+        {
+            format = "vzmodel",
+            formatVersion = 1,
+            nodeId,
+            architecture = config.Architecture.ToString(),
+            highPrecision = config.HighPrecision,
+            channelMode = config.ChannelMode == ChannelMode.Grayscale ? "Gray" : "Color",
+            numClasses = root.TryGetProperty("numClasses", out var nc) ? nc.GetInt32() : 1,
+            inputWidth = root.TryGetProperty("inputWidth", out var iw) ? iw.GetInt32() : 256,
+            inputHeight = root.TryGetProperty("inputHeight", out var ih) ? ih.GetInt32() : 256,
+            weightsFile = StudioFormat.DetectionWeightsFileName,
+            device = device.Resolved == ComputeDeviceMode.Cuda ? "CUDA" : "CPU",
+            trainedUtc = DateTimeOffset.UtcNow,
+            epochsFinished = finished
+        };
+        JsonFileStore.Write(Path.Combine(NodeDir(projectRoot, nodeId), StudioFormat.ModelMetaFileName), meta);
+
+        var resume = new ResumeMetaDocument
+        {
+            NodeId = nodeId,
+            Module = "detection",
+            CompletedEpochs = finished,
+            TargetEpochs = target,
+            Seed = root.TryGetProperty("seed", out var sd) ? sd.GetInt32() : config.Seed,
+            Device = meta.device,
+            DeviceMode = DeviceModeName(config.DeviceMode),
+            Architecture = config.Architecture.ToString(),
+            WeightsFile = StudioFormat.DetectionWeightsFileName,
+            OptimizerFile = StudioFormat.DetectionOptimizerFileName,
+            Curves = curves.Points
+        };
+        ResumeCheckpointStore.Save(NodeDir(projectRoot, nodeId), resume);
+
+        var split = LoadSplitOrDefault(projectRoot, nodeId);
+        var fp = $"{meta.architecture}|{meta.highPrecision}|{meta.channelMode}|{meta.inputWidth}x{meta.inputHeight}|{finished}|{meta.trainedUtc:O}";
+        DatasetSplitService.ClearRecommendationsIfModelChanged(split, fp);
+        SaveSplit(projectRoot, split);
+    }
+
+    private static DetectionPredictionCache ParseDetectionCache(string imageId, int width, int height, string json)
+    {
+        var cache = new DetectionPredictionCache { ImageId = imageId, Width = width, Height = height };
+        using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(json) ? "{}" : json);
+        var root = doc.RootElement;
+        cache.ElapsedMs = root.TryGetProperty("elapsedMs", out var e) ? e.GetDouble() : 0;
+        if (root.TryGetProperty("boxes", out var boxes) && boxes.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var b in boxes.EnumerateArray())
+            {
+                cache.RawBoxes.Add(new DetectionBox
+                {
+                    ClassId = (byte)(b.TryGetProperty("classId", out var c) ? c.GetInt32() : 1),
+                    Score = b.TryGetProperty("score", out var s) ? s.GetDouble() : 0,
+                    X = b.TryGetProperty("x", out var x) ? x.GetDouble() : 0,
+                    Y = b.TryGetProperty("y", out var y) ? y.GetDouble() : 0,
+                    Width = b.TryGetProperty("w", out var w) ? w.GetDouble() : 0,
+                    Height = b.TryGetProperty("h", out var h) ? h.GetDouble() : 0
+                });
+            }
+        }
+
+        return cache;
+    }
+
+    private static (int w, int h) ResolveInput(DetectionTrainConfig config, int imageW, int imageH)
+    {
+        if (config.CustomInputWidth is > 0 && config.CustomInputHeight is > 0)
+            return (config.CustomInputWidth.Value, config.CustomInputHeight.Value);
+        int maxSide = config.HighPrecision ? Math.Max(config.MaxSide, 768) : config.MaxSide;
+        maxSide = Math.Clamp(maxSide, 64, 2048);
+        if (imageW <= 0 || imageH <= 0)
+            return (Math.Min(256, maxSide), Math.Min(256, maxSide));
+        double scale = Math.Min(1.0, maxSide / (double)Math.Max(imageW, imageH));
+        int w = Math.Max(32, (int)Math.Round(imageW * scale));
+        int h = Math.Max(32, (int)Math.Round(imageH * scale));
+        w = (w + 15) / 16 * 16;
+        h = (h + 15) / 16 * 16;
+        return (w, h);
+    }
+
+    private static string WriteSamples(string work, IReadOnlyList<DetectionTrainSample> samples)
+    {
+        var sb = new StringBuilder();
+        sb.Append("{\"samples\":[");
+        for (int i = 0; i < samples.Count; i++)
+        {
+            var s = samples[i];
+            var id = string.IsNullOrWhiteSpace(s.ImageId) ? i.ToString() : SegmentationService.ValidateId(s.ImageId, "影像識別碼");
+            var imagePath = Path.Combine(work, id + ".rgb");
+            var ignorePath = Path.Combine(work, id + ".ign");
+            File.WriteAllBytes(imagePath, s.Image);
+            File.WriteAllBytes(ignorePath, s.Ignore);
+            if (i > 0) sb.Append(',');
+            sb.Append('{');
+            sb.Append("\"width\":").Append(s.Width).Append(',');
+            sb.Append("\"height\":").Append(s.Height).Append(',');
+            sb.Append("\"channels\":").Append(s.Channels).Append(',');
+            sb.Append("\"imagePath\":\"").Append(Escape(imagePath)).Append("\",");
+            sb.Append("\"ignorePath\":\"").Append(Escape(ignorePath)).Append("\",");
+            sb.Append("\"boxes\":[");
+            for (int b = 0; b < s.Boxes.Count; b++)
+            {
+                var box = s.Boxes[b];
+                if (b > 0) sb.Append(',');
+                sb.Append("{\"classId\":").Append(box.ClassId)
+                    .Append(",\"x\":").Append(box.X.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                    .Append(",\"y\":").Append(box.Y.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                    .Append(",\"w\":").Append(box.Width.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                    .Append(",\"h\":").Append(box.Height.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                    .Append('}');
+            }
+
+            sb.Append("]}");
+        }
+
+        sb.Append("]}");
+        return sb.ToString();
+    }
+
+    private static string BuildTrainJson(DetectionTrainConfig config, int numClasses, int w, int h, string dir, ComputeDeviceDecision device)
+    {
+        var g = config.Geometry;
+        var p = config.Preprocess;
+        int epochs = config.TrainMode == TrainMode.Resume && config.ExtraEpochs > 0
+            ? config.ExtraEpochs
+            : config.Epochs;
+        return $$"""
+            {
+              "architecture": "{{config.Architecture}}",
+              "highPrecision": {{(config.HighPrecision ? "true" : "false")}},
+              "trainMode": "{{config.TrainMode}}",
+              "resume": {{(config.TrainMode == TrainMode.Resume ? "true" : "false")}},
+              "channelMode": "{{(config.ChannelMode == ChannelMode.Grayscale ? "Gray" : "Color")}}",
+              "epochs": {{epochs}},
+              "batchSize": {{config.BatchSize}},
+              "inputWidth": {{w}},
+              "inputHeight": {{h}},
+              "numClasses": {{numClasses}},
+              "seed": {{config.Seed}},
+              "deviceMode": "{{DeviceModeName(config.DeviceMode)}}",
+              "cpuThreads": {{device.CpuThreads}},
+              "weightsOut": "{{Escape(Path.Combine(dir, StudioFormat.DetectionWeightsFileName))}}",
+              "optimizerOut": "{{Escape(Path.Combine(dir, StudioFormat.DetectionOptimizerFileName))}}",
+              "geometry": {
+                "flipVertical": {{(g.FlipVertical ? "true" : "false")}},
+                "flipHorizontal": {{(g.FlipHorizontal ? "true" : "false")}},
+                "rotate90": {{(g.Rotate90 ? "true" : "false")}},
+                "rotate180": {{(g.Rotate180 ? "true" : "false")}},
+                "cropOverflow": {{(g.CropOverflow ? "true" : "false")}},
+                "slightRotate": {{(g.SlightRotate ? "true" : "false")}},
+                "shiftVertical": {{(g.ShiftVertical ? "true" : "false")}},
+                "shiftHorizontal": {{(g.ShiftHorizontal ? "true" : "false")}},
+                "scale": {{(g.Scale ? "true" : "false")}},
+                "distort": {{(g.Distort ? "true" : "false")}}
+              },
+              "preprocess": {
+                "lighting": {{p.Lighting.ToString(System.Globalization.CultureInfo.InvariantCulture)}},
+                "contrast": {{p.Contrast.ToString(System.Globalization.CultureInfo.InvariantCulture)}},
+                "noise": {{p.Noise.ToString(System.Globalization.CultureInfo.InvariantCulture)}},
+                "sharpen": {{p.Sharpen.ToString(System.Globalization.CultureInfo.InvariantCulture)}},
+                "colorFilter": {{p.ColorFilter.ToString(System.Globalization.CultureInfo.InvariantCulture)}},
+                "lightingGradient": {{p.LightingGradient.ToString(System.Globalization.CultureInfo.InvariantCulture)}}
+              }
+            }
+            """;
+    }
+
+    private static string PredictionPath(string projectRoot, string nodeId, string imageId)
+    {
+        var image = SegmentationService.ValidateId(imageId, "影像識別碼");
+        var dir = Path.Combine(NodeDir(projectRoot, nodeId), StudioFormat.PredictionsFolderName);
+        return PathGuard.ResolveInside(dir, image + StudioFormat.DetectionPredictionSuffix, "檢測推理快取檔名");
+    }
+
+    private static string DeviceModeName(ComputeDeviceMode mode) => mode switch
+    {
+        ComputeDeviceMode.Cuda => "cuda",
+        ComputeDeviceMode.Cpu => "cpu",
+        _ => "auto"
+    };
+
+    private static string Escape(string s) => s.Replace("\\", "\\\\").Replace("\"", "\\\"");
+
+    private static void RequireNode(OpenProjectState project, string nodeId)
+    {
+        var node = FlowGraph.FindNode(project.Flow, nodeId);
+        if (node is null)
+            throw new StudioException("找不到指定的檢測節點。");
+        if (!string.Equals(node.TypeId, TypeId, StringComparison.OrdinalIgnoreCase))
+            throw new StudioException("只有檢測節點可以訓練或推理。");
+    }
+}
+
+/// <summary>檢測訓練樣本。</summary>
+public sealed class DetectionTrainSample
+{
+    public string ImageId { get; set; } = "";
+    public int Width { get; set; }
+    public int Height { get; set; }
+    public int Channels { get; set; } = 3;
+    public byte[] Image { get; set; } = [];
+    public byte[] Ignore { get; set; } = [];
+    public List<DetectionBox> Boxes { get; set; } = new();
+}

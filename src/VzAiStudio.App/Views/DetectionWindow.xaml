@@ -1,0 +1,86 @@
+<Window x:Class="VzAiStudio.App.Views.DetectionWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:VzAiStudio.App.Controls"
+        Title="檢測標注工作區"
+        Width="1480" Height="900" MinWidth="1180" MinHeight="720"
+        WindowStartupLocation="CenterOwner"
+        Background="{StaticResource BgDeepBrush}"
+        Foreground="{StaticResource TextPrimaryBrush}">
+    <DockPanel>
+        <Border DockPanel.Dock="Top" Background="{StaticResource BgPanelBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="0,0,0,1" Padding="10,8">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Content="返回主流程" Style="{StaticResource SubtleButtonStyle}" Command="{Binding BackCommand}" MinWidth="96" />
+                <StackPanel>
+                    <TextBlock Text="{Binding NodeTitle}" FontSize="16" FontWeight="SemiBold" />
+                    <TextBlock Text="第 8 階段：自由框、標準框、不學習區、純影像智能標注。" Foreground="{StaticResource TextMutedBrush}" FontSize="11.5" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+        <Border DockPanel.Dock="Top" Background="{StaticResource BgElevatedBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="0,0,0,1" Padding="8,6">
+            <WrapPanel>
+                <Button Content="自由框" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding ToolCommand}" CommandParameter="FreeBox" />
+                <Button Content="標準框" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding ToolCommand}" CommandParameter="StandardBox" />
+                <Button Content="不學習區" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding ToolCommand}" CommandParameter="IgnoreBrush" />
+                <Button Content="智能前景" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding ToolCommand}" CommandParameter="SmartForeground" />
+                <Button Content="智能背景" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding ToolCommand}" CommandParameter="SmartBackground" />
+                <Button Content="選取" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding ToolCommand}" CommandParameter="Select" />
+                <Button Content="平移" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,8,4" Command="{Binding ToolCommand}" CommandParameter="Pan" />
+                <Button Content="套用智能標注" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,4,4" Command="{Binding ApplySmartCommand}" />
+                <Button Content="復原" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding UndoCommand}" />
+                <Button Content="重做" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,8,4" Command="{Binding RedoCommand}" />
+                <Button Content="保存" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,4,4" Command="{Binding SaveCommand}" />
+                <Button Content="保存並跳轉" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding SaveAndNextCommand}" />
+                <Button Content="保存為 OK 並跳轉" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding SaveOkAndNextCommand}" />
+                <Button Content="保存測試結果為標注" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding SaveTestResultCommand}" />
+                <Button Content="訓練／測試／評估" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,4,4" Command="{Binding OpenTrainingCommand}" />
+                <Button Content="適應視窗" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding FitCommand}" />
+            </WrapPanel>
+        </Border>
+        <Border DockPanel.Dock="Bottom" Background="{StaticResource BgPanelBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="0,1,0,0" Padding="10,4">
+            <TextBlock Text="{Binding StatusText}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11.5" />
+        </Border>
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="240" />
+                <ColumnDefinition Width="4" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="4" />
+                <ColumnDefinition Width="320" />
+            </Grid.ColumnDefinitions>
+            <DockPanel Grid.Column="0" Margin="8">
+                <TextBlock DockPanel.Dock="Top" Text="圖像清單" FontWeight="SemiBold" Margin="0,0,0,6" />
+                <ListBox ItemsSource="{Binding Images}" DisplayMemberPath="DisplayText" SelectedItem="{Binding SelectedImage}" />
+            </DockPanel>
+            <GridSplitter Grid.Column="1" Width="4" />
+            <DockPanel Grid.Column="2" Margin="4">
+                <TextBlock DockPanel.Dock="Top" Text="{Binding SmartHint}" TextWrapping="Wrap" Foreground="{StaticResource TextMutedBrush}" FontSize="11" Margin="0,0,0,4" />
+                <controls:DetectionCanvasControl x:Name="Canvas" />
+            </DockPanel>
+            <GridSplitter Grid.Column="3" Width="4" />
+            <TabControl Grid.Column="4" Margin="8">
+                <TabItem Header="標籤">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8">
+                        <StackPanel>
+                            <CheckBox Content="使用預設標籤" IsChecked="{Binding UseDefaultLabel}" Margin="0,0,0,8" />
+                            <TextBlock Text="勾選控制可見性。標籤顏色不可重複。" Foreground="{StaticResource TextMutedBrush}" FontSize="11" TextWrapping="Wrap" />
+                            <ListBox ItemsSource="{Binding Labels}" DisplayMemberPath="DisplayText" SelectedItem="{Binding SelectedLabel}" Height="160" MouseDoubleClick="OnLabelDoubleClick" />
+                            <Label Content="名稱" /><TextBox Text="{Binding NewLabelName}" />
+                            <Label Content="唯一顏色（#RRGGBB）" /><TextBox Text="{Binding NewLabelColor}" />
+                            <Button Content="新增類別" Style="{StaticResource SubtleButtonStyle}" Margin="0,8,0,4" Command="{Binding AddLabelCommand}" />
+                            <Button Content="修改顏色" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,0,8" Command="{Binding RecolorLabelCommand}" />
+                            <Label Content="繪製過程顏色" /><TextBox Text="{Binding DrawingColor}" />
+                            <Button Content="套用繪製過程顏色" Style="{StaticResource SubtleButtonStyle}" Margin="0,8,0,8" Command="{Binding ApplyDrawingColorCommand}" />
+                            <Label Content="邊線寬度" /><TextBox Text="{Binding StrokeWidth}" />
+                            <Label Content="標準框寬" /><TextBox Text="{Binding StandardWidth}" />
+                            <Label Content="標準框高" /><TextBox Text="{Binding StandardHeight}" />
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+                <TabItem Header="框清單">
+                    <ListBox Margin="8" ItemsSource="{Binding BoxList}" />
+                </TabItem>
+            </TabControl>
+        </Grid>
+    </DockPanel>
+</Window>

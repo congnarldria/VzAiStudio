@@ -15,6 +15,9 @@ public static class StudioFormat
     public const string FlowFormatId = "vzflow";
     public const string ViewFormatId = "vzview";
     public const string SegmentationFormatId = "vzseg";
+    public const string DetectionFormatId = "vzdet";
+    public const string ClassificationFormatId = "vzcls";
+    public const string ResumeFormatId = "vzresume";
     public const string SplitFormatId = "vzsplit";
     public const string ModelFormatId = "vzmodel";
     public const string CurveFormatId = "vzcurve";
@@ -34,6 +37,16 @@ public static class StudioFormat
     public const string VersionFlowFileName = "flow.vzflow.json";
     public const string ViewFileSuffix = ".vzview.json";
     public const string SegmentationDocumentFileName = "palette.vzseg.json";
+    public const string DetectionDocumentFileName = "palette.vzdet.json";
+    public const string ClassificationDocumentFileName = "palette.vzcls.json";
+    public const string DetectionBoxSuffix = ".vzbox.json";
+    public const string DetectionWeightsFileName = "model.vzdet.pt";
+    public const string DetectionOptimizerFileName = "optim.vzdet.pt";
+    public const string ClassificationWeightsFileName = "model.vzcls.pt";
+    public const string ClassificationOptimizerFileName = "optim.vzcls.pt";
+    public const string ResumeMetaFileName = "resume-meta.json";
+    public const string DetectionPredictionSuffix = ".vzdetprd.json";
+    public const string ClassificationPredictionSuffix = ".vzclsprd.json";
     public const string DefectMaskSuffix = ".defect.vzrle";
     public const string FocusMaskSuffix = ".focus.vzrle";
     public const string IgnoreMaskSuffix = ".ignore.vzrle";

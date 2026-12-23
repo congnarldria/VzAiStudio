@@ -14,7 +14,10 @@ public enum TrainMode
     Regular = 0,
 
     /// <summary>增量訓練：從既有權重接續。</summary>
-    Incremental = 1
+    Incremental = 1,
+
+    /// <summary>中斷續訓：載入權重、優化器與曲線，從停下的 epoch 接續。</summary>
+    Resume = 2
 }
 
 /// <summary>分割模型架構。</summary>

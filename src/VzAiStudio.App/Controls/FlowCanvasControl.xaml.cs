@@ -392,9 +392,15 @@ public partial class FlowCanvasControl : UserControl
                 ? "開啟視圖轉換器"
                 : string.Equals(node.TypeId, "segment", StringComparison.OrdinalIgnoreCase)
                     ? "開啟分割標注工作區"
-                    : "打開節點面板",
+                    : string.Equals(node.TypeId, "detection", StringComparison.OrdinalIgnoreCase)
+                        ? "開啟檢測標注工作區"
+                        : string.Equals(node.TypeId, "classify", StringComparison.OrdinalIgnoreCase)
+                            ? "開啟分類標注與樣本分佈"
+                            : "打開節點面板",
             () => RequestOpenShell?.Invoke(node.Id)));
-        if (string.Equals(node.TypeId, "segment", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(node.TypeId, "segment", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(node.TypeId, "detection", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(node.TypeId, "classify", StringComparison.OrdinalIgnoreCase))
             menu.Items.Add(CreateMenu("開啟訓練／測試／評估", () => RequestOpenTraining?.Invoke(node.Id)));
         menu.IsOpen = true;
         e.Handled = true;
