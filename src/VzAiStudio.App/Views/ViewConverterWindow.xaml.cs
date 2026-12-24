@@ -15,10 +15,10 @@ public partial class ViewConverterWindow : Window
 {
     private readonly ViewConverterViewModel _vm;
 
-    public ViewConverterWindow(StudioSession session, string nodeId)
+    public ViewConverterWindow(StudioSession session, string nodeId, bool suppressAppliedPopup = false)
     {
         InitializeComponent();
-        _vm = new ViewConverterViewModel(session, nodeId);
+        _vm = new ViewConverterViewModel(session, nodeId, suppressAppliedPopup);
         DataContext = _vm;
         _vm.RequestRefresh += RefreshCanvas;
         _vm.RequestFit += () => Canvas.FitToWindow();
@@ -118,3 +118,4 @@ public partial class ViewConverterWindow : Window
         }
     }
 }
+

@@ -1,8 +1,9 @@
 <UserControl x:Class="VzAiStudio.App.Controls.LocationCanvasControl"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             Background="{StaticResource BgCanvasBrush}"
+             Background="Transparent"
              Focusable="True"
              ClipToBounds="True">
+    <!-- 不可設不透明 Background：UserControl 預設範本的 Border 會把它畫在 OnRender 之上，蓋住影像與標註；背景已由 OnRender 自行繪製 BgCanvasBrush，因此這裡設為 Transparent。 -->
     <Grid />
 </UserControl>

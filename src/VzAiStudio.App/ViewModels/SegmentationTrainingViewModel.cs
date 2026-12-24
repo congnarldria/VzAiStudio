@@ -425,7 +425,7 @@ public sealed class SegmentationTrainingViewModel : ViewModelBase
         {
             if (!_session.Training.HasPrediction(project.RootPath, _nodeId, image.Id))
                 continue;
-            var canvas = _session.Segmentations.LoadCanvas(project.RootPath, _nodeId, image.Id, ViewClipBuilder.FullViewId,
+            var canvas = LoadTrainingCanvas(project, image.Id,
                 Math.Max(1, image.Width), Math.Max(1, image.Height));
             var editor = new SegmentationEditorState(_labels, canvas);
             var result = SaveTestResultAsLabel.Execute(
@@ -448,7 +448,7 @@ public sealed class SegmentationTrainingViewModel : ViewModelBase
         {
             if (image.Width <= 0 || image.Height <= 0)
                 continue;
-            var canvas = _session.Segmentations.LoadCanvas(project.RootPath, _nodeId, image.Id, ViewClipBuilder.FullViewId, image.Width, image.Height);
+            var canvas = LoadTrainingCanvas(project, image.Id, image.Width, image.Height);
             ushort[] pred = new ushort[image.Width * image.Height];
             if (_session.Training.HasPrediction(project.RootPath, _nodeId, image.Id))
                 pred = _session.Training.RecalcFromCache(project.RootPath, _nodeId, image.Id, _infer).Mask;
@@ -499,7 +499,7 @@ public sealed class SegmentationTrainingViewModel : ViewModelBase
         {
             if (image.Width <= 0 || image.Height <= 0)
                 continue;
-            var canvas = _session.Segmentations.LoadCanvas(project.RootPath, _nodeId, image.Id, ViewClipBuilder.FullViewId, image.Width, image.Height);
+            var canvas = LoadTrainingCanvas(project, image.Id, image.Width, image.Height);
             ushort[] pred = new ushort[image.Width * image.Height];
             if (_session.Training.HasPrediction(project.RootPath, _nodeId, image.Id))
                 pred = _session.Training.RecalcFromCache(project.RootPath, _nodeId, image.Id, _infer).Mask;
@@ -598,7 +598,7 @@ public sealed class SegmentationTrainingViewModel : ViewModelBase
             try { bmp = _loader.LoadFullImage(path); }
             catch { continue; }
             var rgb = RgbImageBufferConverter.FromBitmap(bmp);
-            var canvas = _session.Segmentations.LoadCanvas(project.RootPath, _nodeId, image.Id, ViewClipBuilder.FullViewId, rgb.Width, rgb.Height);
+            var canvas = LoadTrainingCanvas(project, image.Id, rgb.Width, rgb.Height);
             list.Add(new SegmentationTrainSample
             {
                 ImageId = image.Id,
@@ -623,7 +623,7 @@ public sealed class SegmentationTrainingViewModel : ViewModelBase
             var hint = new DatasetSplitService.ImageClassHint { ImageId = image.Id };
             if (image.Width > 0 && image.Height > 0)
             {
-                var canvas = _session.Segmentations.LoadCanvas(project.RootPath, _nodeId, image.Id, ViewClipBuilder.FullViewId, image.Width, image.Height);
+                var canvas = LoadTrainingCanvas(project, image.Id, image.Width, image.Height);
                 foreach (var v in canvas.Defect.Where(x => x != 0).Distinct())
                     hint.DefectClassIds.Add((byte)v);
                 hint.IsOk = hint.DefectClassIds.Count == 0;
@@ -690,6 +690,27 @@ public sealed class SegmentationTrainingViewModel : ViewModelBase
 
     private OpenProjectState RequireProject() =>
         _session.ActiveProject ?? throw new InvalidOperationException("請先開啟專案。");
+
+    /// <summary>
+    /// 訓練／測試／評估讀取標註：合併同一影像所有視圖分頁（含 full 與已套用視圖）的遮罩。
+    /// 分割預設在「已套用視圖」分頁標註，若只讀 full 會漏掉這些標註。
+    /// 尺寸不符且有內容的舊檔不會被刪除，會在狀態列提示未併入。
+    /// </summary>
+    private MaskCanvas LoadTrainingCanvas(OpenProjectState project, string imageId, int width, int height)
+    {
+        var merged = _session.Segmentations.LoadMergedCanvas(project.RootPath, _labels, imageId, Math.Max(1, width), Math.Max(1, height));
+        foreach (var warning in merged.Unreadable)
+        {
+            if (_mergeWarnings.Add(warning))
+                StatusText = "注意：" + warning;
+        }
+
+        if (merged.ConflictPixels > 0 && _mergeWarnings.Add("conflict:" + imageId))
+            StatusText = $"注意：影像 {imageId} 有 {merged.ConflictPixels} 個像素在不同視圖標了不同類別，已保留先讀到的類別。";
+        return merged.Canvas;
+    }
+
+    private readonly HashSet<string> _mergeWarnings = new(StringComparer.Ordinal);
 }
 
 public sealed class ConfusionCellItem

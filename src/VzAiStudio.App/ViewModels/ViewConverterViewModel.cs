@@ -17,6 +17,7 @@ public sealed class ViewConverterViewModel : ViewModelBase
 {
     private readonly StudioSession _session;
     private readonly string _nodeId;
+    private readonly bool _suppressAppliedPopup;
     private readonly ImageLoaderService _loader = new();
     private readonly ViewConverterEditorState _editor;
     private string _searchText = "";
@@ -50,10 +51,11 @@ public sealed class ViewConverterViewModel : ViewModelBase
     private bool _useFullImageMask;
     private IReadOnlyList<AutoSplitTile> _previewTiles = Array.Empty<AutoSplitTile>();
 
-    public ViewConverterViewModel(StudioSession session, string nodeId)
+    public ViewConverterViewModel(StudioSession session, string nodeId, bool suppressAppliedPopup = false)
     {
         _session = session;
         _nodeId = nodeId;
+        _suppressAppliedPopup = suppressAppliedPopup;
         var project = session.ActiveProject ?? throw new InvalidOperationException("請先開啟專案。");
         var document = session.ViewConverters.LoadOrCreate(project, nodeId);
         _editor = new ViewConverterEditorState(document);
@@ -465,19 +467,24 @@ public sealed class ViewConverterViewModel : ViewModelBase
         }
 
         Persist();
-        var downstream = FlowGraph.Outgoing(project.Flow, _nodeId)
-            .Select(e => FlowGraph.FindNode(project.Flow, e.ToNodeId))
-            .Where(n => n is not null)
-            .Cast<FlowNodeRecord>()
-            .ToList();
-        var hint = downstream.Count == 0
-            ? "已套用視圖。目前沒有下游節點。"
-            : "已套用視圖。下游節點：" + string.Join("、", downstream.Select(n =>
-            {
-                ToolRegistry.TryGet(n.TypeId, out var d);
-                return $"{n.DisplayName}（預計第 {d?.PlannedStage ?? 0} 階段）";
-            }));
-        RequestNotice?.Invoke("套用完成", hint + "\n\n下游分割節點可開啟標注工作區，或開啟訓練／測試／評估。無顯卡時可用 CPU 訓練與推理。");
+        StatusText = "已套用視圖。";
+        if (!_suppressAppliedPopup)
+        {
+            var downstream = FlowGraph.Outgoing(project.Flow, _nodeId)
+                .Select(e => FlowGraph.FindNode(project.Flow, e.ToNodeId))
+                .Where(n => n is not null)
+                .Cast<FlowNodeRecord>()
+                .ToList();
+            var hint = downstream.Count == 0
+                ? "已套用視圖。目前沒有下游節點。"
+                : "已套用視圖。下游節點：" + string.Join("、", downstream.Select(n =>
+                {
+                    ToolRegistry.TryGet(n.TypeId, out var d);
+                    return $"{n.DisplayName}（預計第 {d?.PlannedStage ?? 0} 階段）";
+                }));
+            RequestNotice?.Invoke("套用完成", hint + "\n\n下游分割節點可開啟標注工作區，或開啟訓練／測試／評估。無顯卡時可用 CPU 訓練與推理。");
+        }
+
         RequestClose?.Invoke(true);
     }
 
@@ -545,3 +552,4 @@ public enum CanvasToolKind
     DrawMaskRect,
     DrawMaskPolygon
 }
+

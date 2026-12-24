@@ -3,22 +3,36 @@ namespace VzAiStudio.Core.Flow;
 /// <summary>
 /// 由左到右的分層自動排版（簡化 Sugiyama）。
 /// 層級取最長路徑，同層以重心法減少交叉，座標穩定且同層不重疊。
+/// 成對的「視圖轉換器 ＋ AI 模組」視為同層單一合體單位（寬度 2 × NodeWidth），
+/// 模組緊貼在視圖轉換器右側，後續節點再由合體右緣往右留 LayerGapX。
 /// </summary>
 public static class FlowLayoutEngine
 {
+    private sealed class LayoutUnit
+    {
+        public required string Id { get; init; }
+        public required FlowNodeRecord Primary { get; init; }
+        public FlowNodeRecord? PairedModule { get; init; }
+        public double Width => PairedModule is null ? FlowLayoutMetrics.NodeWidth : FlowLayoutMetrics.NodeWidth * 2;
+        public int RowOrder { get; set; }
+    }
+
     public static void ApplyLeftToRight(FlowDocument document)
     {
         FlowGraph.Normalize(document);
         if (document.Nodes.Count == 0)
             return;
 
-        var layers = AssignLayers(document);
-        OrderLayers(document, layers);
-        AssignCoordinates(document, layers);
+        var (units, nodeToUnitId) = BuildUnits(document);
+        var (outgoing, incoming) = BuildUnitEdges(document, units, nodeToUnitId);
+        var layers = AssignUnitLayers(document, units, outgoing, nodeToUnitId);
+        OrderUnitLayers(units, layers, outgoing, incoming);
+        AssignUnitCoordinates(units, layers);
     }
 
     /// <summary>
     /// 檢查同層節點外框是否重疊。測試與除錯使用。
+    /// 緊貼（a.X + NodeWidth == b.X）不視為重疊。
     /// </summary>
     public static bool HasOverlappingNodes(FlowDocument document)
     {
@@ -38,30 +52,99 @@ public static class FlowLayoutEngine
         return false;
     }
 
-    private static Dictionary<string, int> AssignLayers(FlowDocument document)
+    private static (Dictionary<string, LayoutUnit> Units, Dictionary<string, string> NodeToUnitId) BuildUnits(FlowDocument document)
     {
-        var layers = document.Nodes.ToDictionary(n => n.Id, _ => 0, StringComparer.OrdinalIgnoreCase);
-        var (ok, order, _) = FlowGraph.TopologicalSort(document);
-        IEnumerable<string> sequence = ok
-            ? order
-            : document.Nodes.Select(n => n.Id);
+        var units = new Dictionary<string, LayoutUnit>(StringComparer.OrdinalIgnoreCase);
+        var nodeToUnitId = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-        // 最長路徑分層：下游至少在上游右側一層。
+        foreach (var pair in FlowPairing.GetPairs(document))
+        {
+            var unit = new LayoutUnit
+            {
+                Id = pair.ViewConverter.Id,
+                Primary = pair.ViewConverter,
+                PairedModule = pair.Module
+            };
+            units[unit.Id] = unit;
+            nodeToUnitId[pair.ViewConverter.Id] = unit.Id;
+            nodeToUnitId[pair.Module.Id] = unit.Id;
+        }
+
+        foreach (var node in FlowPairing.GetStandaloneNodes(document))
+        {
+            var unit = new LayoutUnit
+            {
+                Id = node.Id,
+                Primary = node
+            };
+            units[unit.Id] = unit;
+            nodeToUnitId[node.Id] = unit.Id;
+        }
+
+        return (units, nodeToUnitId);
+    }
+
+    private static (Dictionary<string, List<string>> Outgoing, Dictionary<string, List<string>> Incoming) BuildUnitEdges(
+        FlowDocument document,
+        Dictionary<string, LayoutUnit> units,
+        Dictionary<string, string> nodeToUnitId)
+    {
+        var outgoing = units.Keys.ToDictionary(id => id, _ => new List<string>(), StringComparer.OrdinalIgnoreCase);
+        var incoming = units.Keys.ToDictionary(id => id, _ => new List<string>(), StringComparer.OrdinalIgnoreCase);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var edge in document.Edges)
+        {
+            if (FlowPairing.IsInternalPairEdge(document, edge))
+                continue;
+            if (!nodeToUnitId.TryGetValue(edge.FromNodeId, out var fromUnit) ||
+                !nodeToUnitId.TryGetValue(edge.ToNodeId, out var toUnit))
+                continue;
+            if (string.Equals(fromUnit, toUnit, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            var key = $"{fromUnit}->{toUnit}";
+            if (!seen.Add(key))
+                continue;
+
+            outgoing[fromUnit].Add(toUnit);
+            incoming[toUnit].Add(fromUnit);
+        }
+
+        return (outgoing, incoming);
+    }
+
+    private static Dictionary<string, int> AssignUnitLayers(
+        FlowDocument document,
+        Dictionary<string, LayoutUnit> units,
+        Dictionary<string, List<string>> outgoing,
+        Dictionary<string, string> nodeToUnitId)
+    {
+        var layers = units.Keys.ToDictionary(id => id, _ => 0, StringComparer.OrdinalIgnoreCase);
+        var (ok, order, _) = FlowGraph.TopologicalSort(document);
+
+        var unitSequence = new List<string>(units.Count);
+        var added = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        IEnumerable<string> rawSeq = ok ? order : document.Nodes.Select(n => n.Id);
+        foreach (var nodeId in rawSeq)
+        {
+            if (nodeToUnitId.TryGetValue(nodeId, out var uId) && added.Add(uId))
+                unitSequence.Add(uId);
+        }
+
         bool changed = true;
         int guard = 0;
-        while (changed && guard++ < document.Nodes.Count + 2)
+        while (changed && guard++ < units.Count + 2)
         {
             changed = false;
-            foreach (var id in sequence)
+            foreach (var uId in unitSequence)
             {
-                foreach (var edge in FlowGraph.Outgoing(document, id))
+                foreach (var targetUnit in outgoing[uId])
                 {
-                    if (!layers.ContainsKey(edge.ToNodeId))
-                        continue;
-                    int next = layers[id] + 1;
-                    if (layers[edge.ToNodeId] < next)
+                    int next = layers[uId] + 1;
+                    if (layers[targetUnit] < next)
                     {
-                        layers[edge.ToNodeId] = next;
+                        layers[targetUnit] = next;
                         changed = true;
                     }
                 }
@@ -69,19 +152,22 @@ public static class FlowLayoutEngine
         }
 
         var input = FlowGraph.FindInputNode(document);
-        if (input is not null)
-            layers[input.Id] = 0;
+        if (input is not null && nodeToUnitId.TryGetValue(input.Id, out var inputUnit))
+            layers[inputUnit] = 0;
 
         return layers;
     }
 
-    private static void OrderLayers(FlowDocument document, Dictionary<string, int> layers)
+    private static void OrderUnitLayers(
+        Dictionary<string, LayoutUnit> units,
+        Dictionary<string, int> layers,
+        Dictionary<string, List<string>> outgoing,
+        Dictionary<string, List<string>> incoming)
     {
-        var grouped = document.Nodes
-            .GroupBy(n => layers[n.Id])
-            .ToDictionary(g => g.Key, g => g.Select(n => n.Id).OrderBy(id => id, StringComparer.Ordinal).ToList());
+        var grouped = units.Keys
+            .GroupBy(id => layers[id])
+            .ToDictionary(g => g.Key, g => g.OrderBy(id => id, StringComparer.Ordinal).ToList());
 
-        // 兩次重心掃描，讓匯總節點靠近上游平均位置，同時保持穩定。
         for (int pass = 0; pass < 2; pass++)
         {
             foreach (var layer in grouped.Keys.OrderBy(k => k))
@@ -90,7 +176,7 @@ public static class FlowLayoutEngine
                     continue;
 
                 grouped[layer] = grouped[layer]
-                    .Select(id => (Id: id, Score: Barycenter(document, id, grouped, layers, incoming: true)))
+                    .Select(id => (Id: id, Score: Barycenter(id, grouped, layers, incoming[id], units)))
                     .OrderBy(x => x.Score)
                     .ThenBy(x => x.Id, StringComparer.Ordinal)
                     .Select(x => x.Id)
@@ -100,7 +186,7 @@ public static class FlowLayoutEngine
             foreach (var layer in grouped.Keys.OrderByDescending(k => k))
             {
                 grouped[layer] = grouped[layer]
-                    .Select(id => (Id: id, Score: Barycenter(document, id, grouped, layers, incoming: false)))
+                    .Select(id => (Id: id, Score: Barycenter(id, grouped, layers, outgoing[id], units)))
                     .OrderBy(x => x.Score)
                     .ThenBy(x => x.Id, StringComparer.Ordinal)
                     .Select(x => x.Id)
@@ -108,29 +194,20 @@ public static class FlowLayoutEngine
             }
         }
 
-        // 把排序結果暫存在 Notes 以外的地方：直接寫回節點 Y 的相對序，稍後 AssignCoordinates 使用。
         foreach (var pair in grouped)
         {
             for (int i = 0; i < pair.Value.Count; i++)
-            {
-                var node = FlowGraph.FindNode(document, pair.Value[i]);
-                if (node is not null)
-                    node.Y = i; // 暫存同層序號，下一步再換成實際座標
-            }
+                units[pair.Value[i]].RowOrder = i;
         }
     }
 
     private static double Barycenter(
-        FlowDocument document,
-        string nodeId,
+        string unitId,
         Dictionary<int, List<string>> grouped,
         Dictionary<string, int> layers,
-        bool incoming)
+        List<string> neighbors,
+        Dictionary<string, LayoutUnit> units)
     {
-        var neighbors = incoming
-            ? FlowGraph.Incoming(document, nodeId).Select(e => e.FromNodeId)
-            : FlowGraph.Outgoing(document, nodeId).Select(e => e.ToNodeId);
-
         var positions = new List<int>();
         foreach (var neighborId in neighbors)
         {
@@ -143,29 +220,36 @@ public static class FlowLayoutEngine
                 positions.Add(index);
         }
 
-        if (positions.Count == 0)
-        {
-            var node = FlowGraph.FindNode(document, nodeId);
-            return node?.Y ?? 0;
-        }
-
-        return positions.Average();
+        return positions.Count == 0 ? units[unitId].RowOrder : positions.Average();
     }
 
-    private static void AssignCoordinates(FlowDocument document, Dictionary<string, int> layers)
+    private static void AssignUnitCoordinates(Dictionary<string, LayoutUnit> units, Dictionary<string, int> layers)
     {
-        var byLayer = document.Nodes
-            .GroupBy(n => layers[n.Id])
-            .OrderBy(g => g.Key);
+        var orderedLayers = units.Values
+            .GroupBy(u => layers[u.Id])
+            .OrderBy(g => g.Key)
+            .ToList();
 
-        foreach (var group in byLayer)
+        double currentX = FlowLayoutMetrics.OriginX;
+        foreach (var group in orderedLayers)
         {
-            var ordered = group.OrderBy(n => n.Y).ThenBy(n => n.Id, StringComparer.Ordinal).ToList();
+            var ordered = group.OrderBy(u => u.RowOrder).ThenBy(u => u.Id, StringComparer.Ordinal).ToList();
+            double layerWidth = ordered.Max(u => u.Width);
+
             for (int i = 0; i < ordered.Count; i++)
             {
-                ordered[i].X = FlowLayoutMetrics.OriginX + group.Key * (FlowLayoutMetrics.NodeWidth + FlowLayoutMetrics.LayerGapX);
-                ordered[i].Y = FlowLayoutMetrics.OriginY + i * (FlowLayoutMetrics.NodeHeight + FlowLayoutMetrics.NodeGapY);
+                var unit = ordered[i];
+                double y = FlowLayoutMetrics.OriginY + i * (FlowLayoutMetrics.NodeHeight + FlowLayoutMetrics.NodeGapY);
+                unit.Primary.X = currentX;
+                unit.Primary.Y = y;
+                if (unit.PairedModule is not null)
+                {
+                    unit.PairedModule.X = currentX + FlowLayoutMetrics.NodeWidth;
+                    unit.PairedModule.Y = y;
+                }
             }
+
+            currentX += layerWidth + FlowLayoutMetrics.LayerGapX;
         }
     }
 }

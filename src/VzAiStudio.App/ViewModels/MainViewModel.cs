@@ -34,7 +34,7 @@ public sealed partial class MainViewModel : ViewModelBase
     private double _zoom = 1.0;
     private string _cursorCoordsText = "X: --  Y: --";
     private string _cursorPixelValueText = "像素值: --";
-    private string _statusMessage = "就緒（第 15 階段）— 可開啟影像，或先建立／載入工作區與專案後使用二次開發 SDK";
+    private string _statusMessage = "尚未開啟工程 — 請在工程入口新建或打開專案。";
     private string _galleryCountText = "顯示 0 / 共 0";
     private string _galleryFilterSummary = "未套用篩選";
     private GallerySortField _selectedSortField = GallerySortField.DisplayIndex;
@@ -69,6 +69,10 @@ public sealed partial class MainViewModel : ViewModelBase
     public event Action? RequestOpenProjectFolder;
     public event Action? RequestWorkspaceManager;
     public event Action? RequestRecentProjects;
+    /// <summary>歡迎首頁顯示狀態改變時通知主視窗重新整理首頁內容。</summary>
+    public event Action? WelcomeHomeShown;
+    /// <summary>關閉或刪除專案後，若已沒有任何開啟中的工程，通知主視窗（歡迎首頁會重新整理）。</summary>
+    public event Action? ProjectRequired;
     public event Func<string, string, string?, bool>? RequestConfirm;
     public event Func<string, string, string, string?, string, (bool Ok, string Value, string Second)>? RequestTextInput;
     public event Action<string, string>? RequestShowInfo;
@@ -96,6 +100,9 @@ public sealed partial class MainViewModel : ViewModelBase
     public ICommand NewProjectCommand { get; }
     public ICommand OpenProjectCommand { get; }
     public ICommand RecentProjectsCommand { get; }
+    public ICommand ProjectLauncherCommand { get; }
+    public ICommand ShowWelcomeHomeCommand { get; private set; } = null!;
+    public ICommand ReturnToWorkspaceCommand { get; private set; } = null!;
     public ICommand CloseCurrentProjectCommand { get; }
     public ICommand CloseAllProjectsCommand { get; }
     public ICommand DeleteCurrentProjectCommand { get; }
@@ -130,6 +137,7 @@ public sealed partial class MainViewModel : ViewModelBase
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "VzAiStudio");
         _session = new StudioSession(settingsDir);
+        InitializeDefaultProjectDirectory();
 
         OpenSingleImageCommand = new RelayCommand(() => RequestOpenSingleImageDialog?.Invoke());
         ImportMultipleImagesCommand = new RelayCommand(() => RequestImportMultipleImagesDialog?.Invoke());
@@ -149,10 +157,15 @@ public sealed partial class MainViewModel : ViewModelBase
 
         CreateWorkspaceCommand = new RelayCommand(() => RequestCreateWorkspace?.Invoke());
         LoadWorkspaceCommand = new RelayCommand(() => RequestLoadWorkspace?.Invoke());
-        WorkspaceManagerCommand = new RelayCommand(() => RequestWorkspaceManager?.Invoke(), () => HasWorkspace);
-        NewProjectCommand = new RelayCommand(CreateProject, () => HasWorkspace);
+        // 沒有工作區時不再停用：主視窗會改開工程入口，引導使用者建立／載入工作區或直接打開專案。
+        WorkspaceManagerCommand = new RelayCommand(() => RequestWorkspaceManager?.Invoke());
+        NewProjectCommand = new RelayCommand(CreateProject);
         OpenProjectCommand = new RelayCommand(() => RequestOpenProjectFolder?.Invoke());
         RecentProjectsCommand = new RelayCommand(() => RequestRecentProjects?.Invoke());
+        // 「切換／開啟工程」改為回到歡迎首頁（首頁已提供新建、開啟、最近專案與工作區清單入口），不再彈出模態入口視窗。
+        ProjectLauncherCommand = new RelayCommand(ShowWelcomeHome);
+        ShowWelcomeHomeCommand = new RelayCommand(ShowWelcomeHome);
+        ReturnToWorkspaceCommand = new RelayCommand(ReturnToWorkspace, () => HasOpenProject);
         CloseCurrentProjectCommand = new RelayCommand(CloseCurrentProject, () => HasOpenProject);
         CloseAllProjectsCommand = new RelayCommand(CloseAllProjects, () => OpenedProjects.Count > 0);
         DeleteCurrentProjectCommand = new RelayCommand(DeleteCurrentProject, () => HasOpenProject);
@@ -182,15 +195,30 @@ public sealed partial class MainViewModel : ViewModelBase
     {
         get
         {
+            // 工具列已另外顯示「目前工程：」標籤，這裡只回傳工程名稱與狀態。
             if (_session.ActiveProject is null)
             {
                 return HasWorkspace
-                    ? $"目前工程：未開啟專案（工作區：{_session.Workspace!.Name}）"
-                    : "目前工程：未開啟專案";
+                    ? $"未開啟（工作區：{_session.Workspace!.Name}）"
+                    : "未開啟";
             }
 
             var pending = HasPendingRollback ? " ｜ 回退待重開後生效" : "";
-            return $"目前工程：{_session.ActiveProject.Document.Name}{pending}";
+            return $"{_session.ActiveProject.Document.Name}{pending}";
+        }
+    }
+
+    /// <summary>工具列目前工程區塊的提示：顯示完整路徑。</summary>
+    public string CurrentProjectTooltip
+    {
+        get
+        {
+            var workspace = HasWorkspace
+                ? $"工作區：{_session.Workspace!.Name}\n{_session.WorkspaceRoot}"
+                : "工作區：尚未載入";
+            if (_session.ActiveProject is null)
+                return $"目前沒有開啟的工程。\n{workspace}";
+            return $"目前工程：{_session.ActiveProject.Document.Name}\n{_session.ActiveProject.RootPath}\n{workspace}";
         }
     }
 
@@ -427,53 +455,167 @@ public sealed partial class MainViewModel : ViewModelBase
 
     public void CreateWorkspaceAt(string folder, string name)
     {
-        RunStudio(() =>
-        {
-            _session.CreateWorkspace(folder, name);
-            RefreshProjectUi();
-            StatusMessage = $"已建立工作區：{name}";
-        });
+        var error = TryCreateWorkspace(folder, name);
+        if (error is not null)
+            RequestShowError?.Invoke("操作失敗", error);
     }
 
     public void LoadWorkspaceFrom(string folder)
     {
-        RunStudio(() =>
-        {
-            _session.LoadWorkspace(folder);
-            RefreshProjectUi();
-            StatusMessage = $"已載入工作區：{_session.Workspace!.Name}";
-        });
+        var error = TryLoadWorkspace(folder);
+        if (error is not null)
+            RequestShowError?.Invoke("操作失敗", error);
     }
 
     public void OpenProjectFrom(string folder)
     {
-        RunStudio(() =>
-        {
-            _session.OpenProject(folder);
-            ReloadGalleryFromProject();
-            ReloadFlowFromSession();
-            RefreshProjectUi();
-            StatusMessage = $"已開啟專案：{_session.ActiveProject!.Document.Name}";
-            MaybeWarnPendingRollback();
-        });
+        var error = TryOpenProject(folder);
+        if (error is not null)
+            RequestShowError?.Invoke("操作失敗", error);
     }
 
     public void OpenAllProjects()
     {
-        RunStudio(() =>
-        {
-            var opened = _session.OpenAllProjectsInWorkspace();
-            ReloadGalleryFromProject();
-            ReloadFlowFromSession();
-            RefreshProjectUi();
-            StatusMessage = $"已打開工作區內 {opened.Count} 個專案。";
-        });
+        var error = TryOpenAllProjects();
+        if (error is not null)
+            RequestShowError?.Invoke("操作失敗", error);
     }
+
+    // ---- 供工程入口對話框使用：失敗時回傳錯誤訊息（由呼叫端顯示），成功回傳 null ----
+
+    private static string? CaptureError(Action action)
+    {
+        try
+        {
+            action();
+            return null;
+        }
+        catch (StudioException ex)
+        {
+            return ex.Message;
+        }
+        catch (Exception ex)
+        {
+            return $"發生未預期錯誤：\n{ex.Message}";
+        }
+    }
+
+    public string? TryCreateWorkspace(string folder, string name) => CaptureError(() =>
+    {
+        _session.CreateWorkspace(folder, name);
+        RefreshProjectUi();
+        StatusMessage = $"已建立工作區：{name}";
+    });
+
+    public string? TryLoadWorkspace(string folder) => CaptureError(() =>
+    {
+        _session.LoadWorkspace(folder);
+        RefreshProjectUi();
+        StatusMessage = $"已載入工作區：{_session.Workspace!.Name}";
+    });
+
+    public string? TryOpenProject(string folder) => CaptureError(() =>
+    {
+        _session.OpenProject(folder);
+        ReloadGalleryFromProject();
+        ReloadFlowFromSession();
+        RefreshProjectUi();
+        StatusMessage = $"已開啟專案：{_session.ActiveProject!.Document.Name}";
+        EnterWorkspace();
+        MaybeWarnPendingRollback();
+    });
+
+    public string? TryCreateProject(string name, string? notes) => CaptureError(() =>
+    {
+        _session.CreateProject(name, notes);
+        ReloadGalleryFromProject();
+        ReloadFlowFromSession();
+        RefreshProjectUi();
+        StatusMessage = $"已新建並開啟專案：{_session.ActiveProject!.Document.Name}";
+        EnterWorkspace();
+    });
+
+    public string? TryOpenAllProjects() => CaptureError(() =>
+    {
+        var opened = _session.OpenAllProjectsInWorkspace();
+        ReloadGalleryFromProject();
+        ReloadFlowFromSession();
+        RefreshProjectUi();
+        StatusMessage = $"已打開工作區內 {opened.Count} 個專案。";
+        if (HasOpenProject)
+            EnterWorkspace();
+    });
 
     public IReadOnlyList<WorkspaceProjectListItem> ListWorkspaceProjects() =>
         HasWorkspace ? _session.ListWorkspaceProjects() : Array.Empty<WorkspaceProjectListItem>();
 
-    public IReadOnlyList<RecentProjectEntry> ListRecentProjects() => _session.ListRecentProjects();
+    /// <summary>最近開啟清單，並合併預設專案目錄（執行檔旁 Projects）內真實存在的專案，依完整路徑去重。</summary>
+    public IReadOnlyList<RecentProjectEntry> ListRecentProjects() =>
+        DefaultProjectPaths.MergeRecentWithDefaultDirectory(_session.ListRecentProjects(), DefaultProjectDirectory);
+
+    /// <summary>目前使用的固定預設專案目錄（正常為執行檔旁 Projects；無法寫入時為備援目錄）。</summary>
+    public string DefaultProjectDirectory => DefaultProjectPaths.CurrentDirectory;
+
+    /// <summary>啟動準備預設專案目錄時的繁中警告（例如改用備援目錄）；正常時為 null。</summary>
+    public string? DefaultProjectDirectoryWarning { get; private set; }
+
+    /// <summary>預設專案目錄是否因無法寫入而改用備援目錄。</summary>
+    public bool DefaultProjectDirectoryUsedFallback => DefaultProjectPaths.LastResult?.UsedFallback == true;
+
+    /// <summary>
+    /// 啟動時自動準備執行檔旁 Projects 作為預設工作區並載入。
+    /// 不開啟任何專案，因此啟動畫面仍是歡迎首頁。
+    /// </summary>
+    private void InitializeDefaultProjectDirectory()
+    {
+        try
+        {
+            var result = DefaultProjectPaths.PrepareDefaultWorkspace(_session);
+            DefaultProjectDirectoryWarning = result.Warning;
+            if (result.Warning is not null)
+            {
+                StatusMessage = result.Warning.Replace("\n", " ");
+                try { _session.Logs.Write("警告", StatusMessage); } catch { /* 日誌失敗不影響啟動 */ }
+            }
+            else if (result.WorkspaceReady)
+            {
+                StatusMessage = $"預設專案目錄已就緒：{result.Directory}";
+            }
+        }
+        catch (Exception ex)
+        {
+            DefaultProjectDirectoryWarning = $"準備預設專案目錄時發生錯誤：{ex.Message}";
+            StatusMessage = DefaultProjectDirectoryWarning;
+        }
+    }
+
+    /// <summary>
+    /// 確保已載入工作區；尚未載入時自動改用預設專案目錄。成功回傳 true，失敗時顯示繁中錯誤並回傳 false。
+    /// </summary>
+    public bool EnsureWorkspaceOrDefault()
+    {
+        if (HasWorkspace)
+            return true;
+        var error = DefaultProjectPaths.EnsureWorkspaceLoaded(_session);
+        if (error is not null)
+        {
+            RequestShowError?.Invoke("準備預設專案目錄", error);
+            return false;
+        }
+        RefreshProjectUi();
+        return HasWorkspace;
+    }
+
+    /// <summary>切回預設專案目錄（執行檔旁 Projects）作為目前工作區。成功回傳 null。</summary>
+    public string? SwitchToDefaultProjectDirectory()
+    {
+        var result = DefaultProjectPaths.PrepareDefaultWorkspace(_session);
+        RefreshProjectUi();
+        if (!result.WorkspaceReady)
+            return result.Warning ?? $"無法載入預設專案目錄：{result.Directory}";
+        StatusMessage = $"已切回預設專案目錄：{result.Directory}";
+        return null;
+    }
 
     public IReadOnlyList<VersionListItem> ListVersions() =>
         HasOpenProject ? _session.ListActiveProjectVersions() : Array.Empty<VersionListItem>();
@@ -582,7 +724,17 @@ public sealed partial class MainViewModel : ViewModelBase
 
     private void CreateProject()
     {
-        var input = RequestTextInput?.Invoke("新建專案", "請輸入專案名稱：", "", "備註（可空白）：", "");
+        if (!HasWorkspace)
+        {
+            // 尚未載入工作區：自動改用預設專案目錄（執行檔旁 Projects），不再要求先選擇工作區資料夾。
+            if (!EnsureWorkspaceOrDefault())
+            {
+                ShowWelcomeHome();
+                return;
+            }
+        }
+
+        var input = RequestTextInput?.Invoke("新建專案", $"請輸入專案名稱（將建立在 {_session.WorkspaceRoot}）：", "", "備註（可空白）：", "");
         if (input is not { Ok: true }) return;
         RunStudio(() =>
         {
@@ -591,6 +743,7 @@ public sealed partial class MainViewModel : ViewModelBase
             ReloadFlowFromSession();
             RefreshProjectUi();
             StatusMessage = $"已新建並開啟專案：{_session.ActiveProject!.Document.Name}";
+            EnterWorkspace();
         });
     }
 
@@ -608,6 +761,7 @@ public sealed partial class MainViewModel : ViewModelBase
             StatusMessage = HasOpenProject
                 ? $"已關閉專案，目前工程：{_session.ActiveProject!.Document.Name}"
                 : "已關閉目前專案。";
+            NotifyIfProjectRequired();
         });
     }
 
@@ -620,6 +774,7 @@ public sealed partial class MainViewModel : ViewModelBase
             ReloadFlowFromSession();
             RefreshProjectUi();
             StatusMessage = "已關閉所有專案。";
+            NotifyIfProjectRequired();
         });
     }
 
@@ -642,6 +797,7 @@ public sealed partial class MainViewModel : ViewModelBase
             ReloadFlowFromSession();
             RefreshProjectUi();
             StatusMessage = "目前專案已刪除。";
+            NotifyIfProjectRequired();
         });
     }
 
@@ -1071,7 +1227,69 @@ public sealed partial class MainViewModel : ViewModelBase
         OnPropertyChanged(nameof(HasOpenProject));
         OnPropertyChanged(nameof(HasPendingRollback));
         OnPropertyChanged(nameof(CurrentProjectBannerText));
+        OnPropertyChanged(nameof(CurrentProjectTooltip));
+        OnPropertyChanged(nameof(WindowTitle));
         RelayCommand.RaiseCanExecuteChanged();
+    }
+
+    /// <summary>若目前沒有任何開啟中的工程，自動切回歡迎首頁。</summary>
+    private void NotifyIfProjectRequired()
+    {
+        if (!HasOpenProject)
+        {
+            ShowWelcomeHome();
+            ProjectRequired?.Invoke();
+        }
+    }
+
+    private bool _showWelcomeHome = true;
+
+    /// <summary>是否在主視窗內容區顯示歡迎首頁。</summary>
+    public bool ShowWelcomeHomeFlag => _showWelcomeHome;
+
+    /// <summary>供 XAML 繫結使用：是否顯示歡迎首頁。</summary>
+    public bool ShowWelcomeHomeVisible => _showWelcomeHome;
+
+    /// <summary>切回歡迎首頁（不關閉任何已開啟的工程）。</summary>
+    public void ShowWelcomeHome()
+    {
+        _showWelcomeHome = true;
+        OnPropertyChanged(nameof(ShowWelcomeHomeFlag));
+        OnPropertyChanged(nameof(ShowWelcomeHomeVisible));
+        WelcomeHomeShown?.Invoke();
+    }
+
+    /// <summary>從歡迎首頁返回工作區（僅在有開啟工程時有效）。</summary>
+    public void ReturnToWorkspace()
+    {
+        if (!HasOpenProject)
+            return;
+        EnterWorkspace();
+    }
+
+    /// <summary>進入工作區畫面（隱藏歡迎首頁）。</summary>
+    public void EnterWorkspace()
+    {
+        if (!_showWelcomeHome)
+            return;
+        _showWelcomeHome = false;
+        OnPropertyChanged(nameof(ShowWelcomeHomeFlag));
+        OnPropertyChanged(nameof(ShowWelcomeHomeVisible));
+    }
+
+    /// <summary>從最近開啟清單移除指定專案（只移除記錄，不刪除專案檔案）。</summary>
+    public void RemoveRecentProject(string path)
+    {
+        try
+        {
+            _session.RecentProjects.Remove(path);
+            StatusMessage = $"已從最近開啟清單移除：{path}";
+        }
+        catch (Exception ex)
+        {
+            RequestShowError?.Invoke("移除最近開啟紀錄", ex.Message);
+        }
+        WelcomeHomeShown?.Invoke();
     }
 
     private void MaybeWarnPendingRollback()

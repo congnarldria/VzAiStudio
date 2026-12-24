@@ -50,6 +50,14 @@ public sealed class SegmentationViewModel : ViewModelBase
     private string _smartHint = SmartSegmentationEngine.AlgorithmDescription;
     private AnnotationComponentInfo? _highlight;
 
+    // ── VZA-9：畫布載入狀態追蹤 ──
+    // 只有真正載入過某張影像／視圖的畫布後，才允許把畫布寫回磁碟；
+    // 寫回時一律使用「畫布當初載入時的影像與視圖」，避免換圖時把上一張的遮罩寫到新圖。
+    private readonly SegmentationCanvasLoadTracker _loadTracker = new();
+    private ViewItem? _loadedViewGeometry;
+    private bool _suppressViewSwitch;
+    private string _upstreamNote = "";
+
     public SegmentationViewModel(StudioSession session, string nodeId)
     {
         _session = session;
@@ -75,6 +83,8 @@ public sealed class SegmentationViewModel : ViewModelBase
     public event Action<SegmentationCanvasToolKind>? RequestTool;
     public event Action? RequestClose;
     public event Func<string, string, bool>? RequestConfirm;
+    /// <summary>遮罩尺寸不符或上游視圖幾何改變時，請使用者三選一。</summary>
+    public event Func<string, string, MaskConflictChoice>? RequestMaskChoice;
     public event Action<string, string>? RequestNotice;
     public event Action<AnnotationComponentInfo>? RequestFocusComponent;
     public event Action? RequestRoiSelect;
@@ -162,7 +172,7 @@ public sealed class SegmentationViewModel : ViewModelBase
         get => _selectedView;
         set
         {
-            if (!SetProperty(ref _selectedView, value) || value is null || SelectedImage is null)
+            if (!SetProperty(ref _selectedView, value) || value is null || SelectedImage is null || _suppressViewSwitch)
                 return;
             SwitchView(value.ViewId);
         }
@@ -399,7 +409,9 @@ public sealed class SegmentationViewModel : ViewModelBase
 
     private void LoadImage(SegmentationImageItem item)
     {
+        // 先把上一張（畫布實際所屬）的遮罩存回原影像／視圖，再切換。
         PersistCurrentCanvas();
+        _loadTracker.BeginLoad();
         var project = _session.ActiveProject!;
         var record = project.Catalog.Images.First(i => i.Id == item.ImageId);
         var path = ProjectService.ResolveImagePath(project.RootPath, record);
@@ -416,40 +428,75 @@ public sealed class SegmentationViewModel : ViewModelBase
 
         int width = CurrentBitmap.PixelWidth;
         int height = CurrentBitmap.PixelHeight;
-        ReloadViews(item.ImageId, width, height);
-        var viewId = SelectedView?.ViewId ?? ViewClipBuilder.FullViewId;
+        var viewId = ReloadViews(item.ImageId, width, height);
         SwitchView(viewId, force: true);
         RequestFit?.Invoke();
         ReloadComponents();
     }
 
-    private void ReloadViews(string imageId, int width, int height)
+    /// <summary>
+    /// 重建視圖下拉清單。只讀上游視圖轉換「已套用」的快照（LastApplied）；
+    /// 回傳預設要選取的視圖：有已套用視圖時選第一個已套用視圖，否則選整張圖。
+    /// 這裡不會透過 SelectedView setter 觸發切換，避免在畫布尚未載入時誤存。
+    /// </summary>
+    private string ReloadViews(string imageId, int width, int height)
     {
         Views.Clear();
         Views.Add(new SegmentationViewChoice { ViewId = ViewClipBuilder.FullViewId, DisplayText = "整張圖" });
-        var vcId = FindPrecedingViewConverter();
-        if (vcId is not null)
+        var project = _session.ActiveProject!;
+        var resolution = SegmentationUpstreamViews.Resolve(
+            project.Flow,
+            _nodeId,
+            imageId,
+            vcId => _session.ViewConverters.PeekOrDefault(project.RootPath, vcId));
+        _upstreamNote = resolution.HasUpstream ? resolution.StatusNote : "";
+
+        int i = 1;
+        foreach (var view in resolution.AppliedViews)
         {
-            var project = _session.ActiveProject!;
-            var vc = _session.ViewConverters.PeekOrDefault(project.RootPath, vcId);
-            if (vc.Images.TryGetValue(imageId, out var state))
+            Views.Add(new SegmentationViewChoice
             {
-                int i = 1;
-                foreach (var view in state.Views)
+                ViewId = view.ViewId,
+                DisplayText = $"已套用視圖 {i++}（{view.Width:0}×{view.Height:0}）",
+                View = view
+            });
+        }
+
+        // 先前畫過、但已不在目前已套用清單中的視圖仍列出，確保舊標註不會被藏起來。
+        if (_document.Images.TryGetValue(imageId, out var storedImage))
+        {
+            foreach (var stored in storedImage.Views.Values)
+            {
+                if (string.Equals(stored.ViewId, ViewClipBuilder.FullViewId, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (Views.Any(v => string.Equals(v.ViewId, stored.ViewId, StringComparison.OrdinalIgnoreCase)))
+                    continue;
+                if (!stored.HasDefect && !stored.HasFocusLearning && !stored.HasIgnore)
+                    continue;
+                Views.Add(new SegmentationViewChoice
                 {
-                    Views.Add(new SegmentationViewChoice
-                    {
-                        ViewId = view.ViewId,
-                        DisplayText = $"視圖 {i++}（{view.Width:0}×{view.Height:0}）",
-                        View = view
-                    });
-                }
+                    ViewId = stored.ViewId,
+                    DisplayText = $"舊視圖 {stored.ViewId[..Math.Min(8, stored.ViewId.Length)]}（已不在套用清單，含標註）"
+                });
             }
         }
 
-        SelectedView = Views[0];
+        var preferred = resolution.AppliedViews.Count > 0
+            ? Views.First(v => string.Equals(v.ViewId, resolution.AppliedViews[0].ViewId, StringComparison.OrdinalIgnoreCase))
+            : Views[0];
+        _suppressViewSwitch = true;
+        try
+        {
+            SelectedView = preferred;
+        }
+        finally
+        {
+            _suppressViewSwitch = false;
+        }
+
         _ = width;
         _ = height;
+        return preferred.ViewId;
     }
 
     private void SwitchView(string viewId, bool force = false)
@@ -461,25 +508,146 @@ public sealed class SegmentationViewModel : ViewModelBase
         int width = CurrentBitmap.PixelWidth;
         int height = CurrentBitmap.PixelHeight;
         var project = _session.ActiveProject!;
-        var canvas = _session.Segmentations.LoadCanvas(project.RootPath, _nodeId, SelectedImage.ImageId, viewId, width, height);
+        var imageId = SelectedImage.ImageId;
+        _loadTracker.BeginLoad();
+        bool writeBlocked = false;
         ViewItem? view = Views.FirstOrDefault(v => v.ViewId == viewId)?.View;
+        var notes = new List<string>();
+
+        MaskCanvas canvas;
+        try
+        {
+            canvas = LoadCanvasWithProtection(project.RootPath, imageId, viewId, width, height, view, notes, ref writeBlocked);
+        }
+        catch (Exception ex)
+        {
+            // 讀取失敗時不載入畫布，也不允許寫回，避免覆蓋原檔。
+            canvas = new MaskCanvas(width, height);
+            writeBlocked = true;
+            notes.Add("讀取遮罩失敗，本次不會寫回磁碟：" + ex.Message);
+        }
+
         var clip = ViewClipBuilder.FromView(width, height, view);
         _editor.ReplaceCanvas(canvas, clip);
-        _editor.CurrentImageId = SelectedImage.ImageId;
+        _editor.CurrentImageId = imageId;
         _editor.CurrentViewId = viewId;
         _editor.CurrentImage = RgbImageBufferConverter.FromBitmap(CurrentBitmap);
         _editor.Layer = _layer;
         _editor.BrushSize = BrushSize;
         _editor.MagicTolerance = MagicTolerance;
         _editor.MagicFillHoles = MagicFillHoles;
-        StatusText = viewId == ViewClipBuilder.FullViewId ? "目前檢視：整張圖" : "目前檢視：視圖 " + viewId[..Math.Min(8, viewId.Length)];
+        _loadedViewGeometry = view;
+        _loadTracker.MarkLoaded(imageId, viewId, writeBlocked);
+
+        string viewText = viewId == ViewClipBuilder.FullViewId
+            ? "目前檢視：整張圖"
+            : (view is not null ? "目前檢視：已套用視圖 " : "目前檢視：視圖 ") + viewId[..Math.Min(8, viewId.Length)];
+        var parts = new List<string> { viewText };
+        if (!string.IsNullOrEmpty(_upstreamNote))
+            parts.Add(_upstreamNote);
+        parts.AddRange(notes);
+        StatusText = string.Join("　", parts);
         RequestRefresh?.Invoke();
+    }
+
+    /// <summary>
+    /// 載入遮罩並處理：尺寸不符（空白自動重建、非空白詢問）與上游視圖幾何改變（詢問，不自動刪除）。
+    /// </summary>
+    private MaskCanvas LoadCanvasWithProtection(string root, string imageId, string viewId, int width, int height, ViewItem? view, List<string> notes, ref bool writeBlocked)
+    {
+        var seg = _session.Segmentations;
+        var inspection = seg.InspectMaskSize(root, _nodeId, imageId, viewId, width, height);
+        if (inspection.SizeMismatch)
+        {
+            if (inspection.MismatchedFilesBlank && !inspection.AnyContent)
+            {
+                // 完全空白的錯誤尺寸遮罩（例如舊版寫出的 1×1）可安全重建。
+                seg.DeleteMaskFiles(root, _nodeId, imageId, viewId);
+                seg.UpdateRecordedSize(root, _document, imageId, viewId, width, height);
+                notes.Add($"偵測到空白且尺寸不符的舊遮罩（{inspection.StoredWidth}×{inspection.StoredHeight}），已自動以 {width}×{height} 重建。");
+            }
+            else
+            {
+                var choice = AskChoice(
+                    "遮罩尺寸不符",
+                    $"這張圖的遮罩尺寸為 {inspection.StoredWidth}×{inspection.StoredHeight}，與目前影像 {width}×{height} 不符，且遮罩內含有標註。\n\n" +
+                    "舊遮罩不會被自動刪除。請選擇：\n" +
+                    "・保留舊遮罩：原檔保持不動，本次僅顯示空白畫布且不會寫回。\n" +
+                    "・清空重建：刪除這份尺寸不符的遮罩，依目前尺寸重新開始。\n" +
+                    "・僅先檢視：原檔保持不動，本次不寫回。");
+                if (choice == MaskConflictChoice.Rebuild)
+                {
+                    seg.DeleteMaskFiles(root, _nodeId, imageId, viewId);
+                    seg.UpdateRecordedSize(root, _document, imageId, viewId, width, height);
+                    notes.Add($"已依你的選擇清空尺寸不符的遮罩，並以 {width}×{height} 重建。");
+                }
+                else
+                {
+                    writeBlocked = true;
+                    notes.Add("遮罩尺寸不符且含標註：已保留原檔不動，本次不會寫回磁碟。");
+                    return new MaskCanvas(width, height);
+                }
+            }
+        }
+
+        var canvas = seg.LoadCanvas(root, _nodeId, imageId, viewId, width, height);
+
+        // 幾何改變偵測：只針對有對應上游視圖的分頁。
+        if (view is not null &&
+            _document.Images.TryGetValue(imageId, out var imageRecord) &&
+            imageRecord.Views.TryGetValue(viewId, out var storedRecord) &&
+            SegmentationUpstreamViews.GeometryDiffers(storedRecord, view))
+        {
+            bool blank = !canvas.HasAnyDefect() && !canvas.HasAny(canvas.Focus) && !canvas.HasAny(canvas.Ignore);
+            if (blank)
+            {
+                notes.Add("上游視圖幾何已改變，但此視圖遮罩為空白，將在下次保存時記錄新幾何。");
+            }
+            else
+            {
+                var choice = AskChoice(
+                    "上游視圖幾何已改變",
+                    "上游視圖轉換的已套用視圖幾何與這份遮罩保存時不同。\n\n" +
+                    $"保存時：{SegmentationUpstreamViews.Describe(storedRecord)}\n" +
+                    $"目前：　{SegmentationUpstreamViews.Describe(view)}\n\n" +
+                    "舊遮罩不會被自動刪除。請選擇：\n" +
+                    "・保留舊遮罩：照原圖座標顯示舊標註，可繼續編輯；保存時改記錄目前幾何。\n" +
+                    "・清空重建：清除此視圖遮罩，依新幾何重新標註。\n" +
+                    "・僅先檢視：顯示舊標註，但本次不寫回磁碟。");
+                if (choice == MaskConflictChoice.Rebuild)
+                {
+                    seg.DeleteMaskFiles(root, _nodeId, imageId, viewId);
+                    canvas = new MaskCanvas(width, height);
+                    notes.Add("已依你的選擇清空此視圖遮罩，請依新幾何重新標註。");
+                }
+                else if (choice == MaskConflictChoice.ViewOnly)
+                {
+                    writeBlocked = true;
+                    notes.Add("上游視圖幾何已改變：僅先檢視舊遮罩，本次不會寫回磁碟。");
+                }
+                else
+                {
+                    notes.Add("上游視圖幾何已改變：已保留舊遮罩（未刪除），保存時會改記錄目前幾何。");
+                }
+            }
+        }
+
+        return canvas;
+    }
+
+    private MaskConflictChoice AskChoice(string title, string message)
+    {
+        // 沒有接上對話框時（例如測試），一律採最保守的「僅先檢視」，絕不刪除。
+        return RequestMaskChoice?.Invoke(title, message) ?? MaskConflictChoice.ViewOnly;
     }
 
     private void PersistCurrentCanvas()
     {
-        if (SelectedImage is null || CurrentBitmap is null)
+        // 畫布尚未真正載入（例如剛建構時的 1×1 佔位畫布）時，禁止寫回磁碟。
+        var target = _loadTracker.PersistTarget;
+        if (target is null || CurrentBitmap is null)
             return;
+        var (persistImageId, persistViewId) = target.Value;
         var project = _session.ActiveProject;
         if (project is null)
             return;
@@ -495,7 +663,9 @@ public sealed class SegmentationViewModel : ViewModelBase
                 }
             }
 
-            _session.Segmentations.SaveCanvas(project.RootPath, _document, SelectedImage.ImageId, _editor.CurrentViewId, _editor.Canvas);
+            _session.Segmentations.SaveCanvas(project.RootPath, _document, persistImageId, persistViewId, _editor.Canvas);
+            if (_loadedViewGeometry is not null)
+                _session.Segmentations.SetViewGeometry(project.RootPath, _document, persistImageId, persistViewId, _loadedViewGeometry);
         }
         catch (Exception ex)
         {
@@ -507,12 +677,26 @@ public sealed class SegmentationViewModel : ViewModelBase
     {
         if (SelectedImage is null)
             return;
+        var target = _loadTracker.PersistTarget;
+        if (!_loadTracker.IsLoaded)
+        {
+            StatusText = "畫布尚未載入，未保存。";
+            return;
+        }
+
+        if (target is null)
+        {
+            RequestNotice?.Invoke("保存", "目前為保護舊遮罩的檢視狀態，本次不會寫回磁碟。若確定要以目前畫布覆蓋，請重新開啟此圖並選擇「清空重建」。");
+            return;
+        }
+
+        var (imageId, viewId) = target.Value;
         var project = _session.ActiveProject!;
         try
         {
             if (_layer == AnnotationLayerType.FocusLearning)
             {
-                var check = _session.Segmentations.SaveFocusLearning(project.RootPath, _document, SelectedImage.ImageId, _editor.CurrentViewId, _editor.Canvas);
+                var check = _session.Segmentations.SaveFocusLearning(project.RootPath, _document, imageId, viewId, _editor.Canvas);
                 if (!check.Success)
                 {
                     RequestNotice?.Invoke("重點學習區", check.Message);
@@ -521,11 +705,16 @@ public sealed class SegmentationViewModel : ViewModelBase
             }
             else if (asOk)
             {
-                _session.Segmentations.SaveAsOk(project.RootPath, _document, SelectedImage.ImageId, _editor.CurrentViewId, _editor.Canvas);
+                _session.Segmentations.SaveAsOk(project.RootPath, _document, imageId, viewId, _editor.Canvas);
             }
             else
             {
-                _session.Segmentations.SaveCanvas(project.RootPath, _document, SelectedImage.ImageId, _editor.CurrentViewId, _editor.Canvas);
+                _session.Segmentations.SaveCanvas(project.RootPath, _document, imageId, viewId, _editor.Canvas);
+            }
+
+            if (_loadedViewGeometry is not null)
+            {
+                _session.Segmentations.SetViewGeometry(project.RootPath, _document, imageId, viewId, _loadedViewGeometry);
             }
 
             StatusText = asOk ? "已保存為 OK 圖。" : "已保存當前缺陷標注。";
@@ -561,14 +750,20 @@ public sealed class SegmentationViewModel : ViewModelBase
             return;
         }
 
+        if (_loadTracker.PersistTarget is null)
+        {
+            RequestNotice?.Invoke("保存測試結果為標注", "畫布尚未載入或目前為保護舊遮罩的檢視狀態，未寫回標注。");
+            return;
+        }
+
         var infer = _session.Training.LoadThresholdsOrDefault(project.RootPath, _nodeId);
         var result = SaveTestResultAsLabel.Execute(
             _session.Training,
             _session.Segmentations,
             project,
             _document,
-            SelectedImage.ImageId,
-            _editor.CurrentViewId,
+            (_loadTracker.LoadedImageId ?? SelectedImage.ImageId),
+            (_loadTracker.LoadedViewId ?? _editor.CurrentViewId),
             _editor.Canvas,
             _editor,
             infer);
@@ -744,7 +939,11 @@ public sealed class SegmentationViewModel : ViewModelBase
             if (_document.Images.TryGetValue(image.ImageId, out var stored))
             {
                 foreach (var view in stored.Views.Values)
-                    targets.Add((image.ImageId, view.ViewId, view.Width > 0 ? view.Width : w, view.Height > 0 ? view.Height : h));
+                {
+                    // 舊版 bug 可能留下 1×1 紀錄；尺寸與影像不符時改用影像尺寸，空白者會在合併時略過。
+                    bool same = view.Width == w && view.Height == h;
+                    targets.Add((image.ImageId, view.ViewId, same ? view.Width : w, same ? view.Height : h));
+                }
             }
             else
             {

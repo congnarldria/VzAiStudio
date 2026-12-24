@@ -55,6 +55,55 @@ public sealed class SegmentationViewRecord
     public bool HasDefect { get; set; }
     public bool HasFocusLearning { get; set; }
     public bool HasIgnore { get; set; }
+
+    // ── 視圖幾何紀錄（VZA-9 視圖轉換 → 分割資料連動）──
+    // 保存這份遮罩最後一次寫入時，上游「已套用」視圖的幾何。
+    // 全部為 null 代表舊檔或整張圖，載入時不做幾何比對。
+
+    /// <summary>上游已套用視圖的中心 X（影像像素）。</summary>
+    public double? ViewCx { get; set; }
+
+    /// <summary>上游已套用視圖的中心 Y（影像像素）。</summary>
+    public double? ViewCy { get; set; }
+
+    /// <summary>上游已套用視圖寬度（影像像素）。</summary>
+    public double? ViewWidth { get; set; }
+
+    /// <summary>上游已套用視圖高度（影像像素）。</summary>
+    public double? ViewHeight { get; set; }
+
+    /// <summary>上游已套用視圖角度（度）。</summary>
+    public double? ViewAngleDeg { get; set; }
+
+    /// <summary>是否已記錄視圖幾何。</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool HasViewGeometry => ViewCx is not null && ViewCy is not null && ViewWidth is not null && ViewHeight is not null;
+
+    /// <summary>複製幾何紀錄到另一筆紀錄。</summary>
+    public void CopyViewGeometryTo(SegmentationViewRecord target)
+    {
+        target.ViewCx = ViewCx;
+        target.ViewCy = ViewCy;
+        target.ViewWidth = ViewWidth;
+        target.ViewHeight = ViewHeight;
+        target.ViewAngleDeg = ViewAngleDeg;
+    }
+
+    /// <summary>從上游視圖寫入幾何紀錄。</summary>
+    public void SetViewGeometry(VzAiStudio.Core.Viewing.ViewItem view)
+    {
+        ViewCx = view.Cx;
+        ViewCy = view.Cy;
+        ViewWidth = view.Width;
+        ViewHeight = view.Height;
+        ViewAngleDeg = view.AngleDeg;
+    }
+
+    /// <summary>清除幾何紀錄。</summary>
+    public void ClearViewGeometry()
+    {
+        ViewCx = ViewCy = ViewWidth = ViewHeight = ViewAngleDeg = null;
+    }
 }
 
 /// <summary>
@@ -196,4 +245,51 @@ public sealed class SegmentationOperationResult
 
     public static SegmentationOperationResult Ok(string message) => new() { Success = true, Message = message };
     public static SegmentationOperationResult Fail(string message) => new() { Success = false, Message = message };
+}
+
+/// <summary>磁碟遮罩尺寸檢查結果。</summary>
+public sealed class MaskSizeInspection
+{
+    /// <summary>至少有一個遮罩檔存在。</summary>
+    public bool AnyFileExists { get; set; }
+
+    /// <summary>至少有一個遮罩檔尺寸與目前影像不符。</summary>
+    public bool SizeMismatch { get; set; }
+
+    /// <summary>尺寸不符的遮罩檔是否全部完全空白。</summary>
+    public bool MismatchedFilesBlank { get; set; }
+
+    /// <summary>任何圖層含有非零像素。</summary>
+    public bool AnyContent { get; set; }
+
+    public int StoredWidth { get; set; }
+    public int StoredHeight { get; set; }
+}
+
+/// <summary>多視圖遮罩合併結果（整圖座標）。</summary>
+public sealed class MergedMaskResult
+{
+    public MaskCanvas Canvas { get; set; } = new(1, 1);
+
+    /// <summary>實際併入且含有標註的非 full 視圖。</summary>
+    public List<string> MergedViewIds { get; } = new();
+
+    /// <summary>尺寸不符且含標註、因此未併入的檔案說明（原檔保留）。</summary>
+    public List<string> Unreadable { get; } = new();
+
+    /// <summary>不同視圖在同一像素標了不同類別的像素數（保留先併入者）。</summary>
+    public int ConflictPixels { get; set; }
+}
+
+/// <summary>使用者面對「遮罩尺寸不符」或「上游視圖幾何改變」時的選擇。</summary>
+public enum MaskConflictChoice
+{
+    /// <summary>保留舊遮罩，不覆蓋、不刪除（允許繼續編輯，保存時才寫回）。</summary>
+    KeepOld,
+
+    /// <summary>清空並依目前尺寸／新幾何重建。</summary>
+    Rebuild,
+
+    /// <summary>僅先檢視，本次不寫回磁碟。</summary>
+    ViewOnly
 }

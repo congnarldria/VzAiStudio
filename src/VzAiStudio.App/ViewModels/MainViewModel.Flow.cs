@@ -17,6 +17,7 @@ public sealed partial class MainViewModel
     public event Action? RequestAddFlowNodeDialog;
     public event Action<string>? RequestAddIntegrationDialog;
     public event Action<string>? RequestOpenNodeShell;
+    public event Action<string>? RequestOpenViewConverterAfterAdd;
     public event Action<string>? RequestOpenSegmentationTraining;
 
     public ICommand AddFlowNodeCommand { get; private set; } = null!;
@@ -104,7 +105,25 @@ public sealed partial class MainViewModel
             return;
         }
 
-        ApplyFlowResult(_flowEditor.AddNode(typeId, fromNodeId ?? _flowEditor.SelectedNodeId));
+        var result = _flowEditor.AddNode(typeId, fromNodeId ?? _flowEditor.SelectedNodeId);
+        ApplyFlowResult(result);
+
+        // 照 AIDI 成對動線：在已開啟專案的狀態下新增任何需要前置視圖轉換器的 AI 模組時，
+        // 自動先開啟它的前置視圖轉換器，讓使用者調整或直接套用後跳進該模組工作區。
+        if (result.Success &&
+            _session.ActiveProject is not null &&
+            !string.IsNullOrWhiteSpace(result.NodeId) &&
+            ToolRegistry.TryGet(typeId, out var descriptor) &&
+            descriptor.RequiresPrecedingViewConverter)
+        {
+            var vcId = FlowPairing.FindPairForNode(_flowEditor.Document, result.NodeId)?.ViewConverter.Id
+                ?? FlowGraph.Incoming(_flowEditor.Document, result.NodeId)
+                    .Select(e => FlowGraph.FindNode(_flowEditor.Document, e.FromNodeId))
+                    .FirstOrDefault(n => n is not null && string.Equals(n.TypeId, ToolRegistry.ViewConverterTypeId, StringComparison.OrdinalIgnoreCase))
+                    ?.Id;
+            if (!string.IsNullOrWhiteSpace(vcId))
+                RequestOpenViewConverterAfterAdd?.Invoke(vcId);
+        }
     }
 
     public void AddIntegrationWithScope(string fromNodeId, IReadOnlyList<string> upstreamIds)
@@ -130,6 +149,8 @@ public sealed partial class MainViewModel
     }
 
     public void DeleteFlowNode(string nodeId, FlowDeleteMode mode) => ApplyFlowResult(_flowEditor.DeleteNode(nodeId, mode));
+
+    public void DeleteFlowPair(string nodeId, FlowDeleteMode mode) => ApplyFlowResult(_flowEditor.DeletePair(nodeId, mode));
 
     public void AutoLayoutFlow() => ApplyFlowResult(_flowEditor.AutoLayout());
 
@@ -285,3 +306,4 @@ public sealed partial class MainViewModel
             $"{node.DisplayName}（{descriptor.DisplayName}／{descriptor.VersionSourceDisplayName}）｜ 上游 {up} ｜ 下游 {down} ｜ {report.SummaryText}";
     }
 }
+

@@ -1,3 +1,4 @@
+﻿using System.IO;
 using System.Windows;
 using VzAiStudio.Core.Models;
 
@@ -5,6 +6,7 @@ namespace VzAiStudio.App.Views;
 
 /// <summary>
 /// 工作區管理對話框：專案清單、全部打開、重新命名、另存、資訊與刪除。
+/// 另外顯示固定預設專案目錄（執行檔旁 Projects），並提供「回到預設 Projects 目錄」。
 /// </summary>
 public partial class WorkspaceManagerDialog : Window
 {
@@ -25,6 +27,8 @@ public partial class WorkspaceManagerDialog : Window
     public event Action? RequestSaveAs;
     public event Action? RequestInfo;
     public event Action? RequestDelete;
+    public event Action? RequestSwitchToDefaultDirectory;
+    public event Action? RequestOpenDefaultDirectory;
 
     public WorkspaceManagerDialog()
     {
@@ -32,10 +36,46 @@ public partial class WorkspaceManagerDialog : Window
     }
 
     public void Bind(string workspaceName, string workspacePath, IEnumerable<WorkspaceProjectListItem> projects)
+        => Bind(workspaceName, workspacePath, projects, null, false);
+
+    /// <summary>繫結工作區資訊，並顯示預設專案目錄與是否已在預設目錄。</summary>
+    public void Bind(string workspaceName, string workspacePath, IEnumerable<WorkspaceProjectListItem> projects,
+        string? defaultDirectory, bool usedFallback)
     {
-        WorkspaceTitleText.Text = $"工作區：{workspaceName}";
+        bool isDefault = defaultDirectory is not null && PathsEqual(workspacePath, defaultDirectory);
+        WorkspaceTitleText.Text = isDefault ? $"工作區：{workspaceName}（預設 Projects 目錄）" : $"工作區：{workspaceName}";
         WorkspacePathText.Text = workspacePath;
         ProjectList.ItemsSource = projects.Select(p => new ProjectRow { Item = p }).ToList();
+
+        if (defaultDirectory is null)
+        {
+            DefaultDirectoryText.Text = "";
+            SwitchToDefaultButton.IsEnabled = false;
+            return;
+        }
+
+        var label = usedFallback ? "預設專案目錄（備援）" : "預設專案目錄";
+        DefaultDirectoryText.Text = isDefault
+            ? $"{label}：{defaultDirectory}（目前工作區即為此目錄）"
+            : $"{label}：{defaultDirectory}";
+        DefaultDirectoryText.ToolTip = DefaultDirectoryText.Text;
+        SwitchToDefaultButton.IsEnabled = !isDefault;
+    }
+
+    private static bool PathsEqual(string a, string b)
+    {
+        try
+        {
+            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            return string.Equals(
+                Path.TrimEndingDirectorySeparator(Path.GetFullPath(a)),
+                Path.TrimEndingDirectorySeparator(Path.GetFullPath(b)),
+                comparison);
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private WorkspaceProjectListItem? SelectedItem =>
@@ -48,6 +88,8 @@ public partial class WorkspaceManagerDialog : Window
     private void OnSaveAsClick(object sender, RoutedEventArgs e) => RequestSaveAs?.Invoke();
     private void OnInfoClick(object sender, RoutedEventArgs e) => RequestInfo?.Invoke();
     private void OnDeleteClick(object sender, RoutedEventArgs e) => RequestDelete?.Invoke();
+    private void OnSwitchToDefaultClick(object sender, RoutedEventArgs e) => RequestSwitchToDefaultDirectory?.Invoke();
+    private void OnOpenDefaultDirectoryClick(object sender, RoutedEventArgs e) => RequestOpenDefaultDirectory?.Invoke();
 
     private void OnOpenSelectedClick(object sender, RoutedEventArgs e)
     {

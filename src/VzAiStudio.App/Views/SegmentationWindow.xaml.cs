@@ -27,6 +27,13 @@ public partial class SegmentationWindow : Window
             var dlg = new ConfirmDialog(title, message) { Owner = this };
             return dlg.ShowDialog() == true;
         };
+        _vm.RequestMaskChoice += (title, message) =>
+        {
+            // 尺寸不符時「保留舊遮罩」與「僅先檢視」都會保留原檔；幾何改變時保留舊遮罩可繼續編輯。
+            var dlg = new MaskChoiceDialog(title, message, "保留舊遮罩", "清空重建", "僅先檢視") { Owner = this };
+            dlg.ShowDialog();
+            return dlg.Choice;
+        };
         _vm.RequestNotice += (title, message) =>
         {
             new NoticeDialog(title, message, isError: false) { Owner = this }.ShowDialog();

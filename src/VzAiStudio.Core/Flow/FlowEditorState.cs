@@ -99,7 +99,12 @@ public sealed class FlowEditorState
                 from = viewConverter;
             }
 
-            var node = CreateNode(descriptor.TypeId, from);
+            // 若新節點將與前置視圖轉換器形成一對一配對（剛自動插入，或接在無其他出邊的獨立視圖轉換器後），
+            // 將新模組緊貼在視圖轉換器右側以呈現合體外觀；不更動任何既有節點座標。
+            bool willPairWithFrom = descriptor.RequiresPrecedingViewConverter &&
+                                    string.Equals(from.TypeId, ToolRegistry.ViewConverterTypeId, StringComparison.OrdinalIgnoreCase) &&
+                                    FlowGraph.Outgoing(_document, from.Id).Count == 0;
+            var node = CreateNode(descriptor.TypeId, from, attachRightOfFrom: willPairWithFrom);
             _document.Nodes.Add(node);
             created.Add(node.Id);
 
@@ -179,6 +184,67 @@ public sealed class FlowEditorState
         });
     }
 
+    /// <summary>
+    /// 一次刪除成對的「視圖轉換器 ＋ AI 模組」（只記錄一筆 Undo）。
+    /// 若選擇斷開下游但會造成孤立節點或缺少前置視圖，會自動回滾並提示改選移除子樹。
+    /// </summary>
+    public FlowOperationResult DeletePair(string nodeId, FlowDeleteMode mode = FlowDeleteMode.DisconnectDownstream)
+    {
+        var pair = FlowPairing.FindPairForNode(_document, nodeId);
+        if (pair is null)
+            return FlowOperationResult.Fail("此節點不屬於成對的「視圖轉換＋AI 模組」。");
+
+        return Mutate(() =>
+        {
+            var removeIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                pair.ViewConverter.Id,
+                pair.Module.Id
+            };
+
+            if (mode == FlowDeleteMode.DeleteSubtree)
+            {
+                foreach (var id in FlowGraph.CollectDescendants(_document, pair.Module.Id))
+                {
+                    var child = FlowGraph.FindNode(_document, id);
+                    if (child is null)
+                        continue;
+                    if (string.Equals(child.TypeId, ToolRegistry.InputTypeId, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    removeIds.Add(id);
+                }
+            }
+
+            var snapshot = FlowGraph.Clone(_document);
+            _document.Nodes.RemoveAll(n => removeIds.Contains(n.Id));
+            _document.Edges.RemoveAll(e => removeIds.Contains(e.FromNodeId) || removeIds.Contains(e.ToNodeId));
+
+            if (mode == FlowDeleteMode.DisconnectDownstream)
+            {
+                var report = FlowValidator.Validate(_document);
+                var blocking = report.Issues.Where(i =>
+                    i.Severity == FlowIssueSeverity.Error &&
+                    i.Code is "missing-view-converter" or "isolated-node" or "integration-missing-input").ToList();
+                if (blocking.Count > 0)
+                {
+                    _document = snapshot;
+                    return FlowOperationResult.Fail(
+                        "只刪除此成對節點會留下非法懸空或缺少前置視圖轉換器的狀態。請改選「同時移除受影響子樹」，或先調整下游連線。\n" +
+                        blocking[0].Message);
+                }
+            }
+
+            if (SelectedNodeId is not null && removeIds.Contains(SelectedNodeId))
+                SelectedNodeId = FlowGraph.FindInputNode(_document)?.Id;
+
+            var modeText = mode == FlowDeleteMode.DeleteSubtree ? "並移除受影響子樹" : "";
+            return FlowOperationResult.Ok(
+                $"已刪除整組「{pair.ViewConverter.DisplayName} ＋ {pair.Module.DisplayName}」{modeText}。",
+                pair.ViewConverter.Id,
+                removed: removeIds.ToList());
+        });
+    }
+
     public FlowOperationResult RenameNode(string nodeId, string? newName)
     {
         var node = FlowGraph.FindNode(_document, nodeId);
@@ -250,6 +316,53 @@ public sealed class FlowEditorState
             node.X = x;
             node.Y = y;
             return FlowOperationResult.Ok($"已移動「{node.DisplayName}」。", node.Id);
+        });
+    }
+
+    /// <summary>
+    /// 原子性一次移動多個節點（例如成對拖曳），只記錄一筆 Undo 快照。
+    /// 不夾限座標下界，允許負座標。
+    /// </summary>
+    public FlowOperationResult MoveNodes(IReadOnlyList<(string NodeId, double X, double Y)> moves, bool recordHistory = true)
+    {
+        if (moves is null || moves.Count == 0)
+            return FlowOperationResult.Fail("沒有要移動的節點。");
+
+        var targets = new List<(FlowNodeRecord Node, double X, double Y)>(moves.Count);
+        foreach (var (nodeId, x, y) in moves)
+        {
+            var node = FlowGraph.FindNode(_document, nodeId);
+            if (node is null)
+                return FlowOperationResult.Fail("找不到要移動的節點。");
+            if (double.IsNaN(x) || double.IsNaN(y) || double.IsInfinity(x) || double.IsInfinity(y))
+                return FlowOperationResult.Fail("節點座標無效。");
+            targets.Add((node, x, y));
+        }
+
+        if (!recordHistory)
+        {
+            foreach (var (node, x, y) in targets)
+            {
+                node.X = x;
+                node.Y = y;
+            }
+
+            return FlowOperationResult.Ok($"已移動 {targets.Count} 個節點。", targets[0].Node.Id);
+        }
+
+        return Mutate(() =>
+        {
+            foreach (var (node, x, y) in targets)
+            {
+                var current = FlowGraph.FindNode(_document, node.Id);
+                if (current is not null)
+                {
+                    current.X = x;
+                    current.Y = y;
+                }
+            }
+
+            return FlowOperationResult.Ok($"已移動 {targets.Count} 個節點。", targets[0].Node.Id);
         });
     }
 
@@ -351,11 +464,16 @@ public sealed class FlowEditorState
         return FlowGraph.FindInputNode(_document);
     }
 
-    private FlowNodeRecord CreateNode(string typeId, FlowNodeRecord from)
+    private FlowNodeRecord CreateNode(string typeId, FlowNodeRecord from, bool attachRightOfFrom = false)
     {
         var descriptor = ToolRegistry.GetRequired(typeId);
         var baseName = descriptor.DisplayName;
         var name = AllocateDisplayName(baseName);
+        var fromVisual = FlowPairing.GetVisualBounds(_document, from);
+        double x = attachRightOfFrom
+            ? fromVisual.X + FlowLayoutMetrics.NodeWidth
+            : fromVisual.X + fromVisual.Width + FlowLayoutMetrics.LayerGapX;
+        double y = fromVisual.Y;
         return new FlowNodeRecord
         {
             Id = Guid.NewGuid().ToString("N"),
@@ -363,8 +481,8 @@ public sealed class FlowEditorState
             DisplayName = name,
             Notes = "",
             Enabled = true,
-            X = from.X + FlowLayoutMetrics.NodeWidth + FlowLayoutMetrics.LayerGapX,
-            Y = from.Y
+            X = x,
+            Y = y
         };
     }
 
@@ -439,3 +557,4 @@ public sealed class FlowEditorState
         return FlowOperationResult.Ok("已更新綜合判定連接範圍，輸入節點固定參與。", integrationNodeId);
     }
 }
+

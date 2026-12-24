@@ -1,0 +1,169 @@
+<Window x:Class="VzAiStudio.App.Views.ProjectLauncherDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="工程入口"
+        Width="980"
+        Height="640"
+        MinWidth="860"
+        MinHeight="540"
+        WindowStartupLocation="CenterOwner"
+        Background="{StaticResource BgPanelBrush}"
+        Foreground="{StaticResource TextPrimaryBrush}">
+    <!-- 工程入口：啟動時強制開啟工程、或從工具列手動切換／開啟工程時使用 -->
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- 標題與目前狀態 -->
+        <StackPanel Grid.Row="0" Margin="0,0,0,12">
+            <TextBlock x:Name="HeaderText" Text="請先開啟工程" FontSize="18" FontWeight="SemiBold" />
+            <TextBlock x:Name="SubHeaderText"
+                       Foreground="{StaticResource TextSecondaryBrush}"
+                       TextWrapping="Wrap"
+                       Margin="0,4,0,0" />
+            <TextBlock x:Name="WorkspaceStateText"
+                       Foreground="{StaticResource TextMutedBrush}"
+                       TextWrapping="Wrap"
+                       Margin="0,4,0,0" />
+        </StackPanel>
+
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="230" />
+                <ColumnDefinition Width="12" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- 左側：所有真實可用的工程入口 -->
+            <Border Grid.Column="0"
+                    Background="{StaticResource BgElevatedBrush}"
+                    BorderBrush="{StaticResource BorderSubtleBrush}"
+                    BorderThickness="1"
+                    CornerRadius="4"
+                    Padding="10">
+                <StackPanel>
+                    <TextBlock Text="開始" FontWeight="SemiBold" Margin="2,0,0,8" />
+                    <Button Content="新建專案"
+                            Style="{StaticResource PrimaryButtonStyle}"
+                            Height="34"
+                            Margin="0,0,0,8"
+                            ToolTip="在目前工作區新建專案；尚未載入工作區時，會先引導選擇資料夾建立（或載入）工作區"
+                            Click="OnNewProjectClick" />
+                    <Button Content="打開專案資料夾..."
+                            Style="{StaticResource SubtleButtonStyle}"
+                            Height="32"
+                            Margin="0,0,0,8"
+                            ToolTip="直接選擇既有專案的資料夾打開（不需要先載入工作區）"
+                            Click="OnOpenProjectFolderClick" />
+                    <Border Height="1" Background="{StaticResource BorderSubtleBrush}" Margin="0,4,0,10" />
+                    <TextBlock Text="工作區" FontWeight="SemiBold" Margin="2,0,0,8" />
+                    <Button Content="建立工作區..."
+                            Style="{StaticResource SubtleButtonStyle}"
+                            Height="32"
+                            Margin="0,0,0,8"
+                            ToolTip="選擇資料夾並命名，建立新的工作區"
+                            Click="OnCreateWorkspaceClick" />
+                    <Button Content="載入工作區..."
+                            Style="{StaticResource SubtleButtonStyle}"
+                            Height="32"
+                            Margin="0,0,0,8"
+                            ToolTip="選擇既有工作區資料夾載入，右側會列出其中的專案"
+                            Click="OnLoadWorkspaceClick" />
+                    <Button x:Name="ManageWorkspaceButton"
+                            Content="管理工作區..."
+                            Style="{StaticResource SubtleButtonStyle}"
+                            Height="32"
+                            Margin="0,0,0,8"
+                            ToolTip="開啟工作區管理：重新命名、另存、資訊與刪除工作區"
+                            Click="OnManageWorkspaceClick" />
+                </StackPanel>
+            </Border>
+
+            <!-- 右側：工作區專案清單與最近開啟專案清單 -->
+            <Grid Grid.Column="2">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="10" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <DockPanel Grid.Row="0">
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                            <Button Content="打開選取" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,6,0" Click="OnOpenWorkspaceSelectedClick" />
+                            <Button Content="全部打開" Style="{StaticResource SubtleButtonStyle}" Click="OnOpenAllClick" />
+                        </StackPanel>
+                        <TextBlock x:Name="WorkspaceListTitle" Text="工作區專案" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    </DockPanel>
+                    <Grid>
+                        <ListBox x:Name="WorkspaceProjectList"
+                                 DisplayMemberPath="DisplayText"
+                                 MouseDoubleClick="OnWorkspaceProjectDoubleClick"
+                                 ToolTip="雙擊可直接打開專案" />
+                        <TextBlock x:Name="WorkspaceEmptyHint"
+                                   Foreground="{StaticResource TextMutedBrush}"
+                                   TextWrapping="Wrap"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center"
+                                   Margin="20"
+                                   IsHitTestVisible="False" />
+                    </Grid>
+                </DockPanel>
+
+                <DockPanel Grid.Row="2">
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                        <Button DockPanel.Dock="Right" Content="打開選取" Style="{StaticResource SubtleButtonStyle}" Click="OnOpenRecentSelectedClick" />
+                        <TextBlock Text="最近開啟專案" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    </DockPanel>
+                    <Grid>
+                        <ListBox x:Name="RecentList"
+                                 DisplayMemberPath="DisplayText"
+                                 MouseDoubleClick="OnRecentDoubleClick"
+                                 ToolTip="雙擊可直接打開專案" />
+                        <TextBlock x:Name="RecentEmptyHint"
+                                   Text="目前沒有最近開啟的專案。可使用左側「新建專案」或「打開專案資料夾...」。"
+                                   Foreground="{StaticResource TextMutedBrush}"
+                                   TextWrapping="Wrap"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center"
+                                   Margin="20"
+                                   IsHitTestVisible="False" />
+                    </Grid>
+                </DockPanel>
+            </Grid>
+        </Grid>
+
+        <!-- 操作結果訊息 -->
+        <TextBlock x:Name="MessageText"
+                   Grid.Row="2"
+                   Margin="0,10,0,0"
+                   TextWrapping="Wrap"
+                   Foreground="{StaticResource TextSecondaryBrush}" />
+
+        <!-- 底部按鈕 -->
+        <DockPanel Grid.Row="3" Margin="0,12,0,0">
+            <TextBlock DockPanel.Dock="Left"
+                       VerticalAlignment="Center"
+                       Foreground="{StaticResource TextMutedBrush}"
+                       Text="提示：切換已開啟的工程，也可以直接使用主畫面工具列的「切換：」下拉選單。" />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button x:Name="ReturnButton"
+                        Content="返回主畫面"
+                        Style="{StaticResource SubtleButtonStyle}"
+                        MinWidth="100"
+                        Margin="0,0,8,0"
+                        IsCancel="True"
+                        Click="OnReturnClick" />
+                <Button x:Name="ExitButton"
+                        Content="結束程式"
+                        Style="{StaticResource SubtleButtonStyle}"
+                        MinWidth="100"
+                        Click="OnExitClick" />
+            </StackPanel>
+        </DockPanel>
+    </Grid>
+</Window>

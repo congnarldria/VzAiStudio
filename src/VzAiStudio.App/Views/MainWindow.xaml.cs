@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Input;
@@ -82,6 +82,7 @@ public partial class MainWindow : Window
         _vm.RequestOpenProjectFolder += OnOpenProjectFolder;
         _vm.RequestWorkspaceManager += OnWorkspaceManager;
         _vm.RequestRecentProjects += OnRecentProjects;
+        WireWelcomeHome();
         _vm.RequestManageVersionsDialog += OnManageVersions;
         _vm.RequestOpenAboutDialog += () =>
         {
@@ -228,6 +229,7 @@ public partial class MainWindow : Window
         FlowCanvas.RequestToggleEnabled += id => _vm.ToggleFlowNodeEnabled(id);
         FlowCanvas.RequestManageLinks += OnManageFlowLinks;
         FlowCanvas.RequestDelete += OnDeleteFlowNode;
+        FlowCanvas.RequestDeletePair += OnDeleteFlowPair;
         FlowCanvas.RequestOpenShell += OnOpenNodeShell;
         FlowCanvas.RequestOpenTraining += OnOpenSegmentationTraining;
         FlowCanvas.RequestConnect += (from, to) => _vm.HandleFlowConnect(from, to);
@@ -241,6 +243,7 @@ public partial class MainWindow : Window
         _vm.RequestAddFlowNodeDialog += OnAddFlowNode;
         _vm.RequestAddIntegrationDialog += OnAddIntegration;
         _vm.RequestOpenNodeShell += OnOpenNodeShell;
+        _vm.RequestOpenViewConverterAfterAdd += vcId => Dispatcher.BeginInvoke(() => OnOpenViewConverter(vcId));
         _vm.RequestOpenSegmentationTraining += OnOpenSegmentationTraining;
         _vm.RequestOpenJudgmentWorkbench += OnOpenJudgmentWorkbench;
         _vm.RequestOpenJudgmentLibrary += OnOpenJudgmentLibrary;
@@ -325,6 +328,20 @@ public partial class MainWindow : Window
         var dlg = new DeleteNodeDialog(node.DisplayName) { Owner = this };
         if (dlg.ShowDialog() == true)
             _vm.DeleteFlowNode(nodeId, dlg.SelectedMode);
+    }
+
+    private void OnDeleteFlowPair(string nodeId)
+    {
+        var pair = VzAiStudio.Core.Flow.FlowPairing.FindPairForNode(_vm.FlowEditor.Document, nodeId);
+        if (pair is null)
+        {
+            OnDeleteFlowNode(nodeId);
+            return;
+        }
+
+        var dlg = new DeleteNodeDialog($"整組「{pair.ViewConverter.DisplayName} ＋ {pair.Module.DisplayName}」") { Owner = this };
+        if (dlg.ShowDialog() == true)
+            _vm.DeleteFlowPair(nodeId, dlg.SelectedMode);
     }
 
     private void OnOpenNodeShell(string nodeId)
@@ -825,15 +842,28 @@ public partial class MainWindow : Window
         {
             _vm.Session.ActiveProject.Flow = VzAiStudio.Core.Flow.FlowGraph.Clone(_vm.FlowEditor.Document);
             _vm.Session.SaveActiveProjectFlow();
-            var dlg = new ViewConverterWindow(_vm.Session, nodeId) { Owner = this };
+            var pairedBefore = VzAiStudio.Core.Flow.FlowPairing.FindPairForNode(_vm.FlowEditor.Document, nodeId);
+            var dlg = new ViewConverterWindow(_vm.Session, nodeId, suppressAppliedPopup: pairedBefore is not null) { Owner = this };
             dlg.ShowDialog();
             if (dlg.Applied)
             {
-                var downstream = VzAiStudio.Core.Flow.FlowGraph.Outgoing(_vm.FlowEditor.Document, nodeId).FirstOrDefault();
-                if (downstream is not null)
+                var pairedAfter = VzAiStudio.Core.Flow.FlowPairing.FindPairForNode(_vm.FlowEditor.Document, nodeId);
+                if (pairedAfter is not null)
                 {
-                    _vm.SelectFlowNode(downstream.ToNodeId);
+                    var targetModuleId = pairedAfter.Module.Id;
+                    _vm.SelectFlowNode(targetModuleId);
                     RefreshFlowCanvas();
+                    // 照 AIDI 成對動線：視圖轉換器按套用後自動跳進配對的 AI 模組工作區。
+                    Dispatcher.BeginInvoke(() => OnOpenNodeShell(targetModuleId));
+                }
+                else
+                {
+                    var downstream = VzAiStudio.Core.Flow.FlowGraph.Outgoing(_vm.FlowEditor.Document, nodeId).FirstOrDefault();
+                    if (downstream is not null)
+                    {
+                        _vm.SelectFlowNode(downstream.ToNodeId);
+                        RefreshFlowCanvas();
+                    }
                 }
             }
         }
@@ -880,6 +910,7 @@ public partial class MainWindow : Window
     private void OnCreateWorkspace()
     {
         var folderDlg = new OpenFolderDialog { Title = "選擇要建立工作區的資料夾" };
+        ProjectDialogDefaults.Apply(folderDlg);
         if (folderDlg.ShowDialog(this) != true || string.IsNullOrWhiteSpace(folderDlg.FolderName))
             return;
 
@@ -894,6 +925,7 @@ public partial class MainWindow : Window
     private void OnLoadWorkspace()
     {
         var dlg = new OpenFolderDialog { Title = "選擇要載入的工作區資料夾" };
+        ProjectDialogDefaults.Apply(dlg);
         if (dlg.ShowDialog(this) == true && !string.IsNullOrWhiteSpace(dlg.FolderName))
             _vm.LoadWorkspaceFrom(dlg.FolderName);
     }
@@ -901,6 +933,7 @@ public partial class MainWindow : Window
     private void OnOpenProjectFolder()
     {
         var dlg = new OpenFolderDialog { Title = "選擇要打開的專案資料夾" };
+        ProjectDialogDefaults.Apply(dlg);
         if (dlg.ShowDialog(this) == true && !string.IsNullOrWhiteSpace(dlg.FolderName))
             _vm.OpenProjectFrom(dlg.FolderName);
     }
@@ -909,20 +942,34 @@ public partial class MainWindow : Window
     {
         if (!_vm.HasWorkspace)
         {
-            var notice = new NoticeDialog("工作區管理", "請先建立或載入工作區。", isError: true) { Owner = this };
-            notice.ShowDialog();
-            return;
+            // 尚未載入工作區時自動使用預設專案目錄（執行檔旁 Projects），成功後直接開啟工作區管理。
+            if (!EnsureWorkspaceInteractive("工程管理"))
+                return;
         }
 
         var dlg = new WorkspaceManagerDialog { Owner = this };
         void Refresh()
         {
-            dlg.Bind(_vm.Session.Workspace!.Name, _vm.Session.WorkspaceRoot!, _vm.ListWorkspaceProjects());
+            dlg.Bind(_vm.Session.Workspace!.Name, _vm.Session.WorkspaceRoot!, _vm.ListWorkspaceProjects(),
+                _vm.DefaultProjectDirectory, _vm.DefaultProjectDirectoryUsedFallback);
         }
 
+        dlg.RequestSwitchToDefaultDirectory += () =>
+        {
+            var error = _vm.SwitchToDefaultProjectDirectory();
+            if (error is not null)
+                new NoticeDialog("回到預設 Projects 目錄", error, isError: true) { Owner = dlg }.ShowDialog();
+            Refresh();
+        };
+        dlg.RequestOpenDefaultDirectory += () =>
+        {
+            var dir = _vm.DefaultProjectDirectory;
+            try { Directory.CreateDirectory(dir); } catch { /* 建立失敗時由開啟動作如實提示 */ }
+            RevealPathInExplorer(dir);
+        };
         dlg.RequestCreateProject += () =>
         {
-            var input = new TextInputDialog("新建專案", "請輸入專案名稱：", "", "備註（可空白）：", "") { Owner = dlg };
+            var input = new TextInputDialog("新建專案", $"請輸入專案名稱（將建立在 {_vm.Session.WorkspaceRoot}）：", "", "備註（可空白）：", "") { Owner = dlg };
             if (input.ShowDialog() != true) return;
             try
             {
@@ -960,6 +1007,11 @@ public partial class MainWindow : Window
         dlg.RequestSaveAs += () =>
         {
             var parentDlg = new OpenFolderDialog { Title = "選擇另存工作區的父資料夾" };
+            // 另存目標不可位於來源工作區內；目前工作區若是預設 Projects，預設改指向其上一層（執行檔目錄）。
+            var saveAsParent = _vm.DefaultProjectDirectory;
+            if (VzAiStudio.Core.Services.DefaultProjectPaths.IsDefaultDirectory(_vm.Session.WorkspaceRoot))
+                saveAsParent = Path.GetDirectoryName(_vm.DefaultProjectDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)) ?? saveAsParent;
+            ProjectDialogDefaults.Apply(parentDlg, saveAsParent);
             if (parentDlg.ShowDialog(dlg) != true) return;
             var nameDlg = new TextInputDialog("另存工作區", "請輸入新工作區名稱：", _vm.Session.Workspace!.Name + " 複本") { Owner = dlg };
             if (nameDlg.ShowDialog() == true)
@@ -977,6 +1029,11 @@ public partial class MainWindow : Window
 
         Refresh();
         dlg.ShowDialog();
+
+        // 在工作區管理中刪除工作區等操作可能使所有工程關閉，此時回到歡迎首頁。
+        if (!_vm.HasOpenProject)
+            _vm.ShowWelcomeHome();
+        RefreshWelcomeHome();
     }
 
     private void OnRecentProjects()
@@ -1149,3 +1206,4 @@ public partial class MainWindow : Window
         }
     }
 }
+

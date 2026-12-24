@@ -22,7 +22,9 @@ public sealed partial class MainViewModel
         AnnotateSelectedImagesCommand = new RelayCommand(AnnotateSelectedImages, () => HasOpenProject);
         AddSelectedImagesToTrainSetCommand = new RelayCommand(AddSelectedImagesToTrainSet, () => HasOpenProject);
         AqLabelHonestyCommand = new RelayCommand(() => RequestAqLabelHonesty?.Invoke());
-        StatusMessage = "就緒（第 15 階段）— 可使用二次開發 SDK、工廠模式與工具選單。無顯卡時會自動改用 CPU。";
+        StatusMessage = HasOpenProject
+            ? "就緒（第 15 階段）— 可使用二次開發 SDK、工廠模式與工具選單。無顯卡時會自動改用 CPU。"
+            : "尚未開啟工程 — 請在工程入口新建或打開專案。";
         OnPropertyChanged(nameof(WindowTitle));
     }
 
