@@ -60,7 +60,7 @@ public sealed class DataPackageDialog : Window
         var moduleBox = new ComboBox { Margin = new Thickness(0, 0, 0, 8) };
         var includeImages = new CheckBox { Content = "包含原圖", IsChecked = true, Foreground = Phase14Ui.Text };
         var includeLabels = new CheckBox { Content = "包含標注", IsChecked = true, Foreground = Phase14Ui.Text };
-        var includeRendered = new CheckBox { Content = "包含渲染圖", Foreground = Phase14Ui.Text };
+        var includeRendered = new CheckBox { Content = "包含渲染圖（原圖疊加標注與推理結果的 PNG）", Foreground = Phase14Ui.Text };
         var asZip = new CheckBox { Content = "匯出為 ZIP", Foreground = Phase14Ui.Text, Margin = new Thickness(0, 0, 0, 8) };
         var importImages = new CheckBox { Content = "匯入原圖", IsChecked = true, Foreground = Phase14Ui.Text };
         var importLabels = new CheckBox { Content = "匯入標注", IsChecked = true, Foreground = Phase14Ui.Text };

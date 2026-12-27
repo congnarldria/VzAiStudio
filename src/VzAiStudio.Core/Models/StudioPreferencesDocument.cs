@@ -16,6 +16,12 @@ public sealed class StudioPreferencesDocument
     public string DefaultProjectFolder { get; set; } = "";
     public string LogLevel { get; set; } = "資訊";
 
+    /// <summary>
+    /// 分割標注筆／遮罩疊加的預設填色不透明度（0.0～1.0）。
+    /// 舊版設定檔沒有這個欄位時，會採用預設的標準半透明 0.45。
+    /// </summary>
+    public double AnnotationFillOpacity { get; set; } = Segmentation.AnnotationOverlayComposer.DefaultFillOpacity;
+
     public void Clamp()
     {
         if (string.IsNullOrWhiteSpace(ThemeName))
@@ -24,6 +30,7 @@ public sealed class StudioPreferencesDocument
             LogLevel = "資訊";
         DefaultWorkspaceFolder ??= "";
         DefaultProjectFolder ??= "";
+        AnnotationFillOpacity = Segmentation.AnnotationOverlayComposer.ClampOpacity(AnnotationFillOpacity);
     }
 }
 

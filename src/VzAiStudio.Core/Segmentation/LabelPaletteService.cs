@@ -43,6 +43,8 @@ public static class LabelPaletteService
             if (!usedIds.Add(item.Id))
                 continue;
             item.Name = string.IsNullOrWhiteSpace(item.Name) ? $"類別{item.Id}" : item.Name.Trim();
+            // 舊專案沒有類別屬性（或屬性為空白）時，補上預設「NG 缺陷」。
+            item.Attribute = LabelClassAttributes.NormalizeClassAttribute(item.Attribute);
             item.Color = NormalizeColorOrDefault(item.Color, DefaultColors[(item.Id - 1) % DefaultColors.Count]);
             if (!usedColors.Add(item.Color))
             {
@@ -54,6 +56,9 @@ public static class LabelPaletteService
         }
 
         palette.Classes = cleaned;
+        // 鎖定的類別已被刪除時自動解除鎖定，避免畫筆寫入不存在的類別。
+        if (palette.LockedLabelId is byte lockedId && cleaned.All(c => c.Id != lockedId))
+            palette.LockedLabelId = null;
         if (palette.Classes.Count == 0)
         {
             var fallback = CreateDefault();
@@ -126,6 +131,9 @@ public static class LabelPaletteService
     public static byte ResolvePaintId(LabelPalette palette)
     {
         Normalize(palette);
+        // 鎖定單一標籤優先於「使用預設標籤」與目前選取的類別。
+        if (palette.LockedLabelId is byte locked && palette.Classes.Any(c => c.Id == locked))
+            return locked;
         if (palette.UseDefaultLabel)
             return palette.DefaultLabelId;
         return palette.SelectedLabelId;

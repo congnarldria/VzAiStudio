@@ -47,6 +47,23 @@ public sealed class SegmentationViewModel : ViewModelBase
     private string _drawingColor = "#FFFFFF";
     private string _filterClassId = "";
     private int _filterCollectionIndex;
+    // 標注篩選：類別屬性下拉選單的選取索引（0＝全部屬性）。
+    private int _filterAttributeIndex;
+    private string _selectedLabelAttribute = LabelClassAttributes.NgDefect;
+    // 標注篩選：位置、寬、高、角度、面積的範圍文字（空白＝不限制）。
+    private string _filterMinX = "";
+    private string _filterMaxX = "";
+    private string _filterMinY = "";
+    private string _filterMaxY = "";
+    private string _filterMinWidth = "";
+    private string _filterMaxWidth = "";
+    private string _filterMinHeight = "";
+    private string _filterMaxHeight = "";
+    private string _filterMinAngle = "";
+    private string _filterMaxAngle = "";
+    private string _filterMinArea = "";
+    private string _filterMaxArea = "";
+    private string _filterSummary = "未設定篩選條件，顯示全部標注。";
     private string _smartHint = SmartSegmentationEngine.UsageHint;
     private AnnotationComponentInfo? _highlight;
 
@@ -67,6 +84,15 @@ public sealed class SegmentationViewModel : ViewModelBase
         _editor = new SegmentationEditorState(_document, new MaskCanvas(1, 1));
         _useDefaultLabel = _document.Palette.UseDefaultLabel;
         _drawingColor = _document.Palette.DrawingColor;
+        // 讀取上次使用的標注填色不透明度；舊設定檔沒有此欄位時為標準 45%。
+        try
+        {
+            _overlayOpacity = AnnotationOverlayComposer.ClampOpacity(session.Preferences.LoadPreferences().AnnotationFillOpacity);
+        }
+        catch
+        {
+            _overlayOpacity = AnnotationOverlayComposer.DefaultFillOpacity;
+        }
 
         var node = FlowGraph.FindNode(project.Flow, nodeId);
         NodeTitle = (node?.DisplayName ?? "分割") + " — 分割標注工作區";
@@ -101,6 +127,21 @@ public sealed class SegmentationViewModel : ViewModelBase
     public ObservableCollection<HistogramBarItem> AngleBars { get; } = new();
     public ObservableCollection<HistogramBarItem> AreaBars { get; } = new();
     public ObservableCollection<HistogramBarItem> PositionBars { get; } = new();
+
+    /// <summary>3×3 九宮格位置分佈（左上到右下共 9 格）。</summary>
+    public ObservableCollection<HistogramBarItem> NineGridCells { get; } = new();
+
+    /// <summary>X 軸相對位置區間統計。</summary>
+    public ObservableCollection<HistogramBarItem> PositionXBars { get; } = new();
+
+    /// <summary>Y 軸相對位置區間統計。</summary>
+    public ObservableCollection<HistogramBarItem> PositionYBars { get; } = new();
+
+    /// <summary>標注篩選「屬性」下拉選單的選項。</summary>
+    public ObservableCollection<string> AttributeFilterNames { get; } = new(LabelClassAttributes.BuildFilterChoices(null));
+
+    /// <summary>類別屬性編輯下拉選單的選項。</summary>
+    public ObservableCollection<string> LabelAttributeChoices { get; } = new(LabelClassAttributes.BuiltInChoices);
     public ObservableCollection<TagChoiceLite> ImageTags { get; } = new();
     public IReadOnlyList<string> CollectionNames { get; } = ["全部", "OK", "NG", "未標注", "重點學習", "不學習"];
     public IReadOnlyList<string> ScopeNames { get; } = ["當前圖片", "當前篩選清單", "所有圖片"];
@@ -132,13 +173,17 @@ public sealed class SegmentationViewModel : ViewModelBase
     public ICommand PreviewSmartCommand { get; private set; } = null!;
     public ICommand ApplySmartCommand { get; private set; } = null!;
     public ICommand ClearSmartCommand { get; private set; } = null!;
+    public ICommand ApplyEdgeSnapCommand { get; private set; } = null!;
+    public ICommand CancelEdgeSnapCommand { get; private set; } = null!;
     public ICommand FitCommand { get; private set; } = null!;
     public ICommand AddLabelCommand { get; private set; } = null!;
     public ICommand RenameLabelCommand { get; private set; } = null!;
     public ICommand RecolorLabelCommand { get; private set; } = null!;
     public ICommand DeleteLabelCommand { get; private set; } = null!;
     public ICommand ApplyDrawingColorCommand { get; private set; } = null!;
+    public ICommand ApplyLabelAttributeCommand { get; private set; } = null!;
     public ICommand RefreshComponentsCommand { get; private set; } = null!;
+    public ICommand ResetAnnotationFilterCommand { get; private set; } = null!;
     public ICommand SelectRoiCommand { get; private set; } = null!;
     public ICommand ClearRoiCommand { get; private set; } = null!;
     public ICommand LayerDefectCommand { get; private set; } = null!;
@@ -192,6 +237,14 @@ public sealed class SegmentationViewModel : ViewModelBase
             _document.Palette.SelectedLabelId = value.Id;
             if (UseDefaultLabel)
                 _document.Palette.DefaultLabelId = value.Id;
+            if (_document.Palette.LockedLabelId is byte lockedId && lockedId != value.Id)
+            {
+                var lockedName = _document.Palette.Classes.FirstOrDefault(c => c.Id == lockedId)?.Name ?? lockedId.ToString();
+                StatusText = $"標籤已鎖定為「{lockedName}」，繪製仍使用鎖定的類別；取消「鎖定單一標籤」後才會改用「{value.Name}」。";
+            }
+            // 切換類別後，筆刷游標預覽要立即換成該類別顏色。
+            RequestRefresh?.Invoke();
+            SyncSelectedLabelAttribute();
         }
     }
 
@@ -232,10 +285,64 @@ public sealed class SegmentationViewModel : ViewModelBase
         }
     }
 
+    /// <summary>標注填色不透明度（0.0～1.0）。0 代表透明（純外框），仍保留彩色輪廓。</summary>
     public double OverlayOpacity
     {
         get => _overlayOpacity;
-        set { if (SetProperty(ref _overlayOpacity, Math.Clamp(value, 0.05, 1))) RequestRefresh?.Invoke(); }
+        set
+        {
+            if (SetProperty(ref _overlayOpacity, AnnotationOverlayComposer.ClampOpacity(value)))
+            {
+                OnPropertyChanged(nameof(OverlayOpacityPercentText));
+                PersistOverlayOpacity();
+                RequestRefresh?.Invoke();
+            }
+        }
+    }
+
+    /// <summary>透明度滑桿旁的即時百分比文字。</summary>
+    public string OverlayOpacityPercentText => $"{AnnotationOverlayComposer.ToPercent(_overlayOpacity)}%";
+
+    /// <summary>透明度快捷按鈕：參數為百分比字串（0、25、45、75、100）。</summary>
+    public ICommand SetOverlayOpacityCommand { get; private set; } = null!;
+
+    /// <summary>常用高對比類別顏色快捷色票。</summary>
+    public IReadOnlyList<string> QuickLabelColors { get; } =
+    [
+        "#E74C3C", "#FF8C00", "#F1C40F", "#00E676", "#00FFFF",
+        "#3B9EFF", "#FF00FF", "#FFFFFF", "#9B59B6", "#2ECC71"
+    ];
+
+    /// <summary>點選快捷色票：立即把目前選取的類別改成該顏色，並同步更新遮罩疊加與筆刷游標。</summary>
+    public ICommand QuickRecolorCommand { get; private set; } = null!;
+
+    private void PersistOverlayOpacity()
+    {
+        try
+        {
+            var pref = _session.Preferences.LoadPreferences();
+            pref.AnnotationFillOpacity = _overlayOpacity;
+            _session.Preferences.SavePreferences(pref);
+        }
+        catch
+        {
+            // 偏好設定寫入失敗不影響標注操作，下次開啟時回到預設值即可。
+        }
+    }
+
+    private void ApplyQuickColor(object? parameter)
+    {
+        if (parameter is not string hex)
+            return;
+        NewLabelColor = hex;
+        if (SelectedLabel is null)
+        {
+            StatusText = $"已選顏色 {hex}，請先在清單選取要修改顏色的類別。";
+            return;
+        }
+
+        RecolorLabel();
+        StatusText = $"已將類別「{SelectedLabel?.Name}」顏色改為 {hex}，遮罩與筆刷游標已同步更新。";
     }
 
     public double MagicTolerance
@@ -260,6 +367,165 @@ public sealed class SegmentationViewModel : ViewModelBase
         }
     }
 
+    /// <summary>鎖定單一標籤：勾選時把目前選取的類別鎖定為繪製類別，之後點選其他類別也不會改變畫筆類別。</summary>
+    public bool IsLabelLocked
+    {
+        get => _document.Palette.LockedLabelId is not null;
+        set
+        {
+            if (value)
+            {
+                var target = SelectedLabel ?? Labels.FirstOrDefault();
+                if (target is null)
+                {
+                    StatusText = "沒有可鎖定的標籤。";
+                    OnPropertyChanged();
+                    OnPropertyChanged(nameof(LockedLabelText));
+                    return;
+                }
+
+                _document.Palette.LockedLabelId = target.Id;
+                StatusText = $"已鎖定單一標籤「{target.Name}」，缺陷圖層的畫筆、填充、智能標注與腐蝕膨脹都會使用此類別。";
+            }
+            else
+            {
+                _document.Palette.LockedLabelId = null;
+                StatusText = "已解除標籤鎖定，繪製類別恢復依「使用預設標籤」與目前選取的類別決定。";
+            }
+
+            PersistPalette();
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(LockedLabelText));
+            RequestRefresh?.Invoke();
+        }
+    }
+
+    /// <summary>鎖定狀態說明文字。</summary>
+    public string LockedLabelText
+    {
+        get
+        {
+            if (_document.Palette.LockedLabelId is not byte id)
+                return "未鎖定";
+            var name = _document.Palette.Classes.FirstOrDefault(c => c.Id == id)?.Name ?? $"類別{id}";
+            return $"已鎖定：{name}";
+        }
+    }
+
+    /// <summary>貼邊標注靈敏度 0～100，調整後若有預覽會即時重算。</summary>
+    public double EdgeSnapSensitivity
+    {
+        get => _editor.EdgeSnapOptions.Sensitivity;
+        set
+        {
+            double v = Math.Clamp(Math.Round(value), 0, 100);
+            if (Math.Abs(_editor.EdgeSnapOptions.Sensitivity - v) < 1e-9)
+                return;
+            _editor.EdgeSnapOptions.Sensitivity = v;
+            OnPropertyChanged();
+            RecomputeEdgeSnap();
+        }
+    }
+
+    /// <summary>是否排除純黑／暗背景。</summary>
+    public bool EdgeSnapExcludeDark
+    {
+        get => _editor.EdgeSnapOptions.ExcludeDarkBackground;
+        set
+        {
+            if (_editor.EdgeSnapOptions.ExcludeDarkBackground == value)
+                return;
+            _editor.EdgeSnapOptions.ExcludeDarkBackground = value;
+            OnPropertyChanged();
+            RecomputeEdgeSnap();
+        }
+    }
+
+    /// <summary>暗背景亮度閾值 0～255。</summary>
+    public double EdgeSnapDarkThreshold
+    {
+        get => _editor.EdgeSnapOptions.DarkThreshold;
+        set
+        {
+            double v = Math.Clamp(Math.Round(value), 0, 255);
+            if (Math.Abs(_editor.EdgeSnapOptions.DarkThreshold - v) < 1e-9)
+                return;
+            _editor.EdgeSnapOptions.DarkThreshold = v;
+            OnPropertyChanged();
+            RecomputeEdgeSnap();
+        }
+    }
+
+    /// <summary>貼邊邊緣平滑半徑 0～5。</summary>
+    public int EdgeSnapSmoothRadius
+    {
+        get => _editor.EdgeSnapOptions.SmoothRadius;
+        set
+        {
+            int v = Math.Clamp(value, 0, 5);
+            if (_editor.EdgeSnapOptions.SmoothRadius == v)
+                return;
+            _editor.EdgeSnapOptions.SmoothRadius = v;
+            OnPropertyChanged();
+            RecomputeEdgeSnap();
+        }
+    }
+
+    public bool HasEdgeSnapPreview => _editor.HasEdgeSnapPreview;
+
+    /// <summary>貼邊框選：只產生預覽。</summary>
+    public void PreviewEdgeSnapBox(MaskRect box)
+    {
+        var result = _editor.PreviewEdgeSnapBox(box);
+        StatusText = result.Message;
+        RequestRefresh?.Invoke();
+    }
+
+    /// <summary>貼邊點選：只產生預覽。</summary>
+    public void PreviewEdgeSnapPoint(int x, int y)
+    {
+        var result = _editor.PreviewEdgeSnapPoint(x, y);
+        StatusText = result.Message;
+        RequestRefresh?.Invoke();
+    }
+
+    private void RecomputeEdgeSnap()
+    {
+        var result = _editor.RecomputeEdgeSnapPreview();
+        if (result is not null)
+            StatusText = "已依新的貼邊參數重算預覽。" + result.Message;
+        RequestRefresh?.Invoke();
+    }
+
+    /// <summary>套用貼邊預覽到目前標籤並記入 Undo。回傳是否有處理貼邊預覽。</summary>
+    public bool ApplyEdgeSnap()
+    {
+        if (!_editor.HasEdgeSnapPreview)
+        {
+            StatusText = "目前沒有貼邊預覽可套用。";
+            return false;
+        }
+
+        var result = _editor.ApplyEdgeSnapPreview();
+        StatusText = result.Message;
+        RequestRefresh?.Invoke();
+        return true;
+    }
+
+    /// <summary>取消貼邊預覽，不改動正式標注。回傳是否原本有預覽。</summary>
+    public bool CancelEdgeSnap()
+    {
+        bool had = _editor.HasEdgeSnapPreview || _editor.EdgeSnapLastResult is not null;
+        _editor.CancelEdgeSnapPreview();
+        if (had)
+        {
+            StatusText = "已取消貼邊預覽，正式標注未變更。";
+            RequestRefresh?.Invoke();
+        }
+
+        return had;
+    }
+
     public bool SmartFillHoles { get => _smartFillHoles; set { if (SetProperty(ref _smartFillHoles, value)) _editor.SmartFillHoles = value; } }
     public bool SmartSmooth { get => _smartSmooth; set { if (SetProperty(ref _smartSmooth, value)) _editor.SmartSmooth = value; } }
     public int MorphRadius { get => _morphRadius; set => SetProperty(ref _morphRadius, value); }
@@ -268,7 +534,31 @@ public sealed class SegmentationViewModel : ViewModelBase
     public string NewLabelColor { get => _newLabelColor; set => SetProperty(ref _newLabelColor, value); }
     public string DrawingColor { get => _drawingColor; set => SetProperty(ref _drawingColor, value); }
     public string FilterClassId { get => _filterClassId; set => SetProperty(ref _filterClassId, value); }
+    public string FilterMinX { get => _filterMinX; set => SetProperty(ref _filterMinX, value); }
+    public string FilterMaxX { get => _filterMaxX; set => SetProperty(ref _filterMaxX, value); }
+    public string FilterMinY { get => _filterMinY; set => SetProperty(ref _filterMinY, value); }
+    public string FilterMaxY { get => _filterMaxY; set => SetProperty(ref _filterMaxY, value); }
+    public string FilterMinWidth { get => _filterMinWidth; set => SetProperty(ref _filterMinWidth, value); }
+    public string FilterMaxWidth { get => _filterMaxWidth; set => SetProperty(ref _filterMaxWidth, value); }
+    public string FilterMinHeight { get => _filterMinHeight; set => SetProperty(ref _filterMinHeight, value); }
+    public string FilterMaxHeight { get => _filterMaxHeight; set => SetProperty(ref _filterMaxHeight, value); }
+    public string FilterMinAngle { get => _filterMinAngle; set => SetProperty(ref _filterMinAngle, value); }
+    public string FilterMaxAngle { get => _filterMaxAngle; set => SetProperty(ref _filterMaxAngle, value); }
+    public string FilterMinArea { get => _filterMinArea; set => SetProperty(ref _filterMinArea, value); }
+    public string FilterMaxArea { get => _filterMaxArea; set => SetProperty(ref _filterMaxArea, value); }
+
+    /// <summary>標注篩選結果摘要（條件數、符合數、輸入錯誤說明）。</summary>
+    public string FilterSummary { get => _filterSummary; private set => SetProperty(ref _filterSummary, value); }
     public int FilterCollectionIndex { get => _filterCollectionIndex; set => SetProperty(ref _filterCollectionIndex, value); }
+
+    /// <summary>標注篩選「屬性」下拉選單索引（0＝全部屬性）。</summary>
+    public int FilterAttributeIndex { get => _filterAttributeIndex; set => SetProperty(ref _filterAttributeIndex, value); }
+
+    /// <summary>目前選取類別的類別屬性（可從下拉選擇或輸入自訂屬性）。</summary>
+    public string SelectedLabelAttribute { get => _selectedLabelAttribute; set => SetProperty(ref _selectedLabelAttribute, value); }
+
+    /// <summary>位置統計基準說明（原圖尺寸或標注座標範圍回退）。</summary>
+    public string PositionBasisText { get; private set; } = "";
     public int ScopeIndex
     {
         get => (int)_listScope;
@@ -346,13 +636,28 @@ public sealed class SegmentationViewModel : ViewModelBase
         PreviewSmartCommand = new RelayCommand(PreviewSmart);
         ApplySmartCommand = new RelayCommand(ApplySmart);
         ClearSmartCommand = new RelayCommand(() => { _editor.ClearSmartStrokes(); StatusText = "已清除智能標注筆劃。"; RequestRefresh?.Invoke(); });
+        ApplyEdgeSnapCommand = new RelayCommand(() => ApplyEdgeSnap());
+        CancelEdgeSnapCommand = new RelayCommand(() => CancelEdgeSnap());
         FitCommand = new RelayCommand(() => RequestFit?.Invoke());
         AddLabelCommand = new RelayCommand(AddLabel);
         RenameLabelCommand = new RelayCommand(RenameLabel);
         RecolorLabelCommand = new RelayCommand(RecolorLabel);
         DeleteLabelCommand = new RelayCommand(DeleteLabel);
         ApplyDrawingColorCommand = new RelayCommand(ApplyDrawingColor);
+        ApplyLabelAttributeCommand = new RelayCommand(ApplyLabelAttribute);
+        SetOverlayOpacityCommand = new RelayCommand(parameter =>
+        {
+            if (parameter is string text && double.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double percent))
+            {
+                OverlayOpacity = AnnotationOverlayComposer.FromPercent(percent);
+                StatusText = AnnotationOverlayComposer.ToPercent(OverlayOpacity) == 0
+                    ? "標注透明度：透明（純外框 0%），遮罩內部透明，僅保留彩色輪廓邊線。"
+                    : $"標注透明度：{OverlayOpacityPercentText}。";
+            }
+        });
+        QuickRecolorCommand = new RelayCommand(ApplyQuickColor);
         RefreshComponentsCommand = new RelayCommand(ReloadComponents);
+        ResetAnnotationFilterCommand = new RelayCommand(ResetAnnotationFilter);
         SelectRoiCommand = new RelayCommand(() => RequestRoiSelect?.Invoke());
         ClearRoiCommand = new RelayCommand(() => { _editor.MagicRoi = null; StatusText = "已清除 ROI。"; });
         LayerDefectCommand = new RelayCommand(() => SetLayer(AnnotationLayerType.Defect));
@@ -909,7 +1214,7 @@ public sealed class SegmentationViewModel : ViewModelBase
                 Name = label.Name,
                 Color = label.Color,
                 Visible = label.Visible,
-                DisplayText = $"{(label.Visible ? "☑" : "☐")}  {label.Name}  {label.Color}"
+                DisplayText = $"{(label.Visible ? "☑" : "☐")}  {label.Name}  {label.Color}  ［{LabelClassAttributes.NormalizeClassAttribute(label.Attribute)}］"
             });
         }
 
@@ -918,6 +1223,11 @@ public sealed class SegmentationViewModel : ViewModelBase
         EraseTargetNames = targets;
         OnPropertyChanged(nameof(EraseTargetNames));
         SelectedLabel = Labels.FirstOrDefault(l => l.Id == _document.Palette.SelectedLabelId) ?? Labels.FirstOrDefault();
+        RefreshAttributeChoices();
+        SyncSelectedLabelAttribute();
+        LabelPaletteService.Normalize(_document.Palette);
+        OnPropertyChanged(nameof(IsLabelLocked));
+        OnPropertyChanged(nameof(LockedLabelText));
     }
 
     private void ReloadComponents()
@@ -973,19 +1283,46 @@ public sealed class SegmentationViewModel : ViewModelBase
             return;
         }
 
-        byte? classId = byte.TryParse(FilterClassId, out var parsed) ? parsed : null;
-        var criteria = new AnnotationFilterCriteria
+        // 標注篩選：類別、屬性、集合、位置 X／Y、寬、高、角度、面積。輸入錯誤時誠實提示，不默默忽略條件。
+        RefreshAttributeChoices();
+        string? attributeFilter = FilterAttributeIndex > 0 && FilterAttributeIndex < AttributeFilterNames.Count
+            ? AttributeFilterNames[FilterAttributeIndex]
+            : null;
+        var parsedFilter = AnnotationFilterInputParser.Parse(new AnnotationFilterInput
         {
-            ClassId = classId,
-            Collection = (AnnotationCollectionKind)Math.Clamp(FilterCollectionIndex, 0, 5)
-        };
-        var filtered = AnnotationQueryEngine.Filter(all, criteria, _document.Images);
+            ClassIdText = FilterClassId,
+            ClassAttribute = attributeFilter,
+            Collection = (AnnotationCollectionKind)Math.Clamp(FilterCollectionIndex, 0, 5),
+            MinX = FilterMinX,
+            MaxX = FilterMaxX,
+            MinY = FilterMinY,
+            MaxY = FilterMaxY,
+            MinWidth = FilterMinWidth,
+            MaxWidth = FilterMaxWidth,
+            MinHeight = FilterMinHeight,
+            MaxHeight = FilterMaxHeight,
+            MinAngle = FilterMinAngle,
+            MaxAngle = FilterMaxAngle,
+            MinArea = FilterMinArea,
+            MaxArea = FilterMaxArea
+        });
+        if (!parsedFilter.Success)
+        {
+            FilterSummary = parsedFilter.Message;
+            StatusText = parsedFilter.Message;
+            DistributionSummary = parsedFilter.Message;
+            OnPropertyChanged(nameof(DistributionSummary));
+            return;
+        }
+
+        var filtered = AnnotationQueryEngine.Filter(all, parsedFilter.Criteria, _document.Images);
+        FilterSummary = $"{parsedFilter.Message}符合 {filtered.Count} / {all.Count} 個標注區域。";
         foreach (var item in filtered)
         {
             Components.Add(new AnnotationComponentItem
             {
                 Info = item,
-                DisplayText = $"{item.ClassName}  {item.ImageId[..Math.Min(6, item.ImageId.Length)]}  面積 {item.Area}  ({item.X:0},{item.Y:0})"
+                DisplayText = $"{item.ClassName}［{LabelClassAttributes.Resolve(item)}］  {item.ImageId[..Math.Min(6, item.ImageId.Length)]}  面積 {item.Area}  ({item.X:0},{item.Y:0})"
             });
         }
 
@@ -996,8 +1333,86 @@ public sealed class SegmentationViewModel : ViewModelBase
         FillBars(AngleBars, report.AngleHistogram);
         FillBars(AreaBars, report.AreaHistogram);
         FillBars(PositionBars, report.Quadrants);
-        DistributionSummary = $"連通區域 {report.TotalComponents} 個；類別桶合計 {AnnotationQueryEngine.HistogramTotal(report.ClassDistribution)}。";
+        FillBars(NineGridCells, report.NineGrid);
+        FillBars(PositionXBars, report.PositionXBins);
+        FillBars(PositionYBars, report.PositionYBins);
+        PositionBasisText = report.PositionBasisText;
+        OnPropertyChanged(nameof(PositionBasisText));
+        DistributionSummary = $"連通區域 {report.TotalComponents} 個；類別桶合計 {AnnotationQueryEngine.HistogramTotal(report.ClassDistribution)}；九宮格合計 {AnnotationQueryEngine.HistogramTotal(report.NineGrid)}。";
         OnPropertyChanged(nameof(DistributionSummary));
+    }
+
+    /// <summary>清除標注篩選的全部條件（類別、屬性、集合、位置、寬、高、角度、面積）並重新整理列表與分佈。</summary>
+    private void ResetAnnotationFilter()
+    {
+        FilterClassId = "";
+        FilterCollectionIndex = 0;
+        OnPropertyChanged(nameof(FilterCollectionIndex));
+        FilterAttributeIndex = 0;
+        OnPropertyChanged(nameof(FilterAttributeIndex));
+        FilterMinX = FilterMaxX = FilterMinY = FilterMaxY = "";
+        FilterMinWidth = FilterMaxWidth = FilterMinHeight = FilterMaxHeight = "";
+        FilterMinAngle = FilterMaxAngle = "";
+        FilterMinArea = FilterMaxArea = "";
+        ReloadComponents();
+        StatusText = "已清除標注篩選條件。";
+    }
+
+    /// <summary>依調色盤實際存在的類別屬性，更新「屬性」篩選與類別屬性編輯的下拉選項，並保留目前選取的篩選屬性。</summary>
+    private void RefreshAttributeChoices()
+    {
+        string? selected = FilterAttributeIndex > 0 && FilterAttributeIndex < AttributeFilterNames.Count
+            ? AttributeFilterNames[FilterAttributeIndex]
+            : null;
+        var filterChoices = LabelClassAttributes.BuildFilterChoices(_document.Palette);
+        if (!filterChoices.SequenceEqual(AttributeFilterNames, StringComparer.Ordinal))
+        {
+            AttributeFilterNames.Clear();
+            foreach (var choice in filterChoices)
+                AttributeFilterNames.Add(choice);
+        }
+
+        int index = selected is null ? 0 : AttributeFilterNames.IndexOf(selected);
+        FilterAttributeIndex = Math.Max(0, index);
+        OnPropertyChanged(nameof(FilterAttributeIndex));
+
+        var assignable = LabelClassAttributes.BuildAssignableChoices(_document.Palette);
+        if (!assignable.SequenceEqual(LabelAttributeChoices, StringComparer.Ordinal))
+        {
+            LabelAttributeChoices.Clear();
+            foreach (var choice in assignable)
+                LabelAttributeChoices.Add(choice);
+        }
+    }
+
+    /// <summary>把類別屬性編輯欄同步成目前選取類別的屬性。</summary>
+    private void SyncSelectedLabelAttribute()
+    {
+        var label = SelectedLabel is null ? null : _document.Palette.Classes.FirstOrDefault(c => c.Id == SelectedLabel.Id);
+        SelectedLabelAttribute = LabelClassAttributes.NormalizeClassAttribute(label?.Attribute);
+    }
+
+    /// <summary>把類別屬性編輯欄的內容套用到目前選取的類別，並保存到專案。</summary>
+    private void ApplyLabelAttribute()
+    {
+        if (SelectedLabel is null)
+        {
+            StatusText = "請先選取要設定屬性的類別。";
+            return;
+        }
+
+        try
+        {
+            var applied = LabelClassAttributes.SetClassAttribute(_document.Palette, SelectedLabel.Id, SelectedLabelAttribute);
+            PersistPalette();
+            ReloadLabels();
+            ReloadComponents();
+            StatusText = $"已將類別「{SelectedLabel?.Name}」的類別屬性設為「{applied}」。";
+        }
+        catch (Exception ex)
+        {
+            RequestNotice?.Invoke("類別屬性", ex.Message);
+        }
     }
 
     private static void FillBars(ObservableCollection<HistogramBarItem> target, IReadOnlyList<HistogramBucket> buckets)
@@ -1010,7 +1425,10 @@ public sealed class SegmentationViewModel : ViewModelBase
             {
                 Label = bucket.Label,
                 Count = bucket.Count,
-                BarWidth = 8 + 160.0 * bucket.Count / max
+                BarWidth = 8 + 160.0 * bucket.Count / max,
+                Percent = bucket.Percent,
+                PercentText = $"{bucket.Percent:0.#}%",
+                DetailText = $"{bucket.Count}（{bucket.Percent:0.#}%）"
             });
         }
     }
@@ -1059,7 +1477,9 @@ public enum SegmentationCanvasToolKind
     SmartForeground,
     SmartBackground,
     Eraser,
-    Pan
+    Pan,
+    EdgeSnapBox,
+    EdgeSnapPoint
 }
 
 public sealed class SegmentationImageItem
@@ -1097,6 +1517,15 @@ public sealed class HistogramBarItem
     public string Label { get; set; } = "";
     public int Count { get; set; }
     public double BarWidth { get; set; }
+
+    /// <summary>佔比（百分比，0～100）。</summary>
+    public double Percent { get; set; }
+
+    /// <summary>佔比文字，例如「25%」。</summary>
+    public string PercentText { get; set; } = "";
+
+    /// <summary>筆數與佔比，例如「3（25%）」。</summary>
+    public string DetailText { get; set; } = "";
 }
 
 public sealed class TagChoiceLite

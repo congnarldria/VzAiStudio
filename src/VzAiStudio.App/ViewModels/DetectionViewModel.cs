@@ -21,8 +21,13 @@ public sealed class DetectionViewModel : ViewModelBase
     private readonly ImageLoaderService _loader = new();
     private readonly DetectionAnnotationDocument _document;
     private DetectionEditorState _editor;
+    private BitmapSource? _sourceBitmap;
+    private RgbImageBuffer? _sourceRgb;
     private BitmapSource? _currentBitmap;
     private DetectionImageItem? _selectedImage;
+    private ModuleViewTarget? _selectedView;
+    private bool _suppressViewSwitch;
+    private string _upstreamNote = "";
     private DetectionLabelItem? _selectedLabel;
     private string _statusText = "就緒";
     private string _nodeTitle = "檢測標注";
@@ -77,6 +82,7 @@ public sealed class DetectionViewModel : ViewModelBase
     public bool UseDefaultLabel { get => _useDefaultLabel; set { if (SetProperty(ref _useDefaultLabel, value)) _document.Palette.UseDefaultLabel = value; } }
 
     public ObservableCollection<DetectionImageItem> Images { get; } = new();
+    public ObservableCollection<ModuleViewTarget> Views { get; } = new();
     public ObservableCollection<DetectionLabelItem> Labels { get; } = new();
     public ObservableCollection<string> BoxList { get; } = new();
 
@@ -89,6 +95,18 @@ public sealed class DetectionViewModel : ViewModelBase
                 LoadImage(value);
         }
     }
+
+    public ModuleViewTarget? SelectedView
+    {
+        get => _selectedView;
+        set
+        {
+            if (SetProperty(ref _selectedView, value) && !_suppressViewSwitch && value is not null)
+                SwitchView(value);
+        }
+    }
+
+    public string CurrentViewId => _selectedView?.ViewId ?? ViewClipBuilder.FullViewId;
 
     public DetectionLabelItem? SelectedLabel
     {
@@ -114,6 +132,65 @@ public sealed class DetectionViewModel : ViewModelBase
     public ICommand ApplySmartCommand { get; private set; } = null!;
     public ICommand ClearSmartCommand { get; private set; } = null!;
     public ICommand OpenTrainingCommand { get; private set; } = null!;
+    // ── 不學習區畫筆透明顏色／透明度（與分割標注共用同一個偏好設定）──
+    private double _ignoreOpacity = AnnotationOverlayComposer.DefaultFillOpacity;
+    private bool _ignoreOpacityLoaded;
+
+    /// <summary>不學習區疊加填色不透明度（0.0～1.0）；0 代表透明（純外框），仍保留輪廓。</summary>
+    public double IgnoreOpacity
+    {
+        get
+        {
+            EnsureIgnoreOpacityLoaded();
+            return _ignoreOpacity;
+        }
+        set
+        {
+            EnsureIgnoreOpacityLoaded();
+            if (SetProperty(ref _ignoreOpacity, AnnotationOverlayComposer.ClampOpacity(value)))
+            {
+                OnPropertyChanged(nameof(IgnoreOpacityPercentText));
+                SaveIgnoreOpacity();
+                RequestRefresh?.Invoke();
+            }
+        }
+    }
+
+    /// <summary>透明度滑桿旁的即時百分比文字。</summary>
+    public string IgnoreOpacityPercentText => $"{AnnotationOverlayComposer.ToPercent(IgnoreOpacity)}%";
+
+    /// <summary>透明度快捷按鈕：參數為百分比字串（0、25、45、75、100）。</summary>
+    public ICommand SetIgnoreOpacityCommand { get; private set; } = null!;
+
+    private void EnsureIgnoreOpacityLoaded()
+    {
+        if (_ignoreOpacityLoaded)
+            return;
+        _ignoreOpacityLoaded = true;
+        try
+        {
+            _ignoreOpacity = AnnotationOverlayComposer.ClampOpacity(_session.Preferences.LoadPreferences().AnnotationFillOpacity);
+        }
+        catch
+        {
+            _ignoreOpacity = AnnotationOverlayComposer.DefaultFillOpacity;
+        }
+    }
+
+    private void SaveIgnoreOpacity()
+    {
+        try
+        {
+            var pref = _session.Preferences.LoadPreferences();
+            pref.AnnotationFillOpacity = _ignoreOpacity;
+            _session.Preferences.SavePreferences(pref);
+        }
+        catch
+        {
+            // 偏好設定寫入失敗不影響標注操作。
+        }
+    }
+
     public ICommand FitCommand { get; private set; } = null!;
     public ICommand BackCommand { get; private set; } = null!;
 
@@ -160,6 +237,11 @@ public sealed class DetectionViewModel : ViewModelBase
         ClearSmartCommand = new RelayCommand(() => RequestRefresh?.Invoke());
         OpenTrainingCommand = new RelayCommand(() => RequestOpenTraining?.Invoke());
         FitCommand = new RelayCommand(() => RequestFit?.Invoke());
+        SetIgnoreOpacityCommand = new RelayCommand(parameter =>
+        {
+            if (parameter is string text && double.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double percent))
+                IgnoreOpacity = AnnotationOverlayComposer.FromPercent(percent);
+        });
         BackCommand = new RelayCommand(() => RequestClose?.Invoke());
     }
 
@@ -209,15 +291,49 @@ public sealed class DetectionViewModel : ViewModelBase
         var project = _session.ActiveProject ?? throw new InvalidOperationException("請先開啟專案。");
         var record = project.Catalog.Images.First(i => i.Id == item.Id);
         var path = ProjectService.ResolveImagePath(project.RootPath, record);
-        _currentBitmap = _loader.LoadFullImage(path);
+        _sourceBitmap = _loader.LoadFullImage(path);
+        _sourceRgb = RgbImageBufferConverter.FromBitmap(_sourceBitmap);
+
+        IEnumerable<string>? storedViews = _document.Images.TryGetValue(item.Id, out var imgRec)
+            ? imgRec.Views.Values.Where(v => v.Boxes.Count > 0 || v.HasIgnore).Select(v => v.ViewId)
+            : null;
+        var (choices, preferred, resolution) = UpstreamViewResolver.BuildViewChoices(
+            project.Flow, _nodeId, item.Id,
+            vcId => _session.ViewConverters.PeekOrDefault(project.RootPath, vcId),
+            storedViews);
+        _upstreamNote = resolution.HasUpstream ? resolution.StatusNote : "";
+
+        Views.Clear();
+        foreach (var c in choices)
+            Views.Add(c);
+        _suppressViewSwitch = true;
+        try { SelectedView = preferred; }
+        finally { _suppressViewSwitch = false; }
+
+        SwitchView(preferred);
+    }
+
+    private void SwitchView(ModuleViewTarget target)
+    {
+        var project = _session.ActiveProject ?? throw new InvalidOperationException("請先開啟專案。");
+        if (_sourceBitmap is null || _sourceRgb is null || SelectedImage is null)
+            return;
+
+        _currentBitmap = target.View is null
+            ? _sourceBitmap
+            : RgbImageBufferConverter.ToBitmap(ViewImageCropper.Crop(_sourceRgb, target.View));
+        OnPropertyChanged(nameof(CurrentBitmap));
+
         int w = _currentBitmap.PixelWidth;
         int h = _currentBitmap.PixelHeight;
         _editor = new DetectionEditorState(w, h, _document.Palette);
-        var boxes = _session.Detections.LoadBoxes(project.RootPath, _nodeId, item.Id, ViewClipBuilder.FullViewId);
-        var ignore = _session.Detections.LoadIgnore(project.RootPath, _nodeId, item.Id, ViewClipBuilder.FullViewId, w, h);
+        var boxes = _session.Detections.LoadBoxes(project.RootPath, _nodeId, SelectedImage.Id, target.ViewId);
+        var ignore = _session.Detections.LoadIgnore(project.RootPath, _nodeId, SelectedImage.Id, target.ViewId, w, h);
         _editor.Load(boxes, ignore);
         RefreshBoxes();
-        StatusText = $"已載入 {item.FileName}（{w}×{h}）";
+        StatusText = string.IsNullOrEmpty(_upstreamNote)
+            ? $"已載入 {SelectedImage.FileName}｜{target.DisplayText}（{w}×{h}）"
+            : $"已載入 {SelectedImage.FileName}｜{target.DisplayText}（{w}×{h}）　{_upstreamNote}";
         RequestRefresh?.Invoke();
         RequestFit?.Invoke();
     }
@@ -228,7 +344,7 @@ public sealed class DetectionViewModel : ViewModelBase
         if (SelectedImage is null)
             return;
         _session.Detections.SaveView(
-            project.RootPath, _document, SelectedImage.Id, ViewClipBuilder.FullViewId,
+            project.RootPath, _document, SelectedImage.Id, CurrentViewId,
             _editor.Width, _editor.Height, _editor.Boxes, _editor.Ignore, status);
         ReloadImages();
         StatusText = status == DetectionImageStatus.Ok ? "已保存為 OK 圖。" : "已保存檢測標注。";
@@ -248,7 +364,10 @@ public sealed class DetectionViewModel : ViewModelBase
         var project = _session.ActiveProject ?? throw new InvalidOperationException("請先開啟專案。");
         if (SelectedImage is null)
             return;
-        var cache = _session.DetectionTraining.TryLoadPrediction(project.RootPath, _nodeId, SelectedImage.Id);
+        var cacheId = VzAiStudio.Core.Inference.OneClickInferenceService.ResolveCacheId(
+            SelectedImage.Id, CurrentViewId, Views.Count(v => v.View is not null));
+        var cache = _session.DetectionTraining.TryLoadPrediction(project.RootPath, _nodeId, cacheId)
+            ?? _session.DetectionTraining.TryLoadPrediction(project.RootPath, _nodeId, SelectedImage.Id);
         var infer = _session.DetectionTraining.LoadThresholdsOrDefault(project.RootPath, _nodeId);
         var predicted = cache is null ? null : DetectionNmsEngine.Apply(cache.RawBoxes, infer);
         var result = SaveDetectionTestResultAsLabel.Convert(predicted, out var boxes);

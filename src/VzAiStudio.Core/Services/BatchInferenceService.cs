@@ -1,4 +1,6 @@
 using VzAiStudio.Core.Format;
+using VzAiStudio.Core.GeometricMatching;
+using VzAiStudio.Core.IO;
 using VzAiStudio.Core.Models;
 
 namespace VzAiStudio.Core.Services;
@@ -41,6 +43,29 @@ public static class BatchInferenceService
 
     public static bool HasPrediction(string projectRoot, string nodeId, string imageId, string typeId)
     {
+        // 七種傳統視覺工具的結果存放於 tools/<nodeId>/results/<imageId>.vztoolres.json。
+        if (VisionToolService.IsVisionTool(typeId))
+            return File.Exists(VisionToolService.ResultPath(projectRoot, nodeId, imageId));
+
+        // 幾何匹配將最近一次匹配命中保存在 labels/<nodeId>/geometry-match.vzgeo.json。
+        if (string.Equals(typeId, GeometricMatchService.TypeId, StringComparison.OrdinalIgnoreCase))
+        {
+            var geoPath = Path.Combine(LocationService.NodeDir(projectRoot, nodeId), StudioFormat.GeometricMatchDocumentFileName);
+            if (File.Exists(geoPath))
+            {
+                try
+                {
+                    var doc = JsonFileStore.Read<GeometricMatchDocument>(geoPath, "幾何匹配檔");
+                    if (doc.LastResults is not null && doc.LastResults.ContainsKey(imageId))
+                        return true;
+                }
+                catch
+                {
+                    // 檔案損毀時視為尚未推理，避免誤略過。
+                }
+            }
+        }
+
         var dir = Path.Combine(projectRoot, StudioFormat.ModelsFolderName, nodeId, StudioFormat.PredictionsFolderName);
         if (!Directory.Exists(dir))
             return false;
@@ -50,9 +75,14 @@ public static class BatchInferenceService
             "segment" => StudioFormat.PredictionCacheSuffix,
             "detection" => StudioFormat.DetectionPredictionSuffix,
             "classify" => StudioFormat.ClassificationPredictionSuffix,
-            "unsuper-segment" => StudioFormat.UnsuperSegPredictionSuffix,
+            "unsuper-segment" or "el-unsuper-segment" => StudioFormat.UnsuperSegPredictionSuffix,
             "unsuper-classify" => StudioFormat.UnsuperClsPredictionSuffix,
             "vlm-detection" => StudioFormat.VlmPredictionSuffix,
+            "el-classify" => ".elcls.json",
+            "el-unsuper-classify" => ".elucls.json",
+            "el-anomaly-classify" => ".elanom.json",
+            "el-ocr" => ".elocr.json",
+            "el-assembly-check" => ".elasm.json",
             _ => ".json"
         };
 

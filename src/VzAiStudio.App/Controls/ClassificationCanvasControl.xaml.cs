@@ -22,6 +22,9 @@ public partial class ClassificationCanvasControl : System.Windows.Controls.UserC
     private bool _panning;
     private Point _lastPan;
     private bool _painting;
+    private float[]? _heatmap;
+    private double _heatmapOpacity;
+    private Point? _hover;
 
     public ClassificationCanvasControl()
     {
@@ -33,6 +36,7 @@ public partial class ClassificationCanvasControl : System.Windows.Controls.UserC
         MouseMove += OnMouseMove;
         MouseUp += OnMouseUp;
         SizeChanged += (_, _) => InvalidateVisual();
+        MouseLeave += (_, _) => { _hover = null; InvalidateVisual(); };
     }
 
     public event Action? IgnoreEdited;
@@ -40,13 +44,18 @@ public partial class ClassificationCanvasControl : System.Windows.Controls.UserC
     public int BrushSize { get => _brush; set => _brush = Math.Clamp(value, 1, 512); }
     public byte[] IgnoreMask => _ignore;
 
+    /// <summary>不學習區疊加的填色不透明度（0.0～1.0）；0 為透明（純外框），仍保留輪廓。</summary>
+    public double IgnoreOpacity { get; set; } = Core.Segmentation.AnnotationOverlayComposer.DefaultFillOpacity;
+
     public void Bind(BitmapSource? image, byte[] ignore, float[]? heatmap, double heatmapOpacity)
     {
         _image = image;
         _width = image?.PixelWidth ?? 0;
         _height = image?.PixelHeight ?? 0;
         _ignore = ignore.Length == _width * _height ? ignore : new byte[Math.Max(0, _width * _height)];
-        RebuildOverlay(heatmap, heatmapOpacity);
+        _heatmap = heatmap;
+        _heatmapOpacity = heatmapOpacity;
+        RebuildOverlay();
         InvalidateVisual();
     }
 
@@ -73,12 +82,38 @@ public partial class ClassificationCanvasControl : System.Windows.Controls.UserC
         dc.DrawImage(_image, new Rect(0, 0, _image.PixelWidth, _image.PixelHeight));
         if (_overlay is not null)
             dc.DrawImage(_overlay, new Rect(0, 0, _overlay.PixelWidth, _overlay.PixelHeight));
+        DrawIgnoreBrushCursor(dc);
         dc.Pop();
         dc.Pop();
     }
 
-    private void RebuildOverlay(float[]? heatmap, double heatmapOpacity)
+    /// <summary>不學習區畫筆游標：外框清楚，內部灰色依目前透明度半透明或全透明。</summary>
+    private void DrawIgnoreBrushCursor(DrawingContext dc)
     {
+        if (!PaintIgnore || _hover is not { } hover || _image is null)
+            return;
+        double x = (hover.X - _offsetX) / _zoom;
+        double y = (hover.Y - _offsetY) / _zoom;
+        byte fill = Core.Segmentation.AnnotationOverlayComposer.ScaledIgnoreFillAlpha(IgnoreOpacity, 140);
+        var fillBrush = new SolidColorBrush(Color.FromArgb(fill, 130, 120, 120));
+        fillBrush.Freeze();
+        var outline = new Pen(new SolidColorBrush(Color.FromArgb(0xC0, 0, 0, 0)), 2.6 / _zoom);
+        var pen = new Pen(new SolidColorBrush(Color.FromRgb(210, 210, 215)), 1.2 / _zoom);
+        dc.DrawEllipse(fillBrush, outline, new Point(x, y), _brush, _brush);
+        dc.DrawEllipse(null, pen, new Point(x, y), _brush, _brush);
+    }
+
+    /// <summary>依目前不學習區與透明度重新產生疊加層。</summary>
+    public void RefreshOverlay()
+    {
+        RebuildOverlay();
+        InvalidateVisual();
+    }
+
+    private void RebuildOverlay()
+    {
+        var heatmap = _heatmap;
+        double heatmapOpacity = _heatmapOpacity;
         if (_width <= 0 || _height <= 0)
         {
             _overlay = null;
@@ -102,10 +137,16 @@ public partial class ClassificationCanvasControl : System.Windows.Controls.UserC
 
             if (_ignore[i] != 0)
             {
+                // 不學習區透明度跟著「標注透明度」設定；0% 時內部透明，但邊界保留清楚的灰色輪廓。
+                int ix = i % _width;
+                int iy = i / _width;
+                byte ignoreAlpha = Core.Segmentation.AnnotationOverlayComposer.IsMaskBoundary(_ignore, _width, _height, ix, iy)
+                    ? Core.Segmentation.AnnotationOverlayComposer.BoundaryAlpha(IgnoreOpacity)
+                    : Core.Segmentation.AnnotationOverlayComposer.ScaledIgnoreFillAlpha(IgnoreOpacity, 140);
                 pixels[p] = 120;
                 pixels[p + 1] = 120;
                 pixels[p + 2] = 130;
-                pixels[p + 3] = 140;
+                pixels[p + 3] = ignoreAlpha;
             }
         }
 
@@ -143,6 +184,7 @@ public partial class ClassificationCanvasControl : System.Windows.Controls.UserC
     private void OnMouseMove(object sender, MouseEventArgs e)
     {
         var pos = e.GetPosition(this);
+        _hover = pos;
         if (_panning)
         {
             _offsetX += pos.X - _lastPan.X;
@@ -151,6 +193,9 @@ public partial class ClassificationCanvasControl : System.Windows.Controls.UserC
             InvalidateVisual();
             return;
         }
+
+        if (!_painting)
+            InvalidateVisual();
 
         if (_painting)
             Paint(pos);
@@ -186,7 +231,7 @@ public partial class ClassificationCanvasControl : System.Windows.Controls.UserC
             }
         }
 
-        RebuildOverlay(null, 0);
+        RebuildOverlay();
         InvalidateVisual();
     }
 }

@@ -301,16 +301,23 @@ public sealed class ClassificationTrainingViewModel : ViewModelBase
                 try { bmp = _loader.LoadFullImage(path); }
                 catch { continue; }
                 var rgb = RgbImageBufferConverter.FromBitmap(bmp);
-                var ignore = _session.Classifications.LoadIgnore(project.RootPath, _nodeId, image.Id, ViewClipBuilder.FullViewId, rgb.Width, rgb.Height);
-                var pixels = (byte[])rgb.Rgb.Clone();
-                ClassificationService.WeakenIgnore(pixels, rgb.Width, rgb.Height, 3, ignore);
-                var result = await Task.Run(() => _session.ClassificationTraining.InferImage(
-                    project, _nodeId, image.Id, pixels, rgb.Width, rgb.Height, 3, _infer, _train));
-                if (!result.Success)
+                var targets = UpstreamViewResolver.ResolveExecutionTargets(
+                    project.Flow, _nodeId, image.Id, vcId => _session.ViewConverters.PeekOrDefault(project.RootPath, vcId));
+                foreach (var target in targets)
                 {
-                    RequestNotice?.Invoke("推理失敗", result.Message);
-                    StatusText = result.Message;
-                    return;
+                    var cropped = ViewImageCropper.Crop(rgb, target.View);
+                    var ignore = _session.Classifications.LoadIgnore(project.RootPath, _nodeId, image.Id, target.ViewId, cropped.Width, cropped.Height);
+                    var pixels = (byte[])cropped.Rgb.Clone();
+                    ClassificationService.WeakenIgnore(pixels, cropped.Width, cropped.Height, 3, ignore);
+                    var cacheId = targets.Count == 1 ? image.Id : UpstreamViewResolver.MakeSampleId(image.Id, target.ViewId);
+                    var result = await Task.Run(() => _session.ClassificationTraining.InferImage(
+                        project, _nodeId, cacheId, pixels, cropped.Width, cropped.Height, 3, _infer, _train));
+                    if (!result.Success)
+                    {
+                        RequestNotice?.Invoke("推理失敗", result.Message);
+                        StatusText = result.Message;
+                        return;
+                    }
                 }
             }
 
@@ -409,9 +416,6 @@ public sealed class ClassificationTrainingViewModel : ViewModelBase
             try { bmp = _loader.LoadFullImage(path); }
             catch { continue; }
             var rgb = RgbImageBufferConverter.FromBitmap(bmp);
-            var pixels = (byte[])rgb.Rgb.Clone();
-            var ignore = _session.Classifications.LoadIgnore(project.RootPath, _nodeId, id, ViewClipBuilder.FullViewId, rgb.Width, rgb.Height);
-            ClassificationService.WeakenIgnore(pixels, rgb.Width, rgb.Height, 3, ignore);
             byte[]? reference = null;
             if (!string.IsNullOrWhiteSpace(rec.ReferenceImageId))
             {
@@ -427,16 +431,28 @@ public sealed class ClassificationTrainingViewModel : ViewModelBase
                 }
             }
 
-            samples.Add(new ClassificationTrainSample
+            var targets = UpstreamViewResolver.ResolveExecutionTargets(
+                project.Flow, _nodeId, id, vcId => _session.ViewConverters.PeekOrDefault(project.RootPath, vcId));
+            foreach (var target in targets)
             {
-                ImageId = id,
-                Width = rgb.Width,
-                Height = rgb.Height,
-                Channels = 3,
-                Image = pixels,
-                ClassId = rec.ClassId,
-                ReferenceImage = reference
-            });
+                byte classId = ClassificationService.GetViewClassId(_labels, id, target.ViewId);
+                if (classId == 0)
+                    continue;
+                var cropped = ViewImageCropper.Crop(rgb, target.View);
+                var pixels = (byte[])cropped.Rgb.Clone();
+                var ignore = _session.Classifications.LoadIgnore(project.RootPath, _nodeId, id, target.ViewId, cropped.Width, cropped.Height);
+                ClassificationService.WeakenIgnore(pixels, cropped.Width, cropped.Height, 3, ignore);
+                samples.Add(new ClassificationTrainSample
+                {
+                    ImageId = UpstreamViewResolver.MakeSampleId(id, target.ViewId),
+                    Width = cropped.Width,
+                    Height = cropped.Height,
+                    Channels = 3,
+                    Image = pixels,
+                    ClassId = classId,
+                    ReferenceImage = reference
+                });
+            }
         }
 
         return samples;

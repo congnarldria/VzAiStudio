@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using VzAiStudio.Core.Detection;
 using VzAiStudio.Core.Exceptions;
 using VzAiStudio.Core.Flow;
 using VzAiStudio.Core.Format;
@@ -18,6 +19,12 @@ public sealed class SegmentationTrainingService
 {
     public const string SegmentTypeId = "segment";
     private readonly NativeSegmentationBridge _native;
+
+    // 免寫磁碟模式下的記憶體機率圖（有限容量 LRU），讓工廠／SDK 後續讀取結果時不必依賴硬碟快取。
+    private const int MemoryPredictionCapacity = 64;
+    private static readonly object MemoryPredictionLock = new();
+    private static readonly Dictionary<string, LinkedListNode<(string Key, ProbabilityMap Map)>> MemoryPredictions = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly LinkedList<(string Key, ProbabilityMap Map)> MemoryPredictionOrder = new();
 
     public SegmentationTrainingService(NativeSegmentationBridge? native = null, SegmentationService? labels = null)
     {
@@ -164,10 +171,15 @@ public sealed class SegmentationTrainingService
     }
 
     public bool HasPrediction(string projectRoot, string nodeId, string imageId) =>
+        TryGetMemoryPrediction(projectRoot, nodeId, imageId) is not null ||
         File.Exists(PredictionPath(projectRoot, nodeId, imageId));
 
     public ProbabilityMap? TryLoadPrediction(string projectRoot, string nodeId, string imageId)
     {
+        // 免寫磁碟模式的最新結果優先從記憶體讀回；之後若以 UI 模式重新寫入磁碟，記憶體條目會被清除。
+        var memory = TryGetMemoryPrediction(projectRoot, nodeId, imageId);
+        if (memory is not null)
+            return memory;
         var path = PredictionPath(projectRoot, nodeId, imageId);
         if (!File.Exists(path))
             return null;
@@ -179,6 +191,92 @@ public sealed class SegmentationTrainingService
         var path = PredictionPath(projectRoot, nodeId, imageId);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         AtomicFileWriter.WriteAllBytes(path, PredictionCacheCodec.Encode(map));
+        // 磁碟已寫入較新的結果，移除同識別碼的記憶體條目，避免讀到舊的免寫磁碟結果。
+        RemoveMemoryPrediction(projectRoot, nodeId, imageId);
+    }
+
+    private static string MemoryPredictionKey(string projectRoot, string nodeId, string imageId) =>
+        Path.GetFullPath(PredictionPath(projectRoot, nodeId, imageId));
+
+    /// <summary>把免寫磁碟模式的機率圖放入記憶體（超過容量時淘汰最久未使用的條目）。</summary>
+    public void StoreMemoryPrediction(string projectRoot, string nodeId, string imageId, ProbabilityMap map)
+    {
+        ArgumentNullException.ThrowIfNull(map);
+        var key = MemoryPredictionKey(projectRoot, nodeId, imageId);
+        lock (MemoryPredictionLock)
+        {
+            if (MemoryPredictions.TryGetValue(key, out var existing))
+            {
+                MemoryPredictionOrder.Remove(existing);
+                MemoryPredictions.Remove(key);
+            }
+
+            var node = MemoryPredictionOrder.AddFirst((key, map));
+            MemoryPredictions[key] = node;
+            while (MemoryPredictionOrder.Count > MemoryPredictionCapacity)
+            {
+                var last = MemoryPredictionOrder.Last!;
+                MemoryPredictions.Remove(last.Value.Key);
+                MemoryPredictionOrder.RemoveLast();
+            }
+        }
+    }
+
+    private static ProbabilityMap? TryGetMemoryPrediction(string projectRoot, string nodeId, string imageId)
+    {
+        var key = MemoryPredictionKey(projectRoot, nodeId, imageId);
+        lock (MemoryPredictionLock)
+        {
+            if (!MemoryPredictions.TryGetValue(key, out var node))
+                return null;
+            MemoryPredictionOrder.Remove(node);
+            MemoryPredictionOrder.AddFirst(node);
+            return node.Value.Map;
+        }
+    }
+
+    /// <summary>移除指定影像的記憶體機率圖（例如清理多視圖暫存）。</summary>
+    /// <summary>P1-7：清除指定節點的記憶體與磁碟推理機率圖快取（還原歷史模型快照或切換版本時使用）。</summary>
+    public void ClearNodePredictionCache(string projectRoot, string nodeId)
+    {
+        var prefix = Path.GetFullPath(projectRoot) + "|" + nodeId + "|";
+        lock (MemoryPredictionLock)
+        {
+            var keysToRemove = MemoryPredictions.Keys
+                .Where(k => k.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            foreach (var k in keysToRemove)
+            {
+                if (MemoryPredictions.TryGetValue(k, out var node))
+                {
+                    MemoryPredictionOrder.Remove(node);
+                    MemoryPredictions.Remove(k);
+                }
+            }
+        }
+
+        var predDir = Path.Combine(NodeDir(projectRoot, nodeId), StudioFormat.PredictionsFolderName);
+        if (Directory.Exists(predDir))
+        {
+            foreach (var file in Directory.EnumerateFiles(predDir, "*" + StudioFormat.PredictionCacheSuffix))
+            {
+                try { File.Delete(file); }
+                catch { }
+            }
+        }
+    }
+
+    public void RemoveMemoryPrediction(string projectRoot, string nodeId, string imageId)
+    {
+        var key = MemoryPredictionKey(projectRoot, nodeId, imageId);
+        lock (MemoryPredictionLock)
+        {
+            if (MemoryPredictions.TryGetValue(key, out var node))
+            {
+                MemoryPredictionOrder.Remove(node);
+                MemoryPredictions.Remove(key);
+            }
+        }
     }
 
     public NativeCallResult Train(
@@ -187,7 +285,9 @@ public sealed class SegmentationTrainingService
         SegmentationTrainConfig config,
         IReadOnlyList<SegmentationTrainSample> samples,
         Func<bool>? shouldStop = null,
-        Action<int, int, double, double, double>? progress = null)
+        Action<int, int, double, double, double>? progress = null,
+        IReadOnlyList<SegmentationTrainSample>? validationSamples = null,
+        IReadOnlyList<SegmentationTrainSample>? replaySamplePool = null)
     {
         ArgumentNullException.ThrowIfNull(project);
         ArgumentNullException.ThrowIfNull(config);
@@ -195,7 +295,8 @@ public sealed class SegmentationTrainingService
         RequireSegmentNode(project, nodeId);
 
         if (config.Architecture == SegmentationArchitecture.Contrast &&
-            samples.Any(s => s.ReferenceImage is null || s.ReferenceImage.Length == 0))
+            (samples.Any(s => s.ReferenceImage is null || s.ReferenceImage.Length == 0) ||
+             (validationSamples is not null && validationSamples.Any(s => s.ReferenceImage is null || s.ReferenceImage.Length == 0))))
         {
             return new NativeCallResult
             {
@@ -215,23 +316,122 @@ public sealed class SegmentationTrainingService
             return new NativeCallResult { Success = false, Message = "沒有訓練樣本。" };
 
         EnsureNodeDir(project.RootPath, nodeId);
+        var nodeDir = NodeDir(project.RootPath, nodeId);
+        if (config.TrainMode == TrainMode.Resume &&
+            !ResumeCheckpointStore.CanResume(nodeDir, StudioFormat.ModelWeightsFileName, StudioFormat.ModelOptimizerFileName))
+        {
+            return new NativeCallResult
+            {
+                Success = false,
+                Message = "找不到完整續訓檢查點（model.vzseg.pt、optim.vzseg.pt、resume-meta.json），無法繼續訓練。"
+            };
+        }
+
+        // P1-7：在覆寫前先記錄父版本識別碼（續訓時用來建立版本血緣並尋找舊樣本清單）。
+        var previousMeta = TryLoadMeta(project.RootPath, nodeId);
+        ModelVersionSnapshot? parentSnapshot = null;
+        if (!string.IsNullOrWhiteSpace(previousMeta?.ActiveVersionId))
+            parentSnapshot = ModelVersionComparisonEngine.TryLoadVersion(project.RootPath, nodeId, previousMeta.ActiveVersionId);
+        parentSnapshot ??= ModelVersionComparisonEngine.ListVersions(project.RootPath, nodeId).FirstOrDefault();
+
+        // P1-7：儲存回放設定；若為續訓且啟用舊樣本回放，則從父版本樣本 ID 清單中做分層抽樣並合併去重。
+        var replaySettings = config.GetReplaySettings();
+        TrainingReplaySettings.SaveProjectSettings(nodeDir, replaySettings);
+        TrainingReplayResult? replayResult = null;
+        IReadOnlyList<SegmentationTrainSample> effectiveSamples = samples;
+        if (config.TrainMode == TrainMode.Resume && replaySettings.EnableReplayOnResume && parentSnapshot is not null && parentSnapshot.SampleIds.Count > 0)
+        {
+            replayResult = TrainingReplaySampler.Select(
+                parentSnapshot.SampleIds,
+                samples,
+                replaySamplePool,
+                replaySettings,
+                config.Seed);
+            if (replayResult.MergedSamples.Count > 0)
+                effectiveSamples = replayResult.MergedSamples;
+        }
+
+        // P1-7：以實際參與訓練的樣本（合併回放後、CopyPaste 前）計算確定性資料指紋。
+        var datasetFingerprint = DatasetFingerprintEngine.Compute(effectiveSamples, validationSamples);
+
         var work = Path.Combine(ProjectLayout.TempDir(project.RootPath), "train-" + nodeId);
         Directory.CreateDirectory(work);
 
-        var sampleJson = WriteSamples(work, samples);
-        int numClasses = Math.Max(2, samples.SelectMany(s => s.Label).DefaultIfEmpty((ushort)0).Max() + 1);
-        var first = samples[0];
+        // P0-3：類別數必須依切片前的完整標注計算，避免前景只落在被節流掉的切片時類別數錯誤。
+        int maxTrainCls = effectiveSamples.SelectMany(s => s.Label).DefaultIfEmpty((ushort)0).Max();
+        int maxValCls = validationSamples is { Count: > 0 } ? validationSamples.SelectMany(s => s.Label).DefaultIfEmpty((ushort)0).Max() : 0;
+        int numClasses = Math.Max(2, Math.Max(maxTrainCls, maxValCls) + 1);
+        var first = effectiveSamples[0];
         var size = PrecisionLevelRecommender.ResolveInputSize(config, first.Width, first.Height);
-        var weightsOut = WeightsWritePath(project.RootPath, nodeId);
-        var configJson = BuildTrainJson(config, nodeId, numClasses, size.Width, size.Height, weightsOut, device);
 
-        var result = _native.Train(configJson, sampleJson, NodeDir(project.RootPath, nodeId), shouldStop, progress);
+        // P0-3：切片設定寫入專案設定檔，重新開啟專案時可還原訓練參數頁的切片選項。
+        var tiling = config.GetTileSettings();
+        SegmentationTileEngine.SaveProjectSettings(nodeDir, tiling);
+
+        // P0-6／P0-4：色彩前處理與瑕疵貼紙設定寫入專案設定檔，重新開啟專案時可還原。
+        var colorMode = SegmentationColorPreprocess.Normalize(config.ColorPreprocessMode);
+        SegmentationColorPreprocess.SaveProjectSettings(nodeDir, colorMode);
+        var copyPaste = config.GetCopyPasteSettings();
+        DefectCopyPasteAugmentor.SaveProjectSettings(nodeDir, copyPaste);
+
+        // P1-1：損失設定寫入節點專案設定檔，重新開啟專案時可還原訓練參數頁的損失選項。
+        var lossSettings = config.GetLossSettings();
+        SegmentationLossSettings.SaveProjectSettings(nodeDir, lossSettings);
+
+        // P0-4：先在原圖上做瑕疵貼紙增強（只用訓練集，絕不碰驗證集）。
+        IReadOnlyList<SegmentationTrainSample> trainOriginal = effectiveSamples;
+        int copyPasteGenerated = 0;
+        if (copyPaste.EnableDefectCopyPaste)
+        {
+            var augmented = DefectCopyPasteAugmentor.Augment(effectiveSamples, copyPaste, config.Seed);
+            trainOriginal = augmented.Samples;
+            copyPasteGenerated = augmented.GeneratedCount;
+        }
+
+        // P0-6：再依設定做色彩前處理；驗證集套用相同前處理，確保驗證最佳檢查點的指標與訓練輸入一致。
+        IReadOnlyList<SegmentationTrainSample> trainForNative = SegmentationColorPreprocess.ApplyToSamples(trainOriginal, colorMode);
+        IReadOnlyList<SegmentationTrainSample>? valForNative = validationSamples is null
+            ? null
+            : SegmentationColorPreprocess.ApplyToSamples(validationSamples, colorMode);
+        if (tiling.EnableTiling)
+        {
+            // 訓練集做前景過採樣；驗證集保留全部切片，讓驗證最佳檢查點的指標涵蓋整張影像。
+            // P1-4 修正：切片必須取自已完成瑕疵貼紙增強與色彩前處理的樣本，否則開啟切片時前處理與合成樣本會被原始樣本覆蓋。
+            trainForNative = SegmentationTileEngine.TileSamples(trainForNative, tiling, applyForegroundSampling: true);
+            if (validationSamples is { Count: > 0 })
+                valForNative = SegmentationTileEngine.TileSamples(valForNative ?? validationSamples, tiling, applyForegroundSampling: false);
+            if (trainForNative.Count == 0)
+                return new NativeCallResult { Success = false, Message = "切片後沒有可用的訓練切片。" };
+            bool hasCustomInput = config.CustomInputWidth is > 0 && config.CustomInputHeight is > 0;
+            if (!hasCustomInput)
+            {
+                // 未指定自訂輸入尺寸時，以切片尺寸決定網路輸入，保留原始解析度的局部細節。
+                size = PrecisionLevelRecommender.ResolveInputSize(config, tiling.TileWidth, tiling.TileHeight);
+            }
+        }
+
+        var sampleJson = WriteSamples(work, trainForNative, valForNative);
+        var weightsOut = WeightsWritePath(project.RootPath, nodeId);
+        var optimOut = Path.Combine(nodeDir, StudioFormat.ModelOptimizerFileName);
+        var configJson = BuildTrainJson(config, nodeId, numClasses, size.Width, size.Height, weightsOut, optimOut, device);
+
+        var result = _native.Train(configJson, sampleJson, nodeDir, shouldStop, progress);
         if (!result.Success)
+            return result;
+        if (!NativeSegmentationBridge.DidSaveCheckpoint(result.Json))
             return result;
 
         var curves = new TrainingCurveDocument { NodeId = nodeId };
         double totalMs = 0, epochAvg = 0, epochMax = 0;
         int epochsFinished = 0;
+        int targetEpochs = config.Epochs;
+        int seedUsed = config.Seed;
+        int emaSteps = 0;
+        int bestEpoch = 0;
+        double? bestValLoss = null;
+        double? bestValDice = null;
+        string bestWeightSource = config.UseEma ? "ema" : "raw";
+        int valSampleCount = validationSamples?.Count ?? 0;
         try
         {
             using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(result.Json) ? "{}" : result.Json);
@@ -246,7 +446,9 @@ public sealed class SegmentationTrainingService
                         Loss = p.GetProperty("loss").GetDouble(),
                         PixelRecall = p.GetProperty("pixelRecall").GetDouble(),
                         PixelPrecision = p.GetProperty("pixelPrecision").GetDouble(),
-                        ElapsedMs = p.TryGetProperty("elapsedMs", out var em) ? em.GetDouble() : 0
+                        ElapsedMs = p.TryGetProperty("elapsedMs", out var em) ? em.GetDouble() : 0,
+                        ValLoss = p.TryGetProperty("valLoss", out var vl) && vl.ValueKind == JsonValueKind.Number ? vl.GetDouble() : null,
+                        ValDice = p.TryGetProperty("valDice", out var vd) && vd.ValueKind == JsonValueKind.Number ? vd.GetDouble() : null
                     });
                 }
             }
@@ -255,6 +457,16 @@ public sealed class SegmentationTrainingService
             epochAvg = root.TryGetProperty("epochAvgMs", out var ea) ? ea.GetDouble() : 0;
             epochMax = root.TryGetProperty("epochMaxMs", out var ex) ? ex.GetDouble() : 0;
             epochsFinished = root.TryGetProperty("epochsFinished", out var ef) ? ef.GetInt32() : curves.Points.Count;
+            targetEpochs = root.TryGetProperty("targetEpochs", out var te) ? te.GetInt32() : Math.Max(epochsFinished, config.Epochs);
+            seedUsed = DetectionTrainingService.ReadSeedOrDefault(root, config.Seed);
+            emaSteps = root.TryGetProperty("emaSteps", out var es) && es.ValueKind == JsonValueKind.Number ? es.GetInt32() : 0;
+            bestEpoch = root.TryGetProperty("bestEpoch", out var be) && be.ValueKind == JsonValueKind.Number ? be.GetInt32() : epochsFinished;
+            bestValLoss = root.TryGetProperty("bestValLoss", out var bvl) && bvl.ValueKind == JsonValueKind.Number ? bvl.GetDouble() : null;
+            bestValDice = root.TryGetProperty("bestValDice", out var bvd) && bvd.ValueKind == JsonValueKind.Number ? bvd.GetDouble() : null;
+            if (root.TryGetProperty("bestWeightSource", out var bws) && bws.ValueKind == JsonValueKind.String)
+                bestWeightSource = bws.GetString() ?? bestWeightSource;
+            if (root.TryGetProperty("validationSampleCount", out var vsc) && vsc.ValueKind == JsonValueKind.Number)
+                valSampleCount = vsc.GetInt32();
         }
         catch (JsonException)
         {
@@ -269,16 +481,69 @@ public sealed class SegmentationTrainingService
         {
             NodeId = nodeId,
             Architecture = config.Architecture.ToString(),
+            Backbone = SegmentationBackboneHelper.ToWireName(config.Backbone),
             ChannelMode = config.ChannelMode == ChannelMode.Grayscale ? "Gray" : "Color",
             NumClasses = numClasses,
             InputWidth = size.Width,
             InputHeight = size.Height,
             Device = device.Resolved == ComputeDeviceMode.Cuda ? "CUDA" : "CPU",
             TrainedUtc = DateTimeOffset.UtcNow,
-            EpochsFinished = epochsFinished
+            EpochsFinished = epochsFinished,
+            UseEma = config.UseEma,
+            EmaDecay = config.EmaDecay,
+            KeepBestValidationCheckpoint = config.KeepBestValidationCheckpoint,
+            BestEpoch = bestEpoch,
+            BestValLoss = bestValLoss,
+            BestValDice = bestValDice,
+            BestWeightSource = bestWeightSource,
+            ValidationSampleCount = valSampleCount,
+            EnableTiling = tiling.EnableTiling,
+            TileWidth = tiling.TileWidth,
+            TileHeight = tiling.TileHeight,
+            TileOverlap = tiling.TileOverlap,
+            ForegroundTileRatio = tiling.ForegroundTileRatio,
+            ColorPreprocessMode = colorMode,
+            EnableDefectCopyPaste = copyPaste.EnableDefectCopyPaste,
+            CopyPasteAugmentedCopies = copyPaste.CopyPasteAugmentedCopies,
+            CopyPasteGeneratedCount = copyPasteGenerated,
+            LossMode = lossSettings.LossMode,
+            TverskyAlpha = lossSettings.TverskyAlpha,
+            TverskyBeta = lossSettings.TverskyBeta,
+            UsePixelOhem = lossSettings.UsePixelOhem,
+            OhemTopKRatio = lossSettings.OhemTopKRatio
         };
+        var snapshotCreatedAt = DateTimeOffset.Now;
+        var versionId = ModelVersionComparisonEngine.AllocateVersionId(project.RootPath, nodeId, snapshotCreatedAt);
+        meta.ActiveVersionId = versionId;
         meta.Fingerprint = DatasetSplitService.BuildFingerprint(meta);
         SaveMeta(project.RootPath, meta);
+        ResumeCheckpointStore.Save(nodeDir, new ResumeMetaDocument
+        {
+            NodeId = nodeId,
+            Module = "segment",
+            CompletedEpochs = epochsFinished,
+            TargetEpochs = targetEpochs,
+            Seed = seedUsed,
+            Device = meta.Device,
+            DeviceMode = DeviceModeName(config.DeviceMode),
+            Architecture = config.Architecture.ToString(),
+            Backbone = SegmentationBackboneHelper.ToWireName(config.Backbone),
+            WeightsFile = StudioFormat.ModelWeightsFileName,
+            OptimizerFile = StudioFormat.ModelOptimizerFileName,
+            EmaWeightsFile = StudioFormat.ModelEmaWeightsFileName,
+            BestWeightsFile = StudioFormat.ModelBestWeightsFileName,
+            EmaSteps = emaSteps,
+            BestEpoch = bestEpoch,
+            BestValLoss = bestValLoss,
+            BestValDice = bestValDice,
+            BestWeightSource = bestWeightSource,
+            LossMode = lossSettings.LossMode,
+            TverskyAlpha = lossSettings.TverskyAlpha,
+            TverskyBeta = lossSettings.TverskyBeta,
+            UsePixelOhem = lossSettings.UsePixelOhem,
+            OhemTopKRatio = lossSettings.OhemTopKRatio,
+            Curves = curves.Points
+        });
 
         var split = LoadSplitOrDefault(project.RootPath, nodeId);
         DatasetSplitService.ClearRecommendationsIfModelChanged(split, meta.Fingerprint);
@@ -289,6 +554,74 @@ public sealed class SegmentationTrainingService
         eval.Timing.EpochAvgMs = epochAvg;
         eval.Timing.EpochMaxMs = epochMax;
         SaveEval(project.RootPath, eval);
+
+        // P1-7：自動記錄不可變模型版本快照（含資料指紋、樣本清單、真實指標／耗時與回放摘要）。
+        double finalLoss = curves.Points[^1].Loss;
+        double bestLoss = curves.Points.Min(p => p.Loss);
+        ModelVersionComparisonEngine.RecordSnapshot(project.RootPath, nodeId, new ModelVersionSnapshot
+        {
+            VersionId = versionId,
+            NodeId = nodeId,
+            CreatedAt = snapshotCreatedAt,
+            IsResume = config.TrainMode == TrainMode.Resume,
+            ParentVersionId = config.TrainMode == TrainMode.Resume ? parentSnapshot?.VersionId : null,
+            DatasetFingerprint = datasetFingerprint.Sha256,
+            TrainSampleCount = datasetFingerprint.TrainSampleCount,
+            ValidationSampleCount = datasetFingerprint.ValidationSampleCount,
+            ForegroundSampleCount = datasetFingerprint.ForegroundSampleCount,
+            OkSampleCount = datasetFingerprint.OkSampleCount,
+            SampleIds = datasetFingerprint.SampleIds,
+            ForegroundSampleIds = datasetFingerprint.ForegroundSampleIds,
+            OkSampleIds = datasetFingerprint.OkSampleIds,
+            ReplayEnabled = config.TrainMode == TrainMode.Resume && replaySettings.EnableReplayOnResume,
+            ReplayOldSampleRatio = replaySettings.ReplayOldSampleRatio,
+            ReplaySeed = replayResult?.EffectiveSeed ?? (replaySettings.ReplaySeed != 0 ? replaySettings.ReplaySeed : seedUsed),
+            ReplayNewSampleCount = replayResult?.NewSampleCount ?? samples.Count,
+            ReplayedOldSampleCount = replayResult?.ReplayedOldSampleCount ?? 0,
+            ReplayedOldOkCount = replayResult?.ReplayedOldOkCount ?? 0,
+            ReplayedOldNgCount = replayResult?.ReplayedOldNgCount ?? 0,
+            ReplayedSampleIds = replayResult?.ReplayedSampleIds ?? new List<string>(),
+            TrainingElapsedMs = totalMs,
+            FinalLoss = finalLoss,
+            BestLoss = bestLoss,
+            BestEpoch = bestEpoch,
+            EpochsFinished = epochsFinished,
+            UsedEma = config.UseEma,
+            BestWeightSource = bestWeightSource,
+            BestValLoss = bestValLoss,
+            BestValDice = bestValDice,
+            ModelFingerprint = meta.Fingerprint,
+            WeightsFile = meta.WeightsFile,
+            Parameters = new ModelVersionParamSummary
+            {
+                InputWidth = size.Width,
+                InputHeight = size.Height,
+                Architecture = config.Architecture.ToString(),
+                ChannelMode = meta.ChannelMode,
+                ColorPreprocessMode = colorMode.ToString(),
+                LossMode = lossSettings.LossMode,
+                TverskyAlpha = lossSettings.TverskyAlpha,
+                TverskyBeta = lossSettings.TverskyBeta,
+                UsePixelOhem = lossSettings.UsePixelOhem,
+                OhemTopKRatio = lossSettings.OhemTopKRatio,
+                UseEma = config.UseEma,
+                EmaDecay = config.EmaDecay,
+                KeepBestValidationCheckpoint = config.KeepBestValidationCheckpoint,
+                EnableTiling = tiling.EnableTiling,
+                TileWidth = tiling.TileWidth,
+                TileHeight = tiling.TileHeight,
+                TileOverlap = tiling.TileOverlap,
+                EnableDefectCopyPaste = copyPaste.EnableDefectCopyPaste,
+                EnableReplayOnResume = replaySettings.EnableReplayOnResume,
+                ReplayOldSampleRatio = replaySettings.ReplayOldSampleRatio,
+                ReplayMinSamples = replaySettings.ReplayMinSamples,
+                ReplaySeed = replayResult?.EffectiveSeed ?? replaySettings.ReplaySeed,
+                Device = meta.Device,
+                BatchSize = config.BatchSize,
+                Epochs = config.Epochs,
+                Seed = seedUsed
+            }
+        });
         return result;
     }
 
@@ -301,8 +634,11 @@ public sealed class SegmentationTrainingService
         int height,
         int channels,
         SegmentationInferConfig infer,
-        SegmentationTrainConfig? trainHint = null)
+        SegmentationTrainConfig? trainHint = null,
+        bool writeProbCache = true)
     {
+        // writeProbCache 預設 true：維持 UI 互動式拉閾值條所需的 predictions 磁碟快取。
+        // 產線／工廠／SDK 可傳 false：不寫入磁碟機率圖，結果改放記憶體，可由 TryLoadPrediction／RecalcFromCache 讀回。
         RequireSegmentNode(project, nodeId);
         infer.Clamp();
         var meta = TryLoadMeta(project.RootPath, nodeId);
@@ -321,8 +657,21 @@ public sealed class SegmentationTrainingService
         if (!device.Success)
             return new NativeCallResult { Success = false, Message = device.Message };
 
+        // P0-6：推論端依 model-meta.json 記錄的模式套用與訓練完全相同的色彩前處理，
+        // 因此單張、批次、一鍵、工廠與 SDK 推論都會自動一致；標準 RGB 時直接沿用原陣列。
+        image = SegmentationColorPreprocess.Apply(image, width, height, channels, meta.ColorPreprocessMode);
+
         ProbabilityMap map;
-        if (infer.AutoSplit.Enabled && (width > infer.AutoSplit.TileWidth || height > infer.AutoSplit.TileHeight))
+        if (meta.EnableTiling)
+        {
+            // P0-3：模型以切片訓練時，推論自動切成重疊切片逐塊送入原生推論（原生模型快取會重用已載入權重），
+            // 再以 2D 餘弦羽化權重融合拼回原圖尺寸；後續閾值與連通域後處理沿用既有流程。
+            var tiled = InferTiled(meta, weights, infer, image, width, height, channels, device);
+            if (!tiled.Success)
+                return tiled.Result;
+            map = tiled.Map!;
+        }
+        else if (infer.AutoSplit.Enabled && (width > infer.AutoSplit.TileWidth || height > infer.AutoSplit.TileHeight))
         {
             var tiles = AutoTilingEngine.Generate(width, height, infer.AutoSplit);
             var preds = new List<TileProbabilityStitcher.TilePrediction>();
@@ -345,6 +694,12 @@ public sealed class SegmentationTrainingService
             map = one.Map!;
         }
 
+        if (!writeProbCache)
+        {
+            StoreMemoryPrediction(project.RootPath, nodeId, imageId, map);
+            return new NativeCallResult { Success = true, Message = "推理完成（產線模式，未寫入 predictions 磁碟快取）。", Json = "" };
+        }
+
         SavePrediction(project.RootPath, nodeId, imageId, map);
         return new NativeCallResult { Success = true, Message = "推理完成，已寫入 predictions 快取。", Json = "" };
     }
@@ -353,7 +708,11 @@ public sealed class SegmentationTrainingService
     {
         var map = TryLoadPrediction(projectRoot, nodeId, imageId)
                   ?? throw new StudioException("沒有推理快取，無法只改閾值重算。請先執行推理。");
-        return SegmentationThresholdEngine.Apply(map, infer);
+        // P0-1：啟用背景灰階差時才讀原圖灰階；讀不到就略過該條件，不崩潰。
+        byte[]? gray = infer.MinBackgroundGrayDiff > 0
+            ? SegmentationPostProcessor.TryLoadGray(projectRoot, imageId, map.Width, map.Height)
+            : null;
+        return SegmentationThresholdEngine.Apply(map, infer, gray);
     }
 
     public void ArchiveDeletedNode(string projectRoot, string nodeId)
@@ -378,6 +737,15 @@ public sealed class SegmentationTrainingService
         if (Directory.Exists(dest))
             Directory.Delete(dest, recursive: true);
         Directory.Move(archive, dest);
+    }
+
+    public bool CanResume(string projectRoot, string nodeId) =>
+        ResumeCheckpointStore.CanResume(NodeDir(projectRoot, nodeId), StudioFormat.ModelWeightsFileName, StudioFormat.ModelOptimizerFileName);
+
+    public ResumeMetaDocument? TryLoadResumeMeta(string projectRoot, string nodeId)
+    {
+        var dir = NodeDir(projectRoot, nodeId);
+        return File.Exists(Path.Combine(dir, StudioFormat.ResumeMetaFileName)) ? ResumeCheckpointStore.Load(dir) : null;
     }
 
     public void SyncWithFlow(OpenProjectState project)
@@ -484,14 +852,70 @@ public sealed class SegmentationTrainingService
         });
     }
 
-    private static string WriteSamples(string work, IReadOnlyList<SegmentationTrainSample> samples)
+    /// <summary>P0-3：切片推論＋羽化融合。只有一塊切片（原圖不大於切片）時直接使用該塊結果。</summary>
+    private (bool Success, NativeCallResult Result, ProbabilityMap? Map) InferTiled(
+        ModelMetaDocument meta,
+        string weights,
+        SegmentationInferConfig infer,
+        byte[] image,
+        int width,
+        int height,
+        int channels,
+        ComputeDeviceDecision device)
+    {
+        var tiling = meta.GetTileSettings();
+        var tiles = SegmentationTileEngine.GenerateGrid(width, height, tiling);
+        if (tiles.Count == 1 && tiles[0].Width == width && tiles[0].Height == height)
+            return InferOnce(meta, weights, infer, image, width, height, channels, device);
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var preds = new List<(SegmentationTileRect Tile, ProbabilityMap Map)>(tiles.Count);
+        foreach (var tile in tiles)
+        {
+            var crop = SegmentationTileEngine.CropImage(image, width, height, channels, tile);
+            var one = InferOnce(meta, weights, infer, crop, tile.Width, tile.Height, channels, device);
+            if (!one.Success)
+                return one;
+            preds.Add((tile, one.Map!));
+        }
+
+        var stitched = SegmentationTileEngine.Stitch(width, height, meta.NumClasses, preds, tiling.TileOverlap);
+        sw.Stop();
+        stitched.ElapsedMs = sw.Elapsed.TotalMilliseconds;
+        return (true, new NativeCallResult { Success = true, Message = $"切片推論完成（{tiles.Count} 塊）。" }, stitched);
+    }
+
+    private static string WriteSamples(
+        string work,
+        IReadOnlyList<SegmentationTrainSample> samples,
+        IReadOnlyList<SegmentationTrainSample>? validationSamples = null,
+        IReadOnlyList<SegmentationTrainSample>? replaySamplePool = null)
     {
         var sb = new StringBuilder();
         sb.Append("{\"samples\":[");
+        AppendSampleArray(sb, work, samples, prefix: "");
+        sb.Append(']');
+        if (validationSamples is { Count: > 0 })
+        {
+            sb.Append(",\"validationSamples\":[");
+            AppendSampleArray(sb, work, validationSamples, prefix: "val-");
+            sb.Append(']');
+        }
+        sb.Append('}');
+        return sb.ToString();
+    }
+
+    private static void AppendSampleArray(
+        StringBuilder sb,
+        string work,
+        IReadOnlyList<SegmentationTrainSample> samples,
+        string prefix)
+    {
         for (int i = 0; i < samples.Count; i++)
         {
             var s = samples[i];
-            var id = string.IsNullOrWhiteSpace(s.ImageId) ? i.ToString() : SegmentationService.ValidateId(s.ImageId, "影像識別碼");
+            var baseId = string.IsNullOrWhiteSpace(s.ImageId) ? i.ToString() : SegmentationService.ValidateId(s.ImageId, "影像識別碼");
+            var id = prefix + baseId;
             var imagePath = Path.Combine(work, id + ".rgb");
             var labelPath = Path.Combine(work, id + ".lbl");
             var focusPath = Path.Combine(work, id + ".foc");
@@ -525,9 +949,6 @@ public sealed class SegmentationTrainingService
 
             sb.Append('}');
         }
-
-        sb.Append("]}");
-        return sb.ToString();
     }
 
     private static string DeviceModeName(ComputeDeviceMode mode) => mode switch
@@ -537,28 +958,43 @@ public sealed class SegmentationTrainingService
         _ => "auto"
     };
 
-    private static string BuildTrainJson(SegmentationTrainConfig config, string nodeId, int numClasses, int w, int h, string weightsOut, ComputeDeviceDecision device)
+    private static string BuildTrainJson(SegmentationTrainConfig config, string nodeId, int numClasses, int w, int h, string weightsOut, string optimOut, ComputeDeviceDecision device)
     {
         var g = config.Geometry;
         var p = config.Preprocess;
+        int epochs = config.TrainMode == TrainMode.Resume && config.ExtraEpochs > 0 ? config.ExtraEpochs : config.Epochs;
+        var lossJson = config.GetLossSettings();
         return $$"""
             {
               "architecture": "{{config.Architecture}}",
+              "backbone": "{{SegmentationBackboneHelper.ToWireName(config.Backbone)}}",
               "trainMode": "{{config.TrainMode}}",
+              "resume": {{(config.TrainMode == TrainMode.Resume ? "true" : "false")}},
               "channelMode": "{{(config.ChannelMode == ChannelMode.Grayscale ? "Gray" : "Color")}}",
-              "epochs": {{config.Epochs}},
+              "epochs": {{epochs}},
               "batchSize": {{config.BatchSize}},
+              "seed": {{config.Seed}},
+              "learningRate": {{config.LearningRate.ToString("R", System.Globalization.CultureInfo.InvariantCulture)}},
               "inputWidth": {{w}},
               "inputHeight": {{h}},
               "numClasses": {{numClasses}},
               "precisionLevel": {{config.PrecisionLevel}},
               "hardExampleRate": {{config.HardExampleRate.ToString(System.Globalization.CultureInfo.InvariantCulture)}},
               "stableTransform": {{(config.StableTransform ? "true" : "false")}},
+              "useEma": {{(config.UseEma ? "true" : "false")}},
+              "emaDecay": {{config.EmaDecay.ToString(System.Globalization.CultureInfo.InvariantCulture)}},
+              "keepBestValidationCheckpoint": {{(config.KeepBestValidationCheckpoint ? "true" : "false")}},
+              "lossMode": "{{lossJson.LossMode}}",
+              "tverskyAlpha": {{lossJson.TverskyAlpha.ToString(System.Globalization.CultureInfo.InvariantCulture)}},
+              "tverskyBeta": {{lossJson.TverskyBeta.ToString(System.Globalization.CultureInfo.InvariantCulture)}},
+              "usePixelOhem": {{(lossJson.UsePixelOhem ? "true" : "false")}},
+              "ohemTopKRatio": {{lossJson.OhemTopKRatio.ToString(System.Globalization.CultureInfo.InvariantCulture)}},
               "preferCuda": {{(device.UseCuda ? "true" : "false")}},
               "deviceMode": "{{DeviceModeName(config.DeviceMode)}}",
               "cpuThreads": {{device.CpuThreads}},
               "weightsIn": "{{Escape(weightsOut)}}",
               "weightsOut": "{{Escape(weightsOut)}}",
+              "optimizerOut": "{{Escape(optimOut)}}",
               "geometry": {
                 "flipVertical": {{(g.FlipVertical ? "true" : "false")}},
                 "flipHorizontal": {{(g.FlipHorizontal ? "true" : "false")}},
@@ -591,6 +1027,7 @@ public sealed class SegmentationTrainingService
             {
               "weights": "{{Escape(weights)}}",
               "architecture": "{{Escape(meta.Architecture)}}",
+              "backbone": "{{Escape(SegmentationBackboneHelper.NormalizeWireName(meta.Backbone))}}",
               "channelMode": "{{Escape(meta.ChannelMode)}}",
               "inferMode": "{{infer.InferMode}}",
               "numClasses": {{meta.NumClasses}},

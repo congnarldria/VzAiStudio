@@ -8,6 +8,7 @@ using VzAiStudio.Core.IO;
 using VzAiStudio.Core.Models;
 using VzAiStudio.Core.Segmentation;
 using VzAiStudio.Core.Services;
+using VzAiStudio.Core.Viewing;
 using VzAiStudio.Core.VlmDetection;
 
 namespace VzAiStudio.Core.Training;
@@ -89,7 +90,12 @@ public sealed class VlmTrainingService
     {
         var path = Path.Combine(NodeDir(projectRoot, nodeId), StudioFormat.ThresholdsFileName);
         if (!File.Exists(path))
-            return new VlmInferConfig();
+        {
+            var fallback = new VlmInferConfig();
+            if (File.Exists(Path.Combine(NodeDir(projectRoot, nodeId), StudioFormat.VlmWeightsFileName)))
+                fallback.Backend = VlmBackendKind.LocalLibTorchAdapter;
+            return fallback;
+        }
         var cfg = JsonFileStore.Read<VlmInferConfig>(path, "VLM 過濾檔");
         cfg.Clamp();
         return cfg;
@@ -143,20 +149,27 @@ public sealed class VlmTrainingService
         infer.Clamp();
         EnsureClassFilters(infer, document.Palette);
         var names = document.Palette.Classes.ToDictionary(c => c.Id, c => c.Name);
+        var viewConverters = new ViewConverterService();
         var images = new List<VlmEvalImage>();
         foreach (var pair in document.Images)
         {
-            var cache = TryLoadPrediction(project.RootPath, nodeId, pair.Key);
-            var gt = pair.Value.Views.TryGetValue("full", out var view) ? view.Boxes : [];
-            images.Add(new VlmEvalImage
+            var targets = UpstreamViewResolver.ResolveExecutionTargets(
+                project.Flow, nodeId, pair.Key, vcId => viewConverters.PeekOrDefault(project.RootPath, vcId));
+            foreach (var target in targets)
             {
-                ImageId = pair.Key,
-                FileName = pair.Key,
-                ElapsedMs = cache?.ElapsedMs ?? 0,
-                Error = cache?.Error,
-                GroundTruth = gt.Select(b => b.Clone()).ToList(),
-                Prediction = cache is null ? [] : VlmFilterEngine.Apply(cache.RawBoxes, infer)
-            });
+                var cacheId = targets.Count == 1 ? pair.Key : UpstreamViewResolver.MakeSampleId(pair.Key, target.ViewId);
+                var cache = TryLoadPrediction(project.RootPath, nodeId, cacheId);
+                var gt = pair.Value.Views.TryGetValue(target.ViewId, out var view) ? view.Boxes : [];
+                images.Add(new VlmEvalImage
+                {
+                    ImageId = cacheId,
+                    FileName = targets.Count == 1 ? pair.Key : $"{pair.Key} [{target.DisplayText}]",
+                    ElapsedMs = cache?.ElapsedMs ?? 0,
+                    Error = cache?.Error,
+                    GroundTruth = gt.Select(b => b.Clone()).ToList(),
+                    Prediction = cache is null ? [] : VlmFilterEngine.Apply(cache.RawBoxes, infer)
+                });
+            }
         }
 
         return VlmEvaluationEngine.Evaluate(images, names, infer.EvalIouThreshold);
@@ -197,7 +210,7 @@ public sealed class VlmTrainingService
         int numClasses = Math.Max(1, palette.Classes.Count);
         var json = BuildTrainJson(config, palette, numClasses, dir, device);
         var result = _native.TrainVlmAdapter(json, sampleJson, dir, shouldStop, progress);
-        if (!result.Success)
+        if (!result.Success || !NativeSegmentationBridge.DidSaveCheckpoint(result.Json))
             return result;
         PersistTrainResult(project.RootPath, nodeId, config, palette, result, device);
         return result;

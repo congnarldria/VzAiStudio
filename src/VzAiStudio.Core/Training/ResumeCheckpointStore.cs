@@ -46,6 +46,18 @@ public static class ResumeCheckpointStore
             Architecture = previous.Architecture,
             WeightsFile = previous.WeightsFile,
             OptimizerFile = previous.OptimizerFile,
+            EmaWeightsFile = previous.EmaWeightsFile,
+            BestWeightsFile = previous.BestWeightsFile,
+            EmaSteps = previous.EmaSteps,
+            BestEpoch = previous.BestEpoch,
+            BestValLoss = previous.BestValLoss,
+            BestValDice = previous.BestValDice,
+            BestWeightSource = previous.BestWeightSource,
+            LossMode = previous.LossMode,
+            TverskyAlpha = previous.TverskyAlpha,
+            TverskyBeta = previous.TverskyBeta,
+            UsePixelOhem = previous.UsePixelOhem,
+            OhemTopKRatio = previous.OhemTopKRatio,
             Curves = previous.Curves.Concat(appended).ToList()
         };
         return merged;

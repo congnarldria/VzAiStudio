@@ -1,25 +1,32 @@
 #include "vz_json.h"
 #include "vz_seg_engine.h"
 #include "vz_torch_runtime.h"
+#include "vz_conv_bn_fusion.h"
 
 #include <torch/torch.h>
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <list>
+#include <mutex>
 #include <random>
 #include <sstream>
-#include <string>
 #include <stdexcept>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace vz {
 namespace fs = std::filesystem;
 
 namespace {
+
+constexpr float kPi = 3.14159265358979323846f;
 
 struct Sample {
     int width = 0, height = 0, channels = 3;
@@ -60,7 +67,22 @@ struct InferConfig {
     int cpu_threads = 0;
 };
 
-/// 卷積自編碼器。Simple 較淺，Complex 較深。重建誤差作為異常得分。
+std::string to_lower_ascii(std::string s) {
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+bool is_draem_architecture(const std::string& arch) {
+    return to_lower_ascii(arch) == "draem";
+}
+
+std::string canonical_architecture(const std::string& arch) {
+    if (is_draem_architecture(arch)) return "draem";
+    if (arch.empty()) return "Simple";
+    return arch;
+}
+
+/// 既有快速重建卷積自編碼器。Simple／autoencoder 較淺，Complex 較深。重建誤差作為異常得分。
 struct UnsuperSegNetImpl : torch::nn::Module {
     torch::nn::Conv2d e1{nullptr}, e2{nullptr}, e3{nullptr};
     torch::nn::ConvTranspose2d d1{nullptr}, d2{nullptr}, d3{nullptr};
@@ -76,7 +98,7 @@ struct UnsuperSegNetImpl : torch::nn::Module {
         e2 = register_module("e2", torch::nn::Conv2d(torch::nn::Conv2dOptions(b, b * 2, 3).stride(2).padding(1)));
         if (complex)
             e3 = register_module("e3", torch::nn::Conv2d(torch::nn::Conv2dOptions(b * 2, b * 2, 3).stride(2).padding(1)));
-        int latent = complex ? b * 2 : b * 2;
+        int latent = b * 2;
         d1 = register_module("d1", torch::nn::ConvTranspose2d(torch::nn::ConvTranspose2dOptions(latent, b, 4).stride(2).padding(1)));
         d2 = register_module("d2", torch::nn::ConvTranspose2d(torch::nn::ConvTranspose2dOptions(b, in_ch, 4).stride(2).padding(1)));
         if (complex)
@@ -100,7 +122,8 @@ struct UnsuperSegNetImpl : torch::nn::Module {
         }
         x = torch::sigmoid(d2(x));
         if (x.size(2) != out_h || x.size(3) != out_w)
-            x = torch::nn::functional::interpolate(x, torch::nn::functional::InterpolateFuncOptions().size(std::vector<int64_t>{out_h, out_w}).mode(torch::kBilinear).align_corners(false));
+            x = torch::nn::functional::interpolate(
+                x, torch::nn::functional::InterpolateFuncOptions().size(std::vector<int64_t>{out_h, out_w}).mode(torch::kBilinear).align_corners(false));
         return x;
     }
 
@@ -112,20 +135,300 @@ struct UnsuperSegNetImpl : torch::nn::Module {
 };
 TORCH_MODULE(UnsuperSegNet);
 
-void save_module(UnsuperSegNet& model, const std::string& path) {
+/// 輕量 DRAEM 雙子網路：
+/// 1) 重建子網路（無原圖跳接，迫使異常特徵經由瓶頸修復回正常分佈）
+/// 2) 判別分割子網路（接收 concat(I_in, I_rec)，以輕量 UNet 輸出正常／異常 2 通道 logits）
+struct DraemSegNetImpl : torch::nn::Module {
+    // 重建子網路
+    torch::nn::Conv2d re1{nullptr}, re2{nullptr}, re3{nullptr}, rb{nullptr};
+    torch::nn::Conv2d rd1{nullptr}, rd2{nullptr}, rd3{nullptr}, rout{nullptr};
+    torch::nn::BatchNorm2d re1_bn{nullptr}, re2_bn{nullptr}, re3_bn{nullptr}, rb_bn{nullptr};
+    torch::nn::BatchNorm2d rd1_bn{nullptr}, rd2_bn{nullptr}, rd3_bn{nullptr};
+
+    // 判別分割子網路
+    torch::nn::Conv2d se1{nullptr}, se2{nullptr}, se3{nullptr}, sb{nullptr};
+    torch::nn::Conv2d sd1{nullptr}, sd2{nullptr}, sd3{nullptr}, sout{nullptr};
+    torch::nn::BatchNorm2d se1_bn{nullptr}, se2_bn{nullptr}, se3_bn{nullptr}, sb_bn{nullptr};
+    torch::nn::BatchNorm2d sd1_bn{nullptr}, sd2_bn{nullptr}, sd3_bn{nullptr};
+
+    int in_ch = 3;
+
+    DraemSegNetImpl(int input_channels, int precision) {
+        in_ch = input_channels;
+        int b = std::clamp(16 + (std::clamp(precision, 1, 20) / 5) * 4, 16, 32);
+
+        // 重建編碼器（H -> H/2 -> H/4 -> H/8）
+        re1 = register_module("re1", torch::nn::Conv2d(torch::nn::Conv2dOptions(in_ch, b, 3).stride(2).padding(1).bias(false)));
+        re1_bn = register_module("re1_bn", torch::nn::BatchNorm2d(torch::nn::BatchNorm2dOptions(b).momentum(0.2)));
+        re2 = register_module("re2", torch::nn::Conv2d(torch::nn::Conv2dOptions(b, b * 2, 3).stride(2).padding(1).bias(false)));
+        re2_bn = register_module("re2_bn", torch::nn::BatchNorm2d(torch::nn::BatchNorm2dOptions(b * 2).momentum(0.2)));
+        re3 = register_module("re3", torch::nn::Conv2d(torch::nn::Conv2dOptions(b * 2, b * 4, 3).stride(2).padding(1).bias(false)));
+        re3_bn = register_module("re3_bn", torch::nn::BatchNorm2d(torch::nn::BatchNorm2dOptions(b * 4).momentum(0.2)));
+        rb = register_module("rb", torch::nn::Conv2d(torch::nn::Conv2dOptions(b * 4, b * 4, 3).stride(1).padding(1).bias(false)));
+        rb_bn = register_module("rb_bn", torch::nn::BatchNorm2d(torch::nn::BatchNorm2dOptions(b * 4).momentum(0.2)));
+
+        // 重建解碼器（H/8 -> H/4 -> H/2 -> H）
+        rd1 = register_module("rd1", torch::nn::Conv2d(torch::nn::Conv2dOptions(b * 4, b * 2, 3).stride(1).padding(1).bias(false)));
+        rd1_bn = register_module("rd1_bn", torch::nn::BatchNorm2d(torch::nn::BatchNorm2dOptions(b * 2).momentum(0.2)));
+        rd2 = register_module("rd2", torch::nn::Conv2d(torch::nn::Conv2dOptions(b * 2, b, 3).stride(1).padding(1).bias(false)));
+        rd2_bn = register_module("rd2_bn", torch::nn::BatchNorm2d(torch::nn::BatchNorm2dOptions(b).momentum(0.2)));
+        rd3 = register_module("rd3", torch::nn::Conv2d(torch::nn::Conv2dOptions(b, b, 3).stride(1).padding(1).bias(false)));
+        rd3_bn = register_module("rd3_bn", torch::nn::BatchNorm2d(torch::nn::BatchNorm2dOptions(b).momentum(0.2)));
+        rout = register_module("rout", torch::nn::Conv2d(torch::nn::Conv2dOptions(b, in_ch, 3).stride(1).padding(1)));
+
+        // 判別分割子網路（輸入 concat(I_in, I_rec) = 2 * in_ch）
+        se1 = register_module("se1", torch::nn::Conv2d(torch::nn::Conv2dOptions(in_ch * 2, b, 3).stride(1).padding(1).bias(false)));
+        se1_bn = register_module("se1_bn", torch::nn::BatchNorm2d(torch::nn::BatchNorm2dOptions(b).momentum(0.2)));
+        se2 = register_module("se2", torch::nn::Conv2d(torch::nn::Conv2dOptions(b, b * 2, 3).stride(2).padding(1).bias(false)));
+        se2_bn = register_module("se2_bn", torch::nn::BatchNorm2d(torch::nn::BatchNorm2dOptions(b * 2).momentum(0.2)));
+        se3 = register_module("se3", torch::nn::Conv2d(torch::nn::Conv2dOptions(b * 2, b * 4, 3).stride(2).padding(1).bias(false)));
+        se3_bn = register_module("se3_bn", torch::nn::BatchNorm2d(torch::nn::BatchNorm2dOptions(b * 4).momentum(0.2)));
+        sb = register_module("sb", torch::nn::Conv2d(torch::nn::Conv2dOptions(b * 4, b * 4, 3).stride(2).padding(1).bias(false)));
+        sb_bn = register_module("sb_bn", torch::nn::BatchNorm2d(torch::nn::BatchNorm2dOptions(b * 4).momentum(0.2)));
+
+        sd1 = register_module("sd1", torch::nn::Conv2d(torch::nn::Conv2dOptions(b * 8, b * 2, 3).stride(1).padding(1).bias(false)));
+        sd1_bn = register_module("sd1_bn", torch::nn::BatchNorm2d(torch::nn::BatchNorm2dOptions(b * 2).momentum(0.2)));
+        sd2 = register_module("sd2", torch::nn::Conv2d(torch::nn::Conv2dOptions(b * 4, b, 3).stride(1).padding(1).bias(false)));
+        sd2_bn = register_module("sd2_bn", torch::nn::BatchNorm2d(torch::nn::BatchNorm2dOptions(b).momentum(0.2)));
+        sd3 = register_module("sd3", torch::nn::Conv2d(torch::nn::Conv2dOptions(b * 2, b, 3).stride(1).padding(1).bias(false)));
+        sd3_bn = register_module("sd3_bn", torch::nn::BatchNorm2d(torch::nn::BatchNorm2dOptions(b).momentum(0.2)));
+        sout = register_module("sout", torch::nn::Conv2d(torch::nn::Conv2dOptions(b, 2, 1)));
+    }
+
+    static torch::Tensor upsample_to(const torch::Tensor& x, int64_t h, int64_t w) {
+        if (x.size(2) == h && x.size(3) == w) return x;
+        return torch::nn::functional::interpolate(
+            x, torch::nn::functional::InterpolateFuncOptions().size(std::vector<int64_t>{h, w}).mode(torch::kBilinear).align_corners(false));
+    }
+
+    // 推論期 Conv+BN 融合：14 組 Conv+BN 的融合偏置，順序固定如下列舉。
+    bool bn_fused_ = false;
+    torch::Tensor fb_re1_, fb_re2_, fb_re3_, fb_rb_, fb_rd1_, fb_rd2_, fb_rd3_;
+    torch::Tensor fb_se1_, fb_se2_, fb_se3_, fb_sb_, fb_sd1_, fb_sd2_, fb_sd3_;
+
+    // 未融合時走原本 conv→bn；融合後只跑含融合偏置的卷積，跳過 BatchNorm。
+    torch::Tensor conv_bn(torch::Tensor x, torch::nn::Conv2d& conv, torch::nn::BatchNorm2d& bn, const torch::Tensor& fb) {
+        if (bn_fused_) return vz_fusion::fused_conv2d(x, conv, fb);
+        return bn(conv(x));
+    }
+
+    std::pair<torch::Tensor, torch::Tensor> forward(torch::Tensor x) {
+        int64_t h = x.size(2);
+        int64_t w = x.size(3);
+
+        // 1. 重建子網路
+        auto r1 = torch::relu(conv_bn(x, re1, re1_bn, fb_re1_));
+        auto r2 = torch::relu(conv_bn(r1, re2, re2_bn, fb_re2_));
+        auto r3 = torch::relu(conv_bn(r2, re3, re3_bn, fb_re3_));
+        auto rlat = torch::relu(conv_bn(r3, rb, rb_bn, fb_rb_));
+
+        auto u1 = torch::relu(conv_bn(upsample_to(rlat, r2.size(2), r2.size(3)), rd1, rd1_bn, fb_rd1_));
+        auto u2 = torch::relu(conv_bn(upsample_to(u1, r1.size(2), r1.size(3)), rd2, rd2_bn, fb_rd2_));
+        auto u3 = torch::relu(conv_bn(upsample_to(u2, h, w), rd3, rd3_bn, fb_rd3_));
+        auto recon = torch::sigmoid(rout(u3));
+
+        // 2. 判別分割子網路（concat(I_in, I_rec)）
+        auto joined = torch::cat({x, recon}, 1);
+        auto s1 = torch::relu(conv_bn(joined, se1, se1_bn, fb_se1_));
+        auto s2 = torch::relu(conv_bn(s1, se2, se2_bn, fb_se2_));
+        auto s3 = torch::relu(conv_bn(s2, se3, se3_bn, fb_se3_));
+        auto slat = torch::relu(conv_bn(s3, sb, sb_bn, fb_sb_));
+
+        auto d1 = torch::relu(conv_bn(torch::cat({upsample_to(slat, s3.size(2), s3.size(3)), s3}, 1), sd1, sd1_bn, fb_sd1_));
+        auto d2 = torch::relu(conv_bn(torch::cat({upsample_to(d1, s2.size(2), s2.size(3)), s2}, 1), sd2, sd2_bn, fb_sd2_));
+        auto d3 = torch::relu(conv_bn(torch::cat({upsample_to(d2, s1.size(2), s1.size(3)), s1}, 1), sd3, sd3_bn, fb_sd3_));
+        auto logits = sout(d3);
+
+        return {recon, logits};
+    }
+
+    /// 僅供推論載入後呼叫：折疊重建與判別兩個子網路的全部 Conv+BN（rout、sout 本身沒有 BN）。
+    void fuse_for_inference() {
+        if (bn_fused_) return;
+        struct Pair { torch::nn::Conv2d* conv; torch::nn::BatchNorm2d* bn; torch::Tensor* fb; const char* name; };
+        std::vector<Pair> pairs = {
+            {&re1, &re1_bn, &fb_re1_, "fused_bias_re1"}, {&re2, &re2_bn, &fb_re2_, "fused_bias_re2"},
+            {&re3, &re3_bn, &fb_re3_, "fused_bias_re3"}, {&rb, &rb_bn, &fb_rb_, "fused_bias_rb"},
+            {&rd1, &rd1_bn, &fb_rd1_, "fused_bias_rd1"}, {&rd2, &rd2_bn, &fb_rd2_, "fused_bias_rd2"},
+            {&rd3, &rd3_bn, &fb_rd3_, "fused_bias_rd3"},
+            {&se1, &se1_bn, &fb_se1_, "fused_bias_se1"}, {&se2, &se2_bn, &fb_se2_, "fused_bias_se2"},
+            {&se3, &se3_bn, &fb_se3_, "fused_bias_se3"}, {&sb, &sb_bn, &fb_sb_, "fused_bias_sb"},
+            {&sd1, &sd1_bn, &fb_sd1_, "fused_bias_sd1"}, {&sd2, &sd2_bn, &fb_sd2_, "fused_bias_sd2"},
+            {&sd3, &sd3_bn, &fb_sd3_, "fused_bias_sd3"},
+        };
+        // 先確認全部 14 組都具備可折疊的權重與 running stats，避免只折疊一部分就中途返回。
+        for (auto& pr : pairs) {
+            if (pr.conv->is_empty() || pr.bn->is_empty() || !(*pr.bn)->running_mean.defined() || !(*pr.bn)->running_var.defined())
+                return;
+        }
+        std::vector<torch::Tensor> folded;
+        for (auto& pr : pairs) {
+            auto b = vz_fusion::fold_conv_bn(*pr.conv, *pr.bn);
+            if (!b.defined()) return;  // 理論上不會發生（上方已預先檢查）
+            folded.push_back(b);
+        }
+        for (size_t i = 0; i < pairs.size(); ++i)
+            *pairs[i].fb = register_buffer(pairs[i].name, folded[i]);
+        bn_fused_ = true;
+    }
+};
+TORCH_MODULE(DraemSegNet);
+
+template <typename ModuleHolder>
+void save_module(ModuleHolder& model, const std::string& path) {
     model->to(torch::kCPU);
     torch::serialize::OutputArchive archive;
     model->save(archive);
-    { std::ofstream out(utf8_to_path(path), std::ios::binary); if (!out) throw std::runtime_error("無法寫入模型檔：" + path); archive.save_to(out); }
+    {
+        std::ofstream out(utf8_to_path(path), std::ios::binary);
+        if (!out) throw std::runtime_error("無法寫入模型檔：" + path);
+        archive.save_to(out);
+    }
 }
 
-void load_module(UnsuperSegNet& model, const std::string& path, const torch::Device& device) {
+template <typename ModuleHolder>
+void load_module(ModuleHolder& model, const std::string& path, const torch::Device& device) {
     torch::serialize::InputArchive archive;
-    { std::ifstream in(utf8_to_path(path), std::ios::binary); if (!in) throw std::runtime_error("無法讀取模型檔：" + path); archive.load_from(in, device); }
+    {
+        std::ifstream in(utf8_to_path(path), std::ios::binary);
+        if (!in) throw std::runtime_error("無法讀取模型檔：" + path);
+        archive.load_from(in, device);
+    }
     model->load(archive);
     model->to(device);
 }
 
+// ---------- 推論模型 LRU 快取 ----------
+constexpr size_t kUnsuperSegCacheCapacity = 4;
+
+struct UnsuperSegCacheEntry {
+    std::string path_key;
+    uintmax_t file_size = 0;
+    int64_t file_mtime = 0;
+    std::string architecture;
+    std::string channel_mode;
+    int precision = 1;
+    std::string device_key;
+    bool use_fp16 = false;
+    bool is_draem = false;
+    bool conv_bn_fused = false;  // 此快取模型是否已做 Conv+BN 融合（環境變數切換時需重新載入）
+    UnsuperSegNet ae_model{nullptr};
+    DraemSegNet draem_model{nullptr};
+};
+
+std::mutex g_unsuper_seg_cache_mutex;
+std::list<UnsuperSegCacheEntry> g_unsuper_seg_cache;
+
+std::string normalize_cache_path(const std::string& path) {
+    std::error_code ec;
+    auto p = fs::weakly_canonical(utf8_to_path(path), ec);
+    std::string s = ec ? path : path_to_utf8(p);
+#ifdef _WIN32
+    s = to_lower_ascii(s);
+#endif
+    return s;
+}
+
+bool stat_weights_file(const std::string& path, uintmax_t& size_out, int64_t& mtime_out) {
+    std::error_code ec;
+    auto p = utf8_to_path(path);
+    size_out = fs::file_size(p, ec);
+    if (ec) return false;
+    auto ft = fs::last_write_time(p, ec);
+    if (ec) return false;
+    mtime_out = ft.time_since_epoch().count();
+    return true;
+}
+
+void unsuper_seg_cache_erase_path_locked(const std::string& path_key) {
+    for (auto it = g_unsuper_seg_cache.begin(); it != g_unsuper_seg_cache.end();) {
+        if (it->path_key == path_key) it = g_unsuper_seg_cache.erase(it);
+        else ++it;
+    }
+}
+
+void unsuper_seg_cache_invalidate(const std::string& weights) {
+    if (weights.empty()) return;
+    std::string key = normalize_cache_path(weights);
+    std::lock_guard<std::mutex> lock(g_unsuper_seg_cache_mutex);
+    unsuper_seg_cache_erase_path_locked(key);
+}
+
+UnsuperSegCacheEntry& unsuper_seg_cache_acquire_locked(
+    const InferConfig& cfg,
+    const std::string& device_key,
+    const torch::Device& device,
+    bool use_fp16,
+    bool& cache_hit) {
+    cache_hit = false;
+    std::string key = normalize_cache_path(cfg.weights);
+    uintmax_t fsize = 0;
+    int64_t fmtime = 0;
+    bool has_stat = stat_weights_file(cfg.weights, fsize, fmtime);
+    std::string canon_arch = canonical_architecture(cfg.architecture);
+    bool draem = is_draem_architecture(canon_arch);
+    std::string ch_key = (cfg.channel_mode == "Gray" || cfg.channel_mode == "Grayscale") ? "Gray" : "Color";
+
+    if (has_stat) {
+        for (auto it = g_unsuper_seg_cache.begin(); it != g_unsuper_seg_cache.end(); ++it) {
+            if (it->path_key == key &&
+                it->file_size == fsize &&
+                it->file_mtime == fmtime &&
+                it->architecture == canon_arch &&
+                it->channel_mode == ch_key &&
+                it->precision == cfg.precision &&
+                it->device_key == device_key &&
+                it->use_fp16 == use_fp16 &&
+                it->is_draem == draem &&
+                it->conv_bn_fused == vz_fusion::conv_bn_fusion_enabled()) {
+                g_unsuper_seg_cache.splice(g_unsuper_seg_cache.begin(), g_unsuper_seg_cache, it);
+                cache_hit = true;
+                return g_unsuper_seg_cache.front();
+            }
+        }
+    }
+
+    unsuper_seg_cache_erase_path_locked(key);
+    int in_ch = (ch_key == "Gray") ? 1 : 3;
+    UnsuperSegCacheEntry entry;
+    entry.path_key = key;
+    entry.file_size = fsize;
+    entry.file_mtime = fmtime;
+    entry.architecture = canon_arch;
+    entry.channel_mode = ch_key;
+    entry.precision = cfg.precision;
+    entry.device_key = device_key;
+    entry.use_fp16 = use_fp16;
+    entry.is_draem = draem;
+
+    if (draem) {
+        entry.draem_model = DraemSegNet(in_ch, cfg.precision);
+        load_module(entry.draem_model, cfg.weights, device);
+        if (use_fp16) convert_floating_dtype(*entry.draem_model, torch::kFloat16);
+        else convert_floating_dtype(*entry.draem_model, torch::kFloat32);
+        entry.draem_model->eval();
+        // 推論專用：DRAEM 載入並 eval() 後折疊 Conv+BN；訓練／續訓不會經過此快取路徑。
+        if (vz_fusion::conv_bn_fusion_enabled()) {
+            torch::NoGradGuard no_grad;
+            entry.draem_model->fuse_for_inference();
+        }
+    } else {
+        entry.ae_model = UnsuperSegNet(in_ch, canon_arch, cfg.precision);
+        load_module(entry.ae_model, cfg.weights, device);
+        if (use_fp16) convert_floating_dtype(*entry.ae_model, torch::kFloat16);
+        else convert_floating_dtype(*entry.ae_model, torch::kFloat32);
+        entry.ae_model->eval();
+    }
+    // 記錄載入當下的融合開關狀態（自編碼器沒有 BN，但仍須與快取鍵比對一致）。
+    entry.conv_bn_fused = vz_fusion::conv_bn_fusion_enabled();
+
+    g_unsuper_seg_cache.push_front(std::move(entry));
+    while (g_unsuper_seg_cache.size() > kUnsuperSegCacheCapacity)
+        g_unsuper_seg_cache.pop_back();
+    return g_unsuper_seg_cache.front();
+}
+
+// ---------- 影像前處理與增強 ----------
 void to_gray(Sample& s) {
     if (s.channels == 1) return;
     std::vector<uint8_t> g(static_cast<size_t>(s.width * s.height));
@@ -173,97 +476,346 @@ void apply_aug(Sample& s, const TrainConfig& cfg, std::mt19937& rng) {
     if (cfg.flip_h && coin(rng)) flip_h();
     if (cfg.flip_v && coin(rng)) flip_v();
     if (cfg.rot180 && coin(rng)) { flip_h(); flip_v(); }
-    if (cfg.rot90 && coin(rng)) {
-        Sample t = s;
-        t.width = s.height;
-        t.height = s.width;
-        t.image.assign(static_cast<size_t>(t.width * t.height * t.channels), 0);
-        for (int y = 0; y < s.height; ++y) {
-            for (int x = 0; x < s.width; ++x) {
-                int nx = s.height - 1 - y;
-                int ny = x;
+    if (cfg.rot90 && s.width == s.height && coin(rng)) {
+        std::vector<uint8_t> dst(s.image.size(), 0);
+        for (int y = 0; y < s.height; ++y)
+            for (int x = 0; x < s.width; ++x)
                 for (int c = 0; c < s.channels; ++c)
-                    t.image[(ny * t.width + nx) * t.channels + c] = s.image[(y * s.width + x) * s.channels + c];
-            }
-        }
-        s = std::move(t);
+                    dst[(x * s.width + (s.height - 1 - y)) * s.channels + c] = s.image[(y * s.width + x) * s.channels + c];
+        s.image.swap(dst);
     }
-    std::uniform_real_distribution<float> uni(-1.f, 1.f);
-    float light = 1.f + static_cast<float>(cfg.light) * 0.12f * uni(rng);
-    float contrast = 1.f + static_cast<float>(cfg.contrast) * 0.12f * uni(rng);
-    for (int i = 0; i < s.width * s.height * s.channels; ++i) {
-        float v = s.image[i];
-        v = (v - 127.5f) * contrast + 127.5f;
-        v *= light;
-        s.image[i] = static_cast<uint8_t>(std::clamp(v, 0.f, 255.f));
+    if (cfg.light > 0 || cfg.contrast > 0 || cfg.noise > 0) {
+        std::uniform_real_distribution<double> u(-1.0, 1.0);
+        double dl = cfg.light * u(rng) * 32.0;
+        double dc = 1.0 + cfg.contrast * u(rng) * 0.25;
+        for (size_t i = 0; i < s.image.size(); ++i) {
+            double v = (s.image[i] - 128.0) * dc + 128.0 + dl + cfg.noise * u(rng) * 18.0;
+            s.image[i] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(v)), 0, 255));
+        }
     }
 }
 
-bool load_sample(const Json& js, Sample& s, std::string& error) {
-    s.width = js.get_int("width");
-    s.height = js.get_int("height");
-    s.channels = js.get_int("channels", 3);
-    if (s.width <= 0 || s.height <= 0 || (s.channels != 1 && s.channels != 3)) {
-        error = "非監督分割樣本寬高或通道數無效。";
+// ---------- 純 C++ 2D 多尺度 Perlin 雜訊與 DRAEM 異常合成 ----------
+inline float perlin_fade(float t) {
+    return t * t * t * (t * (t * 6.f - 15.f) + 10.f);
+}
+
+inline float perlin_lerp(float a, float b, float t) {
+    return a + t * (b - a);
+}
+
+std::vector<float> generate_perlin_octave(int h, int w, int grid_h, int grid_w, std::mt19937& rng) {
+    grid_h = std::max(1, grid_h);
+    grid_w = std::max(1, grid_w);
+    std::uniform_real_distribution<float> angle_dist(0.f, 2.f * kPi);
+    std::vector<float> gx(static_cast<size_t>((grid_h + 1) * (grid_w + 1)));
+    std::vector<float> gy(static_cast<size_t>((grid_h + 1) * (grid_w + 1)));
+    for (size_t i = 0; i < gx.size(); ++i) {
+        float a = angle_dist(rng);
+        gx[i] = std::cos(a);
+        gy[i] = std::sin(a);
+    }
+
+    std::vector<float> out(static_cast<size_t>(h * w), 0.f);
+    float inv_h = static_cast<float>(grid_h) / static_cast<float>(std::max(1, h));
+    float inv_w = static_cast<float>(grid_w) / static_cast<float>(std::max(1, w));
+    int stride = grid_w + 1;
+    for (int y = 0; y < h; ++y) {
+        float fy = (static_cast<float>(y) + 0.5f) * inv_h;
+        int y0 = std::min(grid_h - 1, std::max(0, static_cast<int>(std::floor(fy))));
+        int y1 = y0 + 1;
+        float dy0 = fy - static_cast<float>(y0);
+        float dy1 = dy0 - 1.f;
+        float v = perlin_fade(std::clamp(dy0, 0.f, 1.f));
+        for (int x = 0; x < w; ++x) {
+            float fx = (static_cast<float>(x) + 0.5f) * inv_w;
+            int x0 = std::min(grid_w - 1, std::max(0, static_cast<int>(std::floor(fx))));
+            int x1 = x0 + 1;
+            float dx0 = fx - static_cast<float>(x0);
+            float dx1 = dx0 - 1.f;
+            float u = perlin_fade(std::clamp(dx0, 0.f, 1.f));
+
+            int i00 = y0 * stride + x0;
+            int i10 = y0 * stride + x1;
+            int i01 = y1 * stride + x0;
+            int i11 = y1 * stride + x1;
+
+            float n00 = gx[i00] * dx0 + gy[i00] * dy0;
+            float n10 = gx[i10] * dx1 + gy[i10] * dy0;
+            float n01 = gx[i01] * dx0 + gy[i01] * dy1;
+            float n11 = gx[i11] * dx1 + gy[i11] * dy1;
+
+            float nx0 = perlin_lerp(n00, n10, u);
+            float nx1 = perlin_lerp(n01, n11, u);
+            out[static_cast<size_t>(y * w + x)] = perlin_lerp(nx0, nx1, v);
+        }
+    }
+    return out;
+}
+
+std::vector<float> generate_multiscale_perlin(int h, int w, std::mt19937& rng) {
+    std::uniform_int_distribution<int> base_dist(2, 5);
+    int g1 = base_dist(rng);
+    int g2 = std::min(std::max(g1 * 2, 4), std::max(4, std::min(h, w) / 4));
+    int g3 = std::min(std::max(g2 * 2, 8), std::max(8, std::min(h, w) / 2));
+
+    auto p1 = generate_perlin_octave(h, w, g1, g1, rng);
+    auto p2 = generate_perlin_octave(h, w, g2, g2, rng);
+    auto p3 = generate_perlin_octave(h, w, g3, g3, rng);
+
+    std::vector<float> out(static_cast<size_t>(h * w), 0.f);
+    float mn = 1e9f, mx = -1e9f;
+    for (size_t i = 0; i < out.size(); ++i) {
+        float v = 0.55f * p1[i] + 0.30f * p2[i] + 0.15f * p3[i];
+        out[i] = v;
+        if (v < mn) mn = v;
+        if (v > mx) mx = v;
+    }
+    float span = std::max(1e-5f, mx - mn);
+    for (float& v : out) v = (v - mn) / span;
+    return out;
+}
+
+struct DraemSynthPair {
+    torch::Tensor aug;   // [C, H, W], float32 [0, 1]
+    torch::Tensor mask;  // [H, W], float32 {0, 1}
+};
+
+DraemSynthPair synthesize_draem_sample(
+    const torch::Tensor& clean_chw,
+    const torch::Tensor& donor_chw,
+    std::mt19937& rng) {
+    auto clean_cpu = clean_chw.contiguous();
+    auto donor_cpu = donor_chw.contiguous();
+    int c = static_cast<int>(clean_cpu.size(0));
+    int h = static_cast<int>(clean_cpu.size(1));
+    int w = static_cast<int>(clean_cpu.size(2));
+    int hw = h * w;
+
+    std::uniform_real_distribution<float> u01(0.f, 1.f);
+    // 保留 25% 乾淨正常負樣本，避免判別子網路對正常 OK 圖過度敏感
+    if (u01(rng) < 0.25f) {
+        return {clean_cpu.clone(), torch::zeros({h, w}, torch::kFloat32)};
+    }
+
+    const float* clean_ptr = clean_cpu.data_ptr<float>();
+    const float* donor_ptr = donor_cpu.data_ptr<float>();
+
+    // 偵測有效非純黑前景區（最大通道 > 12/255），若佔比足夠則限制只在前景區合成異常
+    std::vector<uint8_t> fg(static_cast<size_t>(hw), 0);
+    int fg_count = 0;
+    const float fg_thr = 12.f / 255.f;
+    for (int i = 0; i < hw; ++i) {
+        float m = 0.f;
+        for (int ch = 0; ch < c; ++ch) m = std::max(m, clean_ptr[ch * hw + i]);
+        if (m > fg_thr) {
+            fg[static_cast<size_t>(i)] = 1;
+            ++fg_count;
+        }
+    }
+    bool use_fg = fg_count >= std::max(16, hw * 15 / 100);
+    if (!use_fg) {
+        std::fill(fg.begin(), fg.end(), static_cast<uint8_t>(1));
+        fg_count = hw;
+    }
+
+    auto perlin_mask_field = generate_multiscale_perlin(h, w, rng);
+    std::vector<uint8_t> mask_bin(static_cast<size_t>(hw), 0);
+
+    if (u01(rng) < 0.75f) {
+        // 多尺度 Perlin 雜訊分位閾值二值化，控制異常面積比例在 3%..24% 前景區
+        std::vector<float> fg_vals;
+        fg_vals.reserve(static_cast<size_t>(fg_count));
+        for (int i = 0; i < hw; ++i) {
+            if (fg[static_cast<size_t>(i)]) fg_vals.push_back(perlin_mask_field[static_cast<size_t>(i)]);
+        }
+        float frac = 0.03f + u01(rng) * 0.21f;
+        size_t keep = std::clamp<size_t>(static_cast<size_t>(fg_vals.size() * frac), 4, fg_vals.size() - 1);
+        size_t thr_idx = fg_vals.size() - keep;
+        std::nth_element(fg_vals.begin(), fg_vals.begin() + static_cast<std::ptrdiff_t>(thr_idx), fg_vals.end());
+        float thr = fg_vals[thr_idx];
+        for (int i = 0; i < hw; ++i) {
+            if (fg[static_cast<size_t>(i)] && perlin_mask_field[static_cast<size_t>(i)] >= thr) {
+                mask_bin[static_cast<size_t>(i)] = 1;
+            }
+        }
+    } else {
+        // 局部緊湊點斑／橢圓／細刮痕異常，強化對微小瑕疵的定位銳利度
+        std::vector<int> fg_indices;
+        fg_indices.reserve(static_cast<size_t>(fg_count));
+        for (int i = 0; i < hw; ++i) if (fg[static_cast<size_t>(i)]) fg_indices.push_back(i);
+        std::uniform_int_distribution<size_t> pick_idx(0, fg_indices.size() - 1);
+        int center_idx = fg_indices[pick_idx(rng)];
+        int cy = center_idx / w;
+        int cx = center_idx % w;
+        int min_dim = std::min(h, w);
+        float rx = std::max(2.f, min_dim * (0.04f + u01(rng) * 0.14f));
+        float ry = std::max(2.f, min_dim * (0.04f + u01(rng) * 0.14f));
+        float ang = u01(rng) * kPi;
+        float ca = std::cos(ang), sa = std::sin(ang);
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                int idx = y * w + x;
+                if (!fg[static_cast<size_t>(idx)]) continue;
+                float dx = static_cast<float>(x - cx);
+                float dy = static_cast<float>(y - cy);
+                float xr = (dx * ca + dy * sa) / rx;
+                float yr = (-dx * sa + dy * ca) / ry;
+                float jitter = 0.75f + 0.5f * perlin_mask_field[static_cast<size_t>(idx)];
+                if (xr * xr + yr * yr <= jitter) {
+                    mask_bin[static_cast<size_t>(idx)] = 1;
+                }
+            }
+        }
+    }
+
+    // 準備多樣擾動紋理與混合強度 beta in [0.25, 0.85]
+    float beta = 0.25f + u01(rng) * 0.60f;
+    std::uniform_int_distribution<int> mode_dist(0, 4);
+    int mode = mode_dist(rng);
+
+    auto perlin_tex = generate_multiscale_perlin(h, w, rng);
+    float tint[3] = {u01(rng), u01(rng), u01(rng)};
+    bool darken = u01(rng) < 0.55f;
+    float dark_scale = 0.10f + u01(rng) * 0.35f;
+    float bright_val = 0.68f + u01(rng) * 0.32f;
+    float stripe_ang = u01(rng) * kPi;
+    float stripe_ca = std::cos(stripe_ang), stripe_sa = std::sin(stripe_ang);
+    float stripe_freq = 0.25f + u01(rng) * 0.90f;
+    float stripe_phase = u01(rng) * 2.f * kPi;
+    std::uniform_int_distribution<int> shift_x_dist(0, std::max(0, w - 1));
+    std::uniform_int_distribution<int> shift_y_dist(0, std::max(0, h - 1));
+    int cut_ox = shift_x_dist(rng);
+    int cut_oy = shift_y_dist(rng);
+    bool cut_flip = u01(rng) < 0.5f;
+    float cut_gain = 0.65f + u01(rng) * 0.75f;
+    float cut_bias = (u01(rng) - 0.5f) * 0.25f;
+
+    auto aug = clean_cpu.clone();
+    float* aug_ptr = aug.data_ptr<float>();
+    auto mask_t = torch::zeros({h, w}, torch::kFloat32);
+    float* mask_ptr = mask_t.data_ptr<float>();
+
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            int idx = y * w + x;
+            if (!mask_bin[static_cast<size_t>(idx)]) continue;
+            mask_ptr[idx] = 1.f;
+            float pval = perlin_tex[static_cast<size_t>(idx)];
+            for (int ch = 0; ch < c; ++ch) {
+                float orig = clean_ptr[ch * hw + idx];
+                float tex = orig;
+                if (mode == 0) {
+                    // 隨機色偏／銹漬／污漬
+                    tex = std::clamp(tint[ch % 3] * (0.55f + 0.75f * pval), 0.f, 1.f);
+                } else if (mode == 1) {
+                    // 暗斑／燒灼或亮點刮傷
+                    if (darken) tex = orig * (dark_scale * (0.5f + 0.8f * pval));
+                    else tex = std::clamp(orig + (bright_val - orig) * (0.6f + 0.4f * pval), 0.f, 1.f);
+                } else if (mode == 2) {
+                    // 高對比方向性條紋
+                    float s = 0.5f + 0.5f * std::sin((x * stripe_ca + y * stripe_sa) * stripe_freq + stripe_phase);
+                    tex = (s > 0.5f) ? std::min(1.f, tint[ch % 3] * 0.4f + 0.6f) : (tint[ch % 3] * 0.25f);
+                } else if (mode == 3) {
+                    // 高頻隨機雜訊
+                    tex = u01(rng);
+                } else {
+                    // CutPaste：從同圖／同批次他處裁剪紋理並做亮度微調
+                    int sx = (x + cut_ox) % w;
+                    int sy = (y + cut_oy) % h;
+                    if (cut_flip) sx = (w - 1) - sx;
+                    float dv = donor_ptr[ch * hw + (sy * w + sx)];
+                    tex = std::clamp(dv * cut_gain + cut_bias, 0.f, 1.f);
+                }
+                aug_ptr[ch * hw + idx] = std::clamp((1.f - beta) * orig + beta * tex, 0.f, 1.f);
+            }
+        }
+    }
+
+    return {aug, mask_t};
+}
+
+// ---------- JSON 解析與輔助 ----------
+bool load_sample(const Json& item, Sample& out, std::string& err) {
+    out.width = item.get_int("width");
+    out.height = item.get_int("height");
+    out.channels = item.get_int("channels", 3);
+    std::string img_path = item.get_string("imagePath");
+    if (out.width <= 0 || out.height <= 0 || (out.channels != 1 && out.channels != 3)) {
+        err = "非監督分割訓練樣本尺寸無效。";
         return false;
     }
-    std::vector<uint8_t> raw;
-    auto image_path = js.get_string("imagePath");
-    int pixels = s.width * s.height;
-    if (!read_file_bytes(image_path, raw) || static_cast<int>(raw.size()) < pixels * s.channels) {
-        error = "無法讀取非監督分割樣本影像：" + image_path;
+    std::ifstream in(utf8_to_path(img_path), std::ios::binary);
+    if (!in) { err = "找不到非監督分割訓練影像檔：" + img_path; return false; }
+    out.image.assign(std::istreambuf_iterator<char>(in), {});
+    if (static_cast<int>(out.image.size()) != out.width * out.height * out.channels) {
+        err = "非監督分割影像長度與寬高不符。";
         return false;
     }
-    s.image.assign(raw.begin(), raw.begin() + pixels * s.channels);
     return true;
 }
 
-TrainConfig parse_train(const Json& js) {
+TrainConfig parse_train(const Json& j) {
     TrainConfig c;
-    c.architecture = js.get_string("architecture", "Simple");
-    c.channel_mode = js.get_string("channelMode", "Color");
-    c.resume = js.get_bool("resume", false) || js.get_string("trainMode") == "Resume";
-    c.logic_defect = js.get_bool("logicDefect", false);
-    c.tile_train = js.get_bool("tileTrain", false);
-    c.epochs = std::clamp(js.get_int("epochs", 10), 1, 20000);
-    c.batch_size = std::clamp(js.get_int("batchSize", 4), 1, 512);
-    c.input_w = std::clamp(js.get_int("inputWidth", 64), 32, 10240);
-    c.input_h = std::clamp(js.get_int("inputHeight", 64), 32, 10240);
-    c.precision = std::clamp(js.get_int("maxPrecision", 1), 1, 20);
-    c.seed = js.get_int("seed", 0);
-    c.device_mode = js.get_string("deviceMode", "auto");
-    c.cpu_threads = js.get_int("cpuThreads", 0);
-    c.weights_out = js.get_string("weightsOut");
-    c.optimizer_out = js.get_string("optimizerOut");
-    const Json& g = js.get("geometry");
-    c.flip_v = g.get_bool("flipVertical");
-    c.flip_h = g.get_bool("flipHorizontal");
-    c.rot90 = g.get_bool("rotate90");
-    c.rot180 = g.get_bool("rotate180");
-    c.crop_overflow = g.get_bool("cropOverflow");
-    c.slight_rot = g.get_bool("slightRotate");
-    c.shift_v = g.get_bool("shiftVertical");
-    c.shift_h = g.get_bool("shiftHorizontal");
-    c.scale = g.get_bool("scale");
-    c.distort = g.get_bool("distort");
-    const Json& p = js.get("preprocess");
-    c.light = p.get_number("lighting", 0);
-    c.contrast = p.get_number("contrast", 0);
-    c.noise = p.get_number("noise", 0);
-    c.sharpen = p.get_number("sharpen", 0);
-    c.color_filter = p.get_number("colorFilter", 0);
-    c.light_grad = p.get_number("lightingGradient", 0);
+    c.architecture = canonical_architecture(j.get_string("architecture", "Simple"));
+    c.channel_mode = j.get_string("channelMode", "Color");
+    c.resume = j.get_bool("resume", false) || j.get_string("trainMode") == "Resume";
+    c.logic_defect = j.get_bool("logicDefect", false);
+    c.tile_train = j.get_bool("tileTrain", false);
+    c.epochs = std::clamp(j.get_int("epochs", 10), 1, 20000);
+    c.batch_size = std::clamp(j.get_int("batchSize", 4), 1, 512);
+    c.input_w = std::clamp(j.get_int("inputWidth", 64), 32, 10240);
+    c.input_h = std::clamp(j.get_int("inputHeight", 64), 32, 10240);
+    c.precision = std::clamp(j.get_int("maxPrecision", 1), 1, 20);
+    c.seed = j.get_int("seed", 0);
+    c.device_mode = j.get_string("deviceMode", "auto");
+    c.cpu_threads = j.get_int("cpuThreads", 0);
+    c.weights_out = j.get_string("weightsOut");
+    c.optimizer_out = j.get_string("optimizerOut");
+    if (j.has("geometry")) {
+        const Json& g = j.get("geometry");
+        c.flip_v = g.get_bool("flipVertical");
+        c.flip_h = g.get_bool("flipHorizontal");
+        c.rot90 = g.get_bool("rotate90");
+        c.rot180 = g.get_bool("rotate180");
+        c.crop_overflow = g.get_bool("cropOverflow");
+        c.slight_rot = g.get_bool("slightRotate");
+        c.shift_v = g.get_bool("shiftVertical");
+        c.shift_h = g.get_bool("shiftHorizontal");
+        c.scale = g.get_bool("scale");
+        c.distort = g.get_bool("distort");
+    }
+    if (j.has("preprocess")) {
+        const Json& p = j.get("preprocess");
+        c.light = p.get_number("lighting");
+        c.contrast = p.get_number("contrast");
+        c.noise = p.get_number("noise");
+        c.sharpen = p.get_number("sharpen");
+        c.color_filter = p.get_number("colorFilter");
+        c.light_grad = p.get_number("lightingGradient");
+    }
     return c;
 }
 
 int read_completed_epochs(const std::string& output_dir) {
-    auto path = utf8_to_path(output_dir) / "resume-meta.json";
-    if (!fs::exists(path)) return 0;
-    std::ifstream in(path);
-    std::stringstream ss; ss << in.rdbuf();
+    std::ifstream in(utf8_to_path(output_dir) / "resume-meta.json");
+    if (!in) return 0;
+    std::string s((std::istreambuf_iterator<char>(in)), {});
     std::string err;
-    Json js = Json::parse(ss.str(), err);
-    return err.empty() ? js.get_int("completedEpochs", 0) : 0;
+    Json j = Json::parse(s, err);
+    return err.empty() ? std::max(0, j.get_int("completedEpochs", 0)) : 0;
+}
+
+std::string previous_curves_json(const std::string& output_dir) {
+    std::ifstream in(utf8_to_path(output_dir) / "resume-meta.json");
+    if (!in) return "[]";
+    std::string s((std::istreambuf_iterator<char>(in)), {});
+    auto pos = s.find("\"curves\"");
+    if (pos == std::string::npos) return "[]";
+    auto lb = s.find('[', pos);
+    auto rb = s.rfind(']');
+    if (lb == std::string::npos || rb == std::string::npos || rb <= lb) return "[]";
+    return s.substr(lb, rb - lb + 1);
 }
 
 float global_structure_error(const torch::Tensor& input, const torch::Tensor& recon) {
@@ -277,6 +829,41 @@ float global_structure_error(const torch::Tensor& input, const torch::Tensor& re
     float mean_d = std::abs(in_mean.item<float>() - rec_mean.item<float>());
     float std_d = std::abs(in_std.item<float>() - rec_std.item<float>());
     return std::clamp(struct_l1 * 2.f + mean_d + std_d, 0.f, 1.f);
+}
+
+torch::Tensor compute_draem_loss(
+    const torch::Tensor& recon,
+    const torch::Tensor& clean,
+    const torch::Tensor& seg_logits,
+    const torch::Tensor& mask_f,
+    bool logic_defect) {
+    // 1. 重建損失：L1 + 局部水平／垂直梯度差（保留邊緣結構）
+    auto l1 = torch::l1_loss(recon, clean);
+    auto dx_r = recon.slice(3, 1) - recon.slice(3, 0, recon.size(3) - 1);
+    auto dx_c = clean.slice(3, 1) - clean.slice(3, 0, clean.size(3) - 1);
+    auto dy_r = recon.slice(2, 1) - recon.slice(2, 0, recon.size(2) - 1);
+    auto dy_c = clean.slice(2, 1) - clean.slice(2, 0, clean.size(2) - 1);
+    auto l_grad = torch::l1_loss(dx_r, dx_c) + torch::l1_loss(dy_r, dy_c);
+    auto l_rec = l1 + 0.5 * l_grad;
+    if (logic_defect) {
+        auto pooled_c = torch::nn::functional::avg_pool2d(clean, torch::nn::functional::AvgPool2dFuncOptions(4).stride(4));
+        auto pooled_r = torch::nn::functional::avg_pool2d(recon, torch::nn::functional::AvgPool2dFuncOptions(4).stride(4));
+        l_rec = l_rec + 0.35 * torch::l1_loss(pooled_r, pooled_c);
+    }
+
+    // 2. 判別分割損失：平衡 Focal CE (gamma=2) + Soft Dice（避免對乾淨 OK 區過度敏感）
+    auto log_p = torch::log_softmax(seg_logits, 1);
+    auto p = torch::exp(log_p);
+    auto target_idx = mask_f.to(torch::kLong).unsqueeze(1);
+    auto log_pt = log_p.gather(1, target_idx).squeeze(1);
+    auto pt = p.gather(1, target_idx).squeeze(1);
+    auto l_focal = (-torch::pow(1.0 - pt, 2.0) * log_pt).mean();
+
+    auto p_fg = p.select(1, 1);
+    auto inter = (p_fg * mask_f).sum();
+    auto l_dice = 1.0 - (2.0 * inter + 1.0) / (p_fg.sum() + mask_f.sum() + 1.0);
+
+    return l_rec + l_focal + 0.25 * l_dice;
 }
 
 }  // namespace
@@ -316,25 +903,60 @@ EngineResult train_unsuper_seg(
         if (!choice.ok) { result.code = 1; result.error = choice.error; return result; }
         fs::create_directories(utf8_to_path(output_dir));
         int in_ch = (cfg.channel_mode == "Gray" || cfg.channel_mode == "Grayscale") ? 1 : 3;
-        auto model = UnsuperSegNet(in_ch, cfg.architecture, cfg.precision);
-        model->to(choice.device);
-        convert_floating_dtype(*model, torch::kFloat32);
-        torch::optim::Adam optimizer(model->parameters(), torch::optim::AdamOptions(1e-3));
+        bool use_draem = is_draem_architecture(cfg.architecture);
+        std::string ch_meta = (in_ch == 1) ? "Gray" : "Color";
+
+        // 先固定 LibTorch 亂數種子，確保相同 Seed 的權重初始化與增強／異常合成皆可重現。
+        unsigned seed = cfg.seed == 0 ? 17u : static_cast<unsigned>(cfg.seed);
+        apply_training_seed(static_cast<uint64_t>(seed));
+
+        UnsuperSegNet ae_model{nullptr};
+        DraemSegNet draem_model{nullptr};
+        std::unique_ptr<torch::optim::Adam> optimizer;
+
+        if (use_draem) {
+            draem_model = DraemSegNet(in_ch, cfg.precision);
+            draem_model->to(choice.device);
+            convert_floating_dtype(*draem_model, torch::kFloat32);
+            optimizer = std::make_unique<torch::optim::Adam>(draem_model->parameters(), torch::optim::AdamOptions(2e-3));
+        } else {
+            ae_model = UnsuperSegNet(in_ch, cfg.architecture, cfg.precision);
+            ae_model->to(choice.device);
+            convert_floating_dtype(*ae_model, torch::kFloat32);
+            optimizer = std::make_unique<torch::optim::Adam>(ae_model->parameters(), torch::optim::AdamOptions(1e-3));
+        }
+
         int start_epoch = 0;
         if (cfg.resume) {
             if (!fs::exists(utf8_to_path(cfg.weights_out)) || !fs::exists(utf8_to_path(cfg.optimizer_out))) {
                 result.code = 1; result.error = "找不到非監督分割續訓檢查點。"; return result;
             }
-            load_module(model, cfg.weights_out, choice.device);
-            { std::ifstream in(utf8_to_path(cfg.optimizer_out), std::ios::binary); if (!in) throw std::runtime_error(std::string("無法讀取最佳化器：") + cfg.optimizer_out); torch::load(optimizer, in); }
+            if (use_draem) load_module(draem_model, cfg.weights_out, choice.device);
+            else load_module(ae_model, cfg.weights_out, choice.device);
+            {
+                std::ifstream in(utf8_to_path(cfg.optimizer_out), std::ios::binary);
+                if (!in) throw std::runtime_error(std::string("無法讀取最佳化器：") + cfg.optimizer_out);
+                torch::load(*optimizer, in);
+            }
             start_epoch = read_completed_epochs(output_dir);
         }
-        model->train();
-        std::mt19937 rng(cfg.seed == 0 ? 17u : static_cast<unsigned>(cfg.seed));
+
+        if (use_draem) draem_model->train();
+        else ae_model->train();
+
+        std::mt19937 rng(seed + static_cast<unsigned>(start_epoch * 997));
         int target = start_epoch + cfg.epochs;
         double last_loss = 0;
         std::ostringstream curve;
-        curve << "[";
+        std::string prev = cfg.resume ? previous_curves_json(output_dir) : "[]";
+        bool first_new = true;
+        if (prev.size() >= 2 && prev.front() == '[' && prev.back() == ']') {
+            curve << prev.substr(0, prev.size() - 1);
+            if (prev.size() > 2) first_new = false;
+        } else {
+            curve << "[";
+        }
+
         int finished = start_epoch;
         for (int epoch = start_epoch; epoch < target; ++epoch) {
             if (stop_flag && *stop_flag) break;
@@ -342,54 +964,97 @@ EngineResult train_unsuper_seg(
             double epoch_loss = 0;
             int steps = 0;
             for (size_t i = 0; i < samples.size(); i += static_cast<size_t>(cfg.batch_size)) {
-                std::vector<torch::Tensor> batch;
                 size_t end = std::min(samples.size(), i + static_cast<size_t>(cfg.batch_size));
+                std::vector<torch::Tensor> clean_batch;
+                clean_batch.reserve(end - i);
                 for (size_t k = i; k < end; ++k) {
                     Sample aug = samples[k];
                     apply_aug(aug, cfg, rng);
-                    batch.push_back(sample_to_input(aug, cfg.input_w, cfg.input_h));
+                    clean_batch.push_back(sample_to_input(aug, cfg.input_w, cfg.input_h));
                 }
-                auto input = torch::stack(batch).to(choice.device);
-                optimizer.zero_grad();
-                auto recon = model->forward(input);
-                auto loss = torch::mse_loss(recon, input);
-                if (cfg.logic_defect) {
-                    auto pooled_in = torch::nn::functional::avg_pool2d(input, torch::nn::functional::AvgPool2dFuncOptions(4).stride(4));
-                    auto pooled_re = torch::nn::functional::avg_pool2d(recon, torch::nn::functional::AvgPool2dFuncOptions(4).stride(4));
-                    loss = loss + 0.35 * torch::mse_loss(pooled_re, pooled_in);
+
+                optimizer->zero_grad();
+                torch::Tensor loss;
+                if (use_draem) {
+                    std::vector<torch::Tensor> aug_batch;
+                    std::vector<torch::Tensor> mask_batch;
+                    aug_batch.reserve(clean_batch.size());
+                    mask_batch.reserve(clean_batch.size());
+                    for (size_t b_idx = 0; b_idx < clean_batch.size(); ++b_idx) {
+                        size_t donor_idx = (clean_batch.size() > 1) ? ((b_idx + 1) % clean_batch.size()) : b_idx;
+                        auto pair = synthesize_draem_sample(clean_batch[b_idx], clean_batch[donor_idx], rng);
+                        aug_batch.push_back(std::move(pair.aug));
+                        mask_batch.push_back(std::move(pair.mask));
+                    }
+                    auto clean_t = torch::stack(clean_batch).to(choice.device);
+                    auto aug_t = torch::stack(aug_batch).to(choice.device);
+                    auto mask_t = torch::stack(mask_batch).to(choice.device);
+                    auto out = draem_model->forward(aug_t);
+                    loss = compute_draem_loss(out.first, clean_t, out.second, mask_t, cfg.logic_defect);
+                    loss.backward();
+                    torch::nn::utils::clip_grad_norm_(draem_model->parameters(), 5.0);
+                    optimizer->step();
+                } else {
+                    auto input = torch::stack(clean_batch).to(choice.device);
+                    auto recon = ae_model->forward(input);
+                    loss = torch::mse_loss(recon, input);
+                    if (cfg.logic_defect) {
+                        auto pooled_in = torch::nn::functional::avg_pool2d(input, torch::nn::functional::AvgPool2dFuncOptions(4).stride(4));
+                        auto pooled_re = torch::nn::functional::avg_pool2d(recon, torch::nn::functional::AvgPool2dFuncOptions(4).stride(4));
+                        loss = loss + 0.35 * torch::mse_loss(pooled_re, pooled_in);
+                    }
+                    loss.backward();
+                    optimizer->step();
                 }
-                loss.backward();
-                optimizer.step();
-                epoch_loss += loss.item<double>();
+
+                double step_loss = loss.item<double>();
+                if (!std::isfinite(step_loss)) {
+                    throw std::runtime_error("訓練損失出現非有限數值（NaN/Inf）。");
+                }
+                epoch_loss += step_loss;
                 ++steps;
             }
+            if (steps == 0 && stop_flag && *stop_flag) break;
             last_loss = steps ? epoch_loss / steps : 0;
             finished = epoch + 1;
-            if (epoch > start_epoch) curve << ",";
+            if (!first_new) curve << ",";
+            first_new = false;
             curve << "{\"epoch\":" << finished << ",\"loss\":" << last_loss << ",\"pixelRecall\":0,\"pixelPrecision\":0}";
             if (progress) progress(finished, target, last_loss, 0, 0, "{}", user);
         }
         curve << "]";
-        save_module(model, cfg.weights_out);
-        { std::ofstream out(utf8_to_path(cfg.optimizer_out), std::ios::binary); if (!out) throw std::runtime_error(std::string("無法寫入最佳化器：") + cfg.optimizer_out); torch::save(optimizer, out); }
+        bool saved_checkpoint = (finished > start_epoch);
         auto t1 = std::chrono::steady_clock::now();
         double total_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
-        std::ostringstream resume;
-        resume << "{\"format\":\"vzresume\",\"completedEpochs\":" << finished << ",\"targetEpochs\":" << target
-               << ",\"seed\":" << cfg.seed << ",\"device\":\"" << json_escape(device_name(choice.device))
-               << "\",\"architecture\":\"" << json_escape(cfg.architecture)
-               << "\",\"weightsFile\":\"model.vzuseg.pt\",\"optimizerFile\":\"optim.vzuseg.pt\",\"curves\":" << curve.str() << "}";
-        { std::ofstream rf(utf8_to_path(output_dir) / "resume-meta.json"); rf << resume.str(); }
-        std::ostringstream meta;
-        meta << "{\"format\":\"vzmodel\",\"architecture\":\"" << json_escape(cfg.architecture)
-             << "\",\"logicDefect\":" << (cfg.logic_defect ? "true" : "false")
-             << ",\"inputWidth\":" << cfg.input_w << ",\"inputHeight\":" << cfg.input_h
-             << ",\"maxPrecision\":" << cfg.precision << ",\"scoreMax\":" << (cfg.logic_defect ? 2 : 1)
-             << ",\"weightsFile\":\"model.vzuseg.pt\"}";
-        { std::ofstream mf(utf8_to_path(output_dir) / "model-meta.json"); mf << meta.str(); }
+        if (saved_checkpoint) {
+            if (use_draem) save_module(draem_model, cfg.weights_out);
+            else save_module(ae_model, cfg.weights_out);
+            unsuper_seg_cache_invalidate(cfg.weights_out);
+            {
+                std::ofstream out(utf8_to_path(cfg.optimizer_out), std::ios::binary);
+                if (!out) throw std::runtime_error(std::string("無法寫入最佳化器：") + cfg.optimizer_out);
+                torch::save(*optimizer, out);
+            }
+            std::ostringstream resume;
+            resume << "{\"format\":\"vzresume\",\"completedEpochs\":" << finished << ",\"targetEpochs\":" << target
+                   << ",\"seed\":" << cfg.seed << ",\"device\":\"" << json_escape(device_name(choice.device))
+                   << "\",\"architecture\":\"" << json_escape(cfg.architecture)
+                   << "\",\"weightsFile\":\"model.vzuseg.pt\",\"optimizerFile\":\"optim.vzuseg.pt\",\"curves\":" << curve.str() << "}";
+            { std::ofstream rf(utf8_to_path(output_dir) / "resume-meta.json"); rf << resume.str(); }
+            std::ostringstream meta;
+            meta << "{\"format\":\"vzmodel\",\"architecture\":\"" << json_escape(cfg.architecture)
+                 << "\",\"channelMode\":\"" << ch_meta
+                 << "\",\"logicDefect\":" << (cfg.logic_defect ? "true" : "false")
+                 << ",\"inputWidth\":" << cfg.input_w << ",\"inputHeight\":" << cfg.input_h
+                 << ",\"maxPrecision\":" << cfg.precision << ",\"scoreMax\":" << (cfg.logic_defect ? 2 : 1)
+                 << ",\"weightsFile\":\"model.vzuseg.pt\"}";
+            { std::ofstream mf(utf8_to_path(output_dir) / "model-meta.json"); mf << meta.str(); }
+        }
         std::ostringstream os;
         os << "{\"ok\":true,\"stopped\":" << ((stop_flag && *stop_flag) ? "true" : "false")
-           << ",\"epochsFinished\":" << finished << ",\"targetEpochs\":" << target
+           << ",\"savedCheckpoint\":" << (saved_checkpoint ? "true" : "false")
+           << ",\"architecture\":\"" << json_escape(cfg.architecture)
+           << "\",\"epochsFinished\":" << finished << ",\"targetEpochs\":" << target
            << ",\"lastLoss\":" << last_loss << ",\"scoreMax\":" << (cfg.logic_defect ? 2 : 1)
            << ",\"totalMs\":" << total_ms << ",\"device\":\"" << json_escape(device_name(choice.device))
            << "\",\"fp16\":false,\"curves\":" << curve.str() << "}";
@@ -417,7 +1082,7 @@ EngineResult infer_unsuper_seg(
     if (!err.empty()) { result.code = 1; result.error = "非監督分割推理組態 JSON 無效：" + err; return result; }
     InferConfig cfg;
     cfg.weights = cfgj.get_string("weights");
-    cfg.architecture = cfgj.get_string("architecture", "Simple");
+    cfg.architecture = canonical_architecture(cfgj.get_string("architecture", "Simple"));
     cfg.channel_mode = cfgj.get_string("channelMode", "Color");
     cfg.logic_defect = cfgj.get_bool("logicDefect", false);
     cfg.input_w = std::clamp(cfgj.get_int("inputWidth", 64), 32, 10240);
@@ -427,20 +1092,17 @@ EngineResult infer_unsuper_seg(
     cfg.cpu_threads = cfgj.get_int("cpuThreads", 0);
     cfg.use_fp16 = cfgj.get_bool("useFp16", false);
     if (!image || !out_score || width <= 0 || height <= 0 || out_score_len < width * height) {
-        result.code = 1; result.error = "非監督分割推理緩衝或影像尺寸無效。"; return result;
+        result.code = 1; result.error = "非監督分割推理輸出緩衝區無效。"; return result;
     }
-    if (cfg.weights.empty() || !fs::exists(utf8_to_path(cfg.weights))) {
-        result.code = 1; result.error = "找不到非監督分割模型權重：" + cfg.weights; return result;
+    if (!fs::exists(utf8_to_path(cfg.weights))) {
+        result.code = 1; result.error = "找不到非監督分割權重檔：" + cfg.weights; return result;
     }
+
     try {
         auto t0 = std::chrono::steady_clock::now();
         auto choice = resolve_device(cfg.device_mode, cfg.device_mode != "cpu", cfg.use_fp16, cfg.cpu_threads);
         if (!choice.ok) { result.code = 1; result.error = choice.error; return result; }
-        int in_ch = (cfg.channel_mode == "Gray" || cfg.channel_mode == "Grayscale") ? 1 : 3;
-        auto model = UnsuperSegNet(in_ch, cfg.architecture, cfg.precision);
-        load_module(model, cfg.weights, choice.device);
-        model->eval();
-        convert_floating_dtype(*model, (cfg.use_fp16 && choice.use_cuda) ? torch::kFloat16 : torch::kFloat32);
+        bool actual_fp16 = cfg.use_fp16 && choice.use_cuda;
 
         Sample s;
         s.width = width; s.height = height; s.channels = channels;
@@ -449,36 +1111,79 @@ EngineResult infer_unsuper_seg(
 
         torch::NoGradGuard no_grad;
         auto input = sample_to_input(s, cfg.input_w, cfg.input_h).unsqueeze(0).to(choice.device);
-        if (cfg.use_fp16 && choice.use_cuda) input = input.to(torch::kFloat16);
+        if (actual_fp16) input = input.to(torch::kFloat16);
         else input = input.to(torch::kFloat32);
-        auto recon = model->forward(input);
-        auto err_map = (recon.to(torch::kFloat32) - input.to(torch::kFloat32)).abs().mean(1).squeeze(0);
-        float gscore = cfg.logic_defect ? global_structure_error(input.to(torch::kFloat32), recon.to(torch::kFloat32)) : 0.f;
+
+        bool model_cache_hit = false;
+        torch::Tensor score_2d;
+        float gscore = 0.f;
+        bool use_draem = is_draem_architecture(cfg.architecture);
+        {
+            std::unique_lock<std::mutex> cache_lock(g_unsuper_seg_cache_mutex);
+            auto& cached = unsuper_seg_cache_acquire_locked(cfg, choice.resolved, choice.device, actual_fp16, model_cache_hit);
+            if (cached.is_draem) {
+                auto out = cached.draem_model->forward(input);
+                auto recon_f = out.first.to(torch::kFloat32);
+                auto input_f = input.to(torch::kFloat32);
+                auto seg_logits_f = out.second.to(torch::kFloat32);
+                auto p_anom = torch::softmax(seg_logits_f, 1).select(1, 1).squeeze(0);
+                auto rec_err = (recon_f - input_f).abs().mean(1).squeeze(0);
+                auto rec_norm = torch::clamp(rec_err / 0.25f, 0.0f, 1.0f);
+                // 融合判別子網路前景異常機率（0.80）與重建殘差（0.20），並做 3x3 平滑抑制單點邊緣雜訊
+                auto raw_map = torch::clamp(0.80f * p_anom + 0.20f * rec_norm, 0.0f, 1.0f);
+                score_2d = torch::nn::functional::avg_pool2d(
+                    raw_map.unsqueeze(0).unsqueeze(0),
+                    torch::nn::functional::AvgPool2dFuncOptions(3).stride(1).padding(1)).squeeze(0).squeeze(0);
+                if (cfg.logic_defect) gscore = global_structure_error(input_f, recon_f);
+            } else {
+                auto recon = cached.ae_model->forward(input);
+                auto recon_f = recon.to(torch::kFloat32);
+                auto input_f = input.to(torch::kFloat32);
+                score_2d = (recon_f - input_f).abs().mean(1).squeeze(0);
+                if (cfg.logic_defect) gscore = global_structure_error(input_f, recon_f);
+            }
+        }
+
         auto up = torch::nn::functional::interpolate(
-            err_map.unsqueeze(0).unsqueeze(0),
+            score_2d.unsqueeze(0).unsqueeze(0),
             torch::nn::functional::InterpolateFuncOptions().size(std::vector<int64_t>{height, width}).mode(torch::kBilinear).align_corners(false));
         auto cpu = up.squeeze().to(torch::kCPU).contiguous();
         auto acc = cpu.accessor<float, 2>();
-        float max_local = 1e-6f;
-        for (int y = 0; y < height; ++y)
-            for (int x = 0; x < width; ++x)
-                max_local = std::max(max_local, acc[y][x]);
+
         double image_score = 0;
-        for (int y = 0; y < height; ++y) {
-            for (int x = 0; x < width; ++x) {
-                float local = std::clamp(acc[y][x] / std::max(0.15f, max_local), 0.f, 1.f);
-                float fused = cfg.logic_defect ? std::clamp(local + gscore, 0.f, 2.f) : local;
-                out_score[y * width + x] = fused;
-                image_score = std::max(image_score, static_cast<double>(fused));
+        if (use_draem) {
+            for (int y = 0; y < height; ++y) {
+                for (int x = 0; x < width; ++x) {
+                    float local = std::clamp(acc[y][x], 0.f, 1.f);
+                    float fused = cfg.logic_defect ? std::clamp(local + gscore, 0.f, 2.f) : local;
+                    out_score[y * width + x] = fused;
+                    image_score = std::max(image_score, static_cast<double>(fused));
+                }
+            }
+        } else {
+            float max_local = 1e-6f;
+            for (int y = 0; y < height; ++y)
+                for (int x = 0; x < width; ++x)
+                    max_local = std::max(max_local, acc[y][x]);
+            for (int y = 0; y < height; ++y) {
+                for (int x = 0; x < width; ++x) {
+                    float local = std::clamp(acc[y][x] / std::max(0.15f, max_local), 0.f, 1.f);
+                    float fused = cfg.logic_defect ? std::clamp(local + gscore, 0.f, 2.f) : local;
+                    out_score[y * width + x] = fused;
+                    image_score = std::max(image_score, static_cast<double>(fused));
+                }
             }
         }
+
         auto t1 = std::chrono::steady_clock::now();
         double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
         std::ostringstream os;
-        os << "{\"ok\":true,\"imageScore\":" << image_score << ",\"globalScore\":" << gscore
-           << ",\"scoreMax\":" << (cfg.logic_defect ? 2 : 1)
-           << ",\"elapsedMs\":" << ms << ",\"device\":\"" << json_escape(device_name(choice.device))
-           << "\",\"fp16\":" << ((cfg.use_fp16 && choice.use_cuda) ? "true" : "false") << "}";
+        os << "{\"ok\":true,\"architecture\":\"" << json_escape(cfg.architecture)
+           << "\",\"device\":\"" << json_escape(device_name(choice.device))
+           << "\",\"fp16\":" << (actual_fp16 ? "true" : "false")
+           << ",\"modelCacheHit\":" << (model_cache_hit ? "true" : "false")
+           << ",\"elapsedMs\":" << ms << ",\"imageScore\":" << image_score
+           << ",\"scoreMax\":" << (cfg.logic_defect ? 2 : 1) << "}";
         result.json = os.str();
         result.code = 0;
         return result;
@@ -488,6 +1193,7 @@ EngineResult infer_unsuper_seg(
         return result;
     }
 }
+
 
 EngineResult run_unsuper_seg_self_test(const std::string& work_dir_or_json) {
     EngineResult result;
@@ -581,3 +1287,5 @@ EngineResult run_unsuper_seg_self_test(const std::string& work_dir_or_json) {
 }
 
 }  // namespace vz
+
+

@@ -7,6 +7,7 @@ using VzAiStudio.Core.Flow;
 using VzAiStudio.Core.Location;
 using VzAiStudio.Core.Segmentation;
 using VzAiStudio.Core.Services;
+using VzAiStudio.Core.Viewing;
 
 namespace VzAiStudio.App.ViewModels;
 
@@ -20,8 +21,13 @@ public sealed class LocationViewModel : ViewModelBase
     private LocationAnnotationDocument? _locDoc;
     private AssemblyAnnotationDocument? _asmDoc;
     private LocationEditorState _editor;
+    private BitmapSource? _sourceBitmap;
+    private RgbImageBuffer? _sourceRgb;
     private BitmapSource? _currentBitmap;
     private LocationImageItem? _selectedImage;
+    private ModuleViewTarget? _selectedView;
+    private bool _suppressViewSwitch;
+    private string _upstreamNote = "";
     private string _statusText = "就緒";
     private string _nodeTitle = "定位標注";
     private string _newLabelName = "新類別";
@@ -75,6 +81,7 @@ public sealed class LocationViewModel : ViewModelBase
     public string LayoutSummary { get => _layoutSummary; set => SetProperty(ref _layoutSummary, value); }
     public bool IsAssembly => _assembly;
     public ObservableCollection<LocationImageItem> Images { get; } = new();
+    public ObservableCollection<ModuleViewTarget> Views { get; } = new();
     public ObservableCollection<LocationLabelItem> Labels { get; } = new();
     public LocationTool CurrentTool { get; private set; } = LocationTool.PrecisePoint;
 
@@ -83,6 +90,14 @@ public sealed class LocationViewModel : ViewModelBase
         get => _selectedImage;
         set { if (SetProperty(ref _selectedImage, value) && value is not null) LoadImage(value); }
     }
+
+    public ModuleViewTarget? SelectedView
+    {
+        get => _selectedView;
+        set { if (SetProperty(ref _selectedView, value) && !_suppressViewSwitch && value is not null) SwitchView(value); }
+    }
+
+    public string CurrentViewId => _selectedView?.ViewId ?? ViewClipBuilder.FullViewId;
 
     public ICommand ToolCommand { get; private set; } = null!;
     public ICommand SaveCommand { get; private set; } = null!;
@@ -100,6 +115,65 @@ public sealed class LocationViewModel : ViewModelBase
     public ICommand AddLayoutRegionCommand { get; private set; } = null!;
     public ICommand CheckLayoutCommand { get; private set; } = null!;
     public ICommand OpenTrainingCommand { get; private set; } = null!;
+    // ── 不學習區畫筆透明顏色／透明度（與分割標注共用同一個偏好設定）──
+    private double _ignoreOpacity = AnnotationOverlayComposer.DefaultFillOpacity;
+    private bool _ignoreOpacityLoaded;
+
+    /// <summary>不學習區疊加填色不透明度（0.0～1.0）；0 代表透明（純外框），仍保留輪廓。</summary>
+    public double IgnoreOpacity
+    {
+        get
+        {
+            EnsureIgnoreOpacityLoaded();
+            return _ignoreOpacity;
+        }
+        set
+        {
+            EnsureIgnoreOpacityLoaded();
+            if (SetProperty(ref _ignoreOpacity, AnnotationOverlayComposer.ClampOpacity(value)))
+            {
+                OnPropertyChanged(nameof(IgnoreOpacityPercentText));
+                SaveIgnoreOpacity();
+                RequestRefresh?.Invoke();
+            }
+        }
+    }
+
+    /// <summary>透明度滑桿旁的即時百分比文字。</summary>
+    public string IgnoreOpacityPercentText => $"{AnnotationOverlayComposer.ToPercent(IgnoreOpacity)}%";
+
+    /// <summary>透明度快捷按鈕：參數為百分比字串（0、25、45、75、100）。</summary>
+    public ICommand SetIgnoreOpacityCommand { get; private set; } = null!;
+
+    private void EnsureIgnoreOpacityLoaded()
+    {
+        if (_ignoreOpacityLoaded)
+            return;
+        _ignoreOpacityLoaded = true;
+        try
+        {
+            _ignoreOpacity = AnnotationOverlayComposer.ClampOpacity(_session.Preferences.LoadPreferences().AnnotationFillOpacity);
+        }
+        catch
+        {
+            _ignoreOpacity = AnnotationOverlayComposer.DefaultFillOpacity;
+        }
+    }
+
+    private void SaveIgnoreOpacity()
+    {
+        try
+        {
+            var pref = _session.Preferences.LoadPreferences();
+            pref.AnnotationFillOpacity = _ignoreOpacity;
+            _session.Preferences.SavePreferences(pref);
+        }
+        catch
+        {
+            // 偏好設定寫入失敗不影響標注操作。
+        }
+    }
+
     public ICommand FitCommand { get; private set; } = null!;
     public ICommand BackCommand { get; private set; } = null!;
 
@@ -110,7 +184,9 @@ public sealed class LocationViewModel : ViewModelBase
             if (Enum.TryParse<LocationTool>(p?.ToString(), out var tool))
             {
                 CurrentTool = tool;
-                StatusText = "目前工具：" + tool;
+                StatusText = "目前工具：" + ToolDisplayName(tool);
+                if (tool == LocationTool.Select)
+                    StatusText += "：點選既有關鍵點或快速定位旋轉框後拖曳移動，點空白處取消選取。";
                 RequestRefresh?.Invoke();
             }
         });
@@ -143,6 +219,11 @@ public sealed class LocationViewModel : ViewModelBase
         CheckLayoutCommand = new RelayCommand(CheckLayout);
         OpenTrainingCommand = new RelayCommand(() => RequestOpenTraining?.Invoke());
         FitCommand = new RelayCommand(() => RequestFit?.Invoke());
+        SetIgnoreOpacityCommand = new RelayCommand(parameter =>
+        {
+            if (parameter is string text && double.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double percent))
+                IgnoreOpacity = AnnotationOverlayComposer.FromPercent(percent);
+        });
         BackCommand = new RelayCommand(() => RequestClose?.Invoke());
     }
 
@@ -168,25 +249,62 @@ public sealed class LocationViewModel : ViewModelBase
     {
         var project = _session.ActiveProject ?? throw new InvalidOperationException("請先開啟專案。");
         var record = project.Catalog.Images.First(i => i.Id == item.Id);
-        _currentBitmap = _loader.LoadFullImage(ProjectService.ResolveImagePath(project.RootPath, record));
+        _sourceBitmap = _loader.LoadFullImage(ProjectService.ResolveImagePath(project.RootPath, record));
+        _sourceRgb = RgbImageBufferConverter.FromBitmap(_sourceBitmap);
+
+        IEnumerable<string>? storedViews = null;
+        if (_assembly && _asmDoc!.Images.TryGetValue(item.Id, out var asmRec))
+            storedViews = asmRec.Views.Values.Where(v => v.Points.Count > 0 || v.Boxes.Count > 0 || v.HasIgnore).Select(v => v.ViewId);
+        else if (!_assembly && _locDoc!.Images.TryGetValue(item.Id, out var locRec))
+            storedViews = locRec.Views.Values.Where(v => v.Points.Count > 0 || v.Boxes.Count > 0 || v.HasIgnore).Select(v => v.ViewId);
+
+        var (choices, preferred, resolution) = UpstreamViewResolver.BuildViewChoices(
+            project.Flow, _nodeId, item.Id,
+            vcId => _session.ViewConverters.PeekOrDefault(project.RootPath, vcId),
+            storedViews);
+        _upstreamNote = resolution.HasUpstream ? resolution.StatusNote : "";
+
+        Views.Clear();
+        foreach (var c in choices)
+            Views.Add(c);
+        _suppressViewSwitch = true;
+        try { SelectedView = preferred; }
+        finally { _suppressViewSwitch = false; }
+
+        SwitchView(preferred);
+    }
+
+    private void SwitchView(ModuleViewTarget target)
+    {
+        var project = _session.ActiveProject ?? throw new InvalidOperationException("請先開啟專案。");
+        if (_sourceBitmap is null || _sourceRgb is null || SelectedImage is null)
+            return;
+
+        _currentBitmap = target.View is null
+            ? _sourceBitmap
+            : RgbImageBufferConverter.ToBitmap(ViewImageCropper.Crop(_sourceRgb, target.View));
+        OnPropertyChanged(nameof(CurrentBitmap));
+
         int w = _currentBitmap.PixelWidth, h = _currentBitmap.PixelHeight;
         _editor = new LocationEditorState(w, h, Palette);
         List<LocationPoint> points;
         byte[] ignore;
         if (_assembly)
         {
-            points = _asmDoc!.Images.TryGetValue(item.Id, out var rec) && rec.Views.TryGetValue(ViewClipBuilder.FullViewId, out var view)
+            points = _asmDoc!.Images.TryGetValue(SelectedImage.Id, out var rec) && rec.Views.TryGetValue(target.ViewId, out var view)
                 ? view.Points : [];
             ignore = new byte[w * h];
         }
         else
         {
-            points = _session.Locations.LoadPoints(project.RootPath, _nodeId, item.Id, ViewClipBuilder.FullViewId);
-            ignore = _session.Locations.LoadIgnore(project.RootPath, _nodeId, item.Id, ViewClipBuilder.FullViewId, w, h);
+            points = _session.Locations.LoadPoints(project.RootPath, _nodeId, SelectedImage.Id, target.ViewId);
+            ignore = _session.Locations.LoadIgnore(project.RootPath, _nodeId, SelectedImage.Id, target.ViewId, w, h);
         }
 
         _editor.Load(points, null, ignore);
-        StatusText = $"已載入 {item.FileName}（{w}×{h}）";
+        StatusText = string.IsNullOrEmpty(_upstreamNote)
+            ? $"已載入 {SelectedImage.FileName}｜{target.DisplayText}（{w}×{h}）"
+            : $"已載入 {SelectedImage.FileName}｜{target.DisplayText}（{w}×{h}）　{_upstreamNote}";
         RequestRefresh?.Invoke();
         RequestFit?.Invoke();
     }
@@ -199,17 +317,17 @@ public sealed class LocationViewModel : ViewModelBase
         {
             if (!_asmDoc!.Images.TryGetValue(SelectedImage.Id, out var image))
                 _asmDoc.Images[SelectedImage.Id] = image = new LocationImageRecord { ImageId = SelectedImage.Id };
-            image.Views[ViewClipBuilder.FullViewId] = new LocationViewRecord
+            image.Views[CurrentViewId] = new LocationViewRecord
             {
-                ViewId = ViewClipBuilder.FullViewId, Width = _editor.Width, Height = _editor.Height,
+                ViewId = CurrentViewId, Width = _editor.Width, Height = _editor.Height,
                 Points = _editor.Points.Select(p => p.Clone()).ToList()
             };
-            image.Status = status ?? (_editor.Points.Count > 0 ? LocationImageStatus.Ng : image.Status);
+            image.Status = status ?? (image.Views.Values.Any(v => v.Points.Count > 0) ? LocationImageStatus.Ng : image.Status);
             _session.Assemblies.Save(project.RootPath, _asmDoc);
         }
         else
         {
-            _session.Locations.SaveView(project.RootPath, _locDoc!, SelectedImage.Id, ViewClipBuilder.FullViewId,
+            _session.Locations.SaveView(project.RootPath, _locDoc!, SelectedImage.Id, CurrentViewId,
                 _editor.Width, _editor.Height, _editor.Points, _editor.Ignore, status);
         }
 
@@ -224,10 +342,47 @@ public sealed class LocationViewModel : ViewModelBase
             SelectedImage = Images[idx + 1];
     }
 
+    /// <summary>
+    /// 保存測試結果為標注：讀取目前影像的定位推理快取，將推理關鍵點（含旋轉框寬高角度）
+    /// 真實寫回目前影像標注並存檔。沒有推理結果時誠實提示，不寫入任何資料。
+    /// </summary>
     private void SaveTestResult()
     {
-        RequestNotice?.Invoke("保存測試結果為標注", "請先在訓練／測試視窗完成推理。若已有推理點，會寫回目前標注。");
+        var project = _session.ActiveProject ?? throw new InvalidOperationException("請先開啟專案。");
+        if (SelectedImage is null)
+        {
+            StatusText = "尚未選取影像，無法保存測試結果為標注。";
+            RequestNotice?.Invoke("保存測試結果為標注", StatusText);
+            return;
+        }
+
+        var result = SaveLocationTestResultAsLabel.ConvertFromDisk(
+            _session.LocationTraining, project.RootPath, _nodeId,
+            VzAiStudio.Core.Inference.OneClickInferenceService.ResolveCacheId(
+                SelectedImage.Id, CurrentViewId, Views.Count(v => v.View is not null)),
+            _editor.Width, _editor.Height);
+        if (!result.Success)
+        {
+            StatusText = result.Message;
+            RequestNotice?.Invoke("保存測試結果為標注", result.Message);
+            return;
+        }
+
+        _editor.ReplacePointsFromTestResult(result.Points);
+        SaveCurrent(result.Points.Count > 0 ? LocationImageStatus.Ng : null);
+        RequestRefresh?.Invoke();
+        StatusText = result.Message;
     }
+
+    private static string ToolDisplayName(LocationTool tool) => tool switch
+    {
+        LocationTool.PrecisePoint => "精確點",
+        LocationTool.QuickLocate => "快速定位",
+        LocationTool.IgnoreBrush => "不學習區",
+        LocationTool.Select => "選取／移動",
+        LocationTool.Pan => "平移",
+        _ => tool.ToString()
+    };
 
     private void BuildNodeTemplate()
     {

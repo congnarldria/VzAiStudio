@@ -162,7 +162,7 @@ public sealed class DetectionService
         image.HasIgnore = image.Views.Values.Any(v => v.HasIgnore);
         if (forcedStatus is not null)
             image.Status = forcedStatus.Value;
-        else if (boxes.Count > 0)
+        else if (image.Views.Values.Any(v => v.Boxes.Count > 0))
             image.Status = DetectionImageStatus.Ng;
         else if (image.Status == DetectionImageStatus.Ng)
             image.Status = DetectionImageStatus.Unlabeled;

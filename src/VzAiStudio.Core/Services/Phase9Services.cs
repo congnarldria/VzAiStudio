@@ -191,7 +191,16 @@ public sealed class OcrService
         AtomicFileWriter.WriteAllBytes(Path.Combine(maskDir, viewId + StudioFormat.IgnoreMaskSuffix), MaskRleCodec.EncodeBytes(width, height, ignore));
         if (!document.Images.TryGetValue(imageId, out var image))
             document.Images[imageId] = image = new OcrImageRecord { ImageId = imageId };
-        image.Status = forced ?? (boxes.Count > 0 ? OcrImageStatus.Ng : image.Status);
+        image.Views[viewId] = new OcrViewRecord
+        {
+            ViewId = viewId,
+            Width = width,
+            Height = height,
+            Boxes = boxes.Select(b => b.Clone()).ToList(),
+            HasIgnore = ignore.Any(v => v != 0)
+        };
+        image.HasIgnore = image.Views.Values.Any(v => v.HasIgnore);
+        image.Status = forced ?? (image.Views.Values.Any(v => v.Boxes.Count > 0) ? OcrImageStatus.Ng : image.Status);
         Save(projectRoot, document);
     }
 

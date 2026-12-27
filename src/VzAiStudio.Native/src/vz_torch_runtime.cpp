@@ -174,6 +174,16 @@ std::string torch_version_text() {
 #endif
 }
 
+void apply_training_seed(uint64_t seed) {
+    // 固定 CPU 端 LibTorch 亂數產生器，讓相同 Seed 的權重初始化可重現。
+    torch::manual_seed(seed);
+#if VZ_LIBTORCH_HAS_CUDA
+    // 僅在 CUDA 確實可用時固定各 GPU 的亂數產生器；cuda_available_safe() 會先確認 nvcuda.dll 存在。
+    if (cuda_available_safe())
+        torch::cuda::manual_seed_all(seed);
+#endif
+}
+
 void convert_floating_dtype(torch::nn::Module& module, torch::ScalarType dtype) {
     for (auto& p : module.parameters()) {
         if (p.is_floating_point())

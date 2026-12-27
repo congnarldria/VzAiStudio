@@ -27,6 +27,7 @@ public sealed class DetectionTrainingViewModel : ViewModelBase
     private EvaluationReport? _eval;
     private string _statusText = "就緒";
     private string _deviceText = "尚未探測";
+    private string _modelPresetSummary = "目前模型：尚未訓練";
     private string _splitSummary = "";
     private string _recommendHint = "建議訓練集／全集 ≥ 5%。模型一變，推薦集自動清空。";
     private string _curveSummary = "尚無訓練曲線。";
@@ -53,6 +54,7 @@ public sealed class DetectionTrainingViewModel : ViewModelBase
         NodeTitle = (node?.DisplayName ?? "檢測") + " — 訓練／測試／評估";
         BindCommands();
         RefreshDevice();
+        RefreshModelPresetSummary();
         RefreshSplitSummary();
         LoadCurves();
         ReloadClassThresholds();
@@ -73,6 +75,16 @@ public sealed class DetectionTrainingViewModel : ViewModelBase
     public ICommand SplitRatioCommand { get; private set; } = null!;
     public ICommand SplitCountCommand { get; private set; } = null!;
     public ICommand RecommendCommand { get; private set; } = null!;
+
+    private string _speedEstimateText = "尚未預估；點擊「預估推理速度」可於訓練前實測目前檔位的單張耗時與 FPS。";
+    public string SpeedEstimateText
+    {
+        get => _speedEstimateText;
+        private set { _speedEstimateText = value; OnPropertyChanged(); }
+    }
+
+    public ICommand EstimateSpeedCommand { get; private set; } = null!;
+
     public ICommand StartTrainCommand { get; private set; } = null!;
     public ICommand ResumeTrainCommand { get; private set; } = null!;
     public ICommand StopTrainCommand { get; private set; } = null!;
@@ -90,6 +102,7 @@ public sealed class DetectionTrainingViewModel : ViewModelBase
 
     public string StatusText { get => _statusText; set => SetProperty(ref _statusText, value); }
     public string DeviceText { get => _deviceText; set => SetProperty(ref _deviceText, value); }
+    public string ModelPresetSummary { get => _modelPresetSummary; set => SetProperty(ref _modelPresetSummary, value); }
     public string SplitSummary { get => _splitSummary; set => SetProperty(ref _splitSummary, value); }
     public string RecommendHint { get => _recommendHint; set => SetProperty(ref _recommendHint, value); }
     public string CurveSummary { get => _curveSummary; set => SetProperty(ref _curveSummary, value); }
@@ -112,6 +125,28 @@ public sealed class DetectionTrainingViewModel : ViewModelBase
     public int CpuThreads { get => _train.CpuThreads; set { _train.CpuThreads = value; _infer.CpuThreads = value; OnPropertyChanged(); } }
     public bool ChannelGray { get => _train.ChannelMode == ChannelMode.Grayscale; set { _train.ChannelMode = value ? ChannelMode.Grayscale : ChannelMode.Color; OnPropertyChanged(); } }
     public bool HighPrecision { get => _train.HighPrecision; set { _train.HighPrecision = value; OnPropertyChanged(); NotifyModelUiChanged(); } }
+    public int SpeedPresetIndex
+    {
+        get => (int)_train.SpeedPreset;
+        set
+        {
+            var preset = (DetectionSpeedPreset)Math.Clamp(value, 0, 2);
+            if (_train.SpeedPreset == preset)
+                return;
+            _train.ApplySpeedPreset(preset);
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(SpeedPresetDescription));
+            OnPropertyChanged(nameof(MaxSide));
+            OnPropertyChanged(nameof(BatchSize));
+            OnPropertyChanged(nameof(CustomWidth));
+            OnPropertyChanged(nameof(CustomHeight));
+            OnPropertyChanged(nameof(HighPrecision));
+            NotifyModelUiChanged();
+        }
+    }
+
+    public string SpeedPresetDescription => DetectionSpeedPresetHelper.Description(_train.SpeedPreset);
+
     public int ArchitectureIndex { get => (int)_train.Architecture; set { _train.Architecture = (DetectionArchitecture)Math.Clamp(value, 0, 2); OnPropertyChanged(); NotifyModelUiChanged(); } }
     public bool FlipV { get => _train.Geometry.FlipVertical; set { _train.Geometry.FlipVertical = value; OnPropertyChanged(); } }
     public bool FlipH { get => _train.Geometry.FlipHorizontal; set { _train.Geometry.FlipHorizontal = value; OnPropertyChanged(); } }
@@ -136,6 +171,12 @@ public sealed class DetectionTrainingViewModel : ViewModelBase
     public double MinObjectSize { get => _infer.MinObjectSize; set { _infer.MinObjectSize = value; OnPropertyChanged(); } }
     public int MaxObjects { get => _infer.MaxObjects; set { _infer.MaxObjects = value; OnPropertyChanged(); } }
 
+    public IReadOnlyList<string> SpeedPresetNames { get; } =
+    [
+        DetectionSpeedPresetHelper.DisplayName(DetectionSpeedPreset.Fast),
+        DetectionSpeedPresetHelper.DisplayName(DetectionSpeedPreset.Balanced),
+        DetectionSpeedPresetHelper.DisplayName(DetectionSpeedPreset.HighPrecision)
+    ];
     public IReadOnlyList<string> ArchitectureNames { get; } = ["簡單（Simple，輕量單尺度）", "中等（Medium，雙尺度）", "複雜（Complex，多尺度 FPN）"];
     public IReadOnlyList<string> InferModeNames { get; } = ["快速啟動", "極速推理（高精度）", "極速推理"];
     public IReadOnlyList<string> ScopeNames { get; } = ["所有", "名稱檢索", "視圖 Tag", "圖像 Tag", "訓練集", "測試集"];
@@ -161,6 +202,7 @@ public sealed class DetectionTrainingViewModel : ViewModelBase
         SplitRatioCommand = new RelayCommand(() => ApplySplit(false));
         SplitCountCommand = new RelayCommand(() => ApplySplit(true));
         RecommendCommand = new RelayCommand(Recommend);
+        EstimateSpeedCommand = new RelayCommand(() => _ = EstimateSpeedAsync(), () => !_busy);
         StartTrainCommand = new RelayCommand(() => _ = StartTrainAsync(false), () => !_busy);
         ResumeTrainCommand = new RelayCommand(() => _ = StartTrainAsync(true), () => !_busy);
         StopTrainCommand = new RelayCommand(() => _stopRequested = true);
@@ -210,6 +252,44 @@ public sealed class DetectionTrainingViewModel : ViewModelBase
         StatusText = RecommendHint;
     }
 
+
+    /// <summary>P2-2：訓練前以目前檢測檔位與參數執行真實原生前向速度預估（背景執行，不卡 UI、不寫檔）。</summary>
+    private async Task EstimateSpeedAsync()
+    {
+        if (_busy)
+            return;
+        var project = RequireProject();
+        _busy = true;
+        System.Windows.Input.CommandManager.InvalidateRequerySuggested();
+        SpeedEstimateText = "正在背景執行原生檢測前向速度實測（含 Conv+BN 融合），請稍候…";
+        StatusText = "正在預估目標檢測推理速度…";
+        try
+        {
+            var firstImg = project.Catalog.Images.FirstOrDefault(i => i.Width > 0 && i.Height > 0);
+            int sampleW = firstImg?.Width ?? 0;
+            int sampleH = firstImg?.Height ?? 0;
+            int numClasses = Math.Max(1, _labels.Palette.Classes.Count);
+            var cfg = _train;
+
+            var estimator = new InferenceSpeedEstimatorService();
+            var res = await Task.Run(() => estimator.EstimateDetection(cfg, sampleW, sampleH, numClasses));
+            SpeedEstimateText = res.SummaryText;
+            StatusText = res.Success
+                ? $"檢測推理速度預估完成：{res.SpeedPresetDisplay} 單張 {res.MedianMs:F2} ms（約 {res.Fps:F1} FPS）"
+                : res.ErrorMessage;
+        }
+        catch (Exception ex)
+        {
+            SpeedEstimateText = "預估失敗：" + ex.Message;
+            StatusText = SpeedEstimateText;
+        }
+        finally
+        {
+            _busy = false;
+            System.Windows.Input.CommandManager.InvalidateRequerySuggested();
+        }
+    }
+
     private async Task StartTrainAsync(bool resume)
     {
         var project = RequireProject();
@@ -250,6 +330,7 @@ public sealed class DetectionTrainingViewModel : ViewModelBase
             }
 
             LoadCurves();
+            RefreshModelPresetSummary();
             _split = _session.DetectionTraining.LoadSplitOrDefault(project.RootPath, _nodeId);
             RecommendHint = "模型已更新，訓練推薦集已自動清空。";
             StatusText = resume ? "續訓完成，曲線已串接。" : "訓練完成，已寫入真實曲線與權重。";
@@ -281,13 +362,20 @@ public sealed class DetectionTrainingViewModel : ViewModelBase
                 try { bmp = _loader.LoadFullImage(path); }
                 catch { continue; }
                 var rgb = RgbImageBufferConverter.FromBitmap(bmp);
-                var result = await Task.Run(() => _session.DetectionTraining.InferImage(
-                    project, _nodeId, image.Id, rgb.Rgb, rgb.Width, rgb.Height, 3, _infer, _train));
-                if (!result.Success)
+                var targets = UpstreamViewResolver.ResolveExecutionTargets(
+                    project.Flow, _nodeId, image.Id, vcId => _session.ViewConverters.PeekOrDefault(project.RootPath, vcId));
+                foreach (var target in targets)
                 {
-                    RequestNotice?.Invoke("推理失敗", result.Message);
-                    StatusText = result.Message;
-                    return;
+                    var cropped = ViewImageCropper.Crop(rgb, target.View);
+                    var cacheId = targets.Count == 1 ? image.Id : UpstreamViewResolver.MakeSampleId(image.Id, target.ViewId);
+                    var result = await Task.Run(() => _session.DetectionTraining.InferImage(
+                        project, _nodeId, cacheId, cropped.Rgb, cropped.Width, cropped.Height, 3, _infer, _train));
+                    if (!result.Success)
+                    {
+                        RequestNotice?.Invoke("推理失敗", result.Message);
+                        StatusText = result.Message;
+                        return;
+                    }
                 }
             }
 
@@ -378,33 +466,21 @@ public sealed class DetectionTrainingViewModel : ViewModelBase
     {
         var samples = new List<DetectionTrainSample>();
         var ids = _split.TrainImageIds.Count > 0 ? _split.TrainImageIds : project.Catalog.Images.Select(i => i.Id).ToList();
-        foreach (var id in ids)
-        {
-            var image = project.Catalog.Images.FirstOrDefault(i => i.Id == id);
-            if (image is null)
-                continue;
-            var path = ProjectService.ResolveImagePath(project.RootPath, image);
-            if (!File.Exists(path))
-                continue;
-            BitmapSource bmp;
-            try { bmp = _loader.LoadFullImage(path); }
-            catch { continue; }
-            var rgb = RgbImageBufferConverter.FromBitmap(bmp);
-            var boxes = _session.Detections.LoadBoxes(project.RootPath, _nodeId, id, ViewClipBuilder.FullViewId);
-            var ignore = _session.Detections.LoadIgnore(project.RootPath, _nodeId, id, ViewClipBuilder.FullViewId, rgb.Width, rgb.Height);
-            samples.Add(new DetectionTrainSample
+        return ModuleViewSampleBuilder.BuildDetectionSamples(
+            project,
+            _nodeId,
+            ids,
+            id =>
             {
-                ImageId = id,
-                Width = rgb.Width,
-                Height = rgb.Height,
-                Channels = 3,
-                Image = rgb.Rgb,
-                Ignore = ignore,
-                Boxes = boxes
-            });
-        }
-
-        return samples;
+                var image = project.Catalog.Images.FirstOrDefault(i => i.Id == id);
+                if (image is null) return null;
+                var path = ProjectService.ResolveImagePath(project.RootPath, image);
+                if (!File.Exists(path)) return null;
+                try { return RgbImageBufferConverter.FromBitmap(_loader.LoadFullImage(path)); }
+                catch { return null; }
+            },
+            _session.Detections,
+            _session.ViewConverters);
     }
 
     private void LoadCurves()
@@ -467,6 +543,13 @@ public sealed class DetectionTrainingViewModel : ViewModelBase
         }
 
         JumpHint = $"{title}：{JumpImages.Count} 張。";
+    }
+
+    private void RefreshModelPresetSummary()
+    {
+        if (_session.ActiveProject is null)
+            return;
+        ModelPresetSummary = _session.DetectionTraining.ReadModelPresetSummary(_session.ActiveProject.RootPath, _nodeId);
     }
 
     private void RefreshSplitSummary()

@@ -66,6 +66,8 @@
                 <Button x:Name="ToolMagicWandButton" Content="魔術棒" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding ToolCommand}" CommandParameter="MagicWand" />
                 <Button x:Name="ToolSmartForegroundButton" ToolTip="智能標注前景筆：在缺陷上畫幾筆，放開滑鼠後筆劃會以綠色實線留在畫布上，供「預覽智能標注」使用。這不是一般缺陷標注畫筆。" Content="增加筆" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding ToolCommand}" CommandParameter="SmartForeground" />
                 <Button x:Name="ToolSmartBackgroundButton" ToolTip="智能標注背景筆：在不是缺陷的地方畫幾筆，放開滑鼠後筆劃會以琥珀色虛線留在畫布上，告訴智能標注這些區域不要圈選。" Content="刪除筆" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding ToolCommand}" CommandParameter="SmartBackground" />
+                <Button x:Name="ToolEdgeSnapBoxButton" ToolTip="半自動貼邊標注：在瑕疵周圍拖曳一個矩形框，依框外背景顏色、Lab 色差與邊緣梯度自動貼齊瑕疵輪廓。放開滑鼠後只顯示預覽，按「套用貼邊（Enter）」才寫入目前標籤。" Content="貼邊框選" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding ToolCommand}" CommandParameter="EdgeSnapBox" />
+                <Button x:Name="ToolEdgeSnapPointButton" ToolTip="半自動貼邊標注：在瑕疵內部點一下，從該點依 Lab 色差與邊緣梯度向外成長並停在瑕疵邊緣。點選後只顯示預覽，按「套用貼邊（Enter）」才寫入目前標籤。" Content="貼邊點選" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding ToolCommand}" CommandParameter="EdgeSnapPoint" />
                 <Button x:Name="ToolEraserButton" Content="橡皮擦" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding ToolCommand}" CommandParameter="Eraser" />
                 <Button x:Name="ToolPanButton" Content="平移" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,8,4" Command="{Binding ToolCommand}" CommandParameter="Pan" />
                 <Button Content="反選" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding InvertCommand}" />
@@ -112,8 +114,14 @@
                     <TextBox Width="48" Text="{Binding BrushSize}" Margin="0,0,6,0" />
                     <Slider Width="120" Minimum="1" Maximum="512" Value="{Binding BrushSize}" Margin="0,0,8,0" />
                     <TextBlock Text="px（A 放大／D 縮小）" VerticalAlignment="Center" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,12,0" />
-                    <TextBlock Text="遮罩透明度" VerticalAlignment="Center" Margin="0,0,6,0" />
-                    <Slider Width="90" Minimum="0.05" Maximum="1" Value="{Binding OverlayOpacity}" Margin="0,0,12,0" />
+                    <TextBlock Text="標注透明度" VerticalAlignment="Center" Margin="0,0,6,0" ToolTip="調整標注筆與遮罩疊加的填色不透明度。0% 為透明（純外框），只保留彩色輪廓邊線，方便看清底圖紋理。" />
+                    <Slider Width="110" Minimum="0" Maximum="1" TickFrequency="0.05" IsSnapToTickEnabled="False" Value="{Binding OverlayOpacity}" Margin="0,0,6,0" ToolTip="標注填色不透明度 0%～100%" />
+                    <TextBlock Text="{Binding OverlayOpacityPercentText}" Width="38" VerticalAlignment="Center" Margin="0,0,6,0" />
+                    <Button Content="透明（純外框 0%）" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,0" Command="{Binding SetOverlayOpacityCommand}" CommandParameter="0" ToolTip="填色完全透明，只顯示彩色輪廓邊線，可完整看到底圖紋理。" />
+                    <Button Content="淡 25%" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,0" Command="{Binding SetOverlayOpacityCommand}" CommandParameter="25" />
+                    <Button Content="標準 45%" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,0" Command="{Binding SetOverlayOpacityCommand}" CommandParameter="45" />
+                    <Button Content="濃 75%" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,0" Command="{Binding SetOverlayOpacityCommand}" CommandParameter="75" />
+                    <Button Content="不透明 100%" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,12,0" Command="{Binding SetOverlayOpacityCommand}" CommandParameter="100" />
                     <TextBlock Text="魔術棒容差" VerticalAlignment="Center" Margin="0,0,6,0" />
                     <Slider Width="90" Minimum="0" Maximum="255" Value="{Binding MagicTolerance}" Margin="0,0,8,0" />
                     <CheckBox Content="填孔" IsChecked="{Binding MagicFillHoles}" VerticalAlignment="Center" Margin="0,0,8,0" />
@@ -135,6 +143,19 @@
                     <CheckBox Content="智能填孔" IsChecked="{Binding SmartFillHoles}" VerticalAlignment="Center" Margin="0,0,8,0" />
                     <CheckBox Content="平滑" IsChecked="{Binding SmartSmooth}" VerticalAlignment="Center" />
                 </WrapPanel>
+                <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,4">
+                    <TextBlock Text="貼邊靈敏度" VerticalAlignment="Center" Margin="0,0,6,0" ToolTip="半自動貼邊標注的靈敏度／容差 0～100，數值越大越容易納入與背景差異較小的像素。調整後會即時重算貼邊預覽。" />
+                    <Slider Width="110" Minimum="0" Maximum="100" TickFrequency="1" IsSnapToTickEnabled="True" Value="{Binding EdgeSnapSensitivity}" VerticalAlignment="Center" Margin="0,0,4,0" />
+                    <TextBlock Text="{Binding EdgeSnapSensitivity, StringFormat={}{0:0}}" Width="26" VerticalAlignment="Center" Margin="0,0,8,0" />
+                    <CheckBox Content="排除暗背景" IsChecked="{Binding EdgeSnapExcludeDark}" VerticalAlignment="Center" Margin="0,0,8,0" ToolTip="勾選後，亮度低於右側閾值的純黑／暗背景（例如螺絲外圍黑底）不會被貼邊選取。" />
+                    <TextBlock Text="暗背景閾值" VerticalAlignment="Center" Margin="0,0,4,0" />
+                    <Slider Width="80" Minimum="0" Maximum="255" TickFrequency="1" IsSnapToTickEnabled="True" Value="{Binding EdgeSnapDarkThreshold}" VerticalAlignment="Center" Margin="0,0,4,0" />
+                    <TextBlock Text="{Binding EdgeSnapDarkThreshold, StringFormat={}{0:0}}" Width="28" VerticalAlignment="Center" Margin="0,0,8,0" />
+                    <TextBlock Text="邊緣平滑" VerticalAlignment="Center" Margin="0,0,4,0" ToolTip="貼邊結果的形態學平滑半徑 0～5，0 表示不平滑。" />
+                    <TextBox Width="36" Text="{Binding EdgeSnapSmoothRadius}" VerticalAlignment="Center" Margin="0,0,8,0" ToolTip="貼邊結果的形態學平滑半徑 0～5" />
+                    <Button Content="套用貼邊（Enter）" ToolTip="把貼邊預覽寫入目前選中的標籤並記入復原紀錄。這不是保存，寫入後仍要按上方「保存」才會存檔。" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,0" Command="{Binding ApplyEdgeSnapCommand}" />
+                    <Button Content="取消預覽（Esc）" ToolTip="清除貼邊預覽，不改動正式標注。" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,0" Command="{Binding CancelEdgeSnapCommand}" />
+                </WrapPanel>
                 <TextBlock DockPanel.Dock="Top" Text="{Binding SmartHint}" TextWrapping="Wrap" Foreground="{StaticResource TextMutedBrush}" FontSize="11" Margin="0,0,0,4" />
                 <controls:SegmentationCanvasControl x:Name="Canvas" />
             </DockPanel>
@@ -146,6 +167,7 @@
                     <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8">
                         <StackPanel>
                             <CheckBox Content="使用預設標籤" IsChecked="{Binding UseDefaultLabel}" Margin="0,0,0,8" />
+                            <DockPanel Margin="0,0,0,8">                                 <TextBlock DockPanel.Dock="Right" Text="{Binding LockedLabelText}" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11" Margin="8,0,0,0" />                                 <CheckBox Content="鎖定單一標籤" IsChecked="{Binding IsLabelLocked, Mode=TwoWay}" VerticalAlignment="Center" ToolTip="勾選後鎖定目前選取的類別：之後在清單點選其他類別，缺陷圖層的畫筆、填充、智能標注與腐蝕膨脹仍使用鎖定的類別。鎖定狀態會隨專案保存。" />                             </DockPanel>
                             <TextBlock Text="勾選標籤可控制畫布是否顯示該類別遮罩。雙擊切換可見性。" Foreground="{StaticResource TextMutedBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,6" />
                             <ListBox ItemsSource="{Binding Labels}" DisplayMemberPath="DisplayText" SelectedItem="{Binding SelectedLabel}" Height="180" MouseDoubleClick="OnLabelDoubleClick" />
                             <Label Content="名稱" /><TextBox Text="{Binding NewLabelName}" />
@@ -153,6 +175,32 @@
                             <Button Content="新增類別" Style="{StaticResource SubtleButtonStyle}" Margin="0,8,0,4" Command="{Binding AddLabelCommand}" />
                             <Button Content="重新命名" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,0,4" Command="{Binding RenameLabelCommand}" />
                             <Button Content="修改顏色" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,0,4" Command="{Binding RecolorLabelCommand}" />
+                            <!-- 類別屬性：供「標注管理」的屬性篩選使用，會隨專案保存 -->
+                            <Label Content="類別屬性（選取的類別）" />
+                            <ComboBox IsEditable="True" ItemsSource="{Binding LabelAttributeChoices}" Text="{Binding SelectedLabelAttribute, UpdateSourceTrigger=PropertyChanged, Mode=TwoWay}" ToolTip="可選擇「NG 缺陷」、「OK／背景」，或直接輸入自訂屬性。" />
+                            <Button Content="套用類別屬性" Style="{StaticResource SubtleButtonStyle}" Margin="0,4,0,8" Command="{Binding ApplyLabelAttributeCommand}" ToolTip="把上方的類別屬性套用到目前選取的類別，並保存到專案。" />
+                            <TextBlock Text="快捷色票（點一下立即套用到選取的類別）" Foreground="{StaticResource TextMutedBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,2,0,4" />
+                            <ItemsControl ItemsSource="{Binding QuickLabelColors}" Margin="0,0,0,8">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <WrapPanel />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Button Width="26" Height="22" Margin="0,0,4,4" Padding="0"
+                                                Command="{Binding DataContext.QuickRecolorCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                CommandParameter="{Binding}"
+                                                ToolTip="{Binding}">
+                                            <Border Width="18" Height="14" CornerRadius="2" BorderBrush="#FF000000" BorderThickness="1">
+                                                <Border.Background>
+                                                    <SolidColorBrush Color="{Binding}" />
+                                                </Border.Background>
+                                            </Border>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
                             <Button Content="刪除類別" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,0,8" Command="{Binding DeleteLabelCommand}" />
                             <Label Content="繪製過程顏色" /><TextBox Text="{Binding DrawingColor}" />
                             <Button Content="套用繪製過程顏色" Style="{StaticResource SubtleButtonStyle}" Margin="0,8,0,0" Command="{Binding ApplyDrawingColorCommand}" />
@@ -168,7 +216,57 @@
                             <ComboBox ItemsSource="{Binding CollectionNames}" SelectedIndex="{Binding FilterCollectionIndex}" Margin="0,0,0,6" />
                             <Label Content="類別 ID（空白＝全部）" />
                             <TextBox Text="{Binding FilterClassId}" Margin="0,0,0,6" />
-                            <Button Content="重新整理／套用篩選" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,0,8" Command="{Binding RefreshComponentsCommand}" />
+                            <Label Content="屬性" />
+                            <ComboBox ItemsSource="{Binding AttributeFilterNames}" SelectedIndex="{Binding FilterAttributeIndex, Mode=TwoWay}" Margin="0,0,0,6" ToolTip="依類別屬性篩選：全部屬性、NG 缺陷、OK／背景、重點學習區、不學習區，以及類別上設定的自訂屬性。" />
+                            <!-- 標注篩選：位置、寬度、高度、角度、面積範圍（空白＝不限制），對應說明書的標注篩選項 -->
+                            <Grid Margin="0,0,0,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="64" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="14" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <TextBlock Grid.Row="0" Grid.Column="1" Text="最小" HorizontalAlignment="Center" Foreground="{StaticResource TextMutedBrush}" FontSize="11" />
+                                <TextBlock Grid.Row="0" Grid.Column="3" Text="最大" HorizontalAlignment="Center" Foreground="{StaticResource TextMutedBrush}" FontSize="11" />
+                                <TextBlock Grid.Row="1" Grid.Column="0" Text="位置 X" VerticalAlignment="Center" ToolTip="標注外接框左上角 X（像素）" />
+                                <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding FilterMinX, UpdateSourceTrigger=PropertyChanged}" Margin="0,1" ToolTip="位置 X 最小值，空白＝不限制" />
+                                <TextBlock Grid.Row="1" Grid.Column="2" Text="～" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                <TextBox Grid.Row="1" Grid.Column="3" Text="{Binding FilterMaxX, UpdateSourceTrigger=PropertyChanged}" Margin="0,1" ToolTip="位置 X 最大值，空白＝不限制" />
+                                <TextBlock Grid.Row="2" Grid.Column="0" Text="位置 Y" VerticalAlignment="Center" ToolTip="標注外接框左上角 Y（像素）" />
+                                <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding FilterMinY, UpdateSourceTrigger=PropertyChanged}" Margin="0,1" ToolTip="位置 Y 最小值，空白＝不限制" />
+                                <TextBlock Grid.Row="2" Grid.Column="2" Text="～" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                <TextBox Grid.Row="2" Grid.Column="3" Text="{Binding FilterMaxY, UpdateSourceTrigger=PropertyChanged}" Margin="0,1" ToolTip="位置 Y 最大值，空白＝不限制" />
+                                <TextBlock Grid.Row="3" Grid.Column="0" Text="寬度" VerticalAlignment="Center" />
+                                <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding FilterMinWidth, UpdateSourceTrigger=PropertyChanged}" Margin="0,1" ToolTip="外接框寬度最小值（像素）" />
+                                <TextBlock Grid.Row="3" Grid.Column="2" Text="～" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                <TextBox Grid.Row="3" Grid.Column="3" Text="{Binding FilterMaxWidth, UpdateSourceTrigger=PropertyChanged}" Margin="0,1" ToolTip="外接框寬度最大值（像素）" />
+                                <TextBlock Grid.Row="4" Grid.Column="0" Text="高度" VerticalAlignment="Center" />
+                                <TextBox Grid.Row="4" Grid.Column="1" Text="{Binding FilterMinHeight, UpdateSourceTrigger=PropertyChanged}" Margin="0,1" ToolTip="外接框高度最小值（像素）" />
+                                <TextBlock Grid.Row="4" Grid.Column="2" Text="～" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                <TextBox Grid.Row="4" Grid.Column="3" Text="{Binding FilterMaxHeight, UpdateSourceTrigger=PropertyChanged}" Margin="0,1" ToolTip="外接框高度最大值（像素）" />
+                                <TextBlock Grid.Row="5" Grid.Column="0" Text="角度" VerticalAlignment="Center" ToolTip="外接框角度（度）" />
+                                <TextBox Grid.Row="5" Grid.Column="1" Text="{Binding FilterMinAngle, UpdateSourceTrigger=PropertyChanged}" Margin="0,1" ToolTip="角度最小值（度）" />
+                                <TextBlock Grid.Row="5" Grid.Column="2" Text="～" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                <TextBox Grid.Row="5" Grid.Column="3" Text="{Binding FilterMaxAngle, UpdateSourceTrigger=PropertyChanged}" Margin="0,1" ToolTip="角度最大值（度）" />
+                                <TextBlock Grid.Row="6" Grid.Column="0" Text="面積" VerticalAlignment="Center" ToolTip="標注像素面積" />
+                                <TextBox Grid.Row="6" Grid.Column="1" Text="{Binding FilterMinArea, UpdateSourceTrigger=PropertyChanged}" Margin="0,1" ToolTip="面積最小值（像素數，整數）" />
+                                <TextBlock Grid.Row="6" Grid.Column="2" Text="～" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                <TextBox Grid.Row="6" Grid.Column="3" Text="{Binding FilterMaxArea, UpdateSourceTrigger=PropertyChanged}" Margin="0,1" ToolTip="面積最大值（像素數，整數）" />
+                            </Grid>
+                            <DockPanel Margin="0,2,0,4">
+                                <Button DockPanel.Dock="Right" Content="清除篩選" Style="{StaticResource SubtleButtonStyle}" Margin="4,0,0,0" Command="{Binding ResetAnnotationFilterCommand}" ToolTip="清除類別、屬性、集合、位置、寬、高、角度、面積的全部篩選條件" />
+                                <Button Content="重新整理／套用篩選" Style="{StaticResource SubtleButtonStyle}" Command="{Binding RefreshComponentsCommand}" />
+                            </DockPanel>
+                            <TextBlock Text="{Binding FilterSummary}" TextWrapping="Wrap" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11" Margin="0,0,0,6" />
                         </StackPanel>
                         <TextBlock DockPanel.Dock="Bottom" Text="{Binding ComponentDetail}" TextWrapping="Wrap" Margin="0,8,0,0" Foreground="{StaticResource TextSecondaryBrush}" />
                         <ListBox ItemsSource="{Binding Components}" DisplayMemberPath="DisplayText" SelectedItem="{Binding SelectedComponent}" />
@@ -190,12 +288,56 @@
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
-                            <TextBlock Text="位置（象限）" FontWeight="SemiBold" />
+                            <TextBlock Text="位置（3×3 九宮格）" FontWeight="SemiBold" />
+                            <TextBlock Text="{Binding PositionBasisText}" TextWrapping="Wrap" Foreground="{StaticResource TextMutedBrush}" FontSize="11" Margin="0,2,0,4" />
+                            <ItemsControl ItemsSource="{Binding NineGridCells}" Margin="0,0,0,8">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <UniformGrid Columns="3" />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="3" Margin="2" Padding="4" Background="#FF1E2430">
+                                            <StackPanel>
+                                                <TextBlock Text="{Binding Label}" HorizontalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11" />
+                                                <TextBlock Text="{Binding Count}" HorizontalAlignment="Center" FontWeight="SemiBold" FontSize="14" Foreground="{StaticResource TextPrimaryBrush}" />
+                                                <TextBlock Text="{Binding PercentText}" HorizontalAlignment="Center" Foreground="{StaticResource TextMutedBrush}" FontSize="11" />
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock Text="X 軸位置區間（相對座標）" FontWeight="SemiBold" />
+                            <ItemsControl ItemsSource="{Binding PositionXBars}" Margin="0,4,0,8">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <DockPanel Margin="0,2">
+                                            <TextBlock DockPanel.Dock="Right" Text="{Binding DetailText}" Width="72" TextAlignment="Right" />
+                                            <TextBlock Text="{Binding Label}" Width="100" />
+                                            <Border Height="10" Background="{StaticResource StatusOkBrush}" Width="{Binding BarWidth}" HorizontalAlignment="Left" />
+                                        </DockPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock Text="Y 軸位置區間（相對座標）" FontWeight="SemiBold" />
+                            <ItemsControl ItemsSource="{Binding PositionYBars}" Margin="0,4,0,8">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <DockPanel Margin="0,2">
+                                            <TextBlock DockPanel.Dock="Right" Text="{Binding DetailText}" Width="72" TextAlignment="Right" />
+                                            <TextBlock Text="{Binding Label}" Width="100" />
+                                            <Border Height="10" Background="{StaticResource StatusOkBrush}" Width="{Binding BarWidth}" HorizontalAlignment="Left" />
+                                        </DockPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock Text="位置（四象限，舊版統計）" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}" />
                             <ItemsControl ItemsSource="{Binding PositionBars}" Margin="0,4,0,8">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
                                         <DockPanel Margin="0,2">
-                                            <TextBlock DockPanel.Dock="Right" Text="{Binding Count}" Width="36" />
+                                            <TextBlock DockPanel.Dock="Right" Text="{Binding DetailText}" Width="72" TextAlignment="Right" />
                                             <TextBlock Text="{Binding Label}" Width="90" />
                                             <Border Height="10" Background="{StaticResource StatusOkBrush}" Width="{Binding BarWidth}" HorizontalAlignment="Left" />
                                         </DockPanel>

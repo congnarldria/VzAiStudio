@@ -398,6 +398,10 @@ EngineResult train_vlm_adapter(
         if (!choice.ok) { result.code = 1; result.error = choice.error; return result; }
         auto device = choice.device;
         int in_ch = (cfg.channel_mode == "Gray" || cfg.channel_mode == "Grayscale") ? 1 : 3;
+        // 先決定本次訓練的亂數種子，並在建構模型（權重初始化）之前固定 LibTorch 亂數產生器，
+        // 確保相同 Seed 的權重初始化可重現；此種子同時沿用給下方資料增強／洗牌的 std::mt19937。
+        unsigned seed = cfg.seed != 0 ? static_cast<unsigned>(cfg.seed) : 13u;
+        apply_training_seed(static_cast<uint64_t>(seed));
         auto model = VlmAdapterNet(in_ch, cfg.num_classes, cfg.architecture);
         std::string weights_out = cfg.weights_out.empty() ? path_to_utf8(utf8_to_path(output_dir) / "model.vzvlm.pt") : cfg.weights_out;
         std::string optim_out = cfg.optimizer_out.empty() ? path_to_utf8(utf8_to_path(output_dir) / "optim.vzvlm.pt") : cfg.optimizer_out;
@@ -425,7 +429,6 @@ EngineResult train_vlm_adapter(
         if (cfg.resume && fs::exists(utf8_to_path(optim_out)))
             { std::ifstream in(utf8_to_path(optim_out), std::ios::binary); if (!in) throw std::runtime_error("無法讀取 VLM 最佳化器：" + optim_out); torch::load(optimizer, in); }
 
-        unsigned seed = cfg.seed != 0 ? static_cast<unsigned>(cfg.seed) : 13u;
         std::mt19937 rng{seed};
         int target = start_epoch + cfg.epochs;
         double last_loss = 0;
@@ -506,6 +509,7 @@ EngineResult train_vlm_adapter(
                 epoch_loss += loss.item<double>();
                 ++steps;
             }
+            if (steps == 0 && stop_flag && *stop_flag) break;
             last_loss = steps ? epoch_loss / steps : 0;
             finished = epoch + 1;
             if (!first_new) curve << ",";
@@ -514,30 +518,34 @@ EngineResult train_vlm_adapter(
             if (progress) progress(finished, target, last_loss, 0, 0, "{}", user);
         }
         curve << "]";
-        save_module(model, weights_out);
-        { std::ofstream out(utf8_to_path(optim_out), std::ios::binary); if (!out) throw std::runtime_error("無法寫入 VLM 最佳化器：" + optim_out); torch::save(optimizer, out); }
+        bool saved_checkpoint = (finished > start_epoch);
         auto t1 = std::chrono::steady_clock::now();
         double total_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
-        std::ostringstream resume;
-        resume << "{\"format\":\"vzresume\",\"module\":\"vlm-adapter\",\"completedEpochs\":" << finished
-               << ",\"targetEpochs\":" << target << ",\"seed\":" << cfg.seed
-               << ",\"device\":\"" << json_escape(device_name(choice.device))
-               << "\",\"architecture\":\"" << json_escape(cfg.architecture)
-               << "\",\"weightsFile\":\"model.vzvlm.pt\",\"optimizerFile\":\"optim.vzvlm.pt\""
-               << ",\"inheritWeightsPath\":\"" << json_escape(inherit_note)
-               << "\",\"inheritedTensors\":" << inherited
-               << ",\"curves\":" << curve.str() << "}";
-        { std::ofstream rf(utf8_to_path(output_dir) / "resume-meta.json"); rf << resume.str(); }
-        std::ostringstream meta;
-        meta << "{\"format\":\"vzmodel\",\"module\":\"vlm-adapter\",\"honesty\":\"本機輕量視覺提示微調模型（LibTorch，非大型 Qwen/VLM 權重）\""
-             << ",\"architecture\":\"" << json_escape(cfg.architecture)
-             << "\",\"numClasses\":" << cfg.num_classes
-             << ",\"inputWidth\":" << cfg.input_w << ",\"inputHeight\":" << cfg.input_h
-             << ",\"weightsFile\":\"model.vzvlm.pt\",\"inheritWeightsPath\":\"" << json_escape(inherit_note)
-             << "\",\"inheritedTensors\":" << inherited << "}";
-        { std::ofstream mf(utf8_to_path(output_dir) / "model-meta.json"); mf << meta.str(); }
+        if (saved_checkpoint) {
+            save_module(model, weights_out);
+            { std::ofstream out(utf8_to_path(optim_out), std::ios::binary); if (!out) throw std::runtime_error("無法寫入 VLM 最佳化器：" + optim_out); torch::save(optimizer, out); }
+            std::ostringstream resume;
+            resume << "{\"format\":\"vzresume\",\"module\":\"vlm-adapter\",\"completedEpochs\":" << finished
+                   << ",\"targetEpochs\":" << target << ",\"seed\":" << cfg.seed
+                   << ",\"device\":\"" << json_escape(device_name(choice.device))
+                   << "\",\"architecture\":\"" << json_escape(cfg.architecture)
+                   << "\",\"weightsFile\":\"model.vzvlm.pt\",\"optimizerFile\":\"optim.vzvlm.pt\""
+                   << ",\"inheritWeightsPath\":\"" << json_escape(inherit_note)
+                   << "\",\"inheritedTensors\":" << inherited
+                   << ",\"curves\":" << curve.str() << "}";
+            { std::ofstream rf(utf8_to_path(output_dir) / "resume-meta.json"); rf << resume.str(); }
+            std::ostringstream meta;
+            meta << "{\"format\":\"vzmodel\",\"module\":\"vlm-adapter\",\"honesty\":\"本機輕量視覺提示微調模型（LibTorch，非大型 Qwen/VLM 權重）\""
+                 << ",\"architecture\":\"" << json_escape(cfg.architecture)
+                 << "\",\"numClasses\":" << cfg.num_classes
+                 << ",\"inputWidth\":" << cfg.input_w << ",\"inputHeight\":" << cfg.input_h
+                 << ",\"weightsFile\":\"model.vzvlm.pt\",\"inheritWeightsPath\":\"" << json_escape(inherit_note)
+                 << "\",\"inheritedTensors\":" << inherited << "}";
+            { std::ofstream mf(utf8_to_path(output_dir) / "model-meta.json"); mf << meta.str(); }
+        }
         std::ostringstream os;
         os << "{\"ok\":true,\"stopped\":" << ((stop_flag && *stop_flag) ? "true" : "false")
+           << ",\"savedCheckpoint\":" << (saved_checkpoint ? "true" : "false")
            << ",\"epochsFinished\":" << finished << ",\"targetEpochs\":" << target
            << ",\"lastLoss\":" << last_loss << ",\"numClasses\":" << cfg.num_classes
            << ",\"inputWidth\":" << cfg.input_w << ",\"inputHeight\":" << cfg.input_h

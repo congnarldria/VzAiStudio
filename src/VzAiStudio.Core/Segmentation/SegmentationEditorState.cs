@@ -49,6 +49,8 @@ public sealed class SegmentationEditorState
         _strokeBefore = null;
         _smartPreview = null;
         SmartStrokes.Clear();
+        _edgeSnapPreview = null;
+        _edgeSnapLastResult = null;
     }
 
     public void BeginStroke()
@@ -193,12 +195,14 @@ public sealed class SegmentationEditorState
     public bool Undo()
     {
         _smartPreview = null;
+        CancelEdgeSnapPreview();
         return _undo.Undo(Canvas);
     }
 
     public bool Redo()
     {
         _smartPreview = null;
+        CancelEdgeSnapPreview();
         return _undo.Redo(Canvas);
     }
 
@@ -263,5 +267,93 @@ public sealed class SegmentationEditorState
         var before = Canvas.Clone();
         action();
         _undo.Push(before, Canvas);
+    }
+
+    // ---------- 半自動貼邊標注（預覽 → 確認） ----------
+
+    private byte[]? _edgeSnapPreview;
+    private EdgeSnapMode _edgeSnapMode;
+    private MaskRect _edgeSnapBox;
+    private MaskPoint _edgeSnapSeed;
+    private EdgeSnapResult? _edgeSnapLastResult;
+
+    /// <summary>貼邊標注參數（靈敏度、排除暗背景、亮度閾值、平滑半徑）。</summary>
+    public EdgeSnapOptions EdgeSnapOptions { get; } = new();
+
+    /// <summary>目前的貼邊預覽遮罩；null 表示沒有預覽。預覽不會寫入正式標注。</summary>
+    public byte[]? EdgeSnapPreviewMask => _edgeSnapPreview;
+
+    /// <summary>最近一次貼邊運算結果（含輪廓與耗時）。</summary>
+    public EdgeSnapResult? EdgeSnapLastResult => _edgeSnapLastResult;
+
+    public bool HasEdgeSnapPreview => _edgeSnapPreview is not null;
+
+    /// <summary>畫布疊加層要顯示的預覽：智能標注預覽優先，其次為貼邊預覽。</summary>
+    public byte[]? CombinedPreviewMask => _smartPreview ?? _edgeSnapPreview;
+
+    /// <summary>貼邊框選：只產生預覽，不修改正式標注。</summary>
+    public EdgeSnapResult PreviewEdgeSnapBox(MaskRect box)
+    {
+        _edgeSnapMode = EdgeSnapMode.Box;
+        _edgeSnapBox = box;
+        return RunEdgeSnap();
+    }
+
+    /// <summary>貼邊點選：只產生預覽，不修改正式標注。</summary>
+    public EdgeSnapResult PreviewEdgeSnapPoint(int x, int y)
+    {
+        _edgeSnapMode = EdgeSnapMode.Point;
+        _edgeSnapSeed = new MaskPoint(x, y);
+        return RunEdgeSnap();
+    }
+
+    /// <summary>調整靈敏度等參數後，依上一次的框或點即時重算預覽。</summary>
+    public EdgeSnapResult? RecomputeEdgeSnapPreview()
+    {
+        if (_edgeSnapLastResult is null && _edgeSnapPreview is null)
+            return null;
+        return RunEdgeSnap();
+    }
+
+    private EdgeSnapResult RunEdgeSnap()
+    {
+        EdgeSnapResult result;
+        if (CurrentImage is null)
+        {
+            result = EdgeSnapResult.Empty(_edgeSnapMode, Canvas.Width, Canvas.Height, "尚未載入影像像素，無法執行貼邊標注。");
+        }
+        else if (CurrentImage.Width != Canvas.Width || CurrentImage.Height != Canvas.Height)
+        {
+            result = EdgeSnapResult.Empty(_edgeSnapMode, Canvas.Width, Canvas.Height, "影像尺寸與標注畫布不一致，無法執行貼邊標注。");
+        }
+        else
+        {
+            result = _edgeSnapMode == EdgeSnapMode.Box
+                ? EdgeSnapEngine.SnapBox(CurrentImage, _edgeSnapBox, EdgeSnapOptions)
+                : EdgeSnapEngine.SnapPoint(CurrentImage, _edgeSnapSeed.X, _edgeSnapSeed.Y, EdgeSnapOptions);
+        }
+
+        _edgeSnapLastResult = result;
+        _edgeSnapPreview = result.Success ? result.Mask : null;
+        return result;
+    }
+
+    /// <summary>套用貼邊預覽：寫入目前圖層與目前選中（或鎖定）的標籤，並記入 Undo。</summary>
+    public SegmentationOperationResult ApplyEdgeSnapPreview()
+    {
+        if (_edgeSnapPreview is null)
+            return SegmentationOperationResult.Fail("沒有可貼用的貼邊預覽，請先用「貼邊框選」或「貼邊點選」產生預覽。");
+        var preview = _edgeSnapPreview;
+        Mutate(() => MagicWandEngine.ApplyToCanvas(Canvas, Layer, preview, PaintValue(), Clip));
+        _edgeSnapPreview = null;
+        _edgeSnapLastResult = null;
+        return SegmentationOperationResult.Ok("已套用貼邊預覽到目前標籤，可用「復原」還原；仍需按「保存」才會存檔。");
+    }
+
+    /// <summary>取消貼邊預覽：清除預覽，不改動正式標注。</summary>
+    public void CancelEdgeSnapPreview()
+    {
+        _edgeSnapPreview = null;
+        _edgeSnapLastResult = null;
     }
 }

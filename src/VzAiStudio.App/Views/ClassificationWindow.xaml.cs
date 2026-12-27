@@ -32,6 +32,7 @@ public partial class ClassificationWindow : Window
     {
         Canvas.PaintIgnore = _vm.PaintIgnore;
         Canvas.BrushSize = _vm.BrushSize;
+        Canvas.IgnoreOpacity = _vm.IgnoreOpacity;
         Canvas.Bind(_vm.CurrentBitmap, _vm.IgnoreMask, _vm.Heatmap, 0.45);
     }
 }

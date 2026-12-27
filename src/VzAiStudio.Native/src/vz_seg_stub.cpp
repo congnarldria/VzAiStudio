@@ -225,5 +225,10 @@ EngineResult run_vlm_adapter_self_test(const std::string&) {
     return no_torch("執行 VLM adapter LibTorch 自我測試");
 }
 
+
+EngineResult benchmark_inference_speed(const std::string&) {
+    return no_torch("執行訓練前推理速度預估");
+}
+
 }  // namespace vz
 

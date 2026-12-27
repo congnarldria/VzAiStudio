@@ -5,6 +5,7 @@ using VzAiStudio.Core.Ocr;
 using VzAiStudio.Core.Segmentation;
 using VzAiStudio.Core.Services;
 using VzAiStudio.Core.Training;
+using VzAiStudio.Core.Viewing;
 
 namespace VzAiStudio.App.ViewModels;
 
@@ -69,19 +70,21 @@ public sealed class OcrTrainingViewModel : ViewModelBase
         var project = _session.ActiveProject;
         if (project is null) return;
         _train.TrainMode = resume ? TrainMode.Resume : TrainMode.Regular;
-        var samples = new List<OcrTrainSample>();
-        foreach (var img in project.Catalog.Images)
-        {
-            var boxes = _session.Ocrs.LoadBoxes(project.RootPath, _nodeId, img.Id, ViewClipBuilder.FullViewId);
-            if (boxes.Count == 0) continue;
-            try
+        var samples = ModuleViewSampleBuilder.BuildOcrSamples(
+            project,
+            _nodeId,
+            project.Catalog.Images.Select(i => i.Id),
+            id =>
             {
-                var bmp = _loader.LoadFullImage(ProjectService.ResolveImagePath(project.RootPath, img));
-                var rgb = RgbImageBufferConverter.FromBitmap(bmp);
-                samples.Add(new OcrTrainSample { ImageId = img.Id, Width = rgb.Width, Height = rgb.Height, Channels = 3, Image = rgb.Rgb, Boxes = boxes });
-            }
-            catch { }
-        }
+                var img = project.Catalog.Images.FirstOrDefault(x => x.Id == id);
+                if (img is null) return null;
+                var path = ProjectService.ResolveImagePath(project.RootPath, img);
+                if (!File.Exists(path)) return null;
+                try { return RgbImageBufferConverter.FromBitmap(_loader.LoadFullImage(path)); }
+                catch { return null; }
+            },
+            _session.Ocrs,
+            _session.ViewConverters);
 
         _stopRequested = false;
         var result = await Task.Run(() => _session.OcrTraining.Train(project, _nodeId, _train, samples, () => _stopRequested));
@@ -96,8 +99,18 @@ public sealed class OcrTrainingViewModel : ViewModelBase
         var img = project.Catalog.Images[0];
         var bmp = _loader.LoadFullImage(ProjectService.ResolveImagePath(project.RootPath, img));
         var rgb = RgbImageBufferConverter.FromBitmap(bmp);
-        var result = await Task.Run(() => _session.OcrTraining.Infer(project.RootPath, _nodeId, _train, _infer, rgb.Rgb, rgb.Width, rgb.Height, 3));
-        StatusText = result.Success ? "推理完成。" : result.Message;
+        var targets = UpstreamViewResolver.ResolveExecutionTargets(
+            project.Flow, _nodeId, img.Id, vcId => _session.ViewConverters.PeekOrDefault(project.RootPath, vcId));
+        NativeCallResult? lastResult = null;
+        foreach (var target in targets)
+        {
+            var cropped = ViewImageCropper.Crop(rgb, target.View);
+            lastResult = await Task.Run(() => _session.OcrTraining.Infer(project.RootPath, _nodeId, _train, _infer, cropped.Rgb, cropped.Width, cropped.Height, 3));
+            if (!lastResult.Success)
+                break;
+        }
+        var result = lastResult ?? new NativeCallResult { Success = false, Message = "無可用視圖進行推理。" };
+        StatusText = result.Success ? (targets.Any(t => t.View is not null) ? $"推理完成（已套用 {targets.Count} 個視圖）。" : "推理完成。") : result.Message;
         if (!result.Success) RequestNotice?.Invoke("OCR 推理", result.Message);
     }
 

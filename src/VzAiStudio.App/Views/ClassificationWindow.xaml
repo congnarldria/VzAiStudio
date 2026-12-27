@@ -25,8 +25,18 @@
                 <Button Content="保存" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,4,4" Command="{Binding SaveCommand}" />
                 <Button Content="保存並跳轉" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding SaveAndNextCommand}" />
                 <Button Content="訓練／測試／評估" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,4,4" Command="{Binding OpenTrainingCommand}" />
-                <Button Content="適應視窗" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding FitCommand}" />
-            </WrapPanel>
+                <Button Content="適應視窗" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,8,4" Command="{Binding FitCommand}" />
+                <TextBlock Text="視圖：" VerticalAlignment="Center" Margin="4,0,4,4" Foreground="{StaticResource TextSecondaryBrush}" />
+                <ComboBox ItemsSource="{Binding Views}" SelectedItem="{Binding SelectedView}" DisplayMemberPath="DisplayText" Width="210" Margin="0,0,4,4" />
+            <TextBlock Text="標注透明度" VerticalAlignment="Center" Margin="8,0,6,4" ToolTip="調整不學習區疊加的填色不透明度。0% 為透明（純外框），只保留輪廓邊線，方便看清底圖紋理。" />
+                <Slider Width="100" Minimum="0" Maximum="1" VerticalAlignment="Center" Value="{Binding IgnoreOpacity}" Margin="0,0,6,4" ToolTip="不學習區填色不透明度 0%～100%" />
+                <TextBlock Text="{Binding IgnoreOpacityPercentText}" Width="38" VerticalAlignment="Center" Margin="0,0,6,4" />
+                <Button Content="透明（純外框 0%）" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding SetIgnoreOpacityCommand}" CommandParameter="0" ToolTip="填色完全透明，只顯示輪廓邊線。" />
+                <Button Content="淡 25%" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding SetIgnoreOpacityCommand}" CommandParameter="25" />
+                <Button Content="標準 45%" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding SetIgnoreOpacityCommand}" CommandParameter="45" />
+                <Button Content="濃 75%" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding SetIgnoreOpacityCommand}" CommandParameter="75" />
+                <Button Content="不透明 100%" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,8,4" Command="{Binding SetIgnoreOpacityCommand}" CommandParameter="100" />
+                </WrapPanel>
         </Border>
         <Border DockPanel.Dock="Bottom" Background="{StaticResource BgPanelBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="0,1,0,0" Padding="10,4">
             <TextBlock Text="{Binding StatusText}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11.5" />

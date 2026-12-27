@@ -1,6 +1,8 @@
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Windows.Input;
+using System.Windows;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using VzAiStudio.App.Services;
 using VzAiStudio.Core.Flow;
@@ -13,7 +15,7 @@ using VzAiStudio.Core.Viewing;
 namespace VzAiStudio.App.ViewModels;
 
 /// <summary>分割訓練／測試／評估視窗狀態。耗時運算不在 UI 執行緒執行。</summary>
-public sealed class SegmentationTrainingViewModel : ViewModelBase
+public sealed partial class SegmentationTrainingViewModel : ViewModelBase
 {
     private readonly StudioSession _session;
     private readonly string _nodeId;
@@ -54,6 +56,70 @@ public sealed class SegmentationTrainingViewModel : ViewModelBase
         _labels = session.Segmentations.LoadOrCreate(project, nodeId);
         _split = session.Training.LoadSplitOrDefault(project.RootPath, nodeId);
         _infer = session.Training.LoadThresholdsOrDefault(project.RootPath, nodeId);
+        // P0-3：還原專案切片設定；沒有設定檔時改讀 model-meta.json，舊專案維持關閉。
+        var nodeDirForTiling = SegmentationTrainingService.NodeDir(project.RootPath, nodeId);
+        var savedTiling = SegmentationTileEngine.TryLoadProjectSettings(nodeDirForTiling);
+        if (savedTiling is null)
+        {
+            var metaForTiling = session.Training.TryLoadMeta(project.RootPath, nodeId);
+            if (metaForTiling is not null)
+                savedTiling = metaForTiling.GetTileSettings();
+        }
+        if (savedTiling is not null)
+        {
+            _train.EnableTiling = savedTiling.EnableTiling;
+            _train.TileWidth = savedTiling.TileWidth;
+            _train.TileHeight = savedTiling.TileHeight;
+            _train.TileOverlap = savedTiling.TileOverlap;
+            _train.ForegroundTileRatio = savedTiling.ForegroundTileRatio;
+        }
+        // P0-6：還原輸入色彩前處理設定；沒有設定檔時改讀 model-meta.json，舊專案維持標準 RGB。
+        var savedColor = SegmentationColorPreprocess.TryLoadProjectSettings(nodeDirForTiling);
+        if (savedColor is not null)
+            _train.ColorPreprocessMode = savedColor.ColorPreprocessMode;
+        else
+        {
+            var metaForColor = session.Training.TryLoadMeta(project.RootPath, nodeId);
+            if (metaForColor is not null)
+                _train.ColorPreprocessMode = SegmentationColorPreprocess.Normalize(metaForColor.ColorPreprocessMode);
+        }
+        // P0-4：還原瑕疵貼紙增強設定；舊專案沒有設定檔時維持關閉。
+        var savedCopyPaste = DefectCopyPasteAugmentor.TryLoadProjectSettings(nodeDirForTiling);
+        if (savedCopyPaste is not null)
+        {
+            _train.EnableDefectCopyPaste = savedCopyPaste.EnableDefectCopyPaste;
+            _train.CopyPasteAugmentedCopies = savedCopyPaste.CopyPasteAugmentedCopies;
+            _train.CopyPasteMinForegroundLuma = savedCopyPaste.CopyPasteMinForegroundLuma;
+        }
+        // P1-1：還原損失設定；沒有設定檔時改讀 model-meta.json，舊專案維持標準 Focal + Dice、OHEM 關閉。
+        var savedLoss = SegmentationLossSettings.TryLoadProjectSettings(nodeDirForTiling);
+        if (savedLoss is null)
+        {
+            var metaForLoss = session.Training.TryLoadMeta(project.RootPath, nodeId);
+            if (metaForLoss is not null)
+            {
+                savedLoss = new SegmentationLossSettings
+                {
+                    LossMode = metaForLoss.LossMode,
+                    TverskyAlpha = metaForLoss.TverskyAlpha,
+                    TverskyBeta = metaForLoss.TverskyBeta,
+                    UsePixelOhem = metaForLoss.UsePixelOhem,
+                    OhemTopKRatio = metaForLoss.OhemTopKRatio
+                };
+                savedLoss.Clamp();
+            }
+        }
+        if (savedLoss is not null)
+        {
+            _train.LossMode = savedLoss.Mode;
+            _train.TverskyAlpha = savedLoss.TverskyAlpha;
+            _train.TverskyBeta = savedLoss.TverskyBeta;
+            _train.UsePixelOhem = savedLoss.UsePixelOhem;
+            _train.OhemTopKRatio = savedLoss.OhemTopKRatio;
+        }
+        var existingMeta = session.Training.TryLoadMeta(project.RootPath, nodeId);
+        if (existingMeta is not null)
+            _train.Backbone = SegmentationBackboneHelper.FromWireName(existingMeta.Backbone);
         var node = FlowGraph.FindNode(project.Flow, nodeId);
         NodeTitle = (node?.DisplayName ?? "分割") + " — 訓練／測試／評估";
         foreach (var img in project.Catalog.Images)
@@ -72,6 +138,7 @@ public sealed class SegmentationTrainingViewModel : ViewModelBase
         LoadCurves();
         LoadEval();
         RecommendHint = BuildRecommendHint();
+        InitializeModelVersionAndReplayState(project);
     }
 
     public event Action<string, string>? RequestNotice;
@@ -94,6 +161,16 @@ public sealed class SegmentationTrainingViewModel : ViewModelBase
     public ICommand SplitBalanceCommand { get; private set; } = null!;
     public ICommand RecommendCommand { get; private set; } = null!;
     public ICommand ClearRecommendCommand { get; private set; } = null!;
+
+    private string _speedEstimateText = "尚未預估；點擊「預估推理速度」可於訓練前實測單張耗時與 FPS。";
+    public string SpeedEstimateText
+    {
+        get => _speedEstimateText;
+        private set { _speedEstimateText = value; OnPropertyChanged(); }
+    }
+
+    public ICommand EstimateSpeedCommand { get; private set; } = null!;
+
     public ICommand StartTrainCommand { get; private set; } = null!;
     public ICommand StopTrainCommand { get; private set; } = null!;
     public ICommand InferCommand { get; private set; } = null!;
@@ -155,7 +232,95 @@ public sealed class SegmentationTrainingViewModel : ViewModelBase
         get => (int)_train.Architecture;
         set { _train.Architecture = (SegmentationArchitecture)Math.Clamp(value, 0, 2); OnPropertyChanged(); NotifyModelUiChanged(); }
     }
+
+    public int BackboneIndex
+    {
+        get => _train.Backbone == SegmentationBackbone.RepVgg ? 1 : 0;
+        set
+        {
+            _train.Backbone = value == 1 ? SegmentationBackbone.RepVgg : SegmentationBackbone.StandardUNet;
+            OnPropertyChanged();
+            NotifyModelUiChanged();
+        }
+    }
     public bool StableTransform { get => _train.StableTransform; set { _train.StableTransform = value; OnPropertyChanged(); } }
+    public bool UseEma { get => _train.UseEma; set { _train.UseEma = value; OnPropertyChanged(); } }
+    public double EmaDecay { get => _train.EmaDecay; set { _train.EmaDecay = value; OnPropertyChanged(); } }
+    public bool KeepBestValidationCheckpoint { get => _train.KeepBestValidationCheckpoint; set { _train.KeepBestValidationCheckpoint = value; OnPropertyChanged(); } }
+
+    // ===== P0-3 高解析切片（Tiling）訓練參數 =====
+    public bool EnableTiling
+    {
+        get => _train.EnableTiling;
+        set { _train.EnableTiling = value; OnPropertyChanged(); OnPropertyChanged(nameof(TilingOptionsEnabled)); }
+    }
+    /// <summary>未勾選切片時停用切片寬高與重疊輸入。</summary>
+    public bool TilingOptionsEnabled => _train.EnableTiling;
+    public int TileWidth { get => _train.TileWidth; set { _train.TileWidth = value; OnPropertyChanged(); } }
+    public int TileHeight { get => _train.TileHeight; set { _train.TileHeight = value; OnPropertyChanged(); } }
+    public int TileOverlap { get => _train.TileOverlap; set { _train.TileOverlap = value; OnPropertyChanged(); } }
+    // ===== P0-6 輸入色彩強化 =====
+    /// <summary>「輸入色彩強化」下拉選單項目。</summary>
+    public IReadOnlyList<string> ColorPreprocessModeNames { get; } = new[] { "標準 RGB（預設）", "銹水色度強化（CIE Lab）", "螺牙週期紋理抑制（去正常牙紋）" };
+    public int ColorPreprocessModeIndex
+    {
+        get => _train.ColorPreprocessMode switch
+        {
+            SegmentationColorPreprocessMode.RustLabChroma => 1,
+            SegmentationColorPreprocessMode.ThreadPeriodicResidual => 2,
+            _ => 0
+        };
+        set
+        {
+            _train.ColorPreprocessMode = value switch
+            {
+                1 => SegmentationColorPreprocessMode.RustLabChroma,
+                2 => SegmentationColorPreprocessMode.ThreadPeriodicResidual,
+                _ => SegmentationColorPreprocessMode.StandardRgb
+            };
+            OnPropertyChanged();
+        }
+    }
+
+    // ===== P0-4 前景瑕疵貼紙（Copy-Paste）資料增強 =====
+    public bool EnableDefectCopyPaste
+    {
+        get => _train.EnableDefectCopyPaste;
+        set { _train.EnableDefectCopyPaste = value; OnPropertyChanged(); OnPropertyChanged(nameof(CopyPasteOptionsEnabled)); }
+    }
+    /// <summary>未勾選瑕疵貼紙增強時停用份數與亮度閾值輸入。</summary>
+    public bool CopyPasteOptionsEnabled => _train.EnableDefectCopyPaste;
+    public int CopyPasteAugmentedCopies { get => _train.CopyPasteAugmentedCopies; set { _train.CopyPasteAugmentedCopies = Math.Clamp(value, 1, 4); OnPropertyChanged(); } }
+    public int CopyPasteMinForegroundLuma { get => _train.CopyPasteMinForegroundLuma; set { _train.CopyPasteMinForegroundLuma = Math.Clamp(value, 0, 128); OnPropertyChanged(); } }
+
+    // ===== P1-1 損失函數模式與像素級困難樣本挖掘（OHEM） =====
+    /// <summary>「損失函數模式」下拉選單項目。</summary>
+    public IReadOnlyList<string> LossModeNames { get; } = new[] { "標準 Focal + Dice（預設）", "高召回 Focal + Tversky" };
+    public int LossModeIndex
+    {
+        get => _train.LossMode == SegmentationLossMode.FocalTversky ? 1 : 0;
+        set
+        {
+            _train.LossMode = value == 1 ? SegmentationLossMode.FocalTversky : SegmentationLossMode.FocalDice;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(TverskyOptionsEnabled));
+        }
+    }
+    /// <summary>只有選擇高召回 Focal + Tversky 時才啟用 Alpha／Beta 輸入。</summary>
+    public bool TverskyOptionsEnabled => _train.LossMode == SegmentationLossMode.FocalTversky;
+    public double TverskyAlpha { get => _train.TverskyAlpha; set { _train.TverskyAlpha = value; OnPropertyChanged(); } }
+    public double TverskyBeta { get => _train.TverskyBeta; set { _train.TverskyBeta = value; OnPropertyChanged(); } }
+    public bool UsePixelOhem
+    {
+        get => _train.UsePixelOhem;
+        set { _train.UsePixelOhem = value; OnPropertyChanged(); OnPropertyChanged(nameof(OhemOptionsEnabled)); }
+    }
+    /// <summary>未勾選 OHEM 時停用困難背景保留比例輸入。</summary>
+    public bool OhemOptionsEnabled => _train.UsePixelOhem;
+    public double OhemTopKRatio { get => _train.OhemTopKRatio; set { _train.OhemTopKRatio = value; OnPropertyChanged(); } }
+
+    private string _bestCheckpointSummary = "";
+    public string BestCheckpointSummary { get => _bestCheckpointSummary; private set => SetProperty(ref _bestCheckpointSummary, value); }
     public bool FlipV { get => _train.Geometry.FlipVertical; set { _train.Geometry.FlipVertical = value; OnPropertyChanged(); } }
     public bool FlipH { get => _train.Geometry.FlipHorizontal; set { _train.Geometry.FlipHorizontal = value; OnPropertyChanged(); } }
     public bool Rot90 { get => _train.Geometry.Rotate90; set { _train.Geometry.Rotate90 = value; OnPropertyChanged(); } }
@@ -180,7 +345,51 @@ public sealed class SegmentationTrainingViewModel : ViewModelBase
     public double RegionThreshold { get => _infer.RegionThreshold; set { _infer.RegionThreshold = value; OnPropertyChanged(); } }
     public bool AutoSplitEnabled { get => _infer.AutoSplit.Enabled; set { _infer.AutoSplit.Enabled = value; OnPropertyChanged(); } }
 
+    // ===== P0-1 連通域後處理與缺陷過濾參數（直接綁定已保存的推理設定） =====
+    public IReadOnlyList<string> MorphologyNames { get; } = ["不套用", "開運算（去雜點）", "閉運算（補細縫）", "先開後閉", "先閉後開"];
+    public int MorphologyIndex { get => (int)_infer.MorphologyOperation; set { _infer.MorphologyOperation = (SegmentationMorphologyOperation)Math.Clamp(value, 0, 4); OnPropertyChanged(); } }
+    public int MorphologyRadius { get => _infer.MorphologyRadius; set { _infer.MorphologyRadius = value; OnPropertyChanged(); } }
+    public int PostMinArea { get => _infer.MinArea; set { _infer.MinArea = value; OnPropertyChanged(); } }
+    public int PostMaxArea { get => _infer.MaxArea; set { _infer.MaxArea = value; OnPropertyChanged(); } }
+    public double MinMeanConfidence { get => _infer.MinMeanConfidence; set { _infer.MinMeanConfidence = value; OnPropertyChanged(); } }
+    public double MinAspectRatio { get => _infer.MinAspectRatio; set { _infer.MinAspectRatio = value; OnPropertyChanged(); } }
+    public double PostMaxAspectRatio { get => _infer.MaxAspectRatio; set { _infer.MaxAspectRatio = value; OnPropertyChanged(); } }
+    public double MinBackgroundGrayDiff { get => _infer.MinBackgroundGrayDiff; set { _infer.MinBackgroundGrayDiff = value; OnPropertyChanged(); } }
+
+    /// <summary>顯示「已過濾」區域開關；切換時只重畫疊圖與清單，不改變判定。</summary>
+    public bool ShowFilteredRegions
+    {
+        get => _infer.ShowFilteredRegions;
+        set
+        {
+            _infer.ShowFilteredRegions = value;
+            OnPropertyChanged();
+            RefreshPostResult(save: true);
+        }
+    }
+
+    private int _postImageIndex;
+    public int PostImageIndex
+    {
+        get => _postImageIndex;
+        set
+        {
+            if (SetProperty(ref _postImageIndex, value))
+                RefreshPostResult(save: false);
+        }
+    }
+
+    private string _postResultSummary = "尚未檢視後處理結果。請先執行推理，再選擇影像。";
+    public string PostResultSummary { get => _postResultSummary; private set => SetProperty(ref _postResultSummary, value); }
+
+    private BitmapSource? _postPreview;
+    public BitmapSource? PostPreview { get => _postPreview; private set => SetProperty(ref _postPreview, value); }
+
+    public ObservableCollection<string> PostRegionRows { get; } = new();
+    public ICommand? RefreshPostResultCommand { get; private set; }
+
     public IReadOnlyList<string> ArchitectureNames { get; } = ["小缺陷模型（SmallDefect）", "綜合模型（Comprehensive）", "對比模型（Contrast，需雙圖）"];
+    public IReadOnlyList<string> BackboneNames { get; } = ["標準 UNet（預設）", "可重參數化 RepVGG（推論單卷積融合）"];
     public IReadOnlyList<string> InferModeNames { get; } = ["快速啟動", "極速推理（高精度）", "極速推理"];
     public IReadOnlyList<string> SplitModeNames { get; } = ["比例劃分", "數量劃分", "自動類間均衡"];
     public IReadOnlyList<string> ScopeNames { get; } = ["所有", "名稱檢索", "視圖 Tag", "圖像 Tag", "訓練集", "測試集"];
@@ -208,12 +417,16 @@ public sealed class SegmentationTrainingViewModel : ViewModelBase
         SplitBalanceCommand = new RelayCommand(() => ApplySplit(DatasetSplitMode.ClassBalance));
         RecommendCommand = new RelayCommand(Recommend);
         ClearRecommendCommand = new RelayCommand(ClearRecommend);
+        EstimateSpeedCommand = new RelayCommand(() => _ = EstimateSpeedAsync(), () => !_busy);
         StartTrainCommand = new RelayCommand(() => _ = StartTrainAsync(), () => !_busy);
         StopTrainCommand = new RelayCommand(() => _stopRequested = true);
         InferCommand = new RelayCommand(() => _ = InferAsync(), () => !_busy);
         RecalcCommand = new RelayCommand(RecalcThresholds);
+        RefreshPostResultCommand = new RelayCommand(() => RefreshPostResult(save: true));
         SaveAsLabelCommand = new RelayCommand(SaveAsLabel);
         EvaluateCommand = new RelayCommand(Evaluate);
+        BindEvaluationUpgradeCommands();
+        BindAutoSearchCommands();
         JumpCorrectCommand = new RelayCommand(() => Jump(_eval?.Aggregate.CorrectImageIds, "正確預測"));
         JumpWrongCommand = new RelayCommand(() => Jump(_eval?.Aggregate.WrongImageIds, "錯誤預測"));
         JumpMissCommand = new RelayCommand(() => Jump(_eval?.Aggregate.MissImageIds, "漏檢"));
@@ -283,6 +496,44 @@ public sealed class SegmentationTrainingViewModel : ViewModelBase
         StatusText = "已清空訓練推薦集。";
     }
 
+
+    /// <summary>P2-2：訓練前以目前參數執行真實原生前向速度預估（背景執行，不卡 UI、不寫檔）。</summary>
+    private async Task EstimateSpeedAsync()
+    {
+        if (_busy)
+            return;
+        var project = RequireProject();
+        _busy = true;
+        System.Windows.Input.CommandManager.InvalidateRequerySuggested();
+        SpeedEstimateText = "正在背景執行原生前向速度實測（含 Conv+BN 融合），請稍候…";
+        StatusText = "正在預估監督分割推理速度…";
+        try
+        {
+            var firstImg = project.Catalog.Images.FirstOrDefault(i => i.Width > 0 && i.Height > 0);
+            int sampleW = firstImg?.Width ?? 512;
+            int sampleH = firstImg?.Height ?? 512;
+            int numClasses = Math.Max(2, _labels.Palette.Classes.Count + 1);
+            var cfg = _train;
+
+            var estimator = new InferenceSpeedEstimatorService();
+            var res = await Task.Run(() => estimator.EstimateSegmentation(cfg, sampleW, sampleH, numClasses));
+            SpeedEstimateText = res.SummaryText;
+            StatusText = res.Success
+                ? $"推理速度預估完成：單次 {res.MedianMs:F2} ms" + (res.TilingEnabled ? $"（{res.TileCount} 片整圖約 {res.EstimatedFullImageMs:F1} ms）" : $"（約 {res.Fps:F1} FPS）")
+                : res.ErrorMessage;
+        }
+        catch (Exception ex)
+        {
+            SpeedEstimateText = "預估失敗：" + ex.Message;
+            StatusText = SpeedEstimateText;
+        }
+        finally
+        {
+            _busy = false;
+            System.Windows.Input.CommandManager.InvalidateRequerySuggested();
+        }
+    }
+
     private async Task StartTrainAsync()
     {
         var project = RequireProject();
@@ -298,13 +549,17 @@ public sealed class SegmentationTrainingViewModel : ViewModelBase
         try
         {
             var samples = await Task.Run(() => BuildTrainSamples(project));
+            var valSamples = await Task.Run(() => BuildValidationSamples(project));
+            var replayPool = await Task.Run(() => BuildReplayPoolIfNeeded(project, samples));
             if (samples.Count == 0)
             {
                 RequestNotice?.Invoke("訓練", "沒有可用的訓練樣本。請先完成資料劃分與標注。");
                 return;
             }
 
-            StatusText = "正在呼叫 LibTorch 訓練…";
+            StatusText = valSamples.Count > 0
+                ? $"正在呼叫 LibTorch 訓練（訓練 {samples.Count} 張／驗證 {valSamples.Count} 張）…"
+                : $"正在呼叫 LibTorch 訓練（訓練 {samples.Count} 張，無驗證集）…";
             CurvePoints.Clear();
             var result = await Task.Run(() => _session.Training.Train(
                 project, _nodeId, _train, samples,
@@ -324,7 +579,8 @@ public sealed class SegmentationTrainingViewModel : ViewModelBase
                         CurveSummary = $"即時曲線：第 {epoch}/{total} 輪  Loss={loss:0.####}";
                         RequestRefreshCurves?.Invoke();
                     });
-                }));
+                },
+                validationSamples: valSamples, replaySamplePool: replayPool));
             if (!result.Success)
             {
                 RequestNotice?.Invoke("訓練失敗", result.Message);
@@ -334,7 +590,8 @@ public sealed class SegmentationTrainingViewModel : ViewModelBase
 
             LoadCurves();
             RecommendHint = BuildRecommendHint();
-            StatusText = "訓練完成，已寫入真實曲線與權重。";
+            RefreshModelVersions();
+            StatusText = "訓練完成，已寫入真實曲線、權重與模型版本快照。";
         }
         catch (Exception ex)
         {
@@ -484,6 +741,7 @@ public sealed class SegmentationTrainingViewModel : ViewModelBase
             $"{r.SplitName}：像素召回 {r.PixelRecall:P1} 精確率 {r.PixelPrecision:P1} 標注數 {r.LabeledCount} 召回數 {r.RecalledCount} 區域精確率 {r.RegionPrecision:P1} 區域召回率 {r.RegionRecall:P1}"));
         TimingText = $"總耗時 {_eval.Timing.TotalMs:0} ms；單圖平均 {_eval.Timing.ImageAvgMs:0}／最大 {_eval.Timing.ImageMaxMs:0} ms；單輪平均 {_eval.Timing.EpochAvgMs:0}／最大 {_eval.Timing.EpochMaxMs:0} ms";
         RebuildMatrix();
+        RefreshDetailedEvaluation();
         StatusText = "已更新評估。";
     }
 
@@ -585,6 +843,18 @@ public sealed class SegmentationTrainingViewModel : ViewModelBase
     private List<SegmentationTrainSample> BuildTrainSamples(OpenProjectState project)
     {
         var ids = _split.TrainImageIds.Count > 0 ? _split.TrainImageIds : project.Catalog.Images.Select(i => i.Id).ToList();
+        return BuildSamplesForIds(project, ids);
+    }
+
+    private List<SegmentationTrainSample> BuildValidationSamples(OpenProjectState project)
+    {
+        if (_split.TestImageIds.Count == 0)
+            return [];
+        return BuildSamplesForIds(project, _split.TestImageIds);
+    }
+
+    private List<SegmentationTrainSample> BuildSamplesForIds(OpenProjectState project, IReadOnlyList<string> ids)
+    {
         var list = new List<SegmentationTrainSample>();
         foreach (var id in ids)
         {
@@ -651,6 +921,20 @@ public sealed class SegmentationTrainingViewModel : ViewModelBase
         var eval = _session.Training.TryLoadEval(project.RootPath, _nodeId);
         if (eval is not null)
             TimingText = $"總耗時 {eval.Timing.TotalMs:0} ms；單輪平均 {eval.Timing.EpochAvgMs:0}／最大 {eval.Timing.EpochMaxMs:0} ms";
+        var meta = _session.Training.TryLoadMeta(project.RootPath, _nodeId);
+        if (meta is not null && meta.BestEpoch > 0)
+        {
+            var srcLabel = string.Equals(meta.BestWeightSource, "ema", StringComparison.OrdinalIgnoreCase) ? "EMA 平滑權重" : "原始權重";
+            BestCheckpointSummary = meta.BestValLoss.HasValue
+                ? $"已採用最佳檢查點：第 {meta.BestEpoch} 輪（{srcLabel}）  最佳驗證損失={meta.BestValLoss.Value:0.####}" +
+                  (meta.BestValDice.HasValue ? $"  驗證 Dice={meta.BestValDice.Value:0.###}" : "") +
+                  $"  驗證樣本={meta.ValidationSampleCount} 張"
+                : $"最終權重：第 {meta.BestEpoch} 輪（{srcLabel}，無驗證集）";
+        }
+        else
+        {
+            BestCheckpointSummary = "";
+        }
     }
 
     private void LoadEval()
@@ -711,8 +995,117 @@ public sealed class SegmentationTrainingViewModel : ViewModelBase
     }
 
     private readonly HashSet<string> _mergeWarnings = new(StringComparer.Ordinal);
-}
+    /// <summary>
+    /// P0-1：依目前參數對選定影像的推理快取重算後處理，並如實畫出有效缺陷與已過濾區域。
+    /// 沒有快取時誠實提示，不產生假框。
+    /// </summary>
+    private void RefreshPostResult(bool save)
+    {
+        var project = _session.ActiveProject;
+        PostRegionRows.Clear();
+        PostPreview = null;
+        if (project is null)
+            return;
+        if (PostImageIndex < 0 || PostImageIndex >= project.Catalog.Images.Count)
+        {
+            PostResultSummary = "請選擇要檢視的影像。";
+            return;
+        }
 
+        var image = project.Catalog.Images[PostImageIndex];
+        try
+        {
+            _infer.FeatureThresholds = FeatureRows.ToList();
+            _infer.Clamp();
+            if (save)
+                _session.Training.SaveThresholds(project.RootPath, _nodeId, _infer);
+
+            if (!_session.Training.HasPrediction(project.RootPath, _nodeId, image.Id))
+            {
+                PostResultSummary = $"{image.FileName}：沒有推理快取，無法顯示後處理結果。請先執行推理。";
+                return;
+            }
+
+            var applied = _session.Training.RecalcFromCache(project.RootPath, _nodeId, image.Id, _infer);
+            var names = _labels.Palette.Classes.ToDictionary(c => c.Id, c => c.Name);
+            string Name(byte id) => names.TryGetValue(id, out var n) ? n : $"類別{id}";
+            string Metrics(PredictedRegion r) =>
+                $"面積 {r.Area}／平均信心 {r.Score:0.###}／長寬比 {r.AspectRatio:0.##}" +
+                (r.BackgroundGrayDiff >= 0 ? $"／背景灰階差 {r.BackgroundGrayDiff:0.##}" : "");
+
+            foreach (var r in applied.Regions)
+                PostRegionRows.Add($"有效缺陷｜{Name(r.ClassId)}｜位置 ({r.MinX},{r.MinY})｜{Metrics(r)}");
+            if (_infer.ShowFilteredRegions)
+                foreach (var r in applied.FilteredRegions)
+                    PostRegionRows.Add($"已過濾｜{Name(r.ClassId)}｜位置 ({r.MinX},{r.MinY})｜{Metrics(r)}｜原因：{r.FilterReason}");
+
+            string judge = applied.Regions.Count == 0 ? "OK" : "NG";
+            PostResultSummary = $"{image.FileName}：有效缺陷 {applied.Regions.Count} 個，已過濾 {applied.FilteredRegions.Count} 個，判定 {judge}（依有效缺陷計算）。" +
+                (!_infer.ShowFilteredRegions && applied.FilteredRegions.Count > 0 ? "（已關閉「已過濾」顯示）" : "") +
+                (applied.BackgroundGrayDiffSkipped ? "背景灰階差：讀不到同尺寸原圖灰階，已略過此條件。" : "");
+
+            var path = ProjectService.ResolveImagePath(project.RootPath, image);
+            if (File.Exists(path))
+            {
+                var rgb = RgbImageBufferConverter.FromBitmap(_loader.LoadFullImage(path));
+                PostPreview = BuildPostPreview(rgb.Rgb, rgb.Width, rgb.Height, applied, _infer.ShowFilteredRegions);
+            }
+        }
+        catch (Exception ex)
+        {
+            PostResultSummary = "後處理結果檢視失敗：" + ex.Message;
+        }
+    }
+
+    /// <summary>畫出原圖疊加：有效缺陷紅色半透明；已過濾區域灰色半透明＋灰色虛線外接框與「已過濾」文字。</summary>
+    private static BitmapSource BuildPostPreview(byte[] rgb, int width, int height, ThresholdApplyResult applied, bool showFiltered)
+    {
+        var visual = new System.Windows.Media.DrawingVisual();
+        using (var dc = visual.RenderOpen())
+        {
+            var baseBmp = RgbImageBufferConverter.ToBitmap(new VzAiStudio.Core.Segmentation.RgbImageBuffer(width, height, rgb, false));
+            dc.DrawImage(baseBmp, new Rect(0, 0, width, height));
+
+            var red = new SolidColorBrush(Color.FromArgb(110, 230, 40, 40));
+            red.Freeze();
+            for (int y = 0; y < height; y++)
+            {
+                int x = 0;
+                while (x < width)
+                {
+                    if (applied.Mask[y * width + x] == 0) { x++; continue; }
+                    int start = x;
+                    while (x < width && applied.Mask[y * width + x] != 0) x++;
+                    dc.DrawRectangle(red, null, new Rect(start, y, x - start, 1));
+                }
+            }
+
+            if (showFiltered)
+            {
+                var grayPen = new Pen(new SolidColorBrush(Color.FromRgb(170, 170, 170)), 1) { DashStyle = DashStyles.Dash };
+                grayPen.Freeze();
+                var grayFill = new SolidColorBrush(Color.FromArgb(90, 150, 150, 150));
+                grayFill.Freeze();
+                var typeface = new Typeface("Microsoft JhengHei");
+                foreach (var r in applied.FilteredRegions)
+                {
+                    foreach (var idx in r.PixelIndices)
+                        dc.DrawRectangle(grayFill, null, new Rect(idx % width, idx / width, 1, 1));
+                    var rect = new Rect(r.MinX - 1, r.MinY - 1, r.MaxX - r.MinX + 3, r.MaxY - r.MinY + 3);
+                    dc.DrawRectangle(null, grayPen, rect);
+                    var text = new FormattedText("已過濾：" + r.FilterReason, System.Globalization.CultureInfo.GetCultureInfo("zh-TW"),
+                        FlowDirection.LeftToRight, typeface, Math.Max(9, width / 60.0), Brushes.LightGray, 1.0);
+                    dc.DrawText(text, new Point(r.MinX, Math.Max(0, r.MinY - text.Height)));
+                }
+            }
+        }
+
+        var target = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+        target.Render(visual);
+        target.Freeze();
+        return target;
+    }
+}
 public sealed class ConfusionCellItem
 {
     public string GroundTruth { get; set; } = "";

@@ -65,12 +65,16 @@ public partial class SegmentationWindow : Window
                 SegmentationCanvasToolKind.SmartBackground => SegmentationCanvasTool.SmartBackground,
                 SegmentationCanvasToolKind.Eraser => SegmentationCanvasTool.Eraser,
                 SegmentationCanvasToolKind.Pan => SegmentationCanvasTool.Pan,
+                SegmentationCanvasToolKind.EdgeSnapBox => SegmentationCanvasTool.EdgeSnapBox,
+                SegmentationCanvasToolKind.EdgeSnapPoint => SegmentationCanvasTool.EdgeSnapPoint,
                 _ => SegmentationCanvasTool.CircleBrush
             };
             _vm.StatusText = "目前工具：" + SegmentationToolDisplayNames.GetDisplayName(tool.ToString());
             UpdateToolHighlight();
         };
         Canvas.DocumentEdited += () => _vm.NotifyCanvasEdited();
+        Canvas.EdgeSnapBoxSelected += rect => _vm.PreviewEdgeSnapBox(rect);
+        Canvas.EdgeSnapPointClicked += pt => _vm.PreviewEdgeSnapPoint(pt.X, pt.Y);
         Canvas.StatusHint += hint => _vm.StatusText = hint;
         Loaded += (_, _) =>
         {
@@ -113,7 +117,9 @@ public partial class SegmentationWindow : Window
             (ToolSmartForegroundButton, SegmentationCanvasTool.SmartForeground),
             (ToolSmartBackgroundButton, SegmentationCanvasTool.SmartBackground),
             (ToolEraserButton, SegmentationCanvasTool.Eraser),
-            (ToolPanButton, SegmentationCanvasTool.Pan)
+            (ToolPanButton, SegmentationCanvasTool.Pan),
+            (ToolEdgeSnapBoxButton, SegmentationCanvasTool.EdgeSnapBox),
+            (ToolEdgeSnapPointButton, SegmentationCanvasTool.EdgeSnapPoint)
         ];
         foreach (var (button, tool) in tools)
             button.Style = Canvas.Tool == tool ? active : normal;
@@ -155,11 +161,23 @@ public partial class SegmentationWindow : Window
         }
         else if (e.Key == Key.Enter)
         {
-            Canvas.FinishPolyline();
+            // 有貼邊預覽時，Enter 代表「套用貼邊」；否則維持原本完成多邊形的行為。
+            if (_vm.HasEdgeSnapPreview)
+            {
+                _vm.ApplyEdgeSnap();
+                Canvas.CancelPreview();
+            }
+            else
+            {
+                Canvas.FinishPolyline();
+            }
+
             e.Handled = true;
         }
         else if (e.Key == Key.Escape)
         {
+            // Esc 同時清除多邊形預覽與貼邊預覽；貼邊預覽取消時不改動正式標注。
+            _vm.CancelEdgeSnap();
             Canvas.CancelPreview();
             e.Handled = true;
         }

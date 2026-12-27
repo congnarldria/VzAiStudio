@@ -148,4 +148,9 @@ EngineResult infer_vlm_adapter(
     int channels);
 EngineResult run_vlm_adapter_self_test(const std::string& work_dir);
 
+
+EngineResult benchmark_inference_speed(const std::string& config_json);
+EngineResult benchmark_segmentation_speed(const std::string& config_json);
+EngineResult benchmark_detection_speed(const std::string& config_json);
+
 }  // namespace vz

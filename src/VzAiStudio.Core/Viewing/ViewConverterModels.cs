@@ -167,6 +167,56 @@ public sealed class ViewFilterSource
     public List<string> NgClassIds { get; set; } = new();
 }
 
+/// <summary>
+/// 跟隨上游幾何匹配（geometry-match）或定位（location）自動轉正對齊 ROI 設定。
+/// 啟用後，推論與視圖套用時會依上游目標中心 (Cx, Cy) 與旋轉角 AngleDeg 補償旋轉並裁切標準視圖，
+/// 同時保留完整 2D 仿射矩陣供下游分割結果精準反投影回原圖座標。
+/// </summary>
+public sealed class ViewLocationAlignSettings
+{
+    public bool Enabled { get; set; }
+    public bool CompensateRotation { get; set; } = true;
+    public bool CompensateScale { get; set; } = true;
+    public double ReferenceAngleDeg { get; set; }
+    public double ExtraAngleDeg { get; set; }
+    public ViewAlignmentRoiMode RoiMode { get; set; } = ViewAlignmentRoiMode.AutoFromMatch;
+    public double RoiWidth { get; set; } = 256;
+    public double RoiHeight { get; set; } = 256;
+    public double SizeScale { get; set; } = 1.0;
+    public double OffsetX { get; set; }
+    public double OffsetY { get; set; }
+    public double MinScore { get; set; }
+    public int MaxTargets { get; set; }
+    public bool PreferPoseOverRawPoints { get; set; } = true;
+
+    public void Clamp()
+    {
+        RoiWidth = Math.Clamp(RoiWidth, ViewGeometry.MinViewSize, ViewImageCropper.MaxOutputSide);
+        RoiHeight = Math.Clamp(RoiHeight, ViewGeometry.MinViewSize, ViewImageCropper.MaxOutputSide);
+        SizeScale = Math.Clamp(SizeScale, 0.1, 10.0);
+        MinScore = Math.Clamp(MinScore, 0.0, 1.0);
+        MaxTargets = Math.Clamp(MaxTargets, 0, 256);
+    }
+
+    public ViewLocationAlignSettings Clone() => new()
+    {
+        Enabled = Enabled,
+        CompensateRotation = CompensateRotation,
+        CompensateScale = CompensateScale,
+        ReferenceAngleDeg = ReferenceAngleDeg,
+        ExtraAngleDeg = ExtraAngleDeg,
+        RoiMode = RoiMode,
+        RoiWidth = RoiWidth,
+        RoiHeight = RoiHeight,
+        SizeScale = SizeScale,
+        OffsetX = OffsetX,
+        OffsetY = OffsetY,
+        MinScore = MinScore,
+        MaxTargets = MaxTargets,
+        PreferPoseOverRawPoints = PreferPoseOverRawPoints
+    };
+}
+
 /// <summary>專案內 views/{nodeId}.vzview.json。</summary>
 public sealed class ViewConverterDocument
 {
@@ -177,6 +227,7 @@ public sealed class ViewConverterDocument
     public Dictionary<string, ImageViewState> Images { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public ViewFilterSettings Filter { get; set; } = new();
     public AutoSplitSettings AutoSplit { get; set; } = new();
+    public ViewLocationAlignSettings LocationAlign { get; set; } = new();
     public List<AppliedViewSnapshot> LastApplied { get; set; } = new();
     public bool Applied { get; set; }
 
@@ -197,6 +248,7 @@ public sealed class ViewConverterDocument
                 StringComparer.OrdinalIgnoreCase),
             Filter = Filter.Clone(),
             AutoSplit = AutoSplit.Clone(),
+            LocationAlign = (LocationAlign ?? new ViewLocationAlignSettings()).Clone(),
             LastApplied = LastApplied.Select(s => new AppliedViewSnapshot
             {
                 ImageId = s.ImageId,

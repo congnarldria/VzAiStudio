@@ -212,6 +212,20 @@ int read_completed_epochs(const std::string& output_dir) {
     return err.empty() ? js.get_int("completedEpochs", 0) : 0;
 }
 
+std::string previous_curves_json(const std::string& output_dir) {
+    auto path = utf8_to_path(output_dir) / "resume-meta.json";
+    if (!fs::exists(path)) return "[]";
+    std::ifstream in(path);
+    std::stringstream ss; ss << in.rdbuf();
+    std::string s = ss.str();
+    auto pos = s.find("\"curves\"");
+    if (pos == std::string::npos) return "[]";
+    auto lb = s.find('[', pos);
+    auto rb = s.rfind(']');
+    if (lb == std::string::npos || rb == std::string::npos || rb <= lb) return "[]";
+    return s.substr(lb, rb - lb + 1);
+}
+
 void write_center(const std::string& path, const torch::Tensor& center) {
     auto cpu = center.to(torch::kCPU).contiguous();
     std::ofstream out(utf8_to_path(path));
@@ -277,6 +291,10 @@ EngineResult train_unsuper_cls(
         if (!choice.ok) { result.code = 1; result.error = choice.error; return result; }
         fs::create_directories(utf8_to_path(output_dir));
         int in_ch = (cfg.channel_mode == "Gray" || cfg.channel_mode == "Grayscale") ? 1 : 3;
+        // 先決定本次訓練的亂數種子，並在建構模型（權重初始化）之前固定 LibTorch 亂數產生器，
+        // 確保相同 Seed 的權重初始化可重現；此種子同時沿用給下方資料增強／洗牌的 std::mt19937。
+        unsigned seed = cfg.seed == 0 ? 23u : static_cast<unsigned>(cfg.seed);
+        apply_training_seed(static_cast<uint64_t>(seed));
         auto model = UnsuperClsNet(in_ch, cfg.architecture);
         model->to(choice.device);
         convert_floating_dtype(*model, torch::kFloat32);
@@ -291,11 +309,18 @@ EngineResult train_unsuper_cls(
             start_epoch = read_completed_epochs(output_dir);
         }
         model->train();
-        std::mt19937 rng(cfg.seed == 0 ? 23u : static_cast<unsigned>(cfg.seed));
+        std::mt19937 rng(seed);
         int target = start_epoch + cfg.epochs;
         double last_loss = 0;
         std::ostringstream curve;
-        curve << "[";
+        std::string prev = cfg.resume ? previous_curves_json(output_dir) : "[]";
+        bool first_new = true;
+        if (prev.size() >= 2 && prev.front() == '[' && prev.back() == ']') {
+            curve << prev.substr(0, prev.size() - 1);
+            if (prev.size() > 2) first_new = false;
+        } else {
+            curve << "[";
+        }
         int finished = start_epoch;
         for (int epoch = start_epoch; epoch < target; ++epoch) {
             if (stop_flag && *stop_flag) break;
@@ -319,44 +344,50 @@ EngineResult train_unsuper_cls(
                 epoch_loss += loss.item<double>();
                 ++steps;
             }
+            if (steps == 0 && stop_flag && *stop_flag) break;
             last_loss = steps ? epoch_loss / steps : 0;
             finished = epoch + 1;
-            if (epoch > start_epoch) curve << ",";
+            if (!first_new) curve << ",";
+            first_new = false;
             curve << "{\"epoch\":" << finished << ",\"loss\":" << last_loss << ",\"pixelRecall\":0,\"pixelPrecision\":0}";
             if (progress) progress(finished, target, last_loss, 0, 0, "{}", user);
         }
         curve << "]";
 
-        model->eval();
-        torch::NoGradGuard no_grad;
-        torch::Tensor center;
-        int n = 0;
-        for (const auto& s : samples) {
-            auto input = sample_to_input(s, cfg.input_w, cfg.input_h).unsqueeze(0).to(choice.device);
-            auto feat = model->encode(input).mean({2, 3}).squeeze(0);
-            center = n == 0 ? feat : center + feat;
-            ++n;
-        }
-        if (n > 0) center = center / static_cast<double>(n);
-        write_center(path_to_utf8(utf8_to_path(output_dir) / "latent-center.json"), center);
-
-        save_module(model, cfg.weights_out);
-        { std::ofstream out(utf8_to_path(cfg.optimizer_out), std::ios::binary); if (!out) throw std::runtime_error(std::string("無法寫入最佳化器：") + cfg.optimizer_out); torch::save(optimizer, out); }
+        bool saved_checkpoint = (finished > start_epoch);
         auto t1 = std::chrono::steady_clock::now();
         double total_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
-        std::ostringstream resume;
-        resume << "{\"format\":\"vzresume\",\"completedEpochs\":" << finished << ",\"targetEpochs\":" << target
-               << ",\"seed\":" << cfg.seed << ",\"device\":\"" << json_escape(device_name(choice.device))
-               << "\",\"architecture\":\"" << json_escape(cfg.architecture)
-               << "\",\"weightsFile\":\"model.vzucls.pt\",\"optimizerFile\":\"optim.vzucls.pt\",\"curves\":" << curve.str() << "}";
-        { std::ofstream rf(utf8_to_path(output_dir) / "resume-meta.json"); rf << resume.str(); }
-        std::ostringstream meta;
-        meta << "{\"format\":\"vzmodel\",\"architecture\":\"" << json_escape(cfg.architecture)
-             << "\",\"inputWidth\":" << cfg.input_w << ",\"inputHeight\":" << cfg.input_h
-             << ",\"weightsFile\":\"model.vzucls.pt\",\"centerFile\":\"latent-center.json\"}";
-        { std::ofstream mf(utf8_to_path(output_dir) / "model-meta.json"); mf << meta.str(); }
+        if (saved_checkpoint) {
+            model->eval();
+            torch::NoGradGuard no_grad;
+            torch::Tensor center;
+            int n = 0;
+            for (const auto& s : samples) {
+                auto input = sample_to_input(s, cfg.input_w, cfg.input_h).unsqueeze(0).to(choice.device);
+                auto feat = model->encode(input).mean({2, 3}).squeeze(0);
+                center = n == 0 ? feat : center + feat;
+                ++n;
+            }
+            if (n > 0) center = center / static_cast<double>(n);
+            write_center(path_to_utf8(utf8_to_path(output_dir) / "latent-center.json"), center);
+
+            save_module(model, cfg.weights_out);
+            { std::ofstream out(utf8_to_path(cfg.optimizer_out), std::ios::binary); if (!out) throw std::runtime_error(std::string("無法寫入最佳化器：") + cfg.optimizer_out); torch::save(optimizer, out); }
+            std::ostringstream resume;
+            resume << "{\"format\":\"vzresume\",\"completedEpochs\":" << finished << ",\"targetEpochs\":" << target
+                   << ",\"seed\":" << cfg.seed << ",\"device\":\"" << json_escape(device_name(choice.device))
+                   << "\",\"architecture\":\"" << json_escape(cfg.architecture)
+                   << "\",\"weightsFile\":\"model.vzucls.pt\",\"optimizerFile\":\"optim.vzucls.pt\",\"curves\":" << curve.str() << "}";
+            { std::ofstream rf(utf8_to_path(output_dir) / "resume-meta.json"); rf << resume.str(); }
+            std::ostringstream meta;
+            meta << "{\"format\":\"vzmodel\",\"architecture\":\"" << json_escape(cfg.architecture)
+                 << "\",\"inputWidth\":" << cfg.input_w << ",\"inputHeight\":" << cfg.input_h
+                 << ",\"weightsFile\":\"model.vzucls.pt\",\"centerFile\":\"latent-center.json\"}";
+            { std::ofstream mf(utf8_to_path(output_dir) / "model-meta.json"); mf << meta.str(); }
+        }
         std::ostringstream os;
         os << "{\"ok\":true,\"stopped\":" << ((stop_flag && *stop_flag) ? "true" : "false")
+           << ",\"savedCheckpoint\":" << (saved_checkpoint ? "true" : "false")
            << ",\"epochsFinished\":" << finished << ",\"targetEpochs\":" << target
            << ",\"lastLoss\":" << last_loss << ",\"totalMs\":" << total_ms
            << ",\"device\":\"" << json_escape(device_name(choice.device))

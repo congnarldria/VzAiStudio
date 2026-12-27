@@ -120,7 +120,7 @@ public static class FactoryStatDimensions
 {
     public static IReadOnlyList<string> ForType(string typeId) => typeId switch
     {
-        "segment" or "measurement" or "blob-analysis" => ["類別", "位置", "面積", "長邊", "短邊"],
+        "segment" or "measurement" or "blob-analysis" or "region-calc" or "custom-region" => ["類別", "位置", "面積", "長邊", "短邊"],
         "unsuper-segment" or "el-unsuper-segment" => ["位置", "面積", "長邊", "短邊"],
         "location" or "geometry-match" => ["類別", "位置", "寬度", "高度", "角度"],
         "assembly-check" or "el-assembly-check" => ["類別", "位置", "寬度", "高度", "角度"],

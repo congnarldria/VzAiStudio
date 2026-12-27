@@ -19,6 +19,15 @@ public sealed class ModulePackageManifest
     public bool IncludeLabels { get; set; }
     public bool IncludeRendered { get; set; }
     public List<ModulePackageImageEntry> Images { get; set; } = new();
+
+    /// <summary>渲染圖格式（目前固定為 PNG，標準無損格式）。</summary>
+    public string RenderedFormat { get; set; } = "";
+
+    /// <summary>渲染圖說明。</summary>
+    public string RenderedNote { get; set; } = "";
+
+    /// <summary>每張影像的渲染圖紀錄（是否疊加標注／推理結果、無疊加原因）。</summary>
+    public List<ModulePackageRenderedEntry> Rendered { get; set; } = new();
 }
 
 public sealed class ModulePackageImageEntry
@@ -96,9 +105,14 @@ public sealed class ModuleDataPackageService
 
         if (options.IncludeRendered)
         {
-            var predDir = Path.Combine(project.RootPath, StudioFormat.ModelsFolderName, nodeId, StudioFormat.PredictionsFolderName);
-            if (Directory.Exists(predDir))
-                CopyDirectory(predDir, Path.Combine(work, "rendered"));
+            // 真實渲染圖：原圖疊加該模組的標注與推理結果，輸出可獨立檢視的 PNG（不再只是複製推理快取二進位檔）。
+            var renderedDir = Path.Combine(work, "rendered");
+            manifest.Rendered = new ModuleRenderExportService().ExportRendered(project, nodeId, typeId, renderedDir);
+            manifest.RenderedFormat = "png";
+            int overlay = manifest.Rendered.Count(r => r.HasLabelOverlay || r.HasPredictionOverlay);
+            int plain = manifest.Rendered.Count(r => !string.IsNullOrEmpty(r.RenderedFile) && !r.HasLabelOverlay && !r.HasPredictionOverlay);
+            int missing = manifest.Rendered.Count(r => string.IsNullOrEmpty(r.RenderedFile));
+            manifest.RenderedNote = $"rendered/ 內為 PNG 渲染圖：原圖疊加此模組的標注與推理結果。有疊加 {overlay} 張、無標注也無推理結果而輸出原圖副本 {plain} 張、未產生 {missing} 張。";
         }
 
         JsonFileStore.Write(Path.Combine(work, "manifest.json"), manifest);

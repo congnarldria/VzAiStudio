@@ -6,6 +6,7 @@ using VzAiStudio.Core.Location;
 using VzAiStudio.Core.Segmentation;
 using VzAiStudio.Core.Services;
 using VzAiStudio.Core.Training;
+using VzAiStudio.Core.Viewing;
 
 namespace VzAiStudio.App.ViewModels;
 
@@ -107,16 +108,58 @@ public sealed class LocationTrainingViewModel : ViewModelBase
     {
         var project = _session.ActiveProject;
         if (project is null || project.Catalog.Images.Count == 0) return;
-        var image = project.Catalog.Images[0];
-        var bmp = _loader.LoadFullImage(ProjectService.ResolveImagePath(project.RootPath, image));
-        var rgb = RgbImageBufferConverter.FromBitmap(bmp);
         StatusText = "推理中…";
-        var result = await Task.Run(() => _session.LocationTraining.Infer(project.RootPath, _nodeId, _train, _infer, rgb.Rgb, rgb.Width, rgb.Height, 3));
-        StatusText = result.Success ? "推理完成。" : result.Message;
-        if (!result.Success)
-            RequestNotice?.Invoke("定位推理", result.Message);
-        else
-            EvalSummary = result.Json;
+        // 逐張推理並把每張影像的真實推理點存成推理快取，
+        // 讓標注視窗的「保存測試結果為標注」能依目前影像讀回結果。
+        int ok = 0, fail = 0, points = 0;
+        string lastJson = "";
+        string lastError = "";
+        foreach (var image in project.Catalog.Images)
+        {
+            var path = ProjectService.ResolveImagePath(project.RootPath, image);
+            if (!File.Exists(path)) { fail++; continue; }
+            try
+            {
+                var bmp = _loader.LoadFullImage(path);
+                var rgb = RgbImageBufferConverter.FromBitmap(bmp);
+                var targets = UpstreamViewResolver.ResolveExecutionTargets(
+                    project.Flow, _nodeId, image.Id, vcId => _session.ViewConverters.PeekOrDefault(project.RootPath, vcId));
+                foreach (var target in targets)
+                {
+                    var cropped = ViewImageCropper.Crop(rgb, target.View);
+                    var cacheId = targets.Count == 1 ? image.Id : UpstreamViewResolver.MakeSampleId(image.Id, target.ViewId);
+                    var result = await Task.Run(() => _session.LocationTraining.InferImage(project.RootPath, _nodeId, cacheId, _train, _infer, cropped.Rgb, cropped.Width, cropped.Height, 3));
+                    if (result.Success)
+                    {
+                        ok++;
+                        lastJson = result.Json;
+                        points += _session.LocationTraining.TryLoadPrediction(project.RootPath, _nodeId, cacheId)?.RawPoints.Count ?? 0;
+                    }
+                    else
+                    {
+                        fail++;
+                        lastError = result.Message;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                fail++;
+                lastError = ex.Message;
+            }
+        }
+
+        if (ok == 0)
+        {
+            StatusText = string.IsNullOrWhiteSpace(lastError) ? "推理失敗。" : lastError;
+            RequestNotice?.Invoke("定位推理", StatusText);
+            return;
+        }
+
+        StatusText = $"推理完成：成功 {ok} 張、失敗 {fail} 張，共 {points} 個推理點，已保存推理快取。";
+        EvalSummary = lastJson;
+        if (fail > 0)
+            RequestNotice?.Invoke("定位推理", StatusText + "\n" + lastError);
     }
 
     private void Evaluate()
@@ -134,40 +177,22 @@ public sealed class LocationTrainingViewModel : ViewModelBase
     private List<LocationTrainSample> CollectSamples()
     {
         var project = _session.ActiveProject!;
-        var samples = new List<LocationTrainSample>();
-        foreach (var img in project.Catalog.Images)
-        {
-            var path = ProjectService.ResolveImagePath(project.RootPath, img);
-            if (!File.Exists(path)) continue;
-            try
+        return ModuleViewSampleBuilder.BuildLocationSamples(
+            project,
+            _nodeId,
+            _assembly,
+            project.Catalog.Images.Select(i => i.Id),
+            id =>
             {
-                var bmp = _loader.LoadFullImage(path);
-                var rgb = RgbImageBufferConverter.FromBitmap(bmp);
-                List<LocationPoint> points;
-                if (_assembly)
-                {
-                    var doc = _session.Assemblies.LoadOrCreate(project, _nodeId);
-                    points = doc.Images.TryGetValue(img.Id, out var rec) && rec.Views.TryGetValue(ViewClipBuilder.FullViewId, out var view) ? view.Points : [];
-                }
-                else
-                {
-                    points = _session.Locations.LoadPoints(project.RootPath, _nodeId, img.Id, ViewClipBuilder.FullViewId);
-                }
-
-                if (points.Count == 0) continue;
-                samples.Add(new LocationTrainSample
-                {
-                    ImageId = img.Id, Width = rgb.Width, Height = rgb.Height, Channels = 3, Image = rgb.Rgb,
-                    Ignore = _assembly ? new byte[rgb.Width * rgb.Height] : _session.Locations.LoadIgnore(project.RootPath, _nodeId, img.Id, ViewClipBuilder.FullViewId, rgb.Width, rgb.Height),
-                    Points = points
-                });
-            }
-            catch
-            {
-                // 無法解碼的測試影像略過，不產生假樣本。
-            }
-        }
-
-        return samples;
+                var img = project.Catalog.Images.FirstOrDefault(x => x.Id == id);
+                if (img is null) return null;
+                var path = ProjectService.ResolveImagePath(project.RootPath, img);
+                if (!File.Exists(path)) return null;
+                try { return RgbImageBufferConverter.FromBitmap(_loader.LoadFullImage(path)); }
+                catch { return null; }
+            },
+            _session.Locations,
+            _session.Assemblies,
+            _session.ViewConverters);
     }
 }

@@ -397,4 +397,13 @@ int vz_run_vlm_adapter_self_test(const char* work_dir, char** out_json) {
     return finish(vz::run_vlm_adapter_self_test(work_dir), out_json);
 }
 
+
+int vz_benchmark_inference_speed(const char* config_json, char** out_json) {
+    if (!config_json) {
+        g_last_error = "訓練前推理速度預估參數不可為空。";
+        return 1;
+    }
+    return finish(vz::benchmark_inference_speed(config_json), out_json);
+}
+
 }  // extern "C"

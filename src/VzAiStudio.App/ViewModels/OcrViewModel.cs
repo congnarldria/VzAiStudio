@@ -6,6 +6,7 @@ using VzAiStudio.Core.Flow;
 using VzAiStudio.Core.Ocr;
 using VzAiStudio.Core.Segmentation;
 using VzAiStudio.Core.Services;
+using VzAiStudio.Core.Viewing;
 
 namespace VzAiStudio.App.ViewModels;
 
@@ -17,8 +18,13 @@ public sealed class OcrViewModel : ViewModelBase
     private readonly ImageLoaderService _loader = new();
     private readonly OcrAnnotationDocument _document;
     private OcrEditorState _editor;
+    private BitmapSource? _sourceBitmap;
+    private RgbImageBuffer? _sourceRgb;
     private BitmapSource? _bitmap;
     private LocationImageItem? _selectedImage;
+    private ModuleViewTarget? _selectedView;
+    private bool _suppressViewSwitch;
+    private string _upstreamNote = "";
     private string _statusText = "就緒";
     private string _nodeTitle = "字元識別";
     private string _quickText = "";
@@ -53,8 +59,11 @@ public sealed class OcrViewModel : ViewModelBase
     public bool EnableDigits { get => _document.Palette.EnableDigits; set { OcrPaletteService.SetGroupEnabled(_document.Palette, EnableUpper, EnableLower, value); OnPropertyChanged(); } }
     public int PolarityIndex { get => (int)_document.Polarity; set { _document.Polarity = (OcrPolarity)Math.Clamp(value, 0, 2); OnPropertyChanged(); } }
     public ObservableCollection<LocationImageItem> Images { get; } = new();
+    public ObservableCollection<ModuleViewTarget> Views { get; } = new();
     public OcrTool CurrentTool { get; private set; } = OcrTool.FreeBox;
     public LocationImageItem? SelectedImage { get => _selectedImage; set { if (SetProperty(ref _selectedImage, value) && value is not null) LoadImage(value); } }
+    public ModuleViewTarget? SelectedView { get => _selectedView; set { if (SetProperty(ref _selectedView, value) && !_suppressViewSwitch && value is not null) SwitchView(value); } }
+    public string CurrentViewId => _selectedView?.ViewId ?? ViewClipBuilder.FullViewId;
 
     public ICommand ToolCommand { get; private set; } = null!;
     public ICommand SaveCommand { get; private set; } = null!;
@@ -91,12 +100,45 @@ public sealed class OcrViewModel : ViewModelBase
     private void LoadImage(LocationImageItem item)
     {
         var project = _session.ActiveProject!;
-        _bitmap = _loader.LoadFullImage(ProjectService.ResolveImagePath(project.RootPath, project.Catalog.Images.First(i => i.Id == item.Id)));
+        _sourceBitmap = _loader.LoadFullImage(ProjectService.ResolveImagePath(project.RootPath, project.Catalog.Images.First(i => i.Id == item.Id)));
+        _sourceRgb = RgbImageBufferConverter.FromBitmap(_sourceBitmap);
+
+        IEnumerable<string>? storedViews = _document.Images.TryGetValue(item.Id, out var imgRec)
+            ? imgRec.Views.Values.Where(v => v.Boxes.Count > 0 || v.HasIgnore).Select(v => v.ViewId)
+            : null;
+        var (choices, preferred, resolution) = UpstreamViewResolver.BuildViewChoices(
+            project.Flow, _nodeId, item.Id,
+            vcId => _session.ViewConverters.PeekOrDefault(project.RootPath, vcId),
+            storedViews);
+        _upstreamNote = resolution.HasUpstream ? resolution.StatusNote : "";
+
+        Views.Clear();
+        foreach (var c in choices)
+            Views.Add(c);
+        _suppressViewSwitch = true;
+        try { SelectedView = preferred; }
+        finally { _suppressViewSwitch = false; }
+
+        SwitchView(preferred);
+    }
+
+    private void SwitchView(ModuleViewTarget target)
+    {
+        var project = _session.ActiveProject!;
+        if (_sourceBitmap is null || _sourceRgb is null || SelectedImage is null)
+            return;
+
+        _bitmap = target.View is null
+            ? _sourceBitmap
+            : RgbImageBufferConverter.ToBitmap(ViewImageCropper.Crop(_sourceRgb, target.View));
+        OnPropertyChanged(nameof(CurrentBitmap));
+
         _editor = new OcrEditorState(_bitmap.PixelWidth, _bitmap.PixelHeight, _document.Palette);
-        // 先前這裡固定傳入全 0 的不學習遮罩，重新開啟後再按保存就會把已存的不學習區清成空白。
-        var ignore = _session.Ocrs.LoadIgnore(project.RootPath, _nodeId, item.Id, ViewClipBuilder.FullViewId, _bitmap.PixelWidth, _bitmap.PixelHeight);
-        _editor.Load(_session.Ocrs.LoadBoxes(project.RootPath, _nodeId, item.Id, ViewClipBuilder.FullViewId), ignore);
-        StatusText = $"已載入 {item.FileName}（{_bitmap.PixelWidth}×{_bitmap.PixelHeight}），字元框 {_editor.Boxes.Count}";
+        var ignore = _session.Ocrs.LoadIgnore(project.RootPath, _nodeId, SelectedImage.Id, target.ViewId, _bitmap.PixelWidth, _bitmap.PixelHeight);
+        _editor.Load(_session.Ocrs.LoadBoxes(project.RootPath, _nodeId, SelectedImage.Id, target.ViewId), ignore);
+        StatusText = string.IsNullOrEmpty(_upstreamNote)
+            ? $"已載入 {SelectedImage.FileName}｜{target.DisplayText}（{_bitmap.PixelWidth}×{_bitmap.PixelHeight}），字元框 {_editor.Boxes.Count}"
+            : $"已載入 {SelectedImage.FileName}｜{target.DisplayText}（{_bitmap.PixelWidth}×{_bitmap.PixelHeight}），字元框 {_editor.Boxes.Count}　{_upstreamNote}";
         RequestRefresh?.Invoke();
         RequestFit?.Invoke();
     }
@@ -129,7 +171,7 @@ public sealed class OcrViewModel : ViewModelBase
             RequestNotice?.Invoke("OCR 標注", "請先選取影像。");
             return;
         }
-        _session.Ocrs.SaveView(_session.ActiveProject!.RootPath, _document, SelectedImage.Id, ViewClipBuilder.FullViewId, _editor.Width, _editor.Height, _editor.Boxes, _editor.Ignore);
+        _session.Ocrs.SaveView(_session.ActiveProject!.RootPath, _document, SelectedImage.Id, CurrentViewId, _editor.Width, _editor.Height, _editor.Boxes, _editor.Ignore);
         StatusText = "已保存 OCR 標注。";
     }
 

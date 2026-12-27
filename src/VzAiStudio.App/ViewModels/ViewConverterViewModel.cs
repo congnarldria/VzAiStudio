@@ -1,3 +1,4 @@
+
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Windows.Input;
@@ -6,6 +7,8 @@ using VzAiStudio.App.Services;
 using VzAiStudio.Core.Flow;
 using VzAiStudio.Core.Models;
 using VzAiStudio.Core.Services;
+using VzAiStudio.Core.Inference;
+using VzAiStudio.Core.Training;
 using VzAiStudio.Core.Viewing;
 
 namespace VzAiStudio.App.ViewModels;
@@ -13,7 +16,7 @@ namespace VzAiStudio.App.ViewModels;
 /// <summary>
 /// 視圖轉換器畫面狀態。檔案讀寫交給 StudioSession，規則交給 ViewConverterEditorState。
 /// </summary>
-public sealed class ViewConverterViewModel : ViewModelBase
+public sealed partial class ViewConverterViewModel : ViewModelBase
 {
     private readonly StudioSession _session;
     private readonly string _nodeId;
@@ -50,6 +53,20 @@ public sealed class ViewConverterViewModel : ViewModelBase
     private bool _invertMask;
     private bool _useFullImageMask;
     private IReadOnlyList<AutoSplitTile> _previewTiles = Array.Empty<AutoSplitTile>();
+    private string _alignSourceHint = "尚未偵測上游定位／幾何匹配節點";
+    private bool _alignEnabled;
+    private bool _alignCompensateRotation = true;
+    private bool _alignCompensateScale = true;
+    private int _alignRoiModeIndex;
+    private double _alignRoiWidth = 256;
+    private double _alignRoiHeight = 256;
+    private double _alignSizeScale = 1.0;
+    private double _alignOffsetX;
+    private double _alignOffsetY;
+    private double _alignReferenceAngleDeg;
+    private double _alignExtraAngleDeg;
+    private double _alignMinScore;
+    private int _alignMaxTargets;
 
     public ViewConverterViewModel(StudioSession session, string nodeId, bool suppressAppliedPopup = false)
     {
@@ -94,11 +111,15 @@ public sealed class ViewConverterViewModel : ViewModelBase
         DrawMaskRectCommand = new RelayCommand(() => RequestTool?.Invoke(CanvasToolKind.DrawMaskRect));
         DrawMaskPolygonCommand = new RelayCommand(() => RequestTool?.Invoke(CanvasToolKind.DrawMaskPolygon));
         FitCommand = new RelayCommand(() => RequestFit?.Invoke());
+        SaveAlignSettingsCommand = new RelayCommand(SaveAlignSettings);
+        GenerateAlignedViewsCommand = new RelayCommand(GenerateAlignedViewsForCurrentImage);
 
         ReloadImageList();
         if (Images.Count > 0)
             SelectedImage = Images[0];
         LoadPanelFromDocument();
+        LoadAlignSettingsFromDocument();
+        BindRoiTemplateCommands();
     }
 
     public event Action? RequestRefresh;
@@ -112,6 +133,7 @@ public sealed class ViewConverterViewModel : ViewModelBase
     public ObservableCollection<ViewTagChoiceItem> ViewTags { get; } = new();
     public ObservableCollection<string> MaskItems { get; } = new();
     public IReadOnlyList<string> BoundaryModeNames { get; } = ["靠邊內縮（ShiftIn）", "保留邊緣餘塊（IncludePartial）", "固定大小並標記補邊（PadHint）"];
+    public IReadOnlyList<string> AlignRoiModeNames { get; } = ["自動使用匹配框尺寸", "固定像素寬高"];
 
     public ICommand ApplyCommand { get; }
     public ICommand CancelCommand { get; }
@@ -133,6 +155,8 @@ public sealed class ViewConverterViewModel : ViewModelBase
     public ICommand SelectToolCommand { get; }
     public ICommand DrawMaskRectCommand { get; }
     public ICommand DrawMaskPolygonCommand { get; }
+    public ICommand SaveAlignSettingsCommand { get; }
+    public ICommand GenerateAlignedViewsCommand { get; }
     public ICommand FitCommand { get; }
 
     public ViewConverterEditorState Editor => _editor;
@@ -442,8 +466,162 @@ public sealed class ViewConverterViewModel : ViewModelBase
         ReloadImageList(keepSelection: true);
     }
 
+
+    public string AlignSourceHint { get => _alignSourceHint; set => SetProperty(ref _alignSourceHint, value); }
+    public bool AlignEnabled { get => _alignEnabled; set => SetProperty(ref _alignEnabled, value); }
+    public bool AlignCompensateRotation { get => _alignCompensateRotation; set => SetProperty(ref _alignCompensateRotation, value); }
+    public bool AlignCompensateScale { get => _alignCompensateScale; set => SetProperty(ref _alignCompensateScale, value); }
+    public int AlignRoiModeIndex { get => _alignRoiModeIndex; set => SetProperty(ref _alignRoiModeIndex, Math.Clamp(value, 0, 1)); }
+    public double AlignRoiWidth { get => _alignRoiWidth; set => SetProperty(ref _alignRoiWidth, value); }
+    public double AlignRoiHeight { get => _alignRoiHeight; set => SetProperty(ref _alignRoiHeight, value); }
+    public double AlignSizeScale { get => _alignSizeScale; set => SetProperty(ref _alignSizeScale, value); }
+    public double AlignOffsetX { get => _alignOffsetX; set => SetProperty(ref _alignOffsetX, value); }
+    public double AlignOffsetY { get => _alignOffsetY; set => SetProperty(ref _alignOffsetY, value); }
+    public double AlignReferenceAngleDeg { get => _alignReferenceAngleDeg; set => SetProperty(ref _alignReferenceAngleDeg, value); }
+    public double AlignExtraAngleDeg { get => _alignExtraAngleDeg; set => SetProperty(ref _alignExtraAngleDeg, value); }
+    public double AlignMinScore { get => _alignMinScore; set => SetProperty(ref _alignMinScore, value); }
+    public int AlignMaxTargets { get => _alignMaxTargets; set => SetProperty(ref _alignMaxTargets, value); }
+
+    private ViewLocationAlignSettings CurrentAlignSettings()
+    {
+        var cfg = new ViewLocationAlignSettings
+        {
+            Enabled = AlignEnabled,
+            CompensateRotation = AlignCompensateRotation,
+            CompensateScale = AlignCompensateScale,
+            RoiMode = AlignRoiModeIndex == 1 ? ViewAlignmentRoiMode.FixedSize : ViewAlignmentRoiMode.AutoFromMatch,
+            RoiWidth = AlignRoiWidth,
+            RoiHeight = AlignRoiHeight,
+            SizeScale = AlignSizeScale,
+            OffsetX = AlignOffsetX,
+            OffsetY = AlignOffsetY,
+            ReferenceAngleDeg = AlignReferenceAngleDeg,
+            ExtraAngleDeg = AlignExtraAngleDeg,
+            MinScore = AlignMinScore,
+            MaxTargets = AlignMaxTargets,
+            PreferPoseOverRawPoints = _editor.Document.LocationAlign?.PreferPoseOverRawPoints ?? true
+        };
+        cfg.Clamp();
+        return cfg;
+    }
+
+    private void LoadAlignSettingsFromDocument()
+    {
+        var project = _session.ActiveProject;
+        if (project is not null)
+        {
+            var src = LocationAlignmentEngine.FindUpstreamAlignmentSource(project.Flow, _nodeId);
+            AlignSourceHint = src is null
+                ? "上游目前沒有「幾何匹配」或「定位」節點；請先在流程中將其接在本節點之前。"
+                : $"已偵測到上游定位來源：{src.DisplayName}（{src.TypeId}）";
+        }
+
+        var cfg = _editor.Document.LocationAlign ?? new ViewLocationAlignSettings();
+        AlignEnabled = cfg.Enabled;
+        AlignCompensateRotation = cfg.CompensateRotation;
+        AlignCompensateScale = cfg.CompensateScale;
+        AlignRoiModeIndex = cfg.RoiMode == ViewAlignmentRoiMode.FixedSize ? 1 : 0;
+        AlignRoiWidth = cfg.RoiWidth;
+        AlignRoiHeight = cfg.RoiHeight;
+        AlignSizeScale = cfg.SizeScale;
+        AlignOffsetX = cfg.OffsetX;
+        AlignOffsetY = cfg.OffsetY;
+        AlignReferenceAngleDeg = cfg.ReferenceAngleDeg;
+        AlignExtraAngleDeg = cfg.ExtraAngleDeg;
+        AlignMinScore = cfg.MinScore;
+        AlignMaxTargets = cfg.MaxTargets;
+    }
+
+    private void SyncAlignSettingsToDocument()
+    {
+        _editor.Document.LocationAlign = CurrentAlignSettings();
+    }
+
+    private void SaveAlignSettings()
+    {
+        SyncAlignSettingsToDocument();
+        Persist();
+        StatusText = AlignEnabled
+            ? "已儲存定位對齊設定（推論時將自動跟隨上游目標中心與角度轉正裁切）。"
+            : "已儲存定位對齊設定（目前未啟用自動對齊）。";
+    }
+
+    private void GenerateAlignedViewsForCurrentImage()
+    {
+        var project = _session.ActiveProject;
+        if (project is null || SelectedImage is null)
+        {
+            StatusText = "請先選取一張影像。";
+            return;
+        }
+
+        SyncAlignSettingsToDocument();
+        var record = project.Catalog.Images.FirstOrDefault(i =>
+            string.Equals(i.Id, SelectedImage.ImageId, StringComparison.OrdinalIgnoreCase));
+        if (record is null)
+        {
+            StatusText = "找不到目前選取的影像紀錄。";
+            return;
+        }
+
+        var path = ProjectService.ResolveImagePath(project.RootPath, record);
+        if (!File.Exists(path))
+        {
+            StatusText = "影像檔不存在：" + record.FileName;
+            return;
+        }
+
+        try
+        {
+            var decoded = OneClickInferenceService.DecodeImageFile(path);
+            var resolution = _session.ViewConverters.GenerateAlignedViewsForImage(
+                project, _nodeId, _editor.Document, record.Id, decoded,
+                _session.GeometricMatches, _session.LocationTraining, new NativeSegmentationBridge());
+
+            if (!resolution.Active)
+            {
+                StatusText = resolution.StatusNote;
+                RequestNotice?.Invoke("定位對齊", resolution.StatusNote);
+                return;
+            }
+
+            if (resolution.Views.Count == 0)
+            {
+                StatusText = resolution.StatusNote;
+                RequestNotice?.Invoke("定位對齊", resolution.StatusNote);
+                return;
+            }
+
+            var state = _editor.EnsureImage(record.Id);
+            state.Views.Clear();
+            foreach (var v in resolution.Views)
+            {
+                state.Views.Add(v.Clone());
+                _editor.Document.TransformGroups[v.TransformGroupId] = new ViewTransformParams
+                {
+                    Width = v.Width,
+                    Height = v.Height,
+                    AngleDeg = v.AngleDeg,
+                    ErodeDilate = v.ErodeDilate
+                };
+            }
+
+            Persist();
+            RefreshParamPanel();
+            ReloadImageList(keepSelection: true);
+            RequestRefresh?.Invoke();
+            StatusText = resolution.StatusNote;
+        }
+        catch (Exception ex)
+        {
+            StatusText = "產生對齊視圖失敗：" + ex.Message;
+            RequestNotice?.Invoke("定位對齊", StatusText);
+        }
+    }
+
     private void Apply()
     {
+        SyncAlignSettingsToDocument();
         Persist();
         var project = _session.ActiveProject!;
         bool classify = _session.ViewConverters.HasClassifyLikeDownstream(project.Flow, _nodeId);

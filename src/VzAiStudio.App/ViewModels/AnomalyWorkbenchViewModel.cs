@@ -27,6 +27,7 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
     private double _threshold = 0.5;
     private ScoreDistributionResult? _chart;
     private LocationImageItem? _selectedImage;
+    private int _modelModeIndex;
     private int _architectureIndex;
     private int _deviceModeIndex;
     private bool _logicDefect;
@@ -126,6 +127,7 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
             }
         }
     }
+    public int ModelModeIndex { get => _modelModeIndex; set => SetProperty(ref _modelModeIndex, value); }
     public int ArchitectureIndex { get => _architectureIndex; set => SetProperty(ref _architectureIndex, value); }
     public bool TileTrain { get => _tileTrain; set => SetProperty(ref _tileTrain, value); }
     public int MaxPrecision { get => _maxPrecision; set => SetProperty(ref _maxPrecision, value); }
@@ -169,6 +171,7 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
     public Visibility ClsPanelVisibility => _typeId is "unsuper-classify" ? Visibility.Visible : Visibility.Collapsed;
     public Visibility MaskButtonVisibility => _typeId is "unsuper-segment" or "el-unsuper-segment" ? Visibility.Visible : Visibility.Collapsed;
     public string[] DeviceModeNames { get; } = ["Auto", "CUDA", "CPU"];
+    public string[] ModelModeNames { get; } = ["快速重建模式（預設）", "高精度 DRAEM 雙子網路（Perlin 合成異常）"];
     public string[] ArchitectureNames { get; } = ["Simple", "Complex"];
 
     public ICommand MarkOkCommand { get; }
@@ -217,11 +220,20 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
         else if (_typeId == "unsuper-segment")
         {
             var infer = _session.UnsuperSegTraining.LoadInferOrDefault(project.RootPath, _nodeId);
+            var trainCfg = _session.UnsuperSegTraining.LoadTrainConfigOrDefault(project.RootPath, _nodeId);
             Threshold = infer.PixelThreshold;
             PixelThreshold = infer.PixelThreshold;
             RegionThreshold = infer.RegionThreshold;
             MinDefectDiameter = infer.MinDefectDiameter;
-            LogicDefect = infer.LogicDefect;
+            LogicDefect = infer.LogicDefect || trainCfg.LogicDefect;
+            ModelModeIndex = trainCfg.ModelMode == UnsupervisedSegModelMode.Draem ? 1 : 0;
+            ArchitectureIndex = trainCfg.Architecture == UnsupervisedArchitecture.Complex ? 1 : 0;
+            TileTrain = trainCfg.TileTrain;
+            MaxPrecision = trainCfg.MaxPrecision;
+            Epochs = trainCfg.Epochs;
+            BatchSize = trainCfg.BatchSize;
+            DeviceModeIndex = (int)trainCfg.DeviceMode;
+            ExtraEpochs = trainCfg.ExtraEpochs;
         }
         else if (_typeId == "unsuper-classify")
         {
@@ -304,6 +316,7 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
         {
             var cfg = new UnsupervisedSegTrainConfig
             {
+                ModelMode = ModelModeIndex == 1 ? UnsupervisedSegModelMode.Draem : UnsupervisedSegModelMode.Autoencoder,
                 Architecture = ArchitectureIndex == 1 ? UnsupervisedArchitecture.Complex : UnsupervisedArchitecture.Simple,
                 LogicDefect = LogicDefect,
                 TileTrain = TileTrain,
@@ -716,3 +729,4 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
         _ => ""
     };
 }
+

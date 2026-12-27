@@ -121,12 +121,16 @@ public sealed class NativeSegmentationBridge
             return ready;
 
         var stop = new int[1];
+        if (shouldStop?.Invoke() == true)
+            stop[0] = 1;
         Native.vz_progress_cb? cb = null;
-        if (progress is not null)
+        if (progress is not null || shouldStop is not null)
         {
             cb = (epoch, total, loss, recall, precision, json, user) =>
             {
-                progress(epoch, total, loss, recall, precision);
+                progress?.Invoke(epoch, total, loss, recall, precision);
+                if (shouldStop?.Invoke() == true)
+                    stop[0] = 1;
             };
         }
 
@@ -141,7 +145,7 @@ public sealed class NativeSegmentationBridge
                     break;
                 }
 
-                Thread.Sleep(50);
+                Thread.Sleep(10);
             }
         });
 
@@ -151,7 +155,7 @@ public sealed class NativeSegmentationBridge
             var json = PtrToStringAndFree(ptr);
             if (rc != 0)
                 return new NativeCallResult { Success = false, Message = ReadLastError() ?? "訓練失敗。", Json = json ?? "" };
-            return new NativeCallResult { Success = true, Message = "訓練完成。", Json = json ?? "" };
+            return new NativeCallResult { Success = true, Message = BuildTrainSuccessMessage("訓練", json), Json = json ?? "" };
         }
         catch (Exception ex)
         {
@@ -201,6 +205,29 @@ public sealed class NativeSegmentationBridge
         catch (Exception ex)
         {
             return new NativeCallResult { Success = false, Message = "呼叫自我測試失敗：" + ex.Message };
+        }
+    }
+
+
+    /// <summary>
+    /// P2-2：呼叫原生 LibTorch 執行訓練前推理速度實測（全程記憶體內執行，不落盤、不動任何權重或快取）。
+    /// </summary>
+    public NativeCallResult BenchmarkInferenceSpeed(string configJson)
+    {
+        var ready = EnsureReadyForCompute();
+        if (!ready.Success)
+            return ready;
+        try
+        {
+            int rc = Native.vz_benchmark_inference_speed(configJson ?? "{}", out var ptr);
+            var json = PtrToStringAndFree(ptr);
+            if (rc != 0)
+                return new NativeCallResult { Success = false, Message = ReadLastError() ?? "訓練前推理速度預估失敗。", Json = json ?? "" };
+            return new NativeCallResult { Success = true, Message = "訓練前推理速度預估完成。", Json = json ?? "" };
+        }
+        catch (Exception ex)
+        {
+            return new NativeCallResult { Success = false, Message = "呼叫訓練前推理速度預估失敗：" + ex.Message };
         }
     }
 
@@ -479,12 +506,16 @@ public sealed class NativeSegmentationBridge
             return ready;
 
         var stop = new int[1];
+        if (shouldStop?.Invoke() == true)
+            stop[0] = 1;
         Native.vz_progress_cb? cb = null;
-        if (progress is not null)
+        if (progress is not null || shouldStop is not null)
         {
             cb = (epoch, total, loss, recall, precision, json, user) =>
             {
-                progress(epoch, total, loss, recall, precision);
+                progress?.Invoke(epoch, total, loss, recall, precision);
+                if (shouldStop?.Invoke() == true)
+                    stop[0] = 1;
             };
         }
 
@@ -499,7 +530,7 @@ public sealed class NativeSegmentationBridge
                     break;
                 }
 
-                Thread.Sleep(50);
+                Thread.Sleep(10);
             }
         });
 
@@ -509,7 +540,7 @@ public sealed class NativeSegmentationBridge
             var json = PtrToStringAndFree(ptr);
             if (rc != 0)
                 return new NativeCallResult { Success = false, Message = ReadLastError() ?? (role + "失敗。"), Json = json ?? "" };
-            return new NativeCallResult { Success = true, Message = role + "完成。", Json = json ?? "" };
+            return new NativeCallResult { Success = true, Message = BuildTrainSuccessMessage(role, json), Json = json ?? "" };
         }
         catch (Exception ex)
         {
@@ -713,6 +744,53 @@ public sealed class NativeSegmentationBridge
         {
             // PATH 調整失敗不應讓探測直接崩潰，後續會誠實回報缺 DLL。
         }
+    }
+
+    /// <summary>依據原生訓練回傳 JSON 的 stopped／savedCheckpoint 欄位產生誠實的繁中狀態訊息。</summary>
+    public static string BuildTrainSuccessMessage(string role, string? json)
+    {
+        if (!string.IsNullOrWhiteSpace(json))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(json);
+                var root = doc.RootElement;
+                bool stopped = root.TryGetProperty("stopped", out var st) && st.ValueKind == JsonValueKind.True;
+                if (stopped)
+                {
+                    int finished = root.TryGetProperty("epochsFinished", out var ef) && ef.ValueKind == JsonValueKind.Number ? ef.GetInt32() : 0;
+                    bool saved = !root.TryGetProperty("savedCheckpoint", out var sc) || sc.ValueKind != JsonValueKind.False;
+                    return saved
+                        ? $"{role}已中途停止（已完成 {finished} 輪）。"
+                        : $"{role}已中途停止（尚未完成新輪次，未覆寫既有權重）。";
+                }
+            }
+            catch
+            {
+                // 忽略 JSON 解析失敗，退回預設訊息。
+            }
+        }
+
+        return role + "完成。";
+    }
+
+    /// <summary>檢查原生訓練回傳 JSON 是否明確標示未寫入新檢查點（例如於第 1 輪完成前即提早停止）。</summary>
+    public static bool DidSaveCheckpoint(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+            return true;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.TryGetProperty("savedCheckpoint", out var sc) && sc.ValueKind == JsonValueKind.False)
+                return false;
+        }
+        catch
+        {
+            // 忽略
+        }
+
+        return true;
     }
 
     private static string? PtrToStringAndFree(IntPtr ptr)
@@ -961,6 +1039,12 @@ public sealed class NativeSegmentationBridge
             int width,
             int height,
             int channels,
+            out IntPtr outJson);
+
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int vz_benchmark_inference_speed(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string configJson,
             out IntPtr outJson);
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]

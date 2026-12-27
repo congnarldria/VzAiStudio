@@ -242,6 +242,13 @@ VZ_NATIVE_API int vz_infer_vlm_adapter(
 /// 無 LibTorch 時誠實失敗。
 VZ_NATIVE_API int vz_run_vlm_adapter_self_test(const char* work_dir, char** out_json);
 
+
+/// 訓練前推理速度預估：在記憶體中建立對應真實模型（含 eval() 與 Conv+BN 融合），
+/// 以 torch::NoGradGuard 執行真實前向 warmup＋量測，絕不落盤、不動任何既有權重或快取。
+/// 成功時 *out_json 含實際運算裝置、參數量、medianMs、minMs、p90Ms、fps 等欄位，須以 vz_free_string 釋放。
+/// 回傳 0 表示成功。
+VZ_NATIVE_API int vz_benchmark_inference_speed(const char* config_json, char** out_json);
+
 #ifdef __cplusplus
 }
 #endif

@@ -21,7 +21,13 @@ public enum SegmentationCanvasTool
     SmartForeground,
     SmartBackground,
     Eraser,
-    Pan
+    Pan,
+
+    /// <summary>貼邊框選：拖曳矩形後產生貼邊預覽。</summary>
+    EdgeSnapBox,
+
+    /// <summary>貼邊點選：在瑕疵內點一下產生貼邊預覽。</summary>
+    EdgeSnapPoint
 }
 
 /// <summary>
@@ -44,12 +50,14 @@ public partial class SegmentationCanvasControl : System.Windows.Controls.UserCon
     private readonly List<MaskPoint> _polyPoints = new();
     private readonly List<MaskPoint> _freehand = new();
     private AnnotationComponentInfo? _highlight;
+    private MaskRect? _edgeSnapBoxPreview;
 
     // 智能標注筆劃顏色約定（與紅色缺陷遮罩明顯區分）：
     // 「增加筆」（前景）＝亮綠色 #00E676 實線；「刪除筆」（背景）＝琥珀色 #F1C40F 虛線。
     // 兩者都先畫一層半透明深色外框，讓筆劃在螺絲的亮面反光上仍然清楚。
     private static readonly Brush SmartForegroundBrush = Freeze(new SolidColorBrush(Color.FromRgb(0x00, 0xE6, 0x76)));
     private static readonly Brush SmartBackgroundBrush = Freeze(new SolidColorBrush(Color.FromRgb(0xF1, 0xC4, 0x0F)));
+    private static readonly Brush EdgeSnapBoxBrush = Freeze(new SolidColorBrush(Color.FromRgb(0x00, 0xD8, 0xFF)));
     private static readonly Brush SmartOutlineBrush = Freeze(new SolidColorBrush(Color.FromArgb(0xB0, 0x00, 0x00, 0x00)));
 
     private static Brush Freeze(Brush brush)
@@ -74,6 +82,12 @@ public partial class SegmentationCanvasControl : System.Windows.Controls.UserCon
     public event Action? DocumentEdited;
     public event Action<string>? StatusHint;
 
+    /// <summary>貼邊框選完成拖曳時觸發，參數為影像像素座標的矩形。</summary>
+    public event Action<MaskRect>? EdgeSnapBoxSelected;
+
+    /// <summary>貼邊點選按下時觸發，參數為影像像素座標。</summary>
+    public event Action<MaskPoint>? EdgeSnapPointClicked;
+
     public SegmentationCanvasTool Tool { get; set; } = SegmentationCanvasTool.CircleBrush;
     public double OverlayOpacity { get; set; } = 0.45;
     public MaskRect? RoiPreview { get; set; }
@@ -81,6 +95,8 @@ public partial class SegmentationCanvasControl : System.Windows.Controls.UserCon
 
     public void Bind(SegmentationEditorState editor, BitmapSource? image, AnnotationComponentInfo? highlight = null)
     {
+        if (!ReferenceEquals(_editor, editor))
+            _edgeSnapBoxPreview = null;
         _editor = editor;
         _image = image;
         _highlight = highlight;
@@ -193,6 +209,13 @@ public partial class SegmentationCanvasControl : System.Windows.Controls.UserCon
             dc.DrawEllipse(null, previewPen, new Point(_startPixel.X + 0.5, _startPixel.Y + 0.5), r, r);
         }
 
+        if (_edgeSnapBoxPreview is { } snapBox && snapBox.Width > 0 && snapBox.Height > 0)
+        {
+            // 貼邊框選的使用者框：青色虛線，和綠色 ROI 框區隔。
+            var snapPen = new Pen(EdgeSnapBoxBrush, 1.4 / _zoom) { DashStyle = DashStyles.Dash };
+            dc.DrawRectangle(null, snapPen, new Rect(snapBox.X, snapBox.Y, snapBox.Width, snapBox.Height));
+        }
+
         if (RoiPreview is { } roi && roi.Width > 0 && roi.Height > 0)
         {
             dc.DrawRectangle(null, new Pen((Brush)FindResource("StatusOkBrush"), 1.2 / _zoom),
@@ -270,17 +293,37 @@ public partial class SegmentationCanvasControl : System.Windows.Controls.UserCon
             return;
         int size = _editor.BrushSize;
         BrushStampEngine.GetSquareBounds(size, out int halfLow, out int halfHigh);
-        var pen = new Pen((Brush)FindResource("TextPrimaryBrush"), 1.0 / _zoom);
+
+        // 筆刷游標預覽連動：內部填色使用目前類別顏色，並依標注透明度半透明；
+        // 0% 純外框時內部完全透明。外框先畫一圈深色底線，再疊上不透明的類別顏色線，
+        // 讓游標在亮面反光或與類別相近的底色上仍然清楚。
+        var (cr, cg, cb) = AnnotationOverlayComposer.ResolveBrushColor(_editor.Document.Palette, _editor.Layer);
+        byte fillAlpha = Tool == SegmentationCanvasTool.Eraser ? (byte)0 : AnnotationOverlayComposer.FillAlpha(OverlayOpacity);
+        var fillBrush = new SolidColorBrush(Color.FromArgb(fillAlpha, cr, cg, cb));
+        fillBrush.Freeze();
+        var outlineBrush = new SolidColorBrush(Color.FromArgb(0xC0, 0x00, 0x00, 0x00));
+        outlineBrush.Freeze();
+        var colorBrush = Tool == SegmentationCanvasTool.Eraser
+            ? (Brush)FindResource("TextPrimaryBrush")
+            : new SolidColorBrush(Color.FromRgb(cr, cg, cb));
+        if (colorBrush.CanFreeze)
+            colorBrush.Freeze();
+        var outlinePen = new Pen(outlineBrush, 2.6 / _zoom);
+        var pen = new Pen(colorBrush, 1.2 / _zoom);
         bool square = Tool is SegmentationCanvasTool.SquareBrush or SegmentationCanvasTool.SquareLineBrush
                       || (_editor.EraserShape == EraserShape.Square && Tool == SegmentationCanvasTool.Eraser);
         if (square)
         {
-            dc.DrawRectangle(null, pen, new Rect(_hoverPixel.X - halfLow, _hoverPixel.Y - halfLow, halfLow + halfHigh + 1, halfLow + halfHigh + 1));
+            var rect = new Rect(_hoverPixel.X - halfLow, _hoverPixel.Y - halfLow, halfLow + halfHigh + 1, halfLow + halfHigh + 1);
+            dc.DrawRectangle(fillBrush, outlinePen, rect);
+            dc.DrawRectangle(null, pen, rect);
         }
         else
         {
             double r = size / 2.0;
-            dc.DrawEllipse(null, pen, new Point(_hoverPixel.X + 0.5, _hoverPixel.Y + 0.5), r, r);
+            var center = new Point(_hoverPixel.X + 0.5, _hoverPixel.Y + 0.5);
+            dc.DrawEllipse(fillBrush, outlinePen, center, r, r);
+            dc.DrawEllipse(null, pen, center, r, r);
         }
     }
 
@@ -292,7 +335,8 @@ public partial class SegmentationCanvasControl : System.Windows.Controls.UserCon
             return;
         }
 
-        _overlay = RgbImageBufferConverter.BuildOverlay(_editor.Canvas, _editor.Document.Palette, OverlayOpacity, _editor.SmartPreviewMask);
+        // 疊加層同時顯示智能標注預覽或半自動貼邊預覽（兩者都只是預覽，不會寫入正式標注）。
+        _overlay = RgbImageBufferConverter.BuildOverlay(_editor.Canvas, _editor.Document.Palette, OverlayOpacity, _editor.CombinedPreviewMask);
     }
 
     private void OnMouseWheel(object sender, MouseWheelEventArgs e)
@@ -337,6 +381,13 @@ public partial class SegmentationCanvasControl : System.Windows.Controls.UserCon
             return;
         }
 
+        if (Tool == SegmentationCanvasTool.EdgeSnapPoint)
+        {
+            EdgeSnapPointClicked?.Invoke(pixel);
+            InvalidateVisual();
+            return;
+        }
+
         _drawing = true;
         _startPixel = pixel;
         _lastPixel = pixel;
@@ -344,6 +395,10 @@ public partial class SegmentationCanvasControl : System.Windows.Controls.UserCon
 
         switch (Tool)
         {
+            case SegmentationCanvasTool.EdgeSnapBox:
+                _edgeSnapBoxPreview = new MaskRect(pixel.X, pixel.Y, 1, 1);
+                InvalidateVisual();
+                break;
             case SegmentationCanvasTool.CircleBrush:
             case SegmentationCanvasTool.SquareBrush:
                 _editor.BrushShape = Tool == SegmentationCanvasTool.SquareBrush ? BrushShape.Square : BrushShape.Circle;
@@ -412,6 +467,15 @@ public partial class SegmentationCanvasControl : System.Windows.Controls.UserCon
             return;
         }
 
+        if (Tool == SegmentationCanvasTool.EdgeSnapBox)
+        {
+            int x = Math.Min(_startPixel.X, pixel.X);
+            int y = Math.Min(_startPixel.Y, pixel.Y);
+            _edgeSnapBoxPreview = new MaskRect(x, y, Math.Abs(pixel.X - _startPixel.X) + 1, Math.Abs(pixel.Y - _startPixel.Y) + 1);
+            InvalidateVisual();
+            return;
+        }
+
         switch (Tool)
         {
             case SegmentationCanvasTool.CircleBrush:
@@ -470,6 +534,18 @@ public partial class SegmentationCanvasControl : System.Windows.Controls.UserCon
 
         switch (Tool)
         {
+            case SegmentationCanvasTool.EdgeSnapBox:
+            {
+                int x = Math.Min(_startPixel.X, pixel.X);
+                int y = Math.Min(_startPixel.Y, pixel.Y);
+                var rect = new MaskRect(x, y, Math.Abs(pixel.X - _startPixel.X) + 1, Math.Abs(pixel.Y - _startPixel.Y) + 1);
+                _edgeSnapBoxPreview = rect;
+                _drawing = false;
+                ReleaseMouseCapture();
+                EdgeSnapBoxSelected?.Invoke(rect);
+                RefreshOverlay();
+                return;
+            }
             case SegmentationCanvasTool.CircleBrush:
             case SegmentationCanvasTool.SquareBrush:
             case SegmentationCanvasTool.Eraser:
@@ -541,6 +617,7 @@ public partial class SegmentationCanvasControl : System.Windows.Controls.UserCon
     {
         _polyPoints.Clear();
         _freehand.Clear();
+        _edgeSnapBoxPreview = null;
         InvalidateVisual();
     }
 

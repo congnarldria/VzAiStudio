@@ -26,7 +26,10 @@ public enum ViewSourceKind
     AutoTile = 3,
 
     /// <summary>合併產生。</summary>
-    Merged = 4
+    Merged = 4,
+
+    /// <summary>由上游定位／幾何匹配自動轉正對齊產生。</summary>
+    LocationAligned = 5
 }
 
 /// <summary>遮罩形狀。</summary>
@@ -87,4 +90,14 @@ public enum ViewHandleKind
     EdgeE = 8,
     EdgeS = 9,
     EdgeW = 10
+}
+
+/// <summary>跟隨上游定位／幾何匹配對齊時的 ROI 尺寸模式。</summary>
+public enum ViewAlignmentRoiMode
+{
+    /// <summary>自動使用匹配範本／目標框尺寸（可乘上尺寸倍率）。</summary>
+    AutoFromMatch = 0,
+
+    /// <summary>使用固定像素寬高。</summary>
+    FixedSize = 1
 }

@@ -1,3 +1,6 @@
+using VzAiStudio.Core.Segmentation;
+using VzAiStudio.Core.Training;
+
 using VzAiStudio.Core.Exceptions;
 using VzAiStudio.Core.Flow;
 using VzAiStudio.Core.Format;
@@ -231,6 +234,30 @@ public sealed class ViewConverterService
                 };
             }
         }
+    }
+
+    /// <summary>
+    /// 依上游幾何匹配（geometry-match）或定位（location）結果，為指定影像即時產生轉正對齊視圖。
+    /// </summary>
+    public LocationAlignmentResolution GenerateAlignedViewsForImage(
+        OpenProjectState project,
+        string viewConverterNodeId,
+        ViewConverterDocument document,
+        string imageId,
+        RgbImageBuffer? decoded,
+        GeometricMatchService geomService,
+        LocationTrainingService locationTraining,
+        NativeSegmentationBridge native)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+        ArgumentNullException.ThrowIfNull(document);
+        RequireViewConverterNode(project, viewConverterNodeId);
+
+        var tempDoc = document.Clone();
+        tempDoc.LocationAlign.Enabled = true;
+        return LocationAlignmentResolver.Resolve(
+            project, viewConverterNodeId, tempDoc, imageId, imageId, decoded,
+            geomService, locationTraining, native, allowRealtimeUpstreamMatch: true);
     }
 
     private static void RequireViewConverterNode(OpenProjectState project, string nodeId)

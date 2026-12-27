@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 namespace VzAiStudio.Core.Training;
 
 /// <summary>
@@ -8,7 +9,16 @@ public static class SegmentationThresholdEngine
 {
     public static ThresholdApplyResult Apply(
         ProbabilityMap map,
-        SegmentationInferConfig config)
+        SegmentationInferConfig config) => Apply(map, config, null);
+
+    /// <summary>
+    /// 套用像素／區域／特徵閾值與 P0-1 後處理。
+    /// <paramref name="gray"/> 為與機率圖同尺寸的原圖灰階（可為 null；為 null 時略過背景灰階差條件）。
+    /// </summary>
+    public static ThresholdApplyResult Apply(
+        ProbabilityMap map,
+        SegmentationInferConfig config,
+        byte[]? gray)
     {
         ArgumentNullException.ThrowIfNull(map);
         ArgumentNullException.ThrowIfNull(config);
@@ -19,49 +29,79 @@ public static class SegmentationThresholdEngine
         var mask = new ushort[w * h];
         var score = new float[w * h];
 
-        for (int y = 0; y < h; y++)
+// 直接以線性索引讀取機率圖（等同 map.At(c, x, y)），結果與舊版完全相同。
+        var scores = map.Scores;
+        int pixels = w * h;
+        int classes = map.NumClasses;
+        bool scoresOk = scores.Length >= classes * pixels;
+        for (int i = 0; i < pixels; i++)
         {
-            for (int x = 0; x < w; x++)
+            int bestC = 0;
+            float best = classes > 0 && scoresOk ? scores[i] : 0;
+            for (int c = 1; c < classes; c++)
             {
-                int i = y * w + x;
-                int bestC = 0;
-                float best = map.NumClasses > 0 ? map.At(0, x, y) : 0;
-                for (int c = 1; c < map.NumClasses; c++)
+                float sv = scoresOk ? scores[c * pixels + i] : map.At(c, i % w, i / w);
+                if (sv > best)
                 {
-                    float s = map.At(c, x, y);
-                    if (s > best)
-                    {
-                        best = s;
-                        bestC = c;
-                    }
-                }
-
-                if (bestC > 0 && best >= config.PixelThreshold)
-                {
-                    mask[i] = (ushort)bestC;
-                    score[i] = best;
+                    best = sv;
+                    bestC = c;
                 }
             }
+
+            if (bestC > 0 && best >= config.PixelThreshold)
+            {
+                mask[i] = (ushort)bestC;
+                score[i] = best;
+            }
         }
+        // P0-1：連通域前先做形態學開閉運算（預設 None，不改變舊行為）。
+        SegmentationPostProcessor.ApplyMorphology(mask, score, map, config);
 
         var regions = ExtractRegions(mask, score, w, h);
         var kept = new List<PredictedRegion>();
+        var filtered = new List<PredictedRegion>();
         var output = new ushort[w * h];
+
+        bool wantGray = config.MinBackgroundGrayDiff > 0;
+        bool grayAvailable = wantGray && gray is not null && gray.Length >= w * h;
+        int[]? stamp = grayAvailable ? new int[w * h] : null;
+        int stampId = 0;
 
         foreach (var region in regions)
         {
+            region.AspectRatio = SegmentationPostProcessor.AspectRatio(region);
+            var reasons = new List<string>();
+
             if (region.Score < config.RegionThreshold)
-                continue; // 整塊刪除
+                reasons.Add($"區域平均信心低於區域閾值（{region.Score:0.###} < {config.RegionThreshold:0.###}）"); // 整塊刪除
 
             var feature = config.FeatureThresholds.FirstOrDefault(f => f.ClassId == region.ClassId && f.Enabled);
             if (feature is not null)
             {
                 if (region.Area < feature.MinArea || region.Area > feature.MaxArea)
-                    continue;
+                    reasons.Add($"不符合類別特徵閾值面積範圍（面積 {region.Area}，允許 {feature.MinArea}～{(feature.MaxArea == int.MaxValue ? "不限" : feature.MaxArea.ToString())}）");
                 if (region.LongSide < feature.MinLongSide || region.LongSide > feature.MaxLongSide)
-                    continue;
+                    reasons.Add($"不符合類別特徵閾值長邊範圍（長邊 {region.LongSide:0.#}）");
                 if (region.ShortSide < feature.MinShortSide || region.ShortSide > feature.MaxShortSide)
-                    continue;
+                    reasons.Add($"不符合類別特徵閾值短邊範圍（短邊 {region.ShortSide:0.#}）");
+            }
+
+            // 先檢查不需灰階的條件；已被過濾的區域不再計算背景灰階差（不影響有效區域判定，節省 CPU）。
+            var extra = SegmentationPostProcessor.CheckRegionFilters(region, config, false);
+            if (grayAvailable && reasons.Count == 0 && extra.Length == 0)
+            {
+                stampId++;
+                region.BackgroundGrayDiff = SegmentationPostProcessor.BackgroundGrayDiff(region, mask, gray!, w, h, stamp!, stampId);
+                extra = SegmentationPostProcessor.CheckRegionFilters(region, config, true);
+            }
+            if (extra.Length > 0)
+                reasons.Add(extra);
+
+            if (reasons.Count > 0)
+            {
+                region.FilterReason = string.Join("；", reasons);
+                filtered.Add(region);
+                continue;
             }
 
             kept.Add(region);
@@ -69,55 +109,62 @@ public static class SegmentationThresholdEngine
                 output[idx] = region.ClassId;
         }
 
-        return new ThresholdApplyResult { Mask = output, Regions = kept };
+        return new ThresholdApplyResult
+        {
+            Mask = output,
+            Regions = kept,
+            FilteredRegions = filtered,
+            BackgroundGrayDiffSkipped = wantGray && !grayAvailable
+        };
     }
-
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public static List<PredictedRegion> ExtractRegions(ushort[] mask, float[] score, int width, int height)
     {
+        // 8 連通 flood fill。使用陣列堆疊並以索引加減取得鄰居，避免每個像素做除法／取餘數（Debug 組建下成本高）。
+        // 連通定義與掃描順序和舊版相同，因此區域結果完全一致。
         var visited = new bool[mask.Length];
         var result = new List<PredictedRegion>();
-        int[] dx = [1, -1, 0, 0, 1, 1, -1, -1];
-        int[] dy = [0, 0, 1, -1, 1, -1, 1, -1];
-        var queue = new Queue<int>();
+        var stack = new int[Math.Max(16, Math.Min(mask.Length, 4096))];
 
         for (int y = 0; y < height; y++)
         {
+            int row = y * width;
             for (int x = 0; x < width; x++)
             {
-                int start = y * width + x;
+                int start = row + x;
                 if (visited[start] || mask[start] == 0)
                     continue;
 
                 ushort cls = mask[start];
                 var pixels = new List<int>();
-                queue.Enqueue(start);
+                int sp = 0;
+                stack[sp++] = start;
                 visited[start] = true;
                 int minX = x, minY = y, maxX = x, maxY = y;
                 double scoreSum = 0;
 
-                while (queue.Count > 0)
+                while (sp > 0)
                 {
-                    int i = queue.Dequeue();
+                    int i = stack[--sp];
                     pixels.Add(i);
-                    int cx = i % width;
                     int cy = i / width;
+                    int cx = i - cy * width;
                     scoreSum += score[i];
                     if (cx < minX) minX = cx;
                     if (cy < minY) minY = cy;
                     if (cx > maxX) maxX = cx;
                     if (cy > maxY) maxY = cy;
-                    for (int k = 0; k < 8; k++)
-                    {
-                        int nx = cx + dx[k];
-                        int ny = cy + dy[k];
-                        if ((uint)nx >= (uint)width || (uint)ny >= (uint)height)
-                            continue;
-                        int ni = ny * width + nx;
-                        if (visited[ni] || mask[ni] != cls)
-                            continue;
-                        visited[ni] = true;
-                        queue.Enqueue(ni);
-                    }
+
+                    bool left = cx > 0, right = cx < width - 1, up = cy > 0, down = cy < height - 1;
+                    // 與舊版相同的 8 個方向
+                    if (right) Push(ref stack, ref sp, visited, mask, cls, i + 1);
+                    if (left) Push(ref stack, ref sp, visited, mask, cls, i - 1);
+                    if (down) Push(ref stack, ref sp, visited, mask, cls, i + width);
+                    if (up) Push(ref stack, ref sp, visited, mask, cls, i - width);
+                    if (right && down) Push(ref stack, ref sp, visited, mask, cls, i + width + 1);
+                    if (right && up) Push(ref stack, ref sp, visited, mask, cls, i - width + 1);
+                    if (left && down) Push(ref stack, ref sp, visited, mask, cls, i + width - 1);
+                    if (left && up) Push(ref stack, ref sp, visited, mask, cls, i - width - 1);
                 }
 
                 int bw = maxX - minX + 1;
@@ -139,5 +186,15 @@ public static class SegmentationThresholdEngine
         }
 
         return result;
+    }
+
+    private static void Push(ref int[] stack, ref int sp, bool[] visited, ushort[] mask, ushort cls, int ni)
+    {
+        if (visited[ni] || mask[ni] != cls)
+            return;
+        visited[ni] = true;
+        if (sp == stack.Length)
+            Array.Resize(ref stack, stack.Length * 2);
+        stack[sp++] = ni;
     }
 }

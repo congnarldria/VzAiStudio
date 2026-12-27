@@ -1,6 +1,7 @@
 #include "vz_json.h"
 #include "vz_seg_engine.h"
 #include "vz_torch_runtime.h"
+#include "vz_conv_bn_fusion.h"
 
 #include <torch/torch.h>
 
@@ -72,7 +73,24 @@ struct ConvBnImpl : torch::nn::Module {
         conv = register_module("conv", torch::nn::Conv2d(torch::nn::Conv2dOptions(in_ch, out_ch, k).stride(s).padding(k / 2).bias(false)));
         bn = register_module("bn", torch::nn::BatchNorm2d(out_ch));
     }
-    torch::Tensor forward(torch::Tensor x) { return torch::relu(bn(conv(x))); }
+    // 推論期 Conv+BN 融合狀態：融合偏置登記為 buffer，精度／裝置轉換時一併處理。
+    bool bn_fused_ = false;
+    torch::Tensor fused_bias_;
+
+    torch::Tensor forward(torch::Tensor x) {
+        // 已折疊：只跑含融合偏置的卷積，跳過 BatchNorm。
+        if (bn_fused_) return torch::relu(vz_fusion::fused_conv2d(x, conv, fused_bias_));
+        return torch::relu(bn(conv(x)));
+    }
+
+    /// 僅供推論載入後呼叫：把 conv+bn 折疊成單一含偏置卷積。
+    void fuse_for_inference() {
+        if (bn_fused_) return;
+        auto b = vz_fusion::fold_conv_bn(conv, bn);
+        if (!b.defined()) return;
+        fused_bias_ = register_buffer("fused_bias", b);
+        bn_fused_ = true;
+    }
 };
 TORCH_MODULE(ConvBn);
 
@@ -91,6 +109,12 @@ struct ResBlockImpl : torch::nn::Module {
         auto y = c2->forward(c1->forward(x));
         auto s = use_skip ? skip(x) : x;
         return torch::relu(y + s);
+    }
+
+    /// 僅供推論載入後呼叫（skip 投影卷積沒有 BN，不需融合）。
+    void fuse_for_inference() {
+        if (!c1.is_empty()) c1->fuse_for_inference();
+        if (!c2.is_empty()) c2->fuse_for_inference();
     }
 };
 TORCH_MODULE(ResBlock);
@@ -489,6 +513,10 @@ EngineResult train_classification(
         if (!choice.ok) { result.code = 1; result.error = choice.error; return result; }
         int in_ch = (cfg.channel_mode == "Gray" || cfg.channel_mode == "Grayscale") ? 1 : 3;
         if (cfg.contrastive) in_ch *= 2;
+        // 先決定本次訓練的亂數種子，並在建構模型（權重初始化）之前固定 LibTorch 亂數產生器，
+        // 確保相同 Seed 的權重初始化可重現；此種子同時沿用給下方資料增強／洗牌的 std::mt19937。
+        unsigned seed = cfg.seed != 0 ? static_cast<unsigned>(cfg.seed) : std::random_device{}();
+        apply_training_seed(static_cast<uint64_t>(seed));
         auto model = ClsNet(in_ch, cfg.num_classes, cfg.architecture);
         std::string weights_out = cfg.weights_out.empty() ? path_to_utf8(utf8_to_path(output_dir) / "model.vzcls.pt") : cfg.weights_out;
         std::string optim_out = cfg.optimizer_out.empty() ? path_to_utf8(utf8_to_path(output_dir) / "optim.vzcls.pt") : cfg.optimizer_out;
@@ -513,7 +541,6 @@ EngineResult train_classification(
         if (cfg.resume && fs::exists(utf8_to_path(optim_out)))
             load_optimizer(optimizer, optim_out);
 
-        unsigned seed = cfg.seed != 0 ? static_cast<unsigned>(cfg.seed) : std::random_device{}();
         std::mt19937 rng{seed};
         std::vector<int> order(samples.size());
         for (size_t i = 0; i < order.size(); ++i) order[i] = static_cast<int>(i);
@@ -582,6 +609,7 @@ EngineResult train_classification(
             auto e1 = std::chrono::steady_clock::now();
             double ms = std::chrono::duration<double, std::milli>(e1 - e0).count();
             finished = epoch;
+            if (steps == 0 && stop_flag && *stop_flag) break;
             if (!first_new) curve << ",";
             first_new = false;
             curve << "{\"epoch\":" << epoch << ",\"loss\":" << last_loss << ",\"accuracy\":" << last_acc
@@ -594,25 +622,28 @@ EngineResult train_classification(
             }
         }
         curve << "]";
-        save_module(model, weights_out);
-        save_optimizer(optimizer, optim_out);
+        bool saved_checkpoint = (finished > completed_before);
         auto t1 = std::chrono::steady_clock::now();
         double total_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
-
-        std::ostringstream resume;
-        resume << "{\"format\":\"vzresume\",\"completedEpochs\":" << finished << ",\"targetEpochs\":" << target
-               << ",\"seed\":" << seed << ",\"device\":\"" << json_escape(device_name(choice.device))
-               << "\",\"architecture\":\"" << json_escape(cfg.architecture)
-               << "\",\"weightsFile\":\"model.vzcls.pt\",\"optimizerFile\":\"optim.vzcls.pt\",\"curves\":" << curve.str() << "}";
-        { std::ofstream rf(utf8_to_path(output_dir) / "resume-meta.json"); rf << resume.str(); }
-        std::ostringstream meta;
-        meta << "{\"format\":\"vzmodel\",\"architecture\":\"" << json_escape(cfg.architecture)
-             << "\",\"numClasses\":" << cfg.num_classes << ",\"inputWidth\":" << cfg.input_w
-             << ",\"inputHeight\":" << cfg.input_h << ",\"weightsFile\":\"model.vzcls.pt\"}";
-        { std::ofstream mf(utf8_to_path(output_dir) / "model-meta.json"); mf << meta.str(); }
+        if (saved_checkpoint) {
+            save_module(model, weights_out);
+            save_optimizer(optimizer, optim_out);
+            std::ostringstream resume;
+            resume << "{\"format\":\"vzresume\",\"completedEpochs\":" << finished << ",\"targetEpochs\":" << target
+                   << ",\"seed\":" << seed << ",\"device\":\"" << json_escape(device_name(choice.device))
+                   << "\",\"architecture\":\"" << json_escape(cfg.architecture)
+                   << "\",\"weightsFile\":\"model.vzcls.pt\",\"optimizerFile\":\"optim.vzcls.pt\",\"curves\":" << curve.str() << "}";
+            { std::ofstream rf(utf8_to_path(output_dir) / "resume-meta.json"); rf << resume.str(); }
+            std::ostringstream meta;
+            meta << "{\"format\":\"vzmodel\",\"architecture\":\"" << json_escape(cfg.architecture)
+                 << "\",\"numClasses\":" << cfg.num_classes << ",\"inputWidth\":" << cfg.input_w
+                 << ",\"inputHeight\":" << cfg.input_h << ",\"weightsFile\":\"model.vzcls.pt\"}";
+            { std::ofstream mf(utf8_to_path(output_dir) / "model-meta.json"); mf << meta.str(); }
+        }
 
         std::ostringstream os;
         os << "{\"ok\":true,\"stopped\":" << ((stop_flag && *stop_flag) ? "true" : "false")
+           << ",\"savedCheckpoint\":" << (saved_checkpoint ? "true" : "false")
            << ",\"epochsFinished\":" << finished << ",\"targetEpochs\":" << target
            << ",\"seed\":" << seed << ",\"lastLoss\":" << last_loss << ",\"lastAccuracy\":" << last_acc
            << ",\"numClasses\":" << cfg.num_classes << ",\"inputWidth\":" << cfg.input_w << ",\"inputHeight\":" << cfg.input_h

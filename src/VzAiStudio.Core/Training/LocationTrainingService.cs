@@ -33,14 +33,26 @@ public sealed class LocationTrainingService
             return new NativeCallResult { Success = false, Message = device.Message };
         var dir = NodeDir(project.RootPath, nodeId);
         Directory.CreateDirectory(dir);
+        if (config.TrainMode == TrainMode.Resume &&
+            !ResumeCheckpointStore.CanResume(dir, StudioFormat.LocationWeightsFileName, StudioFormat.LocationOptimizerFileName))
+        {
+            return new NativeCallResult
+            {
+                Success = false,
+                Message = "找不到完整續訓檢查點（model.vzloc.pt、optim.vzloc.pt、resume-meta.json），無法繼續訓練。"
+            };
+        }
         var work = Path.Combine(dir, "train-cache");
         Directory.CreateDirectory(work);
         var samplesJson = WriteSamples(work, samples);
         int maxSide = config.AutoMaxSide ? 256 : config.MaxSide;
         var json = BuildTrainJson(config, samples, maxSide, dir, device);
         var result = _native.TrainLocation(json, samplesJson, dir, shouldStop, progress);
-        if (result.Success)
+        if (result.Success && NativeSegmentationBridge.DidSaveCheckpoint(result.Json))
+        {
             Persist(dir, nodeId, config, result, device);
+            RecordChannelMode(dir, config);
+        }
         return result;
     }
 
@@ -51,10 +63,145 @@ public sealed class LocationTrainingService
         var device = HardwareRuntime.ResolveInfer(infer.DeviceMode, probe.CudaAvailable, false, infer.CpuThreads);
         if (!device.Success)
             return new NativeCallResult { Success = false, Message = device.Message };
-        var weights = Path.Combine(NodeDir(projectRoot, nodeId), StudioFormat.LocationWeightsFileName);
-        var mode = device.Resolved == ComputeDeviceMode.Cpu ? "cpu" : device.Resolved == ComputeDeviceMode.Cuda ? "cuda" : "auto";
-        var cfg = $"{{\"weights\":\"{weights.Replace("\\", "\\\\")}\",\"architecture\":\"{(train.NetworkKind == LocationNetworkKind.HighPrecision ? "HighPrecision" : "Fast")}\",\"predictAngle\":{(train.PredictAngle ? "true" : "false")},\"predictSize\":{(train.PredictSize ? "true" : "false")},\"numClasses\":8,\"inputWidth\":128,\"inputHeight\":128,\"deviceMode\":\"{mode}\",\"cpuThreads\":{device.CpuThreads},\"scoreFloor\":{infer.ConfidenceThreshold.ToString(System.Globalization.CultureInfo.InvariantCulture)},\"searchDensity\":{infer.SearchDensity.ToString(System.Globalization.CultureInfo.InvariantCulture)}}}";
+        var cfg = BuildInferConfigJson(projectRoot, nodeId, train, infer, device);
         return _native.InferLocation(cfg, image, width, height, channels);
+    }
+
+    /// <summary>
+    /// 組合定位推理 JSON 設定，優先讀取訓練產生的 model-meta.json（架構、角度/尺寸預測旗標、類別數與輸入尺寸），
+    /// 避免一鍵推理或 SDK 傳入預設 LocationTrainConfig 時與實際訓練權重維度不一致。
+    /// </summary>
+    public static string BuildInferConfigJson(string projectRoot, string nodeId, LocationTrainConfig train, LocationInferConfig infer, ComputeDeviceDecision device)
+    {
+        var nodeDir = NodeDir(projectRoot, nodeId);
+        var weights = Path.Combine(nodeDir, StudioFormat.LocationWeightsFileName);
+        var metaPath = Path.Combine(nodeDir, StudioFormat.ModelMetaFileName);
+
+        string arch = train.NetworkKind == LocationNetworkKind.HighPrecision ? "HighPrecision" : "Fast";
+        bool predictAngle = train.PredictAngle;
+        bool predictSize = train.PredictSize;
+        int numClasses = 8;
+        int inputWidth = 128;
+        int inputHeight = 128;
+        string channelMode = train.ChannelMode == ChannelMode.Grayscale ? "Gray" : "Color";
+
+        if (File.Exists(metaPath))
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(metaPath));
+            var root = doc.RootElement;
+            if (root.TryGetProperty("architecture", out var a) && a.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(a.GetString()))
+                arch = a.GetString()!;
+            if (root.TryGetProperty("predictAngle", out var pa) && (pa.ValueKind == JsonValueKind.True || pa.ValueKind == JsonValueKind.False))
+                predictAngle = pa.GetBoolean();
+            if (root.TryGetProperty("predictSize", out var ps) && (ps.ValueKind == JsonValueKind.True || ps.ValueKind == JsonValueKind.False))
+                predictSize = ps.GetBoolean();
+            if (root.TryGetProperty("numClasses", out var nc) && nc.TryGetInt32(out var ncVal) && ncVal > 0)
+                numClasses = ncVal;
+            if (root.TryGetProperty("inputWidth", out var iw) && iw.TryGetInt32(out var iwVal) && iwVal >= 32)
+                inputWidth = iwVal;
+            if (root.TryGetProperty("inputHeight", out var ih) && ih.TryGetInt32(out var ihVal) && ihVal >= 32)
+                inputHeight = ihVal;
+            if (root.TryGetProperty("channelMode", out var chm) && chm.ValueKind == JsonValueKind.String)
+                channelMode = DetectionTrainingService.IsGrayChannel(chm.GetString()) ? "Gray" : "Color";
+        }
+
+        var mode = device.Resolved == ComputeDeviceMode.Cpu ? "cpu" : device.Resolved == ComputeDeviceMode.Cuda ? "cuda" : "auto";
+        return $"{{\"weights\":\"{weights.Replace("\\", "\\\\")}\",\"architecture\":\"{arch}\",\"predictAngle\":{(predictAngle ? "true" : "false")},\"predictSize\":{(predictSize ? "true" : "false")},\"channelMode\":\"{channelMode}\",\"numClasses\":{numClasses},\"inputWidth\":{inputWidth},\"inputHeight\":{inputHeight},\"deviceMode\":\"{mode}\",\"cpuThreads\":{device.CpuThreads},\"scoreFloor\":{infer.ConfidenceThreshold.ToString(System.Globalization.CultureInfo.InvariantCulture)},\"searchDensity\":{infer.SearchDensity.ToString(System.Globalization.CultureInfo.InvariantCulture)}}}";
+    }
+
+    /// <summary>原生定位 model-meta.json 未記錄通道模式；訓練成功後補寫 channelMode，讓灰階模型推理時建立相同輸入通道數的網路。</summary>
+    private static void RecordChannelMode(string dir, LocationTrainConfig config)
+    {
+        var metaPath = Path.Combine(dir, StudioFormat.ModelMetaFileName);
+        if (!File.Exists(metaPath))
+            return;
+        try
+        {
+            var node = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(metaPath)) as System.Text.Json.Nodes.JsonObject;
+            if (node is null)
+                return;
+            node["channelMode"] = config.ChannelMode == ChannelMode.Grayscale ? "Gray" : "Color";
+            File.WriteAllText(metaPath, node.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        }
+        catch (JsonException)
+        {
+            // model-meta.json 無法解析時不改寫，推理沿用彩色預設。
+        }
+    }
+
+    /// <summary>定位推理快取路徑：models/{nodeId}/predictions/{imageId}.vzlocprd.json。</summary>
+    public static string PredictionPath(string projectRoot, string nodeId, string imageId)
+    {
+        var dir = Path.Combine(NodeDir(projectRoot, nodeId), StudioFormat.PredictionsFolderName);
+        return PathGuard.ResolveInside(dir, SegmentationService.ValidateId(imageId, "影像識別碼") + StudioFormat.LocationPredictionSuffix, "定位推理快取檔名");
+    }
+
+    /// <summary>讀取指定影像的定位推理快取；沒有快取時回傳 null。</summary>
+    public LocationPredictionCache? TryLoadPrediction(string projectRoot, string nodeId, string imageId)
+    {
+        var path = PredictionPath(projectRoot, nodeId, imageId);
+        if (!File.Exists(path))
+            return null;
+        var cache = JsonFileStore.Read<LocationPredictionCache>(path, "定位推理快取");
+        cache.RawPoints ??= [];
+        cache.Poses ??= [];
+        return cache;
+    }
+
+    /// <summary>寫入指定影像的定位推理快取。</summary>
+    public void SavePrediction(string projectRoot, string nodeId, LocationPredictionCache cache)
+    {
+        var path = PredictionPath(projectRoot, nodeId, cache.ImageId);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        JsonFileStore.Write(path, cache);
+    }
+
+    /// <summary>
+    /// 對指定影像執行定位推理，成功時把真實推理點寫入該影像的推理快取，
+    /// 供標注視窗「保存測試結果為標注」讀取。失敗時不寫入、不覆蓋舊快取。
+    /// </summary>
+    public NativeCallResult InferImage(string projectRoot, string nodeId, string imageId, LocationTrainConfig train, LocationInferConfig infer, byte[] image, int width, int height, int channels)
+    {
+        var result = Infer(projectRoot, nodeId, train, infer, image, width, height, channels);
+        if (result.Success)
+            SavePrediction(projectRoot, nodeId, ParseLocationCache(imageId, result.Json));
+        return result;
+    }
+
+    /// <summary>解析原生定位推理 JSON（points：classId、score、x、y、angleDeg、w、h）。</summary>
+    public static LocationPredictionCache ParseLocationCache(string imageId, string json)
+    {
+        var cache = new LocationPredictionCache { ImageId = imageId };
+        using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(json) ? "{}" : json);
+        var root = doc.RootElement;
+        if (root.ValueKind != JsonValueKind.Object)
+            return cache;
+        cache.ElapsedMs = root.TryGetProperty("elapsedMs", out var e) && e.ValueKind == JsonValueKind.Number ? e.GetDouble() : 0;
+        JsonElement pts = default;
+        bool has = (root.TryGetProperty("points", out pts) || root.TryGetProperty("keypoints", out pts)) && pts.ValueKind == JsonValueKind.Array;
+        if (has)
+        {
+            foreach (var b in pts.EnumerateArray())
+            {
+                if (b.ValueKind != JsonValueKind.Object)
+                    continue;
+                double Num(string name, double fallback) =>
+                    b.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : fallback;
+                double w = Num("w", Num("width", 8));
+                cache.RawPoints.Add(new LocationPoint
+                {
+                    ClassId = (byte)Math.Clamp((int)Num("classId", 1), 1, 255),
+                    Score = Num("score", 1),
+                    X = Num("x", 0),
+                    Y = Num("y", 0),
+                    AngleDeg = Num("angleDeg", Num("angle", 0)),
+                    Width = w,
+                    Height = Num("h", Num("height", w))
+                });
+            }
+        }
+
+        return cache;
     }
 
     public bool CanResume(string projectRoot, string nodeId) =>
@@ -83,19 +230,36 @@ public sealed class LocationTrainingService
     {
         using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(result.Json) ? "{}" : result.Json);
         var root = doc.RootElement;
-        int finished = root.TryGetProperty("epochsFinished", out var ef) ? ef.GetInt32() : config.Epochs;
+        var curves = new List<TrainingCurvePoint>();
+        if (root.TryGetProperty("curves", out var arr) && arr.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var p in arr.EnumerateArray())
+            {
+                curves.Add(new TrainingCurvePoint
+                {
+                    Epoch = p.TryGetProperty("epoch", out var ep) ? ep.GetInt32() : curves.Count + 1,
+                    Loss = p.TryGetProperty("loss", out var ls) ? ls.GetDouble() : 0,
+                    PixelRecall = p.TryGetProperty("recall", out var rc) ? rc.GetDouble() : 0,
+                    PixelPrecision = p.TryGetProperty("precision", out var pr) ? pr.GetDouble() : 0,
+                    ElapsedMs = p.TryGetProperty("elapsedMs", out var em) ? em.GetDouble() : 0
+                });
+            }
+        }
+        int finished = root.TryGetProperty("epochsFinished", out var ef) ? ef.GetInt32() : curves.Count;
+        int target = root.TryGetProperty("targetEpochs", out var te) ? te.GetInt32() : Math.Max(finished, config.Epochs);
         ResumeCheckpointStore.Save(dir, new ResumeMetaDocument
         {
             NodeId = nodeId,
             Module = "location",
             CompletedEpochs = finished,
-            TargetEpochs = config.Epochs,
-            Seed = config.Seed,
-            Device = device.Resolved.ToString(),
+            TargetEpochs = target,
+            Seed = DetectionTrainingService.ReadSeedOrDefault(root, config.Seed),
+            Device = device.Resolved == ComputeDeviceMode.Cuda ? "CUDA" : "CPU",
             DeviceMode = config.DeviceMode.ToString(),
             Architecture = config.NetworkKind.ToString(),
             WeightsFile = StudioFormat.LocationWeightsFileName,
-            OptimizerFile = StudioFormat.LocationOptimizerFileName
+            OptimizerFile = StudioFormat.LocationOptimizerFileName,
+            Curves = curves
         });
     }
 

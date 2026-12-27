@@ -72,7 +72,14 @@ public sealed class ClassificationService
         ClassificationPaletteService.Normalize(document.Palette);
         document.Images ??= new Dictionary<string, ClassificationImageRecord>(StringComparer.OrdinalIgnoreCase);
         foreach (var pair in document.Images)
+        {
             pair.Value.ImageId = pair.Key;
+            pair.Value.Views = pair.Value.Views is null
+                ? new Dictionary<string, ClassificationViewRecord>(StringComparer.OrdinalIgnoreCase)
+                : new Dictionary<string, ClassificationViewRecord>(pair.Value.Views, StringComparer.OrdinalIgnoreCase);
+            foreach (var v in pair.Value.Views)
+                v.Value.ViewId = v.Key;
+        }
     }
 
     public void SaveDocument(string projectRoot, ClassificationAnnotationDocument document)
@@ -84,9 +91,14 @@ public sealed class ClassificationService
         JsonFileStore.Write(DocumentPath(projectRoot, document.NodeId), document);
     }
 
-    public void AssignLabel(string projectRoot, ClassificationAnnotationDocument document, string imageId, byte classId)
+    public void AssignLabel(string projectRoot, ClassificationAnnotationDocument document, string imageId, byte classId) =>
+        AssignLabel(projectRoot, document, imageId, ViewClipBuilder.FullViewId, classId);
+
+    /// <summary>為指定影像的特定視圖指派分類標籤；整張圖（full）同步維持頂層欄位向後相容。</summary>
+    public void AssignLabel(string projectRoot, ClassificationAnnotationDocument document, string imageId, string viewId, byte classId)
     {
         imageId = SegmentationService.ValidateId(imageId, "影像識別碼");
+        viewId = SegmentationService.ValidateId(viewId, "視圖識別碼");
         if (document.Palette.Classes.All(c => c.Id != classId))
             throw new StudioException("指定的分類標籤不存在。");
         if (!document.Images.TryGetValue(imageId, out var image))
@@ -95,9 +107,43 @@ public sealed class ClassificationService
             document.Images[imageId] = image;
         }
 
-        image.ClassId = classId;
+        if (!image.Views.TryGetValue(viewId, out var view))
+        {
+            view = new ClassificationViewRecord { ViewId = viewId };
+            image.Views[viewId] = view;
+        }
+
+        view.ClassId = classId;
+        view.Status = ClassificationImageStatus.Labeled;
+
+        if (string.Equals(viewId, ViewClipBuilder.FullViewId, StringComparison.OrdinalIgnoreCase) || image.ClassId == 0)
+            image.ClassId = classId;
         image.Status = ClassificationImageStatus.Labeled;
         SaveDocument(projectRoot, document);
+    }
+
+    /// <summary>取得指定影像與視圖的分類類別識別碼；舊專案未建立 Views 時，full 自動回退讀取頂層欄位。</summary>
+    public static byte GetViewClassId(ClassificationAnnotationDocument document, string imageId, string viewId)
+    {
+        if (!document.Images.TryGetValue(imageId, out var image))
+            return 0;
+        if (image.Views.TryGetValue(viewId, out var view))
+            return view.ClassId;
+        return string.Equals(viewId, ViewClipBuilder.FullViewId, StringComparison.OrdinalIgnoreCase)
+            ? image.ClassId
+            : (byte)0;
+    }
+
+    /// <summary>取得指定影像與視圖的分類標注狀態。</summary>
+    public static ClassificationImageStatus GetViewStatus(ClassificationAnnotationDocument document, string imageId, string viewId)
+    {
+        if (!document.Images.TryGetValue(imageId, out var image))
+            return ClassificationImageStatus.Unlabeled;
+        if (image.Views.TryGetValue(viewId, out var view))
+            return view.Status;
+        return string.Equals(viewId, ViewClipBuilder.FullViewId, StringComparison.OrdinalIgnoreCase)
+            ? image.Status
+            : ClassificationImageStatus.Unlabeled;
     }
 
     public byte[] LoadIgnore(string projectRoot, string nodeId, string imageId, string viewId, int width, int height)
@@ -124,7 +170,15 @@ public sealed class ClassificationService
             document.Images[imageId] = image;
         }
 
-        image.HasIgnore = ignore.Any(v => v != 0);
+        bool hasIgnore = ignore.Any(v => v != 0);
+        if (!image.Views.TryGetValue(viewId, out var view))
+        {
+            view = new ClassificationViewRecord { ViewId = viewId };
+            image.Views[viewId] = view;
+        }
+
+        view.HasIgnore = hasIgnore;
+        image.HasIgnore = image.Views.Values.Any(v => v.HasIgnore);
         SaveDocument(projectRoot, document);
     }
 

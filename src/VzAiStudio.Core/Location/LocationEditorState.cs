@@ -23,6 +23,111 @@ public sealed class LocationEditorState
     public byte[] Ignore { get; }
     public LocationTool Tool { get; set; } = LocationTool.PrecisePoint;
 
+    /// <summary>目前以「選取／移動」工具選取的關鍵點識別碼；null 表示未選取。</summary>
+    public string? SelectedId { get; private set; }
+
+    /// <summary>目前選取的關鍵點；若已被復原或刪除則回傳 null。</summary>
+    public LocationPoint? SelectedPoint =>
+        SelectedId is null ? null : Points.FirstOrDefault(p => string.Equals(p.Id, SelectedId, StringComparison.Ordinal));
+
+    /// <summary>清除選取狀態。</summary>
+    public void ClearSelection() => SelectedId = null;
+
+    /// <summary>
+    /// 命中測試：回傳座標 (x, y) 落在哪一個關鍵點（含快速定位旋轉框）內。
+    /// 旋轉框會先把座標轉回框的局部座標再判斷；tolerance 為額外容許距離（影像像素），方便點選很小的點。
+    /// 多個重疊時取中心最近者；隱藏的關鍵點或隱藏類別不參與命中。
+    /// </summary>
+    public LocationPoint? HitTest(double x, double y, double tolerance = 0)
+    {
+        LocationPoint? best = null;
+        double bestDist = double.MaxValue;
+        foreach (var p in Points)
+        {
+            if (!p.Visible)
+                continue;
+            var cls = Palette.Classes.FirstOrDefault(c => c.Id == p.ClassId);
+            if (cls is { Visible: false })
+                continue;
+            if (!ContainsPoint(p, x, y, Math.Max(0, tolerance)))
+                continue;
+            double dx = p.X - x, dy = p.Y - y;
+            double d = dx * dx + dy * dy;
+            if (d <= bestDist)
+            {
+                best = p;
+                bestDist = d;
+            }
+        }
+
+        return best;
+    }
+
+    /// <summary>在座標處選取關鍵點；點到空白處則取消選取。回傳是否有選到。</summary>
+    public bool SelectAt(double x, double y, double tolerance = 0)
+    {
+        var hit = HitTest(x, y, tolerance);
+        SelectedId = hit?.Id;
+        return hit is not null;
+    }
+
+    /// <summary>記錄一次可復原的快照（拖曳開始、實際移動前呼叫）。</summary>
+    public void RecordUndo() => PushUndo();
+
+    /// <summary>
+    /// 把目前選取的關鍵點中心移到 (x, y)，並限制在影像範圍內。
+    /// 回傳座標是否真的改變。呼叫端負責在拖曳開始前記錄復原快照。
+    /// </summary>
+    public bool MoveSelectedTo(double x, double y)
+    {
+        var p = SelectedPoint;
+        if (p is null)
+            return false;
+        double nx = Math.Clamp(x, 0, Width);
+        double ny = Math.Clamp(y, 0, Height);
+        if (Math.Abs(nx - p.X) < 1e-9 && Math.Abs(ny - p.Y) < 1e-9)
+            return false;
+        p.X = nx;
+        p.Y = ny;
+        return true;
+    }
+
+    /// <summary>
+    /// 以測試／推理結果取代目前關鍵點（可復原）。旋轉框的寬、高、角度一併保留在關鍵點資料中，
+    /// 與既有存檔格式相容。
+    /// </summary>
+    public void ReplacePointsFromTestResult(IEnumerable<LocationPoint> points)
+    {
+        PushUndo();
+        Points.Clear();
+        Points.AddRange(points.Select(p =>
+        {
+            var c = p.Clone();
+            c.ClampTo(Width, Height);
+            return c;
+        }));
+        Boxes.Clear();
+        SelectedId = null;
+    }
+
+    private static bool ContainsPoint(LocationPoint p, double x, double y, double tolerance)
+    {
+        double w = Math.Max(2, p.Width);
+        double h = Math.Max(2, p.Height > 0 ? p.Height : p.Width);
+        double dx = x - p.X, dy = y - p.Y;
+        if (Math.Abs(p.AngleDeg) > 1e-6)
+        {
+            double rad = -p.AngleDeg * Math.PI / 180.0;
+            double cos = Math.Cos(rad), sin = Math.Sin(rad);
+            double lx = dx * cos - dy * sin;
+            double ly = dx * sin + dy * cos;
+            dx = lx;
+            dy = ly;
+        }
+
+        return Math.Abs(dx) <= w / 2 + tolerance && Math.Abs(dy) <= h / 2 + tolerance;
+    }
+
     public LocationPoint AddPoint(double x, double y)
     {
         PushUndo();

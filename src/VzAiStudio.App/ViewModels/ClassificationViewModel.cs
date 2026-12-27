@@ -19,8 +19,14 @@ public sealed class ClassificationViewModel : ViewModelBase
     private readonly string _nodeId;
     private readonly ImageLoaderService _loader = new();
     private readonly ClassificationAnnotationDocument _document;
+    private BitmapSource? _sourceBitmap;
+    private RgbImageBuffer? _sourceRgb;
     private BitmapSource? _currentBitmap;
     private ClassificationImageItem? _selectedImage;
+    private ModuleViewTarget? _selectedView;
+    private bool _suppressViewSwitch;
+    private bool _suppressLabelAssign;
+    private string _upstreamNote = "";
     private ClassificationLabelItem? _selectedLabel;
     private string _statusText = "就緒";
     private string _nodeTitle = "分類標注";
@@ -68,6 +74,7 @@ public sealed class ClassificationViewModel : ViewModelBase
     public string TestBarColor => ClassificationDistributionEngine.TestBarColor;
 
     public ObservableCollection<ClassificationImageItem> Images { get; } = new();
+    public ObservableCollection<ModuleViewTarget> Views { get; } = new();
     public ObservableCollection<ClassificationLabelItem> Labels { get; } = new();
     public ObservableCollection<ClassificationDistributionBar> DistributionRows { get; } = new();
 
@@ -81,12 +88,24 @@ public sealed class ClassificationViewModel : ViewModelBase
         }
     }
 
+    public ModuleViewTarget? SelectedView
+    {
+        get => _selectedView;
+        set
+        {
+            if (SetProperty(ref _selectedView, value) && !_suppressViewSwitch && value is not null)
+                SwitchView(value);
+        }
+    }
+
+    public string CurrentViewId => _selectedView?.ViewId ?? ViewClipBuilder.FullViewId;
+
     public ClassificationLabelItem? SelectedLabel
     {
         get => _selectedLabel;
         set
         {
-            if (SetProperty(ref _selectedLabel, value) && value is not null)
+            if (SetProperty(ref _selectedLabel, value) && !_suppressLabelAssign && value is not null)
                 AssignLabel(value.Id);
         }
     }
@@ -96,6 +115,65 @@ public sealed class ClassificationViewModel : ViewModelBase
     public ICommand AddLabelCommand { get; private set; } = null!;
     public ICommand ToggleIgnoreCommand { get; private set; } = null!;
     public ICommand OpenTrainingCommand { get; private set; } = null!;
+    // ── 不學習區畫筆透明顏色／透明度（與分割標注共用同一個偏好設定）──
+    private double _ignoreOpacity = AnnotationOverlayComposer.DefaultFillOpacity;
+    private bool _ignoreOpacityLoaded;
+
+    /// <summary>不學習區疊加填色不透明度（0.0～1.0）；0 代表透明（純外框），仍保留輪廓。</summary>
+    public double IgnoreOpacity
+    {
+        get
+        {
+            EnsureIgnoreOpacityLoaded();
+            return _ignoreOpacity;
+        }
+        set
+        {
+            EnsureIgnoreOpacityLoaded();
+            if (SetProperty(ref _ignoreOpacity, AnnotationOverlayComposer.ClampOpacity(value)))
+            {
+                OnPropertyChanged(nameof(IgnoreOpacityPercentText));
+                SaveIgnoreOpacity();
+                RequestRefresh?.Invoke();
+            }
+        }
+    }
+
+    /// <summary>透明度滑桿旁的即時百分比文字。</summary>
+    public string IgnoreOpacityPercentText => $"{AnnotationOverlayComposer.ToPercent(IgnoreOpacity)}%";
+
+    /// <summary>透明度快捷按鈕：參數為百分比字串（0、25、45、75、100）。</summary>
+    public ICommand SetIgnoreOpacityCommand { get; private set; } = null!;
+
+    private void EnsureIgnoreOpacityLoaded()
+    {
+        if (_ignoreOpacityLoaded)
+            return;
+        _ignoreOpacityLoaded = true;
+        try
+        {
+            _ignoreOpacity = AnnotationOverlayComposer.ClampOpacity(_session.Preferences.LoadPreferences().AnnotationFillOpacity);
+        }
+        catch
+        {
+            _ignoreOpacity = AnnotationOverlayComposer.DefaultFillOpacity;
+        }
+    }
+
+    private void SaveIgnoreOpacity()
+    {
+        try
+        {
+            var pref = _session.Preferences.LoadPreferences();
+            pref.AnnotationFillOpacity = _ignoreOpacity;
+            _session.Preferences.SavePreferences(pref);
+        }
+        catch
+        {
+            // 偏好設定寫入失敗不影響標注操作。
+        }
+    }
+
     public ICommand FitCommand { get; private set; } = null!;
     public ICommand BackCommand { get; private set; } = null!;
     public ICommand RefreshDistributionCommand { get; private set; } = null!;
@@ -113,6 +191,11 @@ public sealed class ClassificationViewModel : ViewModelBase
         });
         OpenTrainingCommand = new RelayCommand(() => RequestOpenTraining?.Invoke());
         FitCommand = new RelayCommand(() => RequestFit?.Invoke());
+        SetIgnoreOpacityCommand = new RelayCommand(parameter =>
+        {
+            if (parameter is string text && double.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double percent))
+                IgnoreOpacity = AnnotationOverlayComposer.FromPercent(percent);
+        });
         BackCommand = new RelayCommand(() => RequestClose?.Invoke());
         RefreshDistributionCommand = new RelayCommand(RefreshDistribution);
     }
@@ -162,15 +245,59 @@ public sealed class ClassificationViewModel : ViewModelBase
         var project = _session.ActiveProject ?? throw new InvalidOperationException("請先開啟專案。");
         var record = project.Catalog.Images.First(i => i.Id == item.Id);
         var path = ProjectService.ResolveImagePath(project.RootPath, record);
-        _currentBitmap = _loader.LoadFullImage(path);
+        _sourceBitmap = _loader.LoadFullImage(path);
+        _sourceRgb = RgbImageBufferConverter.FromBitmap(_sourceBitmap);
+
+        IEnumerable<string>? storedViews = _document.Images.TryGetValue(item.Id, out var imgRec)
+            ? imgRec.Views.Values.Where(v => v.ClassId != 0 || v.HasIgnore).Select(v => v.ViewId)
+            : null;
+        var (choices, preferred, resolution) = UpstreamViewResolver.BuildViewChoices(
+            project.Flow, _nodeId, item.Id,
+            vcId => _session.ViewConverters.PeekOrDefault(project.RootPath, vcId),
+            storedViews);
+        _upstreamNote = resolution.HasUpstream ? resolution.StatusNote : "";
+
+        Views.Clear();
+        foreach (var c in choices)
+            Views.Add(c);
+        _suppressViewSwitch = true;
+        try { SelectedView = preferred; }
+        finally { _suppressViewSwitch = false; }
+
+        SwitchView(preferred);
+    }
+
+    private void SwitchView(ModuleViewTarget target)
+    {
+        var project = _session.ActiveProject ?? throw new InvalidOperationException("請先開啟專案。");
+        if (_sourceBitmap is null || _sourceRgb is null || SelectedImage is null)
+            return;
+
+        _currentBitmap = target.View is null
+            ? _sourceBitmap
+            : RgbImageBufferConverter.ToBitmap(ViewImageCropper.Crop(_sourceRgb, target.View));
+        OnPropertyChanged(nameof(CurrentBitmap));
+
         _ignore = _session.Classifications.LoadIgnore(
-            project.RootPath, _nodeId, item.Id, ViewClipBuilder.FullViewId,
+            project.RootPath, _nodeId, SelectedImage.Id, target.ViewId,
             _currentBitmap.PixelWidth, _currentBitmap.PixelHeight);
-        var pred = _session.ClassificationTraining.TryLoadPrediction(project.RootPath, _nodeId, item.Id);
+        var cacheId = Views.Count(v => v.View is not null) > 1
+            ? UpstreamViewResolver.MakeSampleId(SelectedImage.Id, target.ViewId)
+            : SelectedImage.Id;
+        var pred = _session.ClassificationTraining.TryLoadPrediction(project.RootPath, _nodeId, cacheId)
+            ?? _session.ClassificationTraining.TryLoadPrediction(project.RootPath, _nodeId, SelectedImage.Id);
         _heatmap = pred?.Heatmap;
-        StatusText = item.Status == ClassificationImageStatus.Labeled
-            ? $"已載入 {item.FileName}，目前類別 {item.ClassId}。點右側標籤即可改類。"
-            : $"已載入 {item.FileName}。請點右側標籤完成分類。";
+
+        byte viewClassId = ClassificationService.GetViewClassId(_document, SelectedImage.Id, target.ViewId);
+        var viewStatus = ClassificationService.GetViewStatus(_document, SelectedImage.Id, target.ViewId);
+        _suppressLabelAssign = true;
+        try { SelectedLabel = Labels.FirstOrDefault(l => l.Id == viewClassId); }
+        finally { _suppressLabelAssign = false; }
+
+        var baseText = viewStatus == ClassificationImageStatus.Labeled
+            ? $"已載入 {SelectedImage.FileName}｜{target.DisplayText}，目前類別 {viewClassId}。點右側標籤即可改類。"
+            : $"已載入 {SelectedImage.FileName}｜{target.DisplayText}。請點右側標籤完成分類。";
+        StatusText = string.IsNullOrEmpty(_upstreamNote) ? baseText : $"{baseText}　{_upstreamNote}";
         RequestRefresh?.Invoke();
         RequestFit?.Invoke();
     }
@@ -180,12 +307,12 @@ public sealed class ClassificationViewModel : ViewModelBase
         var project = _session.ActiveProject;
         if (project is null || SelectedImage is null)
             return;
-        _session.Classifications.AssignLabel(project.RootPath, _document, SelectedImage.Id, classId);
+        _session.Classifications.AssignLabel(project.RootPath, _document, SelectedImage.Id, CurrentViewId, classId);
         SelectedImage.ClassId = classId;
         SelectedImage.Status = ClassificationImageStatus.Labeled;
         ReloadImages();
         RefreshDistribution();
-        StatusText = $"已將目前影像標為類別 {classId}。";
+        StatusText = $"已將目前視圖（{SelectedView?.DisplayText ?? "整張圖"}）標為類別 {classId}。";
     }
 
     private void SaveCurrent()
@@ -194,7 +321,7 @@ public sealed class ClassificationViewModel : ViewModelBase
         if (SelectedImage is null || _currentBitmap is null)
             return;
         _session.Classifications.SaveIgnore(
-            project.RootPath, _document, SelectedImage.Id, ViewClipBuilder.FullViewId,
+            project.RootPath, _document, SelectedImage.Id, CurrentViewId,
             _currentBitmap.PixelWidth, _currentBitmap.PixelHeight, _ignore);
         StatusText = "已保存分類標注與不學習區。";
         RefreshDistribution();

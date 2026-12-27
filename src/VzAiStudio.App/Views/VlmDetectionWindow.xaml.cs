@@ -28,6 +28,7 @@ public partial class VlmDetectionWindow : Window
     private void RefreshCanvas()
     {
         Canvas.Tool = _vm.CurrentTool;
+        Canvas.IgnoreOpacity = _vm.IgnoreOpacity;
         Canvas.Bind(_vm.Editor, _vm.CurrentBitmap, _vm.Predictions);
     }
 

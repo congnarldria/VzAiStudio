@@ -37,6 +37,28 @@ public static class RgbImageBufferConverter
         return new RgbImageBuffer(width, height, rgb);
     }
 
+    /// <summary>把 Core 的 RgbImageBuffer 轉成凍結的 WPF BitmapSource，供畫布顯示裁切後的視圖影像。</summary>
+    public static BitmapSource ToBitmap(RgbImageBuffer buffer)
+    {
+        ArgumentNullException.ThrowIfNull(buffer);
+        int width = Math.Max(1, buffer.Width);
+        int height = Math.Max(1, buffer.Height);
+        var bmp = new WriteableBitmap(width, height, 96, 96, PixelFormats.Bgra32, null);
+        var bgra = new byte[width * height * 4];
+        for (int i = 0, p = 0; i < width * height; i++, p += 4)
+        {
+            int src = i * 3;
+            bgra[p] = buffer.Rgb[src + 2];
+            bgra[p + 1] = buffer.Rgb[src + 1];
+            bgra[p + 2] = buffer.Rgb[src];
+            bgra[p + 3] = 255;
+        }
+
+        bmp.WritePixels(new Int32Rect(0, 0, width, height), bgra, width * 4, 0);
+        bmp.Freeze();
+        return bmp;
+    }
+
     public static WriteableBitmap BuildOverlay(
         MaskCanvas canvas,
         LabelPalette palette,
@@ -44,62 +66,10 @@ public static class RgbImageBufferConverter
         byte[]? smartPreview)
     {
         var bmp = new WriteableBitmap(canvas.Width, canvas.Height, 96, 96, PixelFormats.Bgra32, null);
-        var pixels = new byte[canvas.Width * canvas.Height * 4];
-        byte alpha = (byte)Math.Clamp((int)Math.Round(defectOpacity * 255), 20, 220);
-        var colorById = palette.Classes.ToDictionary(c => c.Id, c => Parse(c.Color, c.Visible));
-
-        for (int i = 0; i < canvas.PixelCount; i++)
-        {
-            int p = i * 4;
-            ushort id = canvas.Defect[i];
-            if (id != 0 && colorById.TryGetValue((byte)id, out var color) && color.Visible)
-            {
-                pixels[p] = color.B;
-                pixels[p + 1] = color.G;
-                pixels[p + 2] = color.R;
-                pixels[p + 3] = alpha;
-            }
-
-            if (canvas.Focus[i] != 0)
-            {
-                pixels[p] = 0;
-                pixels[p + 1] = 196;
-                pixels[p + 2] = 241;
-                pixels[p + 3] = 110;
-            }
-
-            if (canvas.Ignore[i] != 0)
-            {
-                // 不學習區用斜線感的交錯半透明灰，與缺陷色區隔。
-                int x = i % canvas.Width;
-                int y = i / canvas.Width;
-                bool hatch = ((x + y) & 3) == 0;
-                pixels[p] = 120;
-                pixels[p + 1] = 120;
-                pixels[p + 2] = 130;
-                pixels[p + 3] = hatch ? (byte)150 : (byte)70;
-            }
-
-            if (smartPreview is not null && i < smartPreview.Length && smartPreview[i] != 0)
-            {
-                pixels[p] = 255;
-                pixels[p + 1] = 180;
-                pixels[p + 2] = 40;
-                pixels[p + 3] = 140;
-            }
-        }
-
+        // 透明度、類別顏色與 0% 純外框輪廓統一由 Core 的 AnnotationOverlayComposer 計算，方便單元測試驗證。
+        var pixels = AnnotationOverlayComposer.ComposeBgra(canvas, palette, defectOpacity, smartPreview);
         bmp.WritePixels(new Int32Rect(0, 0, canvas.Width, canvas.Height), pixels, canvas.Width * 4, 0);
         bmp.Freeze();
         return bmp;
-    }
-
-    private static (byte R, byte G, byte B, bool Visible) Parse(string hex, bool visible)
-    {
-        hex = LabelPaletteService.NormalizeColor(hex);
-        byte r = Convert.ToByte(hex.Substring(1, 2), 16);
-        byte g = Convert.ToByte(hex.Substring(3, 2), 16);
-        byte b = Convert.ToByte(hex.Substring(5, 2), 16);
-        return (r, g, b, visible);
     }
 }

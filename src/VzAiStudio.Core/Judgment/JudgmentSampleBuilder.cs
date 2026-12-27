@@ -12,6 +12,7 @@ using VzAiStudio.Core.Segmentation;
 using VzAiStudio.Core.Services;
 using VzAiStudio.Core.Tooling;
 using VzAiStudio.Core.Training;
+using VzAiStudio.Core.Viewing;
 using VzAiStudio.Core.VlmDetection;
 
 namespace VzAiStudio.Core.Judgment;
@@ -157,6 +158,13 @@ public static class JudgmentSampleBuilder
         }
     }
 
+    private static List<ModuleViewTarget> ResolveViews(OpenProjectState project, string nodeId, string imageId)
+    {
+        var vc = new ViewConverterService();
+        return UpstreamViewResolver.ResolveExecutionTargets(
+            project.Flow, nodeId, imageId, vcId => vc.PeekOrDefault(project.RootPath, vcId));
+    }
+
     private static void FillUnsuperSeg(OpenProjectState project, FlowNodeRecord node, string imageId, JudgmentImage image, JudgmentNodeResult result)
     {
         var path = Path.Combine(project.RootPath, StudioFormat.ModelsFolderName, node.Id, StudioFormat.PredictionsFolderName,
@@ -164,7 +172,8 @@ public static class JudgmentSampleBuilder
         if (File.Exists(path))
         {
             var cache = JsonFileStore.Read<UnsupervisedScoreCache>(path, "非監督分割得分快取");
-            var post = UnsupervisedSegPostProcess.Apply(cache.Scores, cache.Width, cache.Height, new UnsupervisedSegInferConfig());
+            var infer = new UnsupervisedSegTrainingService().LoadInferOrDefault(project.RootPath, node.Id);
+            var post = UnsupervisedSegPostProcess.Apply(cache.Scores, cache.Width, cache.Height, infer);
             foreach (var region in post.Regions)
             {
                 result.Regions.Add(new JudgmentRegion
@@ -195,99 +204,164 @@ public static class JudgmentSampleBuilder
 
     private static void FillDetection(OpenProjectState project, FlowNodeRecord node, string imageId, JudgmentImage image, JudgmentNodeResult result)
     {
-        var pred = new DetectionTrainingService().TryLoadPrediction(project.RootPath, node.Id, imageId);
+        var training = new DetectionTrainingService();
         DetectionPalette? palette = null;
         try { palette = new DetectionService().LoadOrCreate(project, node.Id).Palette; } catch { /* 尚無調色盤 */ }
 
-        IEnumerable<DetectionBox> boxes = [];
-        if (pred is not null)
+        var infer = training.LoadThresholdsOrDefault(project.RootPath, node.Id);
+        var targets = ResolveViews(project, node.Id, imageId);
+        bool anyCache = false;
+
+        foreach (var target in targets)
         {
-            boxes = pred.RawBoxes;
-            result.SourceNote = "使用檢測推理快取。";
-        }
-        else
-        {
-            try
+            var cacheId = targets.Count == 1 ? imageId : UpstreamViewResolver.MakeSampleId(imageId, target.ViewId);
+            var pred = training.TryLoadPrediction(project.RootPath, node.Id, cacheId);
+            if (pred is null)
+                continue;
+            anyCache = true;
+            foreach (var box in DetectionNmsEngine.Apply(pred.RawBoxes, infer))
             {
-                var loaded = new DetectionService().LoadBoxes(project.RootPath, node.Id, imageId, "full");
-                boxes = loaded;
-                result.SourceNote = "尚無推理快取，暫用檢測標注。";
-            }
-            catch
-            {
-                result.SourceNote = "尚無檢測推理或標注結果。";
+                var mapped = ViewImageCropper.MapBoxToOriginal(target.View, box.X, box.Y, box.Width, box.Height);
+                var name = palette?.Classes.FirstOrDefault(c => c.Id == box.ClassId)?.Name ?? $"類別{box.ClassId}";
+                result.Regions.Add(new JudgmentRegion
+                {
+                    NodeId = node.Id,
+                    ClassName = name,
+                    X = mapped.X,
+                    Y = mapped.Y,
+                    Width = mapped.Width,
+                    Height = mapped.Height,
+                    Area = Math.Max(0, mapped.Width) * Math.Max(0, mapped.Height),
+                    LongSide = Math.Max(mapped.Width, mapped.Height),
+                    ShortSide = Math.Min(mapped.Width, mapped.Height),
+                    CenterX = mapped.X + mapped.Width * 0.5,
+                    CenterY = mapped.Y + mapped.Height * 0.5,
+                    Score = box.Score
+                });
             }
         }
 
-        foreach (var box in boxes)
+        if (anyCache)
         {
-            var name = palette?.Classes.FirstOrDefault(c => c.Id == box.ClassId)?.Name ?? $"類別{box.ClassId}";
-            result.Regions.Add(new JudgmentRegion
+            result.SourceNote = targets.Any(t => t.View is not null)
+                ? $"使用檢測推理快取（已套用 {targets.Count} 個視圖並映回原圖）。"
+                : "使用檢測推理快取。";
+            return;
+        }
+
+        try
+        {
+            var loaded = new DetectionService().LoadBoxes(project.RootPath, node.Id, imageId, "full");
+            foreach (var box in loaded)
             {
-                NodeId = node.Id,
-                ClassName = name,
-                X = box.X,
-                Y = box.Y,
-                Width = box.Width,
-                Height = box.Height,
-                Area = box.Area,
-                LongSide = box.LongSide,
-                ShortSide = box.ShortSide,
-                CenterX = box.CenterX,
-                CenterY = box.CenterY,
-                Score = box.Score
-            });
+                var name = palette?.Classes.FirstOrDefault(c => c.Id == box.ClassId)?.Name ?? $"類別{box.ClassId}";
+                result.Regions.Add(new JudgmentRegion
+                {
+                    NodeId = node.Id,
+                    ClassName = name,
+                    X = box.X,
+                    Y = box.Y,
+                    Width = box.Width,
+                    Height = box.Height,
+                    Area = box.Area,
+                    LongSide = box.LongSide,
+                    ShortSide = box.ShortSide,
+                    CenterX = box.CenterX,
+                    CenterY = box.CenterY,
+                    Score = box.Score
+                });
+            }
+            result.SourceNote = "尚無推理快取，暫用檢測標注。";
+        }
+        catch
+        {
+            result.SourceNote = "尚無檢測推理或標注結果。";
         }
     }
 
     private static void FillVlm(OpenProjectState project, FlowNodeRecord node, string imageId, JudgmentImage image, JudgmentNodeResult result)
     {
-        var pred = new VlmTrainingService().TryLoadPrediction(project.RootPath, node.Id, imageId);
+        var training = new VlmTrainingService();
         VlmPalette? palette = null;
         try { palette = new VlmDetectionService().LoadOrCreate(project, node.Id).Palette; } catch { /* 尚無調色盤 */ }
 
-        IEnumerable<VlmBox> boxes = [];
-        if (pred is not null)
+        var infer = training.LoadThresholdsOrDefault(project.RootPath, node.Id);
+        var targets = ResolveViews(project, node.Id, imageId);
+        bool anyCache = false;
+        string? lastError = null;
+
+        foreach (var target in targets)
         {
-            var infer = new VlmTrainingService().LoadThresholdsOrDefault(project.RootPath, node.Id);
-            boxes = VlmFilterEngine.Apply(pred.RawBoxes, infer);
-            result.SourceNote = string.IsNullOrWhiteSpace(pred.Error)
-                ? "使用 VLM 檢測推理快取（過濾後）。"
-                : "VLM 檢測推理失敗：" + pred.Error;
-        }
-        else
-        {
-            try
+            var cacheId = targets.Count == 1 ? imageId : UpstreamViewResolver.MakeSampleId(imageId, target.ViewId);
+            var pred = training.TryLoadPrediction(project.RootPath, node.Id, cacheId);
+            if (pred is null)
+                continue;
+            anyCache = true;
+            if (!string.IsNullOrWhiteSpace(pred.Error))
+                lastError = pred.Error;
+            foreach (var box in VlmFilterEngine.Apply(pred.RawBoxes, infer))
             {
-                boxes = new VlmDetectionService().LoadBoxes(project.RootPath, node.Id, imageId, "full");
-                result.SourceNote = "尚無推理快取，暫用 VLM 檢測標注。";
-            }
-            catch
-            {
-                result.SourceNote = "尚無 VLM 檢測推理或標注結果。";
+                var mapped = ViewImageCropper.MapBoxToOriginal(target.View, box.X, box.Y, box.Width, box.Height);
+                var name = !string.IsNullOrWhiteSpace(box.ClassName)
+                    ? box.ClassName
+                    : palette?.Classes.FirstOrDefault(c => c.Id == box.ClassId)?.Name ?? $"類別{box.ClassId}";
+                result.Regions.Add(new JudgmentRegion
+                {
+                    NodeId = node.Id,
+                    ClassName = name,
+                    X = mapped.X,
+                    Y = mapped.Y,
+                    Width = mapped.Width,
+                    Height = mapped.Height,
+                    Area = Math.Max(0, mapped.Width) * Math.Max(0, mapped.Height),
+                    LongSide = Math.Max(mapped.Width, mapped.Height),
+                    ShortSide = Math.Min(mapped.Width, mapped.Height),
+                    CenterX = mapped.X + mapped.Width * 0.5,
+                    CenterY = mapped.Y + mapped.Height * 0.5,
+                    Score = box.Score
+                });
             }
         }
 
-        foreach (var box in boxes)
+        if (anyCache)
         {
-            var name = !string.IsNullOrWhiteSpace(box.ClassName)
-                ? box.ClassName
-                : palette?.Classes.FirstOrDefault(c => c.Id == box.ClassId)?.Name ?? $"類別{box.ClassId}";
-            result.Regions.Add(new JudgmentRegion
+            result.SourceNote = !string.IsNullOrWhiteSpace(lastError)
+                ? "VLM 檢測推理失敗：" + lastError
+                : targets.Any(t => t.View is not null)
+                    ? $"使用 VLM 檢測推理快取（過濾後，已套用 {targets.Count} 個視圖並映回原圖）。"
+                    : "使用 VLM 檢測推理快取（過濾後）。";
+            return;
+        }
+
+        try
+        {
+            var boxes = new VlmDetectionService().LoadBoxes(project.RootPath, node.Id, imageId, "full");
+            foreach (var box in boxes)
             {
-                NodeId = node.Id,
-                ClassName = name,
-                X = box.X,
-                Y = box.Y,
-                Width = box.Width,
-                Height = box.Height,
-                Area = box.Area,
-                LongSide = box.LongSide,
-                ShortSide = box.ShortSide,
-                CenterX = box.CenterX,
-                CenterY = box.CenterY,
-                Score = box.Score
-            });
+                var name = !string.IsNullOrWhiteSpace(box.ClassName)
+                    ? box.ClassName
+                    : palette?.Classes.FirstOrDefault(c => c.Id == box.ClassId)?.Name ?? $"類別{box.ClassId}";
+                result.Regions.Add(new JudgmentRegion
+                {
+                    NodeId = node.Id,
+                    ClassName = name,
+                    X = box.X,
+                    Y = box.Y,
+                    Width = box.Width,
+                    Height = box.Height,
+                    Area = box.Area,
+                    LongSide = box.LongSide,
+                    ShortSide = box.ShortSide,
+                    CenterX = box.CenterX,
+                    CenterY = box.CenterY,
+                    Score = box.Score
+                });
+            }
+            result.SourceNote = "尚無推理快取，暫用 VLM 檢測標注。";
+        }
+        catch
+        {
+            result.SourceNote = "尚無 VLM 檢測推理或標注結果。";
         }
     }
 
@@ -296,6 +370,42 @@ public static class JudgmentSampleBuilder
         try
         {
             var doc = new LocationService().LoadOrCreate(project, node.Id);
+            var training = new LocationTrainingService();
+            var targets = ResolveViews(project, node.Id, imageId);
+            bool anyCache = false;
+            foreach (var target in targets)
+            {
+                var cacheId = targets.Count == 1 ? imageId : UpstreamViewResolver.MakeSampleId(imageId, target.ViewId);
+                var cache = training.TryLoadPrediction(project.RootPath, node.Id, cacheId);
+                if (cache is null)
+                    continue;
+                anyCache = true;
+                foreach (var pt in cache.RawPoints)
+                {
+                    var mapped = ViewImageCropper.MapPointToOriginal(target.View, pt.X, pt.Y);
+                    var name = doc.Palette.Classes.FirstOrDefault(c => c.Id == pt.ClassId)?.Name ?? $"類別{pt.ClassId}";
+                    result.Locations.Add(new JudgmentLocation
+                    {
+                        NodeId = node.Id,
+                        ClassName = name,
+                        X = mapped.X,
+                        Y = mapped.Y,
+                        AngleDeg = pt.AngleDeg + (target.View?.AngleDeg ?? 0),
+                        Score = pt.Score,
+                        Width = pt.Width,
+                        Height = pt.Height
+                    });
+                }
+            }
+
+            if (anyCache)
+            {
+                result.SourceNote = targets.Any(t => t.View is not null)
+                    ? $"使用定位推理快取（已套用 {targets.Count} 個視圖並映回原圖）。"
+                    : "使用定位推理快取。";
+                return;
+            }
+
             AddLocationPoints(result, node.Id, doc.Palette, doc.Images, imageId);
             result.SourceNote = result.Locations.Count > 0 ? "使用定位標注或結果。" : "尚無定位點。";
         }
@@ -443,23 +553,35 @@ public static class JudgmentSampleBuilder
 
     private static void FillClassify(OpenProjectState project, FlowNodeRecord node, string imageId, JudgmentNodeResult result)
     {
-        var pred = new ClassificationTrainingService().TryLoadPrediction(project.RootPath, node.Id, imageId);
+        var training = new ClassificationTrainingService();
+        var targets = ResolveViews(project, node.Id, imageId);
+        ClassificationPalette? palette = null;
+        try { palette = new ClassificationService().LoadOrCreate(project, node.Id).Palette; } catch { /* 尚無分類調色盤 */ }
+
+        var preds = new List<(string Name, double Score)>();
+        foreach (var target in targets)
+        {
+            var cacheId = targets.Count == 1 ? imageId : UpstreamViewResolver.MakeSampleId(imageId, target.ViewId);
+            var pred = training.TryLoadPrediction(project.RootPath, node.Id, cacheId);
+            if (pred is null)
+                continue;
+            var clsName = palette?.Classes.FirstOrDefault(c => c.Id == pred.PredictedClassId)?.Name ?? $"類別{pred.PredictedClassId}";
+            preds.Add((clsName, pred.Confidence));
+        }
+
         string name = "";
         double score = 0;
-        if (pred is not null)
+        if (preds.Count > 0)
         {
-            score = pred.Confidence;
-            try
-            {
-                var doc = new ClassificationService().LoadOrCreate(project, node.Id);
-                name = doc.Palette.Classes.FirstOrDefault(c => c.Id == pred.PredictedClassId)?.Name ?? $"類別{pred.PredictedClassId}";
-            }
-            catch
-            {
-                name = $"類別{pred.PredictedClassId}";
-            }
-
-            result.SourceNote = "使用分類推理快取。";
+            var ng = preds.Where(p => p.Name.StartsWith("NG", StringComparison.OrdinalIgnoreCase) || p.Name.Contains("不良", StringComparison.Ordinal))
+                          .OrderByDescending(p => p.Score)
+                          .FirstOrDefault();
+            var chosen = !string.IsNullOrEmpty(ng.Name) ? ng : preds.OrderByDescending(p => p.Score).First();
+            name = chosen.Name;
+            score = chosen.Score;
+            result.SourceNote = targets.Any(t => t.View is not null)
+                ? $"使用分類推理快取（已匯總 {preds.Count} 個視圖）。"
+                : "使用分類推理快取。";
         }
         else
         {
@@ -488,19 +610,33 @@ public static class JudgmentSampleBuilder
 
     private static void FillUnsuperClassify(OpenProjectState project, FlowNodeRecord node, string imageId, JudgmentNodeResult result)
     {
-        var path = Path.Combine(project.RootPath, StudioFormat.ModelsFolderName, node.Id, StudioFormat.PredictionsFolderName,
-            imageId + StudioFormat.UnsuperClsPredictionSuffix);
-        if (File.Exists(path))
+        var targets = ResolveViews(project, node.Id, imageId);
+        var preds = new List<UnsupervisedClsPrediction>();
+        foreach (var target in targets)
         {
-            var pred = JsonFileStore.Read<UnsupervisedClsPrediction>(path, "非監督分類推理");
+            var cacheId = targets.Count == 1 ? imageId : UpstreamViewResolver.MakeSampleId(imageId, target.ViewId);
+            var path = Path.Combine(project.RootPath, StudioFormat.ModelsFolderName, node.Id, StudioFormat.PredictionsFolderName,
+                cacheId + StudioFormat.UnsuperClsPredictionSuffix);
+            if (File.Exists(path))
+                preds.Add(JsonFileStore.Read<UnsupervisedClsPrediction>(path, "非監督分類推理"));
+        }
+
+        if (preds.Count > 0)
+        {
+            var chosen = preds.Where(p => string.Equals(p.Judgment, "NG", StringComparison.OrdinalIgnoreCase))
+                              .OrderByDescending(p => p.Score)
+                              .FirstOrDefault()
+                         ?? preds.OrderByDescending(p => p.Score).First();
             result.ClassResult = new JudgmentClassResult
             {
                 NodeId = node.Id,
-                ClassName = pred.Judgment,
-                Score = pred.Score,
-                Judgment = pred.Judgment
+                ClassName = chosen.Judgment,
+                Score = chosen.Score,
+                Judgment = chosen.Judgment
             };
-            result.SourceNote = "使用非監督／EL 分類推理快取。";
+            result.SourceNote = targets.Any(t => t.View is not null)
+                ? $"使用非監督／EL 分類推理快取（已匯總 {preds.Count} 個視圖）。"
+                : "使用非監督／EL 分類推理快取。";
             return;
         }
 

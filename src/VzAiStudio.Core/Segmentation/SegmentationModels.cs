@@ -8,12 +8,19 @@ public sealed class LabelClass
     public string Color { get; set; } = "#E74C3C";
     public bool Visible { get; set; } = true;
 
+    /// <summary>
+    /// 類別屬性（例如「NG 缺陷」、「OK／背景」或自訂屬性），供標注管理的「屬性」篩選使用。
+    /// 舊專案 JSON 沒有此欄位時，反序列化會得到預設值「NG 缺陷」。
+    /// </summary>
+    public string Attribute { get; set; } = LabelClassAttributes.NgDefect;
+
     public LabelClass Clone() => new()
     {
         Id = Id,
         Name = Name,
         Color = Color,
-        Visible = Visible
+        Visible = Visible,
+        Attribute = Attribute
     };
 }
 
@@ -26,13 +33,20 @@ public sealed class LabelPalette
     public byte DefaultLabelId { get; set; } = 1;
     public byte SelectedLabelId { get; set; } = 1;
 
+    /// <summary>
+    /// 鎖定的單一標籤 ID。有值時，缺陷圖層的畫筆、填充、智能標注與腐蝕膨脹一律使用此類別，
+    /// 即使之後在清單點選其他類別也不會改變繪製類別；null 代表未鎖定。舊專案沒有此欄位時為未鎖定。
+    /// </summary>
+    public byte? LockedLabelId { get; set; }
+
     public LabelPalette Clone() => new()
     {
         Classes = Classes.Select(c => c.Clone()).ToList(),
         DrawingColor = DrawingColor,
         UseDefaultLabel = UseDefaultLabel,
         DefaultLabelId = DefaultLabelId,
-        SelectedLabelId = SelectedLabelId
+        SelectedLabelId = SelectedLabelId,
+        LockedLabelId = LockedLabelId
     };
 }
 
@@ -136,12 +150,22 @@ public sealed class AnnotationComponentInfo
     public int Area { get; set; }
     public double CenterX { get; set; }
     public double CenterY { get; set; }
+
+    /// <summary>
+    /// 此連通區域的類別屬性。缺陷區域取自所屬類別的屬性；空白時依圖層推定（缺陷＝NG 缺陷）。
+    /// 重點學習區與不學習區一律由圖層決定。
+    /// </summary>
+    public string ClassAttribute { get; set; } = "";
 }
 
 /// <summary>標注篩選條件。未指定的範圍表示不限制。</summary>
 public sealed class AnnotationFilterCriteria
 {
     public byte? ClassId { get; set; }
+
+    /// <summary>類別屬性篩選（例如「NG 缺陷」、「OK／背景」、自訂屬性）。null、空白或「全部屬性」代表不限制。</summary>
+    public string? ClassAttribute { get; set; }
+
     public AnnotationCollectionKind Collection { get; set; } = AnnotationCollectionKind.Any;
     public double? MinX { get; set; }
     public double? MaxX { get; set; }
@@ -164,6 +188,9 @@ public sealed class HistogramBucket
     public double RangeStart { get; set; }
     public double RangeEnd { get; set; }
     public int Count { get; set; }
+
+    /// <summary>此桶佔全部連通區域的百分比（0～100）。位置九宮格與 X／Y 區間會填入。</summary>
+    public double Percent { get; set; }
 }
 
 /// <summary>標注分佈統計報告。直方圖桶由 Core 計算。</summary>
@@ -172,7 +199,32 @@ public sealed class AnnotationDistributionReport
     public int TotalComponents { get; set; }
     public List<HistogramBucket> ClassDistribution { get; set; } = new();
     public List<HistogramBucket> PositionGrid { get; set; } = new();
+    /// <summary>舊版四象限位置統計（保留供相容）。</summary>
     public List<HistogramBucket> Quadrants { get; set; } = new();
+
+    /// <summary>3×3 九宮格位置分佈，依序為左上、中上、右上、左中、中央、右中、左下、中下、右下。</summary>
+    public List<HistogramBucket> NineGrid { get; set; } = new();
+
+    /// <summary>X 軸相對位置（0～100%）區間統計。</summary>
+    public List<HistogramBucket> PositionXBins { get; set; } = new();
+
+    /// <summary>Y 軸相對位置（0～100%）區間統計。</summary>
+    public List<HistogramBucket> PositionYBins { get; set; } = new();
+
+    /// <summary>位置統計採用的參考寬度（像素）。</summary>
+    public double PositionReferenceWidth { get; set; }
+
+    /// <summary>位置統計採用的參考高度（像素）。</summary>
+    public double PositionReferenceHeight { get; set; }
+
+    /// <summary>原圖寬度未知，X 方向改用實際標注座標範圍。</summary>
+    public bool PositionUsedAnnotationExtentX { get; set; }
+
+    /// <summary>原圖高度未知，Y 方向改用實際標注座標範圍。</summary>
+    public bool PositionUsedAnnotationExtentY { get; set; }
+
+    /// <summary>位置統計基準的繁體中文說明。</summary>
+    public string PositionBasisText { get; set; } = "";
     public List<HistogramBucket> WidthHistogram { get; set; } = new();
     public List<HistogramBucket> HeightHistogram { get; set; } = new();
     public List<HistogramBucket> AngleHistogram { get; set; } = new();

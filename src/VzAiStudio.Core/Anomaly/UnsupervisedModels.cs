@@ -8,6 +8,13 @@ public enum UnsupervisedArchitecture
     Complex = 1
 }
 
+/// <summary>非監督分割模型模式：快速重建自編碼器（預設）或高精度 DRAEM 雙子網路。</summary>
+public enum UnsupervisedSegModelMode
+{
+    Autoencoder = 0,
+    Draem = 1
+}
+
 public enum UnsupervisedImageStatus
 {
     Unlabeled = 0,
@@ -18,7 +25,11 @@ public enum UnsupervisedImageStatus
 /// <summary>非監督分割訓練參數。</summary>
 public sealed class UnsupervisedSegTrainConfig
 {
+    public UnsupervisedSegModelMode ModelMode { get; set; } = UnsupervisedSegModelMode.Autoencoder;
     public UnsupervisedArchitecture Architecture { get; set; } = UnsupervisedArchitecture.Simple;
+
+    /// <summary>解析傳給原生引擎的 architecture 名稱（DRAEM 回傳 draem，其餘沿用既有 Simple/Complex）。</summary>
+    public string ResolveNativeArchitecture() => ModelMode == UnsupervisedSegModelMode.Draem ? "draem" : Architecture.ToString();
     public bool LogicDefect { get; set; }
     public bool TileTrain { get; set; }
     public int MaxPrecision { get; set; } = 1;
@@ -244,3 +255,4 @@ public static class UnsupervisedOkGuard
         return new GuardResult { Allowed = true, Message = "訓練集皆為 OK 圖。" };
     }
 }
+

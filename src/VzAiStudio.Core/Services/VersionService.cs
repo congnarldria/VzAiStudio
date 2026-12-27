@@ -143,6 +143,13 @@ public sealed class VersionService
         }
 
         snapshot.Tags = CloneTags(project.Tags);
+        new SegmentationService().SyncWithFlow(project);
+        new DetectionService().SyncWithFlow(project);
+        new ClassificationService().SyncWithFlow(project);
+        new LocationService().SyncWithFlow(project);
+        new GeometricMatchService().SyncWithFlow(project);
+        new AssemblyCheckService().SyncWithFlow(project);
+        new OcrService().SyncWithFlow(project);
         new UnsupervisedSegService().SyncWithFlow(project);
         new UnsupervisedClsService().SyncWithFlow(project);
         new ElLightweightService().SyncWithFlow(project);
@@ -550,6 +557,8 @@ public sealed class VersionService
         {
             foreach (var file in Directory.GetFiles(labelsDir, "*", SearchOption.AllDirectories))
                 File.Delete(file);
+            foreach (var dir in Directory.GetDirectories(labelsDir))
+                Directory.Delete(dir, recursive: true);
         }
         else
         {

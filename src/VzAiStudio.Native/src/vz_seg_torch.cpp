@@ -1,6 +1,8 @@
 #include "vz_json.h"
 #include "vz_seg_engine.h"
 #include "vz_utf8_path.h"
+#include "vz_conv_bn_fusion.h"
+#include "vz_reparam_conv.h"
 
 #include <torch/torch.h>
 
@@ -13,6 +15,9 @@
 #include <filesystem>
 #include <fstream>
 #include <random>
+#include <limits>
+#include <list>
+#include <mutex>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -69,13 +74,31 @@ struct TrainConfig {
     bool prefer_cuda = true;
     std::string device_mode = "auto";
     int cpu_threads = 0;
+    bool resume = false;
+    int seed = 0;
     std::string weights_in;
     std::string weights_out;
+    std::string optimizer_out;
     // 幾何增強
     bool flip_v = false, flip_h = false, rot90 = false, rot180 = false, crop_overflow = false;
     bool slight_rot = false, shift_v = false, shift_h = false, scale = false, distort = false;
     // 預處理增強
     double light = 0, contrast = 0, noise = 0, sharpen = 0, color_filter = 0, light_grad = 0;
+    // P0-5：EMA 權重平滑與驗證集最佳檢查點保留
+    bool use_ema = true;
+    double ema_decay = 0.995;
+    bool keep_best_val = true;
+    // P1-1：可選 Tversky 損失與像素級困難樣本挖掘（OHEM）；預設值完全維持既有 Focal + Dice 行為
+    bool use_focal_tversky = false;
+    double tversky_alpha = 0.3;
+    double tversky_beta = 0.7;
+    bool use_pixel_ohem = false;
+    double ohem_top_k_ratio = 0.25;
+    // P2-3：基礎學習率（預設 1e-3，與舊版固定值相同；自動參數搜尋可指定其他值）
+    double learning_rate = 1e-3;
+    // P2-6：可重參數化骨幹（"unet" 預設標準 UNet，"repvgg" RepVGG 式多分支可重參數化骨幹）
+    std::string backbone = "unet";
+    bool backbone_specified = false;
 };
 
 struct InferConfig {
@@ -92,6 +115,8 @@ struct InferConfig {
     bool prefer_cuda = true;
     std::string device_mode = "auto";
     int cpu_threads = 0;
+    // P2-6：留空時自動從權重同目錄的 model-meta.json 讀取，舊模型預設 "unet"
+    std::string backbone;
 };
 
 struct DeviceChoice {
@@ -339,9 +364,52 @@ bool load_sample(const Json& js, Sample& s, std::string& error) {
     return true;
 }
 
+std::string normalize_backbone(std::string s) {
+    for (char& ch : s)
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\r' || s.back() == '\n'))
+        s.pop_back();
+    if (s == "repvgg" || s == "repvgg_unet" || s == "reparam")
+        return "repvgg";
+    return "unet";
+}
+
+std::string read_backbone_from_meta(const fs::path& meta_path) {
+    try {
+        if (!fs::exists(meta_path)) return "";
+        std::ifstream in(meta_path, std::ios::binary);
+        if (!in) return "";
+        std::string txt((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        std::string perr;
+        Json j = Json::parse(txt, perr);
+        if (!perr.empty()) return "";
+        std::string b = j.get_string("backbone", "");
+        return b.empty() ? "" : normalize_backbone(b);
+    } catch (...) {
+        return "";
+    }
+}
+
+std::string resolve_infer_backbone(const InferConfig& cfg) {
+    if (!cfg.backbone.empty())
+        return normalize_backbone(cfg.backbone);
+    if (!cfg.weights.empty()) {
+        auto meta_path = utf8_to_path(cfg.weights).parent_path() / "model-meta.json";
+        auto from_meta = read_backbone_from_meta(meta_path);
+        if (!from_meta.empty())
+            return from_meta;
+    }
+    return "unet";
+}
+
 TrainConfig parse_train(const Json& js) {
     TrainConfig c;
     c.architecture = js.get_string("architecture", "SmallDefect");
+    std::string raw_backbone = js.get_string("backbone", "");
+    if (!raw_backbone.empty()) {
+        c.backbone = normalize_backbone(raw_backbone);
+        c.backbone_specified = true;
+    }
     c.train_mode = js.get_string("trainMode", "Regular");
     c.channel_mode = js.get_string("channelMode", "Color");
     c.epochs = std::clamp(js.get_int("epochs", 10), 1, 20000);
@@ -355,8 +423,17 @@ TrainConfig parse_train(const Json& js) {
     c.prefer_cuda = js.get_bool("preferCuda", true);
     c.device_mode = js.get_string("deviceMode", c.prefer_cuda ? "auto" : "cpu");
     c.cpu_threads = js.get_int("cpuThreads", 0);
+    c.resume = js.get_bool("resume", false) || c.train_mode == "Resume";
+    c.seed = js.get_int("seed", 0);
+    // P2-3：可選基礎學習率；未指定、非有限值或非正數時沿用預設 1e-3，確保舊呼叫行為不變。
+    {
+        double raw_lr = js.get_number("learningRate", 1e-3);  // 預設與 kBaseLearningRate 相同
+        if (!std::isfinite(raw_lr) || raw_lr <= 0.0) raw_lr = 1e-3;
+        c.learning_rate = std::clamp(raw_lr, 1e-6, 1.0);
+    }
     c.weights_in = js.get_string("weightsIn");
     c.weights_out = js.get_string("weightsOut");
+    c.optimizer_out = js.get_string("optimizerOut");
     const Json& g = js.get("geometry");
     c.flip_v = g.get_bool("flipVertical");
     c.flip_h = g.get_bool("flipHorizontal");
@@ -375,6 +452,29 @@ TrainConfig parse_train(const Json& js) {
     c.sharpen = p.get_number("sharpen", 0);
     c.color_filter = p.get_number("colorFilter", 0);
     c.light_grad = p.get_number("lightingGradient", 0);
+    c.use_ema = js.get_bool("useEma", true);
+    double raw_decay = js.get_number("emaDecay", 0.995);
+    if (!std::isfinite(raw_decay)) raw_decay = 0.995;
+    c.ema_decay = std::clamp(raw_decay, 0.5, 0.9999);
+    c.keep_best_val = js.get_bool("keepBestValidationCheckpoint", true);
+    // P1-1：損失模式；省略或未知字串一律回退 focal_dice（與舊版行為 100% 相同）
+    {
+        std::string mode = js.get_string("lossMode", "focal_dice");
+        std::string lower;
+        lower.reserve(mode.size());
+        for (unsigned char ch : mode) lower.push_back(static_cast<char>(std::tolower(ch)));
+        c.use_focal_tversky = (lower == "focal_tversky");
+    }
+    double raw_alpha = js.get_number("tverskyAlpha", 0.3);
+    if (!std::isfinite(raw_alpha)) raw_alpha = 0.3;
+    c.tversky_alpha = std::clamp(raw_alpha, 0.05, 0.95);
+    double raw_beta = js.get_number("tverskyBeta", 0.7);
+    if (!std::isfinite(raw_beta)) raw_beta = 0.7;
+    c.tversky_beta = std::clamp(raw_beta, 0.05, 0.95);
+    c.use_pixel_ohem = js.get_bool("usePixelOhem", false);
+    double raw_ratio = js.get_number("ohemTopKRatio", 0.25);
+    if (!std::isfinite(raw_ratio)) raw_ratio = 0.25;
+    c.ohem_top_k_ratio = std::clamp(raw_ratio, 0.05, 1.0);
     return c;
 }
 
@@ -382,6 +482,7 @@ InferConfig parse_infer(const Json& js) {
     InferConfig c;
     c.weights = js.get_string("weights");
     c.architecture = js.get_string("architecture", "SmallDefect");
+    c.backbone = js.get_string("backbone", "");
     c.channel_mode = js.get_string("channelMode", "Color");
     c.infer_mode = js.get_string("inferMode", "FastStart");
     c.num_classes = std::clamp(js.get_int("numClasses", 2), 2, 255);
@@ -411,35 +512,98 @@ struct ConvBlockImpl : torch::nn::Module {
         bn2 = register_module("bn2", torch::nn::BatchNorm2d(out_ch));
     }
 
+    // 推論期 Conv+BN 融合狀態：融合後偏置登記為 buffer，確保 FP16 暫時轉型時一併轉換。
+    bool bn_fused_ = false;
+    torch::Tensor fused_bias1_;
+    torch::Tensor fused_bias2_;
+
     torch::Tensor forward(torch::Tensor x) {
+        if (bn_fused_) {
+            // 已折疊：只跑卷積（含融合偏置），跳過 BatchNorm，省下一次完整特徵圖讀寫。
+            x = torch::relu(vz_fusion::fused_conv2d(x, conv1, fused_bias1_));
+            x = torch::relu(vz_fusion::fused_conv2d(x, conv2, fused_bias2_));
+            return x;
+        }
         x = torch::relu(bn1(conv1(x)));
         x = torch::relu(bn2(conv2(x)));
         return x;
     }
+
+    /// 僅供推論載入後呼叫：把 conv1+bn1、conv2+bn2 折疊成單一含偏置卷積。
+    void fuse_for_inference() {
+        if (bn_fused_) return;
+        auto b1 = vz_fusion::fold_conv_bn(conv1, bn1);
+        auto b2 = vz_fusion::fold_conv_bn(conv2, bn2);
+        if (!b1.defined() || !b2.defined()) return;  // 無法融合時維持原本 conv→bn 路徑
+        fused_bias1_ = register_buffer("fused_bias1", b1);
+        fused_bias2_ = register_buffer("fused_bias2", b2);
+        bn_fused_ = true;
+    }
 };
 TORCH_MODULE(ConvBlock);
+
+// P2-6：由兩個串接 RepConvBlock 組成的編碼／解碼階段區塊（第 2 層因輸入輸出通道相等自動啟用三分支 Identity BN）
+struct RepStageBlockImpl : torch::nn::Module {
+    vz_reparam::RepConvBlock rep1{nullptr};
+    vz_reparam::RepConvBlock rep2{nullptr};
+
+    RepStageBlockImpl(int in_ch, int out_ch) {
+        rep1 = register_module("rep1", vz_reparam::RepConvBlock(in_ch, out_ch, 1));
+        rep2 = register_module("rep2", vz_reparam::RepConvBlock(out_ch, out_ch, 1));
+    }
+
+    torch::Tensor forward(torch::Tensor x) {
+        x = rep1->forward(x);
+        x = rep2->forward(x);
+        return x;
+    }
+
+    void switch_to_deploy() {
+        if (!rep1.is_empty()) rep1->switch_to_deploy();
+        if (!rep2.is_empty()) rep2->switch_to_deploy();
+    }
+};
+TORCH_MODULE(RepStageBlock);
 
 struct UNetImpl : torch::nn::Module {
     ConvBlock enc1{nullptr}, enc2{nullptr}, enc3{nullptr}, bottleneck{nullptr};
     ConvBlock dec3{nullptr}, dec2{nullptr}, dec1{nullptr};
+    RepStageBlock rep_enc1{nullptr}, rep_enc2{nullptr}, rep_enc3{nullptr}, rep_bottleneck{nullptr};
+    RepStageBlock rep_dec3{nullptr}, rep_dec2{nullptr}, rep_dec1{nullptr};
     torch::nn::Conv2d head{nullptr};
     torch::nn::MaxPool2d pool{nullptr};
     int base_ch = 16;
     int in_ch = 3;
+    std::string backbone_ = "unet";
+    bool reparam_fused_ = false;
 
-    UNetImpl(int input_channels, int num_classes, int base) {
+    UNetImpl(int input_channels, int num_classes, int base, const std::string& backbone = "unet") {
         in_ch = input_channels;
         base_ch = base;
-        enc1 = register_module("enc1", ConvBlock(in_ch, base));
-        enc2 = register_module("enc2", ConvBlock(base, base * 2));
-        enc3 = register_module("enc3", ConvBlock(base * 2, base * 4));
-        bottleneck = register_module("bottleneck", ConvBlock(base * 4, base * 8));
-        dec3 = register_module("dec3", ConvBlock(base * 8 + base * 4, base * 4));
-        dec2 = register_module("dec2", ConvBlock(base * 4 + base * 2, base * 2));
-        dec1 = register_module("dec1", ConvBlock(base * 2 + base, base));
+        backbone_ = normalize_backbone(backbone);
+        if (backbone_ == "repvgg") {
+            rep_enc1 = register_module("rep_enc1", RepStageBlock(in_ch, base));
+            rep_enc2 = register_module("rep_enc2", RepStageBlock(base, base * 2));
+            rep_enc3 = register_module("rep_enc3", RepStageBlock(base * 2, base * 4));
+            rep_bottleneck = register_module("rep_bottleneck", RepStageBlock(base * 4, base * 8));
+            rep_dec3 = register_module("rep_dec3", RepStageBlock(base * 8 + base * 4, base * 4));
+            rep_dec2 = register_module("rep_dec2", RepStageBlock(base * 4 + base * 2, base * 2));
+            rep_dec1 = register_module("rep_dec1", RepStageBlock(base * 2 + base, base));
+        } else {
+            enc1 = register_module("enc1", ConvBlock(in_ch, base));
+            enc2 = register_module("enc2", ConvBlock(base, base * 2));
+            enc3 = register_module("enc3", ConvBlock(base * 2, base * 4));
+            bottleneck = register_module("bottleneck", ConvBlock(base * 4, base * 8));
+            dec3 = register_module("dec3", ConvBlock(base * 8 + base * 4, base * 4));
+            dec2 = register_module("dec2", ConvBlock(base * 4 + base * 2, base * 2));
+            dec1 = register_module("dec1", ConvBlock(base * 2 + base, base));
+        }
         head = register_module("head", torch::nn::Conv2d(torch::nn::Conv2dOptions(base, num_classes, 1)));
         pool = register_module("pool", torch::nn::MaxPool2d(torch::nn::MaxPool2dOptions(2)));
     }
+
+    bool is_repvgg() const { return backbone_ == "repvgg"; }
+    bool is_reparam_fused() const { return reparam_fused_; }
 
     torch::Tensor up_cat(torch::Tensor x, torch::Tensor skip) {
         x = torch::nn::functional::interpolate(
@@ -452,6 +616,16 @@ struct UNetImpl : torch::nn::Module {
     }
 
     torch::Tensor forward(torch::Tensor x) {
+        if (backbone_ == "repvgg") {
+            auto e1 = rep_enc1->forward(x);
+            auto e2 = rep_enc2->forward(pool(e1));
+            auto e3 = rep_enc3->forward(pool(e2));
+            auto b = rep_bottleneck->forward(pool(e3));
+            auto d3 = rep_dec3->forward(up_cat(b, e3));
+            auto d2 = rep_dec2->forward(up_cat(d3, e2));
+            auto d1 = rep_dec1->forward(up_cat(d2, e1));
+            return head(d1);
+        }
         auto e1 = enc1->forward(x);
         auto e2 = enc2->forward(pool(e1));
         auto e3 = enc3->forward(pool(e2));
@@ -460,6 +634,28 @@ struct UNetImpl : torch::nn::Module {
         auto d2 = dec2->forward(up_cat(d3, e2));
         auto d1 = dec1->forward(up_cat(d2, e1));
         return head(d1);
+    }
+
+    /// 僅供推論載入後呼叫：標準 UNet 做 Conv+BN 融合；RepVGG 做多分支代數重參數化折疊。
+    void fuse_for_inference() {
+        if (backbone_ == "repvgg") {
+            if (!rep_enc1.is_empty()) rep_enc1->switch_to_deploy();
+            if (!rep_enc2.is_empty()) rep_enc2->switch_to_deploy();
+            if (!rep_enc3.is_empty()) rep_enc3->switch_to_deploy();
+            if (!rep_bottleneck.is_empty()) rep_bottleneck->switch_to_deploy();
+            if (!rep_dec3.is_empty()) rep_dec3->switch_to_deploy();
+            if (!rep_dec2.is_empty()) rep_dec2->switch_to_deploy();
+            if (!rep_dec1.is_empty()) rep_dec1->switch_to_deploy();
+            reparam_fused_ = true;
+            return;
+        }
+        if (!enc1.is_empty()) enc1->fuse_for_inference();
+        if (!enc2.is_empty()) enc2->fuse_for_inference();
+        if (!enc3.is_empty()) enc3->fuse_for_inference();
+        if (!bottleneck.is_empty()) bottleneck->fuse_for_inference();
+        if (!dec3.is_empty()) dec3->fuse_for_inference();
+        if (!dec2.is_empty()) dec2->fuse_for_inference();
+        if (!dec1.is_empty()) dec1->fuse_for_inference();
     }
 };
 TORCH_MODULE(UNet);
@@ -479,8 +675,61 @@ int base_channels_of(const std::string& arch) {
     return 16;
 }
 
-UNet make_model(const std::string& arch, const std::string& channel_mode, int num_classes) {
-    return UNet(input_channels_of(arch, channel_mode), num_classes, base_channels_of(arch));
+UNet make_model(const std::string& arch, const std::string& channel_mode, int num_classes, const std::string& backbone = "unet") {
+    return UNet(input_channels_of(arch, channel_mode), num_classes, base_channels_of(arch), backbone);
+}
+
+void save_optimizer(torch::optim::Adam& optimizer, const std::string& path) {
+    fs::create_directories(utf8_to_path(path).parent_path());
+    auto tmp = utf8_to_path(path + ".tmp");
+    {
+        std::ofstream out(tmp, std::ios::binary);
+        if (!out) throw std::runtime_error(std::string("無法寫入最佳化器：") + path);
+        torch::save(optimizer, out);
+    }
+    std::error_code ec;
+    fs::rename(tmp, utf8_to_path(path), ec);
+    if (ec) { fs::remove(utf8_to_path(path), ec); fs::rename(tmp, utf8_to_path(path)); }
+}
+
+void load_optimizer(torch::optim::Adam& optimizer, const std::string& path) {
+    std::ifstream in(utf8_to_path(path), std::ios::binary);
+    if (!in) throw std::runtime_error(std::string("無法讀取最佳化器：") + path);
+    torch::load(optimizer, in);
+}
+
+int read_completed_epochs(const std::string& output_dir) {
+    auto path = utf8_to_path(output_dir) / "resume-meta.json";
+    if (!fs::exists(path)) return 0;
+    std::ifstream in(path);
+    std::stringstream ss; ss << in.rdbuf();
+    std::string err;
+    Json js = Json::parse(ss.str(), err);
+    return err.empty() ? js.get_int("completedEpochs", 0) : 0;
+}
+
+int read_target_epochs(const std::string& output_dir) {
+    auto path = utf8_to_path(output_dir) / "resume-meta.json";
+    if (!fs::exists(path)) return 0;
+    std::ifstream in(path);
+    std::stringstream ss; ss << in.rdbuf();
+    std::string err;
+    Json js = Json::parse(ss.str(), err);
+    return err.empty() ? js.get_int("targetEpochs", 0) : 0;
+}
+
+std::string previous_curves_json(const std::string& output_dir) {
+    auto path = utf8_to_path(output_dir) / "resume-meta.json";
+    if (!fs::exists(path)) return "[]";
+    std::ifstream in(path);
+    std::stringstream ss; ss << in.rdbuf();
+    std::string s = ss.str();
+    auto pos = s.find("\"curves\"");
+    if (pos == std::string::npos) return "[]";
+    auto lb = s.find('[', pos);
+    auto rb = s.rfind(']');
+    if (lb == std::string::npos || rb == std::string::npos || rb <= lb) return "[]";
+    return s.substr(lb, rb - lb + 1);
 }
 
 void save_module(UNet& model, const std::string& path) {
@@ -497,6 +746,233 @@ void load_module(UNet& model, const std::string& path, const torch::Device& devi
     { std::ifstream in(utf8_to_path(path), std::ios::binary); if (!in) throw std::runtime_error("無法讀取模型檔：" + path); archive.load_from(in, device); }
     model->load(archive);
     model->to(device);
+}
+
+struct ResumeExtraState {
+    int64_t ema_steps = 0;
+    int best_epoch = 0;
+    bool has_best_val = false;
+    double best_val_loss = 0.0;
+    double best_val_dice = 0.0;
+    std::string best_source;
+};
+
+ResumeExtraState read_resume_extra(const std::string& output_dir) {
+    ResumeExtraState st;
+    auto path = utf8_to_path(output_dir) / "resume-meta.json";
+    if (!fs::exists(path)) return st;
+    std::ifstream in(path);
+    std::stringstream ss; ss << in.rdbuf();
+    std::string err;
+    Json js = Json::parse(ss.str(), err);
+    if (!err.empty() || js.type != Json::Type::Object) return st;
+    st.ema_steps = std::max<int64_t>(0, static_cast<int64_t>(js.get_int("emaSteps", 0)));
+    st.best_epoch = std::max(0, js.get_int("bestEpoch", 0));
+    if (js.has("bestValLoss") && js.get("bestValLoss").type == Json::Type::Number) {
+        double v = js.get("bestValLoss").n;
+        if (std::isfinite(v)) {
+            st.has_best_val = true;
+            st.best_val_loss = v;
+        }
+    }
+    if (js.has("bestValDice") && js.get("bestValDice").type == Json::Type::Number) {
+        double d = js.get("bestValDice").n;
+        if (std::isfinite(d)) st.best_val_dice = d;
+    }
+    st.best_source = js.get_string("bestWeightSource", "");
+    return st;
+}
+
+// 複製整個 UNet 的參數與 buffers（例如 BatchNorm 的 running_mean / running_var）到目標模型。
+void copy_module_state(UNet& dst, UNet& src, const torch::Device& dst_device) {
+    torch::NoGradGuard no_grad;
+    dst->to(dst_device);
+    auto dp = dst->parameters();
+    auto sp = src->parameters();
+    for (size_t i = 0; i < dp.size() && i < sp.size(); ++i)
+        dp[i].copy_(sp[i].detach().to(dst_device));
+    auto db = dst->buffers();
+    auto sb = src->buffers();
+    for (size_t i = 0; i < db.size() && i < sb.size(); ++i)
+        db[i].copy_(sb[i].detach().to(dst_device));
+}
+
+// 每步 optimizer.step() 後以暖身衰減更新 EMA 權重，並同步複製主模型 buffers。
+// 暖身公式：eff_decay = min(decay, (1 + step) / (10 + step))，避免小樣本初期被隨機初始權重拖慢收斂。
+void update_ema_module(UNet& ema, UNet& src, double decay, int64_t step) {
+    torch::NoGradGuard no_grad;
+    double s = static_cast<double>(std::max<int64_t>(1, step));
+    double eff_decay = std::min(decay, (1.0 + s) / (10.0 + s));
+    double one_minus = 1.0 - eff_decay;
+    auto ep = ema->parameters();
+    auto sp = src->parameters();
+    for (size_t i = 0; i < ep.size() && i < sp.size(); ++i) {
+        if (ep[i].is_floating_point()) {
+            ep[i].mul_(eff_decay).add_(sp[i].detach(), one_minus);
+        } else {
+            ep[i].copy_(sp[i].detach());
+        }
+    }
+    auto eb = ema->buffers();
+    auto sb = src->buffers();
+    for (size_t i = 0; i < eb.size() && i < sb.size(); ++i)
+        eb[i].copy_(sb[i].detach());
+}
+
+// ---------------------------------------------------------------------------
+// 監督分割推理模型常駐記憶體快取（VZA-30）
+// 過去每次 infer_segmentation 都會重新建立 UNet 並從硬碟 torch::load 權重，
+// 單張推理因此多出大量重複的磁碟讀取與模型建構開銷。
+// 這裡以「正規化權重路徑＋最後修改時間＋檔案大小＋裝置＋類別數＋輸入通道＋架構＋通道模式」
+// 作為快取鍵，最多保留 kSegModelCacheCapacity 個已載入且設為 eval() 的模型（LRU 淘汰）。
+// 權重檔被重訓覆寫時，修改時間或檔案大小會改變，快取鍵自然不同而自動失效；
+// 另外 train_segmentation 成功存檔後也會主動清除同一路徑的舊條目（雙重保險）。
+// 整個快取與同一個快取模型的 forward 都由 g_seg_model_cache_mutex 保護，避免多執行緒競態。
+// ---------------------------------------------------------------------------
+constexpr size_t kSegModelCacheCapacity = 4;
+
+struct SegModelCacheEntry {
+    std::string path_key;       // 正規化後的權重路徑（Windows 不分大小寫，統一轉小寫）
+    long long mtime_ticks = 0;  // 權重檔最後修改時間
+    std::uintmax_t file_size = 0;
+    std::string resolved_device;
+    int device_index = -1;
+    int num_classes = 0;
+    int in_channels = 0;
+    std::string arch;
+    std::string backbone = "unet";
+    std::string channel_mode;
+    UNet model{nullptr};
+    bool conv_bn_fused = false;  // 此快取模型是否已做 Conv+BN 融合（環境變數切換時需重新載入）
+    bool reparam_fused = false;  // 此快取模型是否已做 RepVGG 重參數化折疊（環境變數切換時需重新載入）
+};
+
+std::mutex g_seg_model_cache_mutex;
+// 前端為最近使用（LRU）。
+std::list<SegModelCacheEntry> g_seg_model_cache;
+
+// 取得正規化權重路徑鍵值；失敗時退回絕對路徑。
+std::string seg_weights_path_key(const std::string& weights) {
+    std::error_code ec;
+    fs::path p = utf8_to_path(weights);
+    fs::path c = fs::weakly_canonical(p, ec);
+    if (ec)
+        c = fs::absolute(p, ec);
+    if (ec)
+        c = p;
+    std::string key = path_to_utf8(c.lexically_normal());
+#ifdef _WIN32
+    for (char& ch : key) {
+        if (ch == '/') ch = '\\';
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    }
+#endif
+    return key;
+}
+
+// 讀取權重檔的修改時間與大小，作為判斷是否被重訓覆寫的依據。
+bool seg_weights_stamp(const std::string& weights, long long& mtime_ticks, std::uintmax_t& file_size) {
+    std::error_code ec;
+    auto p = utf8_to_path(weights);
+    auto t = fs::last_write_time(p, ec);
+    if (ec) return false;
+    auto sz = fs::file_size(p, ec);
+    if (ec) return false;
+    mtime_ticks = static_cast<long long>(t.time_since_epoch().count());
+    file_size = sz;
+    return true;
+}
+
+// 清除指定權重路徑的所有快取條目（呼叫端須已持有 g_seg_model_cache_mutex）。
+void seg_model_cache_erase_path_locked(const std::string& path_key) {
+    for (auto it = g_seg_model_cache.begin(); it != g_seg_model_cache.end();) {
+        if (it->path_key == path_key)
+            it = g_seg_model_cache.erase(it);
+        else
+            ++it;
+    }
+}
+
+// 訓練成功寫出權重後主動失效同一路徑的常駐模型。
+void seg_model_cache_invalidate(const std::string& weights) {
+    if (weights.empty()) return;
+    std::string key = seg_weights_path_key(weights);
+    std::lock_guard<std::mutex> lock(g_seg_model_cache_mutex);
+    seg_model_cache_erase_path_locked(key);
+}
+
+// 取得可推理的模型：快取命中時直接重用，未命中時建立並載入後放入快取。
+// 回傳的模型已移到目標裝置並設為 eval()。呼叫端須已持有 g_seg_model_cache_mutex。
+UNet seg_model_cache_acquire_locked(
+    const std::string& weights,
+    const std::string& arch,
+    const std::string& backbone_in,
+    const std::string& channel_mode,
+    int num_classes,
+    const std::string& resolved_device,
+    const torch::Device& device,
+    bool& cache_hit) {
+    cache_hit = false;
+    const std::string backbone = normalize_backbone(backbone_in);
+    const bool is_repvgg = (backbone == "repvgg");
+    const bool want_conv_bn = is_repvgg ? vz_reparam::reparam_fusion_enabled() : vz_fusion::conv_bn_fusion_enabled();
+    const bool want_reparam = is_repvgg && vz_reparam::reparam_fusion_enabled();
+
+    std::string key = seg_weights_path_key(weights);
+    long long mtime = 0;
+    std::uintmax_t size = 0;
+    bool stamped = seg_weights_stamp(weights, mtime, size);
+    int in_ch = input_channels_of(arch, channel_mode);
+    int dev_index = device.has_index() ? device.index() : -1;
+
+    if (stamped) {
+        for (auto it = g_seg_model_cache.begin(); it != g_seg_model_cache.end(); ++it) {
+            if (it->path_key == key && it->mtime_ticks == mtime && it->file_size == size &&
+                it->resolved_device == resolved_device && it->device_index == dev_index &&
+                it->num_classes == num_classes && it->in_channels == in_ch &&
+                it->arch == arch && it->backbone == backbone && it->channel_mode == channel_mode &&
+                it->model && it->conv_bn_fused == want_conv_bn && it->reparam_fused == want_reparam) {
+                g_seg_model_cache.splice(g_seg_model_cache.begin(), g_seg_model_cache, it);
+                cache_hit = true;
+                return g_seg_model_cache.front().model;
+            }
+        }
+    }
+
+    // 未命中：同一路徑若有舊條目（例如重訓後修改時間改變或融合開關切換），先移除以免佔用記憶體／顯示記憶體。
+    seg_model_cache_erase_path_locked(key);
+
+    auto model = make_model(arch, channel_mode, num_classes, backbone);
+    load_module(model, weights, device);
+    model->to(device);
+    model->eval();
+    // 推論專用：載入完成並 eval() 後、放入 LRU 快取前，依骨幹執行 Conv+BN 折疊或 RepVGG 多分支重參數化。
+    const bool do_fuse = is_repvgg ? want_reparam : want_conv_bn;
+    if (do_fuse) {
+        torch::NoGradGuard no_grad;
+        model->fuse_for_inference();
+    }
+
+    if (stamped) {
+        SegModelCacheEntry e;
+        e.path_key = key;
+        e.mtime_ticks = mtime;
+        e.file_size = size;
+        e.resolved_device = resolved_device;
+        e.device_index = dev_index;
+        e.num_classes = num_classes;
+        e.in_channels = in_ch;
+        e.arch = arch;
+        e.backbone = backbone;
+        e.channel_mode = channel_mode;
+        e.model = model;
+        e.conv_bn_fused = want_conv_bn;
+        e.reparam_fused = want_reparam;
+        g_seg_model_cache.push_front(std::move(e));
+        while (g_seg_model_cache.size() > kSegModelCacheCapacity)
+            g_seg_model_cache.pop_back();
+    }
+    return model;
 }
 
 // 最近鄰縮放到目標尺寸
@@ -804,6 +1280,178 @@ void fill_targets(const Sample& s, int dw, int dh, int64_t* label, float* weight
     }
 }
 
+// ---------------------------------------------------------------------------
+// 小缺陷複合損失（VZA-32）：加權 Focal 交叉熵 + 前景 Soft Dice
+//
+// 1) 加權 Focal 交叉熵（逐像素）：
+//      L_focal(i) = - alpha_{y_i} * (1 - p_{y_i})^gamma * log(p_{y_i})
+//    gamma = 2.0：容易分對的背景像素 (1 - p)^2 會被大幅壓低，
+//    難分辨像素（缺陷邊界、細小鏽點、易誤報的金屬反光）保留較大梯度。
+//    alpha_c 為類別權重，用來避免 99.5% 以上的背景像素淹沒前景：
+//      以「整個訓練資料集」的有效像素類別頻率計算
+//      alpha_c = clamp(sqrt(freq_背景 / freq_c), 1, 4)，背景固定為 1。
+//    使用資料集層級（而非 batch 層級）頻率，讓每個 batch 的損失尺度一致。
+//
+// 2) 前景 Soft Dice（對每個前景類別 c = 1..C-1）：
+//      Dice_c = (2 * sum_i m_i * p_{i,c} * y_{i,c} + s) / (sum_i m_i * p_{i,c} + sum_i m_i * y_{i,c} + s)
+//      L_dice = 平均_c (1 - Dice_c)，s = 1.0
+//    Dice 以重疊比例計算，與缺陷面積大小無關，因此極小缺陷不會被背景稀釋。
+//    平滑項 s 讓「整批都是全 OK 無缺陷圖」時分母不為零；
+//    此時若模型誤報，Dice 會下降而產生懲罰，若完全沒誤報則 L_dice = 0。
+//
+// 遮罩：m_i = valid_i * w_i
+//    valid_i = 0 代表 ignore（不學習區）或標籤超出類別範圍，完全不計入梯度；
+//    w_i 為 focus（重點學習區）加權 1 + hard_example_rate * 4，其餘為 1。
+//
+// 總損失：L = L_focal + lambda_dice * L_dice，lambda_dice = 1.0
+// 全部以 float32 張量運算，CPU 與 CUDA 共用同一條路徑。
+// ---------------------------------------------------------------------------
+constexpr double kFocalGamma = 2.0;
+constexpr double kDiceSmooth = 1.0;
+constexpr double kDiceLambda = 1.0;
+constexpr double kMaxForegroundClassWeight = 4.0;
+constexpr double kBaseLearningRate = 1e-3;
+constexpr double kMinLearningRateRatio = 0.05;
+
+// 由訓練樣本統計各類別權重（忽略 ignore 區與超出範圍的標籤）。
+std::vector<float> compute_class_weights(const std::vector<Sample>& samples, int num_classes) {
+    std::vector<double> counts(static_cast<size_t>(std::max(num_classes, 1)), 0.0);
+    for (const auto& s : samples) {
+        size_t n = s.label.size();
+        for (size_t i = 0; i < n; ++i) {
+            if (i < s.ignore.size() && s.ignore[i])
+                continue;
+            int c = static_cast<int>(s.label[i]);
+            if (c >= 0 && c < num_classes)
+                counts[static_cast<size_t>(c)] += 1.0;
+        }
+    }
+    std::vector<float> alpha(static_cast<size_t>(std::max(num_classes, 1)), 1.f);
+    double bg = counts.empty() ? 0.0 : counts[0];
+    for (int c = 1; c < num_classes; ++c) {
+        double fg = counts[static_cast<size_t>(c)];
+        if (fg > 0.0 && bg > 0.0) {
+            double w = std::sqrt(bg / fg);
+            alpha[static_cast<size_t>(c)] = static_cast<float>(std::clamp(w, 1.0, kMaxForegroundClassWeight));
+        }
+    }
+    return alpha;
+}
+
+torch::Tensor small_defect_loss(
+    const torch::Tensor& logits,
+    const torch::Tensor& target,
+    const torch::Tensor& wmap,
+    const torch::Tensor& class_alpha,
+    int num_classes,
+    const TrainConfig& cfg) {
+    auto logp = torch::nn::functional::log_softmax(logits.to(torch::kFloat32), 1);
+    auto probs = logp.exp();
+    auto in_range = torch::logical_and(target >= 0, target < num_classes);
+    auto valid = torch::logical_and(target != kIgnoreIndex, in_range).to(torch::kFloat32);
+    auto safe_target = torch::where(in_range, target, torch::zeros_like(target));
+    auto idx = safe_target.unsqueeze(1);
+    auto log_pt = logp.gather(1, idx).squeeze(1);
+    auto pt = probs.gather(1, idx).squeeze(1).clamp(0.0, 1.0);
+    auto alpha_t = class_alpha.index_select(0, safe_target.reshape({-1})).reshape(safe_target.sizes());
+    auto focal = -(1.0 - pt).pow(kFocalGamma) * log_pt * alpha_t;
+    auto mask = wmap * valid;
+
+    // P1-1：像素級困難樣本挖掘（OHEM），只作用於加權 Focal 交叉熵。
+    // 有效（非 ignore、標籤在範圍內）前景像素 target > 0 一律 100% 保留；
+    // 背景像素 target == 0 依該像素 Focal CE 損失由大到小排序，
+    // 只保留前 max(1, ceil(bg_count * ohemTopKRatio)) 個困難背景像素。
+    // focus 權重仍由 mask = wmap * valid 保留。
+    auto focal_mask = mask;
+    if (cfg.use_pixel_ohem) {
+        torch::NoGradGuard no_grad;
+        auto valid_b = valid > 0.5;
+        auto is_fg = torch::logical_and(valid_b, safe_target > 0);
+        auto is_bg = torch::logical_and(valid_b, safe_target == 0);
+        auto keep = is_fg.to(torch::kFloat32).contiguous();
+        auto bg_idx = torch::nonzero(is_bg.reshape({-1})).reshape({-1});
+        int64_t bg_count = bg_idx.numel();
+        if (bg_count > 0) {
+            double ratio = std::isfinite(cfg.ohem_top_k_ratio) ? cfg.ohem_top_k_ratio : 0.25;
+            ratio = std::clamp(ratio, 0.05, 1.0);
+            int64_t k = std::max<int64_t>(1, static_cast<int64_t>(std::ceil(static_cast<double>(bg_count) * ratio - 1e-9)));
+            k = std::min(k, bg_count);
+            if (k < bg_count) {
+                auto bg_losses = focal.detach().reshape({-1}).index_select(0, bg_idx);
+                // 防呆：排序前把非有限值換成有限值，避免 topk 受 NaN 影響
+                bg_losses = torch::nan_to_num(bg_losses, -1.0e30, 1.0e30, -1.0e30);
+                auto top = std::get<1>(bg_losses.topk(k, 0, true, false));
+                auto chosen = bg_idx.index_select(0, top);
+                keep.reshape({-1}).index_fill_(0, chosen, 1.0f);
+            } else {
+                keep = torch::logical_or(is_fg, is_bg).to(torch::kFloat32);
+            }
+        }
+        focal_mask = mask * keep;
+    }
+    auto denom = focal_mask.sum().clamp_min(1.0);
+    auto focal_loss = (focal * focal_mask).sum() / denom;
+
+    // 區域重疊損失：預設前景 Soft Dice；lossMode = focal_tversky 時改用前景 Soft Tversky。
+    // 兩者都使用原本的 mask（不受 OHEM 篩選影響），並只統計非 ignore 像素。
+    torch::Tensor dice_loss = torch::zeros({}, focal_loss.options());
+    int fg_classes = 0;
+    for (int c = 1; c < num_classes; ++c) {
+        auto p_c = probs.select(1, c);
+        auto y_c = (safe_target == c).to(torch::kFloat32);
+        auto m_c = mask;
+        if (cfg.use_focal_tversky) {
+            // Soft Tversky：TP = sum(p*g)、FP = sum(p*(1-g))、FN = sum((1-p)*g)
+            // Tversky_c = (TP + s) / (TP + alpha * FP + beta * FN + s)
+            // beta > alpha 時漏檢（FN）懲罰較重，可偏向提高召回。
+            auto tp = (p_c * y_c * m_c).sum();
+            auto fp = (p_c * (1.0 - y_c) * m_c).sum();
+            auto fn = ((1.0 - p_c) * y_c * m_c).sum();
+            auto tv = (tp + kDiceSmooth) / (tp + cfg.tversky_alpha * fp + cfg.tversky_beta * fn + kDiceSmooth);
+            dice_loss = dice_loss + (1.0 - tv);
+        } else {
+            auto inter = (p_c * y_c * m_c).sum();
+            auto card = (p_c * m_c).sum() + (y_c * m_c).sum();
+            auto dice = (2.0 * inter + kDiceSmooth) / (card + kDiceSmooth);
+            dice_loss = dice_loss + (1.0 - dice);
+        }
+        ++fg_classes;
+    }
+    if (fg_classes > 0)
+        dice_loss = dice_loss / static_cast<double>(fg_classes);
+    auto total = focal_loss + kDiceLambda * dice_loss;
+    // 數值安全：任何非有限值都回退為 0，避免污染梯度與曲線。
+    return torch::nan_to_num(total, 0.0, 0.0, 0.0);
+}
+
+// P1-1：損失設定的 JSON 片段（寫入 model-meta.json、resume-meta.json 與訓練回傳 JSON）
+std::string loss_settings_json_fields(const TrainConfig& cfg) {
+    std::ostringstream os;
+    os << ",\"lossMode\":\"" << (cfg.use_focal_tversky ? "focal_tversky" : "focal_dice") << "\""
+       << ",\"tverskyAlpha\":" << cfg.tversky_alpha
+       << ",\"tverskyBeta\":" << cfg.tversky_beta
+       << ",\"usePixelOhem\":" << (cfg.use_pixel_ohem ? "true" : "false")
+       << ",\"ohemTopKRatio\":" << cfg.ohem_top_k_ratio;
+    return os.str();
+}
+
+// 餘弦退火學習率：lr(e) = min_lr + 0.5 * (base_lr - min_lr) * (1 + cos(pi * t))
+// t = clamp((e - 1) / (horizon - 1), 0, 1)，超過 horizon 後維持 min_lr。
+double cosine_lr(int epoch, int horizon, double base_lr = kBaseLearningRate) {
+    const double min_lr = base_lr * kMinLearningRateRatio;
+    if (horizon <= 1)
+        return base_lr;
+    double t = static_cast<double>(epoch - 1) / static_cast<double>(horizon - 1);
+    t = std::clamp(t, 0.0, 1.0);
+    constexpr double kPi = 3.14159265358979323846;
+    return min_lr + 0.5 * (base_lr - min_lr) * (1.0 + std::cos(kPi * t));
+}
+
+void set_optimizer_lr(torch::optim::Adam& optimizer, double lr) {
+    for (auto& group : optimizer.param_groups())
+        group.options().set_lr(lr);
+}
+
 void compute_pixel_metrics(
     const torch::Tensor& pred,
     const torch::Tensor& target,
@@ -903,6 +1551,86 @@ EngineResult probe_device() {
     return r;
 }
 
+// 在建構模型（權重初始化）之前固定 LibTorch 亂數種子，確保相同 Seed 的權重初始化可重現。
+// 本檔自帶裝置判斷（匿名命名空間），因此在此提供同等的種子設定；CUDA 只在確認可用時才設定，沒有 nvcuda.dll 也不會崩潰。
+struct ValidationMetrics {
+    double loss = 0.0;
+    double dice = 0.0;
+};
+
+// 在 torch::NoGradGuard + eval() 下對驗證集做無隨機增強評估，回傳加權平均損失與前景 Dice。
+ValidationMetrics evaluate_validation(
+    UNet& eval_model,
+    const std::vector<Sample>& val_samples,
+    const TrainConfig& cfg,
+    const torch::Tensor& class_alpha,
+    const torch::Device& device,
+    bool restore_train_mode) {
+    ValidationMetrics out;
+    if (val_samples.empty()) return out;
+    torch::NoGradGuard no_grad;
+    eval_model->eval();
+    double weighted_loss_sum = 0.0;
+    int64_t total_samples = 0;
+    int64_t tp = 0, fp = 0, fn = 0;
+
+    for (size_t begin = 0; begin < val_samples.size(); begin += static_cast<size_t>(cfg.batch_size)) {
+        size_t end = std::min(val_samples.size(), begin + static_cast<size_t>(cfg.batch_size));
+        int bs = static_cast<int>(end - begin);
+        std::vector<torch::Tensor> xs;
+        xs.reserve(bs);
+        auto labels = torch::empty({bs, cfg.input_h, cfg.input_w}, torch::kInt64);
+        auto weights = torch::empty({bs, cfg.input_h, cfg.input_w}, torch::kFloat32);
+        auto lab_a = labels.accessor<int64_t, 3>();
+        auto w_a = weights.accessor<float, 3>();
+        for (int b = 0; b < bs; ++b) {
+            const Sample& s = val_samples[begin + b];
+            xs.push_back(sample_to_input(s, cfg.architecture, cfg.input_w, cfg.input_h));
+            std::vector<int64_t> lab(static_cast<size_t>(cfg.input_w * cfg.input_h));
+            std::vector<float> ww(static_cast<size_t>(cfg.input_w * cfg.input_h));
+            fill_targets(s, cfg.input_w, cfg.input_h, lab.data(), ww.data(), 0.0);
+            for (int y = 0; y < cfg.input_h; ++y) {
+                for (int x = 0; x < cfg.input_w; ++x) {
+                    int i = y * cfg.input_w + x;
+                    lab_a[b][y][x] = lab[i];
+                    w_a[b][y][x] = ww[i];
+                }
+            }
+        }
+        auto input = torch::stack(xs).to(device);
+        auto target = labels.to(device);
+        auto wmap = weights.to(device);
+        auto logits = eval_model->forward(input);
+        auto loss = small_defect_loss(logits, target, wmap, class_alpha, cfg.num_classes, cfg);
+        weighted_loss_sum += loss.item<double>() * static_cast<double>(bs);
+        total_samples += bs;
+
+        auto pred = logits.argmax(1);
+        auto valid = target.ne(kIgnoreIndex);
+        auto pred_fg = pred.gt(0).logical_and(valid);
+        auto tgt_fg = target.gt(0).logical_and(valid);
+        tp += pred_fg.logical_and(tgt_fg).sum().item<int64_t>();
+        fp += pred_fg.logical_and(tgt_fg.logical_not()).sum().item<int64_t>();
+        fn += pred_fg.logical_not().logical_and(tgt_fg).sum().item<int64_t>();
+    }
+
+    if (restore_train_mode)
+        eval_model->train();
+
+    out.loss = total_samples > 0 ? weighted_loss_sum / static_cast<double>(total_samples) : 0.0;
+    int64_t denom = 2 * tp + fp + fn;
+    out.dice = denom > 0 ? (2.0 * static_cast<double>(tp)) / static_cast<double>(denom) : 1.0;
+    return out;
+}
+
+static void apply_training_seed(uint64_t seed) {
+    torch::manual_seed(seed);
+#if VZ_LIBTORCH_HAS_CUDA
+    if (cuda_available_safe())
+        torch::cuda::manual_seed_all(seed);
+#endif
+}
+
 EngineResult train_segmentation(
     const std::string& config_json,
     const std::string& samples_json,
@@ -953,6 +1681,26 @@ EngineResult train_segmentation(
         samples.push_back(std::move(s));
     }
 
+    std::vector<Sample> val_samples;
+    if (smpj.has("validationSamples") && smpj.get("validationSamples").type == Json::Type::Array) {
+        for (const auto& item : smpj.get("validationSamples").a) {
+            Sample s;
+            if (!load_sample(item, s, err)) {
+                result.code = 1;
+                result.error = "驗證樣本載入失敗：" + err;
+                return result;
+            }
+            if (cfg.channel_mode == "Gray" || cfg.channel_mode == "Grayscale")
+                to_gray(s);
+            if (cfg.architecture == "Contrast" && !s.has_ref) {
+                result.code = 1;
+                result.error = "對比模型需要雙圖參考。驗證樣本只有單圖，已拒絕訓練。";
+                return result;
+            }
+            val_samples.push_back(std::move(s));
+        }
+    }
+
     try {
         fs::create_directories(utf8_to_path(output_dir));
         auto choice = resolve_device(cfg.device_mode, cfg.prefer_cuda, false, cfg.cpu_threads);
@@ -962,22 +1710,96 @@ EngineResult train_segmentation(
             return result;
         }
         auto device = choice.device;
-        auto model = make_model(cfg.architecture, cfg.channel_mode, cfg.num_classes);
+        // 先決定本次訓練的亂數種子，並在建構模型（權重初始化）之前固定 LibTorch 亂數產生器，
+        // 確保相同 Seed 的權重初始化可重現；此種子同時沿用給下方資料增強／洗牌的 std::mt19937。
+        unsigned seed = cfg.seed != 0 ? static_cast<unsigned>(cfg.seed) : std::random_device{}();
+        if ((cfg.resume || cfg.train_mode == "Incremental") && !cfg.backbone_specified) {
+            auto existing_backbone = read_backbone_from_meta(utf8_to_path(output_dir) / "model-meta.json");
+            if (!existing_backbone.empty())
+                cfg.backbone = existing_backbone;
+        }
+        apply_training_seed(static_cast<uint64_t>(seed));
+        auto model = make_model(cfg.architecture, cfg.channel_mode, cfg.num_classes, cfg.backbone);
         std::string weights_out = cfg.weights_out.empty() ? path_to_utf8(utf8_to_path(output_dir) / "model.vzseg.pt") : cfg.weights_out;
-        if (cfg.train_mode == "Incremental") {
+        std::string optim_out = cfg.optimizer_out.empty() ? path_to_utf8(utf8_to_path(output_dir) / "optim.vzseg.pt") : cfg.optimizer_out;
+        std::string last_out = path_to_utf8(utf8_to_path(output_dir) / "model.vzseg.last.pt");
+        std::string ema_out = path_to_utf8(utf8_to_path(output_dir) / "model.vzseg.ema.pt");
+        std::string best_out = path_to_utf8(utf8_to_path(output_dir) / "model.vzseg.best.pt");
+        int completed_before = 0;
+        int start_epoch = 1;
+        ResumeExtraState prev_extra;
+        if (cfg.resume || cfg.train_mode == "Incremental") {
             std::string src = cfg.weights_in.empty() ? weights_out : cfg.weights_in;
             if (!fs::exists(utf8_to_path(src))) {
                 result.code = 1;
-                result.error = "增量訓練找不到既有權重：" + src;
+                result.error = (cfg.resume ? "續訓找不到分割既有權重：" : "增量訓練找不到既有權重：") + src;
                 return result;
             }
-            load_module(model, src, device);
+            // 續訓時優先載入「最後一輪主模型權重（model.vzseg.last.pt）」以與優化器動量對齊；
+            // 若是舊版檢查點沒有 last.pt，則優雅退回載入 model.vzseg.pt。
+            std::string model_load_src = (cfg.resume && fs::exists(utf8_to_path(last_out))) ? last_out : src;
+            load_module(model, model_load_src, device);
+            if (cfg.resume) {
+                if (!fs::exists(utf8_to_path(optim_out))) {
+                    result.code = 1;
+                    result.error = "續訓找不到分割優化器狀態：" + optim_out;
+                    return result;
+                }
+                completed_before = read_completed_epochs(output_dir);
+                start_epoch = completed_before + 1;
+                prev_extra = read_resume_extra(output_dir);
+            }
         }
         model->to(device);
         model->train();
-        torch::optim::Adam optimizer(model->parameters(), torch::optim::AdamOptions(1e-3));
+        torch::optim::Adam optimizer(model->parameters(), torch::optim::AdamOptions(cfg.learning_rate));
+        if (cfg.resume && fs::exists(utf8_to_path(optim_out)))
+            load_optimizer(optimizer, optim_out);
 
-        std::mt19937 rng{std::random_device{}()};
+        // P0-5：建立 EMA 權重影本與最佳驗證權重快照（主模型已初始化完畢，不干擾主模型種子初始化）。
+        UNet ema_model{nullptr};
+        int64_t ema_steps = 0;
+        if (cfg.use_ema) {
+            ema_model = make_model(cfg.architecture, cfg.channel_mode, cfg.num_classes, cfg.backbone);
+            if (cfg.resume && fs::exists(utf8_to_path(ema_out))) {
+                load_module(ema_model, ema_out, device);
+                ema_steps = prev_extra.ema_steps;
+            } else {
+                copy_module_state(ema_model, model, device);
+                ema_steps = 0;
+            }
+            ema_model->eval();
+        }
+
+        UNet best_model{nullptr};
+        bool has_best = false;
+        int best_epoch = 0;
+        double best_val_loss = std::numeric_limits<double>::infinity();
+        double best_val_dice = 0.0;
+        std::string best_source = cfg.use_ema ? "ema" : "raw";
+        if (!val_samples.empty()) {
+            best_model = make_model(cfg.architecture, cfg.channel_mode, cfg.num_classes, cfg.backbone);
+            best_model->to(torch::kCPU);
+            best_model->eval();
+            // 續訓時恢復先前最佳驗證狀態，避免後續輪次未超越時覆蓋掉較佳權重。
+            if (cfg.resume && cfg.keep_best_val && prev_extra.has_best_val) {
+                std::string best_src = fs::exists(utf8_to_path(best_out)) ? best_out : weights_out;
+                if (fs::exists(utf8_to_path(best_src))) {
+                    load_module(best_model, best_src, torch::kCPU);
+                    has_best = true;
+                    best_epoch = prev_extra.best_epoch > 0 ? prev_extra.best_epoch : completed_before;
+                    best_val_loss = prev_extra.best_val_loss;
+                    best_val_dice = prev_extra.best_val_dice;
+                    best_source = prev_extra.best_source.empty() ? (cfg.use_ema ? "ema" : "raw") : prev_extra.best_source;
+                }
+            }
+        }
+
+        // 小缺陷類別權重（資料集層級頻率）
+        auto class_alpha_cpu = torch::tensor(compute_class_weights(samples, cfg.num_classes), torch::kFloat32);
+        auto class_alpha = class_alpha_cpu.to(device);
+
+        std::mt19937 rng{seed};
         std::vector<int> order(samples.size());
         for (size_t i = 0; i < order.size(); ++i)
             order[i] = static_cast<int>(i);
@@ -985,15 +1807,43 @@ EngineResult train_segmentation(
         auto t0 = std::chrono::steady_clock::now();
         std::vector<double> epoch_ms;
         std::ostringstream curve;
-        curve << "[";
+        std::string prev = cfg.resume ? previous_curves_json(output_dir) : "[]";
+        bool first_new = true;
+        if (prev.size() >= 2 && prev.front() == '[' && prev.back() == ']') {
+            curve << prev.substr(0, prev.size() - 1);
+            if (prev.size() > 2) first_new = false;
+        } else {
+            curve << "[";
+        }
         double last_loss = 0, last_recall = 0, last_prec = 0;
-        int finished = 0;
+        int finished = completed_before;
+        int target = completed_before + cfg.epochs;
 
-        for (int epoch = 1; epoch <= cfg.epochs; ++epoch) {
+        // 餘弦退火的排程長度（horizon）：
+        // - 一般訓練：horizon = 本次目標輪數。
+        // - 續訓：沿用前一次的目標輪數，讓學習率延續原本的衰減曲線；
+        //   若續訓超過前一次目標輪數，學習率維持在 min_lr，不會跳回較大的學習率破壞已收斂的權重。
+        int lr_horizon = target;
+        if (cfg.resume) {
+            int prev_target = read_target_epochs(output_dir);
+            if (prev_target > 0)
+                lr_horizon = prev_target;
+        }
+        double last_lr = cfg.learning_rate;
+
+        for (int epoch = start_epoch; epoch <= target; ++epoch) {
             if (stop_flag && *stop_flag) {
                 break;
             }
             auto e0 = std::chrono::steady_clock::now();
+            // 每個 epoch 依全域輪次更新學習率（續訓載入的優化器狀態只保留動量，學習率由此排程決定）。
+            last_lr = cosine_lr(epoch, lr_horizon, cfg.learning_rate);
+            set_optimizer_lr(optimizer, last_lr);
+            // 每個 epoch 重新從原始樣本順序開始；否則難例採樣加入的額外樣本會逐輪累積，
+            // 輪數一多 order 會呈指數成長，造成訓練看似卡住（VZA-32 回歸測試發現）。
+            order.resize(samples.size());
+            for (size_t i = 0; i < order.size(); ++i)
+                order[i] = static_cast<int>(i);
             std::shuffle(order.begin(), order.end(), rng);
             // 難例採樣：提高含重點學習區樣本的出現次數
             if (cfg.hard_example_rate > 0) {
@@ -1046,19 +1896,14 @@ EngineResult train_segmentation(
                 auto wmap = weights.to(device);
                 optimizer.zero_grad();
                 auto logits = model->forward(input);
-                auto logp = torch::nn::functional::log_softmax(logits, 1);
-                auto safe_target = target.clone();
-                safe_target = torch::where(safe_target == kIgnoreIndex, torch::zeros_like(safe_target), safe_target);
-                auto nll = torch::nn::functional::nll_loss(
-                    logp,
-                    safe_target,
-                    torch::nn::functional::NLLLossFuncOptions().reduction(torch::kNone));
-                auto valid = (target != kIgnoreIndex).to(torch::kFloat32);
-                auto loss_map = nll * wmap * valid;
-                auto denom = (wmap * valid).sum().clamp_min(1.0);
-                auto loss = loss_map.sum() / denom;
+                // 小缺陷複合損失：加權 Focal 交叉熵 + 前景 Soft Dice（ignore 排除、focus 加權）
+                auto loss = small_defect_loss(logits, target, wmap, class_alpha, cfg.num_classes, cfg);
                 loss.backward();
                 optimizer.step();
+                if (cfg.use_ema && !ema_model.is_empty()) {
+                    ++ema_steps;
+                    update_ema_module(ema_model, model, cfg.ema_decay, ema_steps);
+                }
                 loss_sum += loss.item<double>();
                 ++steps;
                 last_pred = logits.argmax(1);
@@ -1068,25 +1913,69 @@ EngineResult train_segmentation(
             last_loss = steps == 0 ? 0 : loss_sum / steps;
             if (last_pred.defined())
                 compute_pixel_metrics(last_pred, last_target, last_recall, last_prec);
+            if (steps == 0 && stop_flag && *stop_flag)
+                break;
+
+            bool has_epoch_val = false;
+            double epoch_val_loss = 0.0;
+            double epoch_val_dice = 0.0;
+            if (!val_samples.empty()) {
+                has_epoch_val = true;
+                auto raw_val = evaluate_validation(model, val_samples, cfg, class_alpha, device, true);
+                bool pick_ema = false;
+                ValidationMetrics chosen = raw_val;
+                if (cfg.use_ema && !ema_model.is_empty()) {
+                    auto ema_val = evaluate_validation(ema_model, val_samples, cfg, class_alpha, device, false);
+                    if (ema_val.loss < raw_val.loss - 1e-9 ||
+                        (std::abs(ema_val.loss - raw_val.loss) <= 1e-9 && ema_val.dice >= raw_val.dice - 1e-9)) {
+                        pick_ema = true;
+                        chosen = ema_val;
+                    }
+                }
+                epoch_val_loss = chosen.loss;
+                epoch_val_dice = chosen.dice;
+                std::string cand_source = pick_ema ? "ema" : "raw";
+
+                bool should_update_best = !cfg.keep_best_val || !has_best ||
+                    (chosen.loss < best_val_loss - 1e-9) ||
+                    (std::abs(chosen.loss - best_val_loss) <= 1e-9 && chosen.dice > best_val_dice + 1e-9);
+                if (should_update_best) {
+                    has_best = true;
+                    best_epoch = epoch;
+                    best_val_loss = chosen.loss;
+                    best_val_dice = chosen.dice;
+                    best_source = cand_source;
+                    if (pick_ema)
+                        copy_module_state(best_model, ema_model, torch::kCPU);
+                    else
+                        copy_module_state(best_model, model, torch::kCPU);
+                }
+            }
+
             auto e1 = std::chrono::steady_clock::now();
             double ms = std::chrono::duration<double, std::milli>(e1 - e0).count();
             epoch_ms.push_back(ms);
             finished = epoch;
-            if (epoch > 1)
+            if (!first_new)
                 curve << ",";
+            first_new = false;
             curve << "{\"epoch\":" << epoch << ",\"loss\":" << last_loss << ",\"pixelRecall\":" << last_recall
-                  << ",\"pixelPrecision\":" << last_prec << ",\"elapsedMs\":" << ms << "}";
+                  << ",\"pixelPrecision\":" << last_prec << ",\"elapsedMs\":" << ms;
+            if (has_epoch_val) {
+                curve << ",\"valLoss\":" << epoch_val_loss << ",\"valDice\":" << epoch_val_dice;
+            }
+            curve << "}";
             if (progress) {
                 std::ostringstream pj;
                 pj << "{\"epoch\":" << epoch << ",\"loss\":" << last_loss << ",\"pixelRecall\":" << last_recall
                    << ",\"pixelPrecision\":" << last_prec << "}";
                 auto s = pj.str();
-                progress(epoch, cfg.epochs, last_loss, last_recall, last_prec, s.c_str(), user);
+                progress(epoch, target, last_loss, last_recall, last_prec, s.c_str(), user);
             }
         }
         curve << "]";
 
-        save_module(model, weights_out);
+        bool saved_checkpoint = (finished > completed_before);
         auto t1 = std::chrono::steady_clock::now();
         double total_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
         double avg_ep = 0, max_ep = 0;
@@ -1097,37 +1986,111 @@ EngineResult train_segmentation(
         if (!epoch_ms.empty())
             avg_ep /= static_cast<double>(epoch_ms.size());
 
-        std::ostringstream meta;
-        meta << "{"
-             << "\"format\":\"vzmodel\","
-             << "\"formatVersion\":1,"
-             << "\"architecture\":\"" << json_escape(cfg.architecture) << "\","
-             << "\"channelMode\":\"" << json_escape(cfg.channel_mode) << "\","
-             << "\"numClasses\":" << cfg.num_classes << ","
-             << "\"inputWidth\":" << cfg.input_w << ","
-             << "\"inputHeight\":" << cfg.input_h << ","
-             << "\"torchVersion\":\"" << json_escape(torch_version_text()) << "\","
-             << "\"device\":\"" << json_escape(device_name(device)) << "\","
-             << "\"deviceMode\":\"" << json_escape(choice.requested) << "\","
-             << "\"resolvedDevice\":\"" << json_escape(choice.resolved) << "\","
-             << "\"weightsFile\":\"model.vzseg.pt\""
-             << "}";
-        {
-            std::ofstream mf(utf8_to_path(output_dir) / "model-meta.json", std::ios::binary);
-            mf << meta.str();
+        int final_best_epoch = has_best ? best_epoch : finished;
+        std::string final_best_source = has_best ? best_source : (cfg.use_ema ? "ema" : "raw");
+        if (saved_checkpoint) {
+            // 先保存續訓用的最後一輪主模型與 EMA 權重（供下次中斷續訓接續優化器狀態）。
+            save_module(model, last_out);
+            if (cfg.use_ema && !ema_model.is_empty())
+                save_module(ema_model, ema_out);
+
+            // 決定最終輸出模型（model.vzseg.pt）：有驗證最佳快照就輸出最佳權重；
+            // 無驗證集時退回最後一輪（啟用 EMA 則輸出 EMA 平滑權重，否則輸出原始權重）。
+            if (has_best && !best_model.is_empty()) {
+                save_module(best_model, best_out);
+                save_module(best_model, weights_out);
+            } else if (cfg.use_ema && !ema_model.is_empty()) {
+                save_module(ema_model, weights_out);
+            } else {
+                save_module(model, weights_out);
+            }
+            // 權重已覆寫：主動清除同一路徑的常駐推理模型，確保下次推理載入最新權重。
+            seg_model_cache_invalidate(weights_out);
+            save_optimizer(optimizer, optim_out);
+            std::ostringstream meta;
+            meta << "{"
+                 << "\"format\":\"vzmodel\","
+                 << "\"formatVersion\":1,"
+                 << "\"architecture\":\"" << json_escape(cfg.architecture) << "\","
+                 << "\"backbone\":\"" << json_escape(cfg.backbone) << "\","
+                 << "\"channelMode\":\"" << json_escape(cfg.channel_mode) << "\","
+                 << "\"numClasses\":" << cfg.num_classes << ","
+                 << "\"inputWidth\":" << cfg.input_w << ","
+                 << "\"inputHeight\":" << cfg.input_h << ","
+                 << "\"torchVersion\":\"" << json_escape(torch_version_text()) << "\","
+                 << "\"device\":\"" << json_escape(device_name(device)) << "\","
+                 << "\"deviceMode\":\"" << json_escape(choice.requested) << "\","
+                 << "\"resolvedDevice\":\"" << json_escape(choice.resolved) << "\","
+                 << "\"weightsFile\":\"model.vzseg.pt\","
+                 << "\"useEma\":" << (cfg.use_ema ? "true" : "false") << ","
+                 << "\"emaDecay\":" << cfg.ema_decay << ","
+                 << "\"keepBestValidationCheckpoint\":" << (cfg.keep_best_val ? "true" : "false") << ","
+                 << "\"bestEpoch\":" << final_best_epoch << ","
+                 << "\"bestWeightSource\":\"" << json_escape(final_best_source) << "\","
+                 << "\"validationSampleCount\":" << val_samples.size();
+            if (has_best) {
+                meta << ",\"bestValLoss\":" << best_val_loss
+                     << ",\"bestValDice\":" << best_val_dice;
+            }
+            meta << loss_settings_json_fields(cfg);
+            meta << "}";
+            {
+                std::ofstream mf(utf8_to_path(output_dir) / "model-meta.json", std::ios::binary);
+                mf << meta.str();
+            }
+            std::ostringstream resume;
+            resume << "{\"format\":\"vzresume\",\"completedEpochs\":" << finished
+                   << ",\"targetEpochs\":" << target
+                   << ",\"seed\":" << seed
+                   << ",\"device\":\"" << json_escape(device_name(device))
+                   << "\",\"deviceMode\":\"" << json_escape(choice.requested)
+                   << "\",\"architecture\":\"" << json_escape(cfg.architecture)
+                   << "\",\"backbone\":\"" << json_escape(cfg.backbone)
+                   << "\",\"weightsFile\":\"model.vzseg.pt\",\"optimizerFile\":\"optim.vzseg.pt\""
+                   << ",\"emaWeightsFile\":\"model.vzseg.ema.pt\",\"bestWeightsFile\":\"model.vzseg.best.pt\""
+                   << ",\"emaSteps\":" << ema_steps
+                   << ",\"bestEpoch\":" << final_best_epoch
+                   << ",\"bestWeightSource\":\"" << json_escape(final_best_source) << "\""
+            ;
+            if (has_best) {
+                resume << ",\"bestValLoss\":" << best_val_loss
+                       << ",\"bestValDice\":" << best_val_dice;
+            }
+            resume << loss_settings_json_fields(cfg);
+            resume << ",\"curves\":" << curve.str() << "}";
+            {
+                std::ofstream rf(utf8_to_path(output_dir) / "resume-meta.json", std::ios::binary);
+                rf << resume.str();
+            }
         }
 
         std::ostringstream os;
         os << "{"
            << "\"ok\":true,"
            << "\"stopped\":" << ((stop_flag && *stop_flag) ? "true" : "false") << ","
+           << "\"savedCheckpoint\":" << (saved_checkpoint ? "true" : "false") << ","
            << "\"epochsFinished\":" << finished << ","
+           << "\"targetEpochs\":" << target << ","
+           << "\"seed\":" << seed << ","
            << "\"lastLoss\":" << last_loss << ","
            << "\"lastPixelRecall\":" << last_recall << ","
            << "\"lastPixelPrecision\":" << last_prec << ","
-           << "\"totalMs\":" << total_ms << ","
+           << "\"useEma\":" << (cfg.use_ema ? "true" : "false") << ","
+           << "\"emaDecay\":" << cfg.ema_decay << ","
+           << "\"emaSteps\":" << ema_steps << ","
+           << "\"keepBestValidationCheckpoint\":" << (cfg.keep_best_val ? "true" : "false") << ","
+           << "\"bestEpoch\":" << final_best_epoch << ","
+           << "\"bestWeightSource\":\"" << json_escape(final_best_source) << "\","
+           << "\"validationSampleCount\":" << val_samples.size() << ",";
+        if (has_best) {
+            os << "\"bestValLoss\":" << best_val_loss << ","
+               << "\"bestValDice\":" << best_val_dice << ",";
+        }
+        os << loss_settings_json_fields(cfg).substr(1) << ",";
+        os << "\"totalMs\":" << total_ms << ","
            << "\"epochAvgMs\":" << avg_ep << ","
            << "\"epochMaxMs\":" << max_ep << ","
+           << "\"backbone\":\"" << json_escape(cfg.backbone) << "\","
            << "\"device\":\"" << json_escape(device_name(device)) << "\","
            << "\"deviceMode\":\"" << json_escape(choice.requested) << "\","
            << "\"resolvedDevice\":\"" << json_escape(choice.resolved) << "\","
@@ -1198,10 +2161,13 @@ EngineResult infer_segmentation(
         }
         auto device = choice.device;
         cfg.use_fp16 = choice.use_fp16;
-        auto model = make_model(cfg.architecture, cfg.channel_mode, cfg.num_classes);
-        load_module(model, cfg.weights, device);
-        model->to(device);
-        model->eval();
+        // 常駐模型快取：命中時不再從硬碟重載權重。鎖會持有到本次推理結束，
+        // 確保同一個快取模型不會被多個執行緒同時 forward 或切換精度。
+        std::unique_lock<std::mutex> cache_lock(g_seg_model_cache_mutex);
+        bool model_cache_hit = false;
+        const std::string resolved_backbone = resolve_infer_backbone(cfg);
+        auto model = seg_model_cache_acquire_locked(
+            cfg.weights, cfg.architecture, resolved_backbone, cfg.channel_mode, cfg.num_classes, choice.resolved, device, model_cache_hit);
 
         Sample s;
         s.width = width;
@@ -1292,6 +2258,9 @@ EngineResult infer_segmentation(
            << "\"resolvedDevice\":\"" << json_escape(choice.resolved) << "\","
            << "\"deviceMessage\":\"" << json_escape(choice.message) << "\","
            << "\"inferMode\":\"" << json_escape(cfg.infer_mode) << "\","
+           << "\"backbone\":\"" << json_escape(resolved_backbone) << "\","
+           << "\"reparamFused\":" << ((resolved_backbone == "repvgg" && model->is_reparam_fused()) ? "true" : "false") << ","
+           << "\"modelCacheHit\":" << (model_cache_hit ? "true" : "false") << ","
            << "\"note\":\"未連結 TensorRT。快速啟動／極速推理僅以批次、FP16 與穩定變換對應。CPU 一律 float32。\""
            << "}";
         result.json = os.str();
@@ -1494,6 +2463,198 @@ EngineResult run_self_test(const std::string& work_dir_or_json) {
         result.error = std::string("自我測試失敗：") + ex.what();
         return result;
     }
+}
+
+
+EngineResult benchmark_segmentation_speed(const std::string& config_json) {
+    EngineResult result;
+    try {
+        std::string err;
+        Json js = Json::parse(config_json, err);
+        if (!err.empty()) {
+            result.code = 2;
+            result.error = "速度預估設定 JSON 無法解析：" + err;
+            return result;
+        }
+
+        const std::string arch = js.get_string("architecture", "SmallDefect");
+        const std::string backbone = normalize_backbone(js.get_string("backbone", "unet"));
+        const std::string channel_mode = js.get_string("channelMode", "Color");
+        const int input_w = js.get_int("inputWidth", 256);
+        const int input_h = js.get_int("inputHeight", 256);
+        const int num_classes = js.get_int("numClasses", 2);
+        const int warmup_runs = std::clamp(js.get_int("warmupRuns", 2), 1, 10);
+        const int runs = std::clamp(js.get_int("runs", 6), 1, 30);
+        const bool prefer_cuda = js.get_bool("preferCuda", true);
+        const bool use_fp16 = js.get_bool("useFp16", false);
+        const int cpu_threads = js.get_int("cpuThreads", 0);
+
+        if (input_w < 8 || input_h < 8 || input_w > 4096 || input_h > 4096) {
+            result.code = 2;
+            result.error = "監督分割速度預估的輸入解析度無效（寬高須介於 8～4096）。";
+            return result;
+        }
+        if (num_classes < 1 || num_classes > 1024) {
+            result.code = 2;
+            result.error = "監督分割速度預估的類別數無效（須介於 1～1024）。";
+            return result;
+        }
+
+        int in_ch = input_channels_of(arch, channel_mode);
+        if (js.has("channels")) {
+            const int req_ch = js.get_int("channels", in_ch);
+            if (req_ch < 1 || req_ch > 16) {
+                result.code = 2;
+                result.error = "監督分割速度預估的輸入通道數無效（須介於 1～16）。";
+                return result;
+            }
+            in_ch = req_ch;
+        }
+
+        std::string raw_device = js.has("device")
+            ? js.get_string("device", "auto")
+            : js.get_string("deviceMode", "auto");
+        std::string norm_dev = raw_device;
+        for (char& c : norm_dev)
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (!norm_dev.empty() && norm_dev != "auto" && norm_dev != "cpu" && norm_dev != "cuda" && norm_dev != "gpu") {
+            result.code = 2;
+            result.error = "不支援的運算裝置模式：" + raw_device + "（僅支援 auto、cuda、cpu）。";
+            return result;
+        }
+
+        DeviceChoice dc = resolve_device(raw_device, prefer_cuda, use_fp16, cpu_threads);
+        if (!dc.ok) {
+            result.code = 2;
+            result.error = dc.error.empty() ? "無法初始化指定的運算裝置。" : dc.error;
+            return result;
+        }
+        const bool fell_back_to_cpu = (dc.requested == "auto" && !dc.use_cuda);
+
+        // 在記憶體中建立真實分割模型，不讀取也不寫入磁碟，不動任何推論快取。
+        UNet model(in_ch, num_classes, base_channels_of(arch), backbone);
+        model->eval();
+
+        const bool is_repvgg = (backbone == "repvgg");
+        bool conv_bn_fused = false;
+        bool reparam_fused = false;
+        if (is_repvgg) {
+            if (vz_reparam::reparam_fusion_enabled()) {
+                model->fuse_for_inference();
+                reparam_fused = true;
+                conv_bn_fused = true;
+            }
+        } else if (vz_fusion::conv_bn_fusion_enabled()) {
+            model->fuse_for_inference();
+            conv_bn_fused = true;
+        }
+
+        int64_t param_count = 0;
+        for (const auto& p : model->parameters())
+            param_count += p.numel();
+
+        model->to(dc.device);
+        if (dc.use_fp16) {
+            torch::NoGradGuard dtype_guard;
+            for (auto& p : model->parameters())
+                if (p.is_floating_point()) p.set_data(p.to(torch::kFloat16));
+            for (auto& b : model->buffers())
+                if (b.is_floating_point()) b.set_data(b.to(torch::kFloat16));
+        }
+
+        torch::NoGradGuard nograd;
+        auto opts = torch::TensorOptions()
+            .dtype(dc.use_fp16 ? torch::kFloat16 : torch::kFloat32)
+            .device(dc.device);
+        auto input = torch::randn({1, in_ch, input_h, input_w}, opts);
+
+        auto sync_cuda = [&]() {
+#if VZ_LIBTORCH_HAS_CUDA
+            if (dc.use_cuda) torch::cuda::synchronize();
+#endif
+        };
+
+        for (int i = 0; i < warmup_runs; ++i) {
+            auto out = model->forward(input);
+            (void)out;
+            sync_cuda();
+        }
+
+        std::vector<double> times;
+        times.reserve(static_cast<size_t>(runs));
+        for (int i = 0; i < runs; ++i) {
+            sync_cuda();
+            auto t0 = std::chrono::steady_clock::now();
+            auto out = model->forward(input);
+            (void)out;
+            sync_cuda();
+            auto t1 = std::chrono::steady_clock::now();
+            double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+            times.push_back(ms);
+        }
+
+        std::sort(times.begin(), times.end());
+        const double min_ms = times.front();
+        const size_t n = times.size();
+        const double median_ms = (n % 2 == 1)
+            ? times[n / 2]
+            : 0.5 * (times[n / 2 - 1] + times[n / 2]);
+        const size_t p90_idx = std::min(n - 1, static_cast<size_t>(std::ceil(0.9 * static_cast<double>(n))) - 1);
+        const double p90_ms = times[p90_idx];
+        const double fps = median_ms > 1e-9 ? (1000.0 / median_ms) : 0.0;
+
+        std::ostringstream os;
+        os << "{"
+           << "\"ok\":true,"
+           << "\"module\":\"segment\","
+           << "\"architecture\":\"" << json_escape(arch) << "\","
+           << "\"backbone\":\"" << json_escape(backbone) << "\","
+           << "\"actualDevice\":\"" << json_escape(dc.resolved) << "\","
+           << "\"fellBackToCpu\":" << (fell_back_to_cpu ? "true" : "false") << ","
+           << "\"deviceStatusText\":\"" << json_escape(dc.message) << "\","
+           << "\"inputWidth\":" << input_w << ","
+           << "\"inputHeight\":" << input_h << ","
+           << "\"channels\":" << in_ch << ","
+           << "\"numClasses\":" << num_classes << ","
+           << "\"paramCount\":" << param_count << ","
+           << "\"medianMs\":" << median_ms << ","
+           << "\"minMs\":" << min_ms << ","
+           << "\"p90Ms\":" << p90_ms << ","
+           << "\"fps\":" << fps << ","
+           << "\"convBnFused\":" << (conv_bn_fused ? "true" : "false") << ","
+           << "\"reparamFused\":" << (reparam_fused ? "true" : "false") << ","
+           << "\"runs\":" << runs << ","
+           << "\"warmupRuns\":" << warmup_runs
+           << "}";
+        result.json = os.str();
+        result.code = 0;
+        return result;
+    } catch (const std::exception& ex) {
+        result.code = 3;
+        result.error = std::string("監督分割訓練前推理速度預估失敗：") + ex.what();
+        return result;
+    }
+}
+
+EngineResult benchmark_inference_speed(const std::string& config_json) {
+    EngineResult result;
+    std::string err;
+    Json js = Json::parse(config_json, err);
+    if (!err.empty()) {
+        result.code = 2;
+        result.error = "速度預估設定 JSON 無法解析：" + err;
+        return result;
+    }
+    std::string mod = js.get_string("module", "");
+    for (char& c : mod)
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (mod == "segment" || mod == "segmentation")
+        return benchmark_segmentation_speed(config_json);
+    if (mod == "detection" || mod == "detect")
+        return benchmark_detection_speed(config_json);
+    result.code = 2;
+    result.error = "不支援的速度預估模組：" + js.get_string("module", "") + "（目前支援 segment 與 detection）。";
+    return result;
 }
 
 }  // namespace vz

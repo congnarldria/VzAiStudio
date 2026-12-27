@@ -1,4 +1,4 @@
-﻿<Window x:Class="VzAiStudio.App.Views.MainWindow"
+<Window x:Class="VzAiStudio.App.Views.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:VzAiStudio.App.Controls"
@@ -156,9 +156,10 @@
                 <MenuItem Header="縮小" InputGestureText="Ctrl+-" Command="{Binding ZoomOutCommand}" />
                 <Separator />
                 <MenuItem Header="匯入／匯出資料包" Command="{Binding DataPackageCommand}" />
-                <MenuItem Header="舊版 aqlabel 標注轉換" Command="{Binding AqLabelHonestyCommand}" />
+                <MenuItem Header="舊版 aqlabel 目錄匯入" Command="{Binding AqLabelHonestyCommand}" />
                 <MenuItem Header="標注互轉" Command="{Binding AnnotationConvertCommand}" />
                 <MenuItem Header="Labelme／LabelImg 標注匯入" Command="{Binding ThirdPartyImportCommand}" />
+                <MenuItem Header="Labelme 標注匯出" Command="{Binding LabelmeExportCommand}" />
             </MenuItem>
 
             <MenuItem Header="訓練推理(_R)">

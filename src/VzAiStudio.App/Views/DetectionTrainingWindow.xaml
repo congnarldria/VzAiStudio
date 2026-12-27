@@ -13,6 +13,7 @@
                 <StackPanel>
                     <TextBlock Text="{Binding NodeTitle}" FontSize="16" FontWeight="SemiBold" />
                     <TextBlock Text="{Binding DeviceText}" Foreground="{StaticResource TextMutedBrush}" FontSize="11.5" TextWrapping="Wrap" />
+                    <TextBlock Text="{Binding ModelPresetSummary}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11.5" TextWrapping="Wrap" Margin="0,2,0,0" />
                 </StackPanel>
             </DockPanel>
         </Border>
@@ -53,6 +54,9 @@
                             </WrapPanel>
                             <Label Content="運算裝置（無顯卡請用 Auto 或 CPU）" />
                             <ComboBox ItemsSource="{Binding DeviceModeNames}" SelectedIndex="{Binding DeviceModeIndex}" Margin="0,0,0,6" />
+                            <Label Content="速度／精度預設（切換時套用建議邊長與批次，仍可手動微調）" />
+                            <ComboBox ItemsSource="{Binding SpeedPresetNames}" SelectedIndex="{Binding SpeedPresetIndex}" Margin="0,0,0,3" />
+                            <TextBlock Text="{Binding SpeedPresetDescription}" Foreground="{StaticResource TextMutedBrush}" FontSize="11" TextWrapping="Wrap" Margin="2,0,2,8" />
                             <Label Content="CPU 執行緒數（0＝自動）" /><TextBox Text="{Binding CpuThreads}" />
                             <CheckBox Content="灰階基準通道" IsChecked="{Binding ChannelGray}" Margin="0,0,0,4" />
                             <Label Content="訓練次數（1～20000）" /><TextBox Text="{Binding Epochs}" />
@@ -83,10 +87,14 @@
                             <Label Content="光照漸變 0～2" /><Slider Minimum="0" Maximum="2" Value="{Binding LightingGradient}" />
                             <Label Content="續訓加輪次（0＝沿用訓練次數）" /><TextBox Text="{Binding ExtraEpochs}" />
                             <WrapPanel Margin="0,10,0,0">
-                                <Button Content="開始訓練" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding StartTrainCommand}" Margin="0,0,8,0" />
-                                <Button Content="繼續訓練／加輪次" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding ResumeTrainCommand}" Margin="0,0,8,0" />
-                                <Button Content="停止訓練" Style="{StaticResource SubtleButtonStyle}" Command="{Binding StopTrainCommand}" />
+                                <Button Content="預估推理速度" Style="{StaticResource SubtleButtonStyle}" Command="{Binding EstimateSpeedCommand}" Margin="0,0,8,4" />
+                                <Button Content="開始訓練" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding StartTrainCommand}" Margin="0,0,8,4" />
+                                <Button Content="繼續訓練／加輪次" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding ResumeTrainCommand}" Margin="0,0,8,4" />
+                                <Button Content="停止訓練" Style="{StaticResource SubtleButtonStyle}" Command="{Binding StopTrainCommand}" Margin="0,0,0,4" />
                             </WrapPanel>
+                            <Border Background="{StaticResource BgCanvasBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="4" Padding="8,6" Margin="0,6,0,0">
+                                <TextBlock Text="{Binding SpeedEstimateText}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11.5" TextWrapping="Wrap" />
+                            </Border>
                         </StackPanel>
                     </ScrollViewer>
                     <DockPanel Grid.Column="1" Margin="12,0,0,0">

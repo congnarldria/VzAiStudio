@@ -19,7 +19,9 @@ public sealed class SegmentationSmartLabelUiTests
         ["SmartForeground"] = "增加筆",
         ["SmartBackground"] = "刪除筆",
         ["Eraser"] = "橡皮擦",
-        ["Pan"] = "平移"
+        ["Pan"] = "平移",
+        ["EdgeSnapBox"] = "貼邊框選",
+        ["EdgeSnapPoint"] = "貼邊點選"
     };
 
     [Fact]

@@ -44,6 +44,49 @@ public sealed class UnsupervisedSegTrainingService
         JsonFileStore.Write(Path.Combine(NodeDir(projectRoot, nodeId), StudioFormat.ThresholdsFileName), config);
     }
 
+    public UnsupervisedSegTrainConfig LoadTrainConfigOrDefault(string projectRoot, string nodeId)
+    {
+        var dir = NodeDir(projectRoot, nodeId);
+        var path = Path.Combine(dir, StudioFormat.UnsuperSegTrainConfigFileName);
+        if (File.Exists(path))
+        {
+            var cfg = JsonFileStore.Read<UnsupervisedSegTrainConfig>(path, "非監督分割訓練參數");
+            cfg.Clamp();
+            return cfg;
+        }
+
+        var fallback = new UnsupervisedSegTrainConfig();
+        var metaPath = Path.Combine(dir, StudioFormat.ModelMetaFileName);
+        if (File.Exists(metaPath))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllText(metaPath));
+                var root = doc.RootElement;
+                if (root.TryGetProperty("architecture", out var a))
+                {
+                    var arch = a.GetString() ?? "Simple";
+                    if (string.Equals(arch, "draem", StringComparison.OrdinalIgnoreCase))
+                        fallback.ModelMode = UnsupervisedSegModelMode.Draem;
+                    else if (string.Equals(arch, "Complex", StringComparison.OrdinalIgnoreCase))
+                        fallback.Architecture = UnsupervisedArchitecture.Complex;
+                }
+            }
+            catch (JsonException)
+            {
+            }
+        }
+
+        return fallback;
+    }
+
+    public void SaveTrainConfig(string projectRoot, string nodeId, UnsupervisedSegTrainConfig config)
+    {
+        config.Clamp();
+        Directory.CreateDirectory(NodeDir(projectRoot, nodeId));
+        JsonFileStore.Write(Path.Combine(NodeDir(projectRoot, nodeId), StudioFormat.UnsuperSegTrainConfigFileName), config);
+    }
+
     public DatasetSplitDocument LoadSplitOrDefault(string projectRoot, string nodeId)
     {
         var path = Path.Combine(NodeDir(projectRoot, nodeId), StudioFormat.SplitFileName);
@@ -84,6 +127,7 @@ public sealed class UnsupervisedSegTrainingService
 
         var dir = NodeDir(project.RootPath, nodeId);
         Directory.CreateDirectory(dir);
+        SaveTrainConfig(project.RootPath, nodeId, config);
         if (config.TrainMode == TrainMode.Resume &&
             !ResumeCheckpointStore.CanResume(dir, StudioFormat.UnsuperSegWeightsFileName, StudioFormat.UnsuperSegOptimizerFileName))
         {
@@ -94,7 +138,7 @@ public sealed class UnsupervisedSegTrainingService
         Directory.CreateDirectory(work);
         var used = trainIds is null ? samples : samples.Where(s => trainIds.Contains(s.ImageId)).ToList();
         var result = _native.TrainUnsuperSeg(BuildTrainJson(config, dir, device), WriteSamples(work, used), dir, shouldStop, progress);
-        if (!result.Success) return result;
+        if (!result.Success || !NativeSegmentationBridge.DidSaveCheckpoint(result.Json)) return result;
         Persist(project.RootPath, nodeId, config, result, device);
         return result;
     }
@@ -114,7 +158,8 @@ public sealed class UnsupervisedSegTrainingService
             return new NativeCallResult { Success = false, Message = device.Message };
 
         int iw = hint?.InputWidth ?? 128, ih = hint?.InputHeight ?? 128;
-        string arch = hint?.Architecture.ToString() ?? "Simple";
+        string arch = hint?.ResolveNativeArchitecture() ?? "Simple";
+        string chMode = hint?.ChannelMode == ChannelMode.Grayscale ? "Gray" : "Color";
         bool logic = infer.LogicDefect || hint?.LogicDefect == true;
         int precision = hint?.MaxPrecision ?? 1;
         var metaPath = Path.Combine(NodeDir(project.RootPath, nodeId), StudioFormat.ModelMetaFileName);
@@ -125,6 +170,7 @@ public sealed class UnsupervisedSegTrainingService
             iw = root.TryGetProperty("inputWidth", out var w) ? w.GetInt32() : iw;
             ih = root.TryGetProperty("inputHeight", out var h) ? h.GetInt32() : ih;
             arch = root.TryGetProperty("architecture", out var a) ? a.GetString() ?? arch : arch;
+            chMode = root.TryGetProperty("channelMode", out var cm) ? cm.GetString() ?? chMode : chMode;
             logic = root.TryGetProperty("logicDefect", out var ld) ? ld.GetBoolean() : logic;
             precision = root.TryGetProperty("maxPrecision", out var mp) ? mp.GetInt32() : precision;
         }
@@ -133,7 +179,7 @@ public sealed class UnsupervisedSegTrainingService
             {
               "weights": "{{Escape(weights)}}",
               "architecture": "{{arch}}",
-              "channelMode": "{{(hint?.ChannelMode == ChannelMode.Grayscale ? "Gray" : "Color")}}",
+              "channelMode": "{{chMode}}",
               "logicDefect": {{(logic ? "true" : "false")}},
               "inputWidth": {{iw}},
               "inputHeight": {{ih}},
@@ -249,21 +295,21 @@ public sealed class UnsupervisedSegTrainingService
             Seed = config.Seed,
             Device = device.Resolved == ComputeDeviceMode.Cuda ? "CUDA" : "CPU",
             DeviceMode = DeviceModeName(config.DeviceMode),
-            Architecture = config.Architecture.ToString(),
+            Architecture = config.ResolveNativeArchitecture(),
             WeightsFile = StudioFormat.UnsuperSegWeightsFileName,
             OptimizerFile = StudioFormat.UnsuperSegOptimizerFileName,
             Curves = curves.Points
         });
     }
 
-    private static void SaveScoreCache(string projectRoot, string nodeId, UnsupervisedScoreCache cache)
+    public static void SaveScoreCache(string projectRoot, string nodeId, UnsupervisedScoreCache cache)
     {
         var dir = Path.Combine(NodeDir(projectRoot, nodeId), StudioFormat.PredictionsFolderName);
         Directory.CreateDirectory(dir);
         JsonFileStore.Write(Path.Combine(dir, SegmentationService.ValidateId(cache.ImageId, "影像識別碼") + StudioFormat.UnsuperSegPredictionSuffix), cache);
     }
 
-    private static string ScoreCachePath(string projectRoot, string nodeId, string imageId) =>
+    public static string ScoreCachePath(string projectRoot, string nodeId, string imageId) =>
         Path.Combine(NodeDir(projectRoot, nodeId), StudioFormat.PredictionsFolderName, SegmentationService.ValidateId(imageId, "影像識別碼") + StudioFormat.UnsuperSegPredictionSuffix);
 
     private static string WriteSamples(string work, IReadOnlyList<UnsupervisedTrainSample> samples)
@@ -291,7 +337,7 @@ public sealed class UnsupervisedSegTrainingService
         int epochs = config.TrainMode == TrainMode.Resume && config.ExtraEpochs > 0 ? config.ExtraEpochs : config.Epochs;
         return $$"""
             {
-              "architecture": "{{config.Architecture}}",
+              "architecture": "{{config.ResolveNativeArchitecture()}}",
               "trainMode": "{{config.TrainMode}}",
               "resume": {{(config.TrainMode == TrainMode.Resume ? "true" : "false")}},
               "channelMode": "{{(config.ChannelMode == ChannelMode.Grayscale ? "Gray" : "Color")}}",
@@ -433,7 +479,7 @@ public sealed class UnsupervisedClsTrainingService
             }
             """;
         var result = _native.TrainUnsuperCls(json, WriteSamples(work, used), dir, shouldStop, progress);
-        if (!result.Success) return result;
+        if (!result.Success || !NativeSegmentationBridge.DidSaveCheckpoint(result.Json)) return result;
         Persist(project.RootPath, nodeId, config, result, device);
         return result;
     }
@@ -453,6 +499,17 @@ public sealed class UnsupervisedClsTrainingService
             return new NativeCallResult { Success = false, Message = device.Message };
         int iw = hint?.InputWidth ?? 128, ih = hint?.InputHeight ?? 128;
         string arch = hint?.Architecture.ToString() ?? "Simple";
+        // 架構與輸入尺寸以訓練寫入的 model-meta.json 為準；Complex 架構的通道數與 Simple 不同，錯配會導致載入權重失敗。
+        var metaPath = Path.Combine(NodeDir(project.RootPath, nodeId), StudioFormat.ModelMetaFileName);
+        if (File.Exists(metaPath))
+        {
+            using var metaDoc = JsonDocument.Parse(File.ReadAllText(metaPath));
+            var metaRoot = metaDoc.RootElement;
+            if (metaRoot.TryGetProperty("inputWidth", out var mw) && mw.TryGetInt32(out var mwv) && mwv >= 32) iw = mwv;
+            if (metaRoot.TryGetProperty("inputHeight", out var mh) && mh.TryGetInt32(out var mhv) && mhv >= 32) ih = mhv;
+            if (metaRoot.TryGetProperty("architecture", out var ma) && ma.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(ma.GetString()))
+                arch = ma.GetString()!;
+        }
         var cfg = $$"""
             {
               "weights": "{{UnsupervisedSegTrainingService.Escape(weights)}}",
@@ -589,3 +646,4 @@ public sealed class UnsupervisedClsTrainingService
         return sb.ToString();
     }
 }
+

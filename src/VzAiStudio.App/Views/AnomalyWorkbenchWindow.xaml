@@ -43,6 +43,8 @@
                     <Button Content="標為 NG" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,0,8" Command="{Binding MarkNgCommand}" />
                     <Button Content="開啟缺陷遮罩工具" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,0,8" Command="{Binding OpenMaskCommand}" Visibility="{Binding MaskButtonVisibility}" />
 
+                    <TextBlock Text="模型模式" Visibility="{Binding LogicPanelVisibility}" />
+                    <ComboBox ItemsSource="{Binding ModelModeNames}" SelectedIndex="{Binding ModelModeIndex}" Visibility="{Binding LogicPanelVisibility}" />
                     <TextBlock Text="架構 Simple／Complex" Visibility="{Binding TrainPanelVisibility}" />
                     <ComboBox ItemsSource="{Binding ArchitectureNames}" SelectedIndex="{Binding ArchitectureIndex}" Visibility="{Binding TrainPanelVisibility}" />
                     <CheckBox Content="邏輯類缺陷檢測（得分上限 0..2）" IsChecked="{Binding LogicDefect}" Visibility="{Binding LogicPanelVisibility}" />
@@ -114,3 +116,4 @@
         </Grid>
     </DockPanel>
 </Window>
+

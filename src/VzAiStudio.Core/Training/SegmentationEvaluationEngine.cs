@@ -3,7 +3,7 @@ namespace VzAiStudio.Core.Training;
 /// <summary>
 /// 分割評估：綜合指標、混淆矩陣、類別概覽、耗時與「更多」表。
 /// </summary>
-public static class SegmentationEvaluationEngine
+public static partial class SegmentationEvaluationEngine
 {
     public const string OkLabel = "OK";
     public const string BackgroundLabel = "背景";

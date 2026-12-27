@@ -23,6 +23,7 @@ public sealed partial class MainViewModel
     public event Action? RequestDataPackage;
     public event Action? RequestAnnotationConvert;
     public event Action? RequestThirdPartyImport;
+    public event Action? RequestLabelmeExport;
     public event Action? RequestTrainingQueue;
     public event Action? RequestModelExport;
     public event Action? RequestModelInsight;
@@ -40,6 +41,7 @@ public sealed partial class MainViewModel
     public ICommand DataPackageCommand { get; private set; } = null!;
     public ICommand AnnotationConvertCommand { get; private set; } = null!;
     public ICommand ThirdPartyImportCommand { get; private set; } = null!;
+    public ICommand LabelmeExportCommand { get; private set; } = null!;
     public ICommand TrainingQueueCommand { get; private set; } = null!;
     public ICommand InferAllImagesCommand { get; private set; } = null!;
     public ICommand InferNewImagesCommand { get; private set; } = null!;
@@ -103,6 +105,7 @@ public sealed partial class MainViewModel
         DataPackageCommand = new RelayCommand(() => RequestDataPackage?.Invoke(), () => HasOpenProject);
         AnnotationConvertCommand = new RelayCommand(() => RequestAnnotationConvert?.Invoke(), () => HasOpenProject);
         ThirdPartyImportCommand = new RelayCommand(() => RequestThirdPartyImport?.Invoke(), () => HasOpenProject);
+        LabelmeExportCommand = new RelayCommand(() => RequestLabelmeExport?.Invoke(), () => HasOpenProject);
         TrainingQueueCommand = new RelayCommand(() => RequestTrainingQueue?.Invoke());
         InferAllImagesCommand = new RelayCommand(() => RunBatchInfer(onlyNew: false), () => HasOpenProject);
         InferNewImagesCommand = new RelayCommand(() => RunBatchInfer(onlyNew: true), () => HasOpenProject);
@@ -223,21 +226,11 @@ public sealed partial class MainViewModel
             var path = System.IO.Path.Combine(_session.ActiveProject!.RootPath, image.RelativePath.Replace('/', System.IO.Path.DirectorySeparatorChar));
             if (!System.IO.File.Exists(path))
                 return false;
-            var bytes = System.IO.File.ReadAllBytes(path);
-            int w = Math.Max(1, image.Width);
-            int h = Math.Max(1, image.Height);
-            // 無合法解碼時仍把原始位元組交給模組；失敗由各服務誠實回報。
-            NativeCallResult result = node.TypeId switch
-            {
-                "segment" => _session.Training.InferImage(_session.ActiveProject, node.Id, image.Id, bytes, w, h, 3, new SegmentationInferConfig()),
-                "detection" => _session.DetectionTraining.InferImage(_session.ActiveProject, node.Id, image.Id, bytes, w, h, 3, new DetectionInferConfig()),
-                "classify" => _session.ClassificationTraining.InferImage(_session.ActiveProject, node.Id, image.Id, bytes, w, h, 3, new ClassificationInferConfig()),
-                "location" or "assembly-check" => _session.LocationTraining.Infer(_session.ActiveProject.RootPath, node.Id, new LocationTrainConfig(), new LocationInferConfig(), bytes, w, h, 3),
-                "ocr" => _session.OcrTraining.Infer(_session.ActiveProject.RootPath, node.Id, new OcrTrainConfig(), new OcrInferConfig(), bytes, w, h, 3),
-                "unsuper-segment" => _session.UnsuperSegTraining.InferImage(_session.ActiveProject, node.Id, image.Id, bytes, w, h, 3, new UnsupervisedSegInferConfig()),
-                "unsuper-classify" => _session.UnsuperClsTraining.InferImage(_session.ActiveProject, node.Id, image.Id, bytes, w, h, 3, new UnsupervisedClsInferConfig()),
-                _ => new NativeCallResult { Success = false, Message = $"模組 {node.DisplayName} 目前以工作區推理為準，一鍵推理會誠實略過未接線類型。" }
-            };
+            // 交由 Core 一鍵推理流程：先把影像檔解碼成 RGB 緩衝區、依上游已套用「視圖轉換」裁切，
+            // 推理成功時寫入該影像的推理快取，供標注視窗「保存測試結果為標注」讀回。
+            var result = new VzAiStudio.Core.Inference.OneClickInferenceService(_session).InferImage(_session.ActiveProject!, node, image);
+            if (!result.Success)
+                _session.Logs.Write("警告", $"一鍵推理失敗（{node.DisplayName}／{image.FileName}）：{result.Message}");
             return result.Success;
         }
         catch (Exception ex)

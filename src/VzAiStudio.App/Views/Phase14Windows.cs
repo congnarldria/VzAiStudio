@@ -57,7 +57,7 @@ internal static class Phase14Ui
 }
 
 /// <summary>工廠模式驗證視窗。禁止標注。</summary>
-public sealed class FactoryModeWindow : Window
+public sealed partial class FactoryModeWindow : Window
 {
     private readonly StudioSession _session;
     private readonly ListBox _list = new();
@@ -154,7 +154,7 @@ public sealed class FactoryModeWindow : Window
         Grid.SetColumn(right, 2);
         grid.Children.Add(right);
         root.Children.Add(grid);
-        Content = root;
+        Content = BuildDriftTabs(root);
 
         Loaded += (_, _) =>
         {
@@ -418,50 +418,12 @@ public sealed class FactoryModeWindow : Window
         }
     }
 
-    private FactoryImageResult InferOne(FactoryImageRecord image, FlowNodeRecord node)
-    {
-        var path = System.IO.Path.Combine(Project.RootPath, image.RelativePath.Replace('/', System.IO.Path.DirectorySeparatorChar));
-        if (!File.Exists(path))
-            return new FactoryImageResult { ImageId = image.Id, NodeId = node.Id, TypeId = node.TypeId, Success = false, Message = "工廠影像缺檔。" };
-        var bytes = File.ReadAllBytes(path);
-        int w = Math.Max(1, image.Width);
-        int h = Math.Max(1, image.Height);
-        NativeCallResult infer = node.TypeId switch
-        {
-            "segment" => _session.Training.InferImage(Project, node.Id, image.Id, bytes, w, h, 3, new SegmentationInferConfig()),
-            "detection" => _session.DetectionTraining.InferImage(Project, node.Id, image.Id, bytes, w, h, 3, new DetectionInferConfig()),
-            "classify" => _session.ClassificationTraining.InferImage(Project, node.Id, image.Id, bytes, w, h, 3, new ClassificationInferConfig()),
-            "location" or "assembly-check" => _session.LocationTraining.Infer(Project.RootPath, node.Id, new LocationTrainConfig(), new LocationInferConfig(), bytes, w, h, 3),
-            "ocr" => _session.OcrTraining.Infer(Project.RootPath, node.Id, new OcrTrainConfig(), new OcrInferConfig(), bytes, w, h, 3),
-            "unsuper-segment" => _session.UnsuperSegTraining.InferImage(Project, node.Id, image.Id, bytes, w, h, 3, new UnsupervisedSegInferConfig()),
-            "unsuper-classify" => _session.UnsuperClsTraining.InferImage(Project, node.Id, image.Id, bytes, w, h, 3, new UnsupervisedClsInferConfig()),
-            "vlm-detection" => InferVlm(image, node, bytes, w, h),
-            _ => new NativeCallResult { Success = false, Message = $"模組 {node.DisplayName} 目前無法在工廠模式推理。" }
-        };
-        return FactoryResultMapper.FromInference(_session, Project, node, image.Id, infer);
-    }
-
-    private NativeCallResult InferVlm(FactoryImageRecord image, FlowNodeRecord node, byte[] bytes, int w, int h)
-    {
-        var palette = _session.VlmDetections.LoadOrCreate(Project, node.Id).Palette;
-        var infer = new VlmInferConfig { Backend = VlmBackendKind.LocalLibTorchAdapter };
-        var raw = _session.VlmTraining.InferLocalRaw(Project, node.Id, bytes, w, h, 3, palette, infer);
-        if (raw.Success)
-        {
-            _session.VlmTraining.SavePrediction(Project.RootPath, node.Id, new VzAiStudio.Core.VlmDetection.VlmPredictionCache
-            {
-                ImageId = image.Id,
-                Width = w,
-                Height = h,
-                Backend = "local-libtorch-adapter",
-                RawBoxes = string.IsNullOrWhiteSpace(raw.Json)
-                    ? []
-                    : System.Text.Json.JsonSerializer.Deserialize<List<VzAiStudio.Core.VlmDetection.VlmBox>>(raw.Json) ?? []
-            });
-        }
-
-        return raw;
-    }
+    /// <summary>
+    /// 工廠模式單張推理：統一交由 Core 的 FactoryInferenceService，與主畫面一鍵推理共用同一流程
+    /// （先解碼成 RGB、套用上游已套用視圖轉換、定位寫入推理快取、VLM 檢測與分類不學習區一致處理）。
+    /// </summary>
+    private FactoryImageResult InferOne(FactoryImageRecord image, FlowNodeRecord node) =>
+        new VzAiStudio.Core.Inference.FactoryInferenceService(_session).InferOne(Project, image, node);
 
     private void OnListRightClick(object sender, MouseButtonEventArgs e)
     {

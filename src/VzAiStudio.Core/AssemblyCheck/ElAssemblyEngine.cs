@@ -75,7 +75,29 @@ public static class ElAssemblyEngine
     {
         double threshold = document.ScoreThreshold <= 0 ? model.RecommendedThreshold : document.ScoreThreshold;
         var detections = new List<ElAssemblyBox>();
-        foreach (var size in model.ClassSize)
+        // System.Text.Json 預設不序列化 ValueTuple 欄位，讀回舊模型時 ClassSize 寬高可能為 0；以原型尺寸補齊。
+        var sizes = new Dictionary<byte, (double Width, double Height)>();
+        foreach (var kv in model.ClassSize)
+        {
+            double w = kv.Value.Width, h = kv.Value.Height;
+            if (w <= 0 || h <= 0)
+            {
+                var proto = model.Prototypes.FirstOrDefault(p => p.ClassId == kv.Key && p.Width > 0 && p.Height > 0);
+                if (proto is not null)
+                {
+                    w = proto.Width;
+                    h = proto.Height;
+                }
+            }
+            sizes[kv.Key] = (w, h);
+        }
+        foreach (var proto in model.Prototypes)
+        {
+            if (!sizes.ContainsKey(proto.ClassId) && proto.Width > 0 && proto.Height > 0)
+                sizes[proto.ClassId] = (proto.Width, proto.Height);
+        }
+
+        foreach (var size in sizes)
         {
             int tw = Math.Max(4, (int)Math.Round(size.Value.Width));
             int th = Math.Max(4, (int)Math.Round(size.Value.Height));
@@ -234,3 +256,4 @@ public static class ElAssemblyEngine
         ViewId = b.ViewId
     };
 }
+

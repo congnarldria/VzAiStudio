@@ -133,7 +133,7 @@ public sealed class DetectionTrainingService
         int numClasses = Math.Max(1, samples.SelectMany(s => s.Boxes).Select(b => (int)b.ClassId).DefaultIfEmpty(1).Max());
         var json = BuildTrainJson(config, numClasses, size.w, size.h, dir, device);
         var result = _native.TrainDetection(json, sampleJson, dir, shouldStop, progress);
-        if (!result.Success)
+        if (!result.Success || !NativeSegmentationBridge.DidSaveCheckpoint(result.Json))
             return result;
 
         PersistTrainResult(project.RootPath, nodeId, config, result, device);
@@ -167,7 +167,11 @@ public sealed class DetectionTrainingService
         var metaPath = Path.Combine(NodeDir(project.RootPath, nodeId), StudioFormat.ModelMetaFileName);
         int numClasses = 1, iw = 256, ih = 256;
         string arch = "Simple";
+        string speedPreset = "balanced";
         bool hp = false;
+        // 通道模式與速度／精度檔位一律以訓練寫入的 model-meta.json 為準，
+        // 避免使用者在 UI 切換檔位後誤用不相容骨幹載入舊權重。
+        bool gray = hint?.ChannelMode == ChannelMode.Grayscale;
         if (File.Exists(metaPath))
         {
             using var doc = JsonDocument.Parse(File.ReadAllText(metaPath));
@@ -176,7 +180,13 @@ public sealed class DetectionTrainingService
             iw = root.TryGetProperty("inputWidth", out var w) ? w.GetInt32() : 256;
             ih = root.TryGetProperty("inputHeight", out var h) ? h.GetInt32() : 256;
             arch = root.TryGetProperty("architecture", out var a) ? a.GetString() ?? "Simple" : "Simple";
+            if (root.TryGetProperty("speedPreset", out var sp) && sp.ValueKind == JsonValueKind.String)
+                speedPreset = DetectionSpeedPresetHelper.ToWireName(DetectionSpeedPresetHelper.ParseOrDefault(sp.GetString()));
+            else if (root.TryGetProperty("preset", out var pr) && pr.ValueKind == JsonValueKind.String)
+                speedPreset = DetectionSpeedPresetHelper.ToWireName(DetectionSpeedPresetHelper.ParseOrDefault(pr.GetString()));
             hp = root.TryGetProperty("highPrecision", out var hpv) && hpv.GetBoolean();
+            if (root.TryGetProperty("channelMode", out var cm) && cm.ValueKind == JsonValueKind.String)
+                gray = IsGrayChannel(cm.GetString());
         }
 
         bool fp16 = ComputeDeviceSelector.ShouldUseFp16(device.Resolved, infer.UseFp16);
@@ -184,8 +194,9 @@ public sealed class DetectionTrainingService
             {
               "weights": "{{Escape(weights)}}",
               "architecture": "{{arch}}",
+              "speedPreset": "{{speedPreset}}",
               "highPrecision": {{(hp ? "true" : "false")}},
-              "channelMode": "{{(hint?.ChannelMode == ChannelMode.Grayscale ? "Gray" : "Color")}}",
+              "channelMode": "{{(gray ? "Gray" : "Color")}}",
               "numClasses": {{numClasses}},
               "inputWidth": {{iw}},
               "inputHeight": {{ih}},
@@ -275,12 +286,14 @@ public sealed class DetectionTrainingService
         JsonFileStore.Write(Path.Combine(NodeDir(projectRoot, nodeId), StudioFormat.CurvesFileName), curves);
         int finished = root.TryGetProperty("epochsFinished", out var ef) ? ef.GetInt32() : curves.Points.Count;
         int target = root.TryGetProperty("targetEpochs", out var te) ? te.GetInt32() : config.Epochs;
+        var speedPresetWire = DetectionSpeedPresetHelper.ToWireName(config.SpeedPreset);
         var meta = new
         {
             format = "vzmodel",
             formatVersion = 1,
             nodeId,
             architecture = config.Architecture.ToString(),
+            speedPreset = speedPresetWire,
             highPrecision = config.HighPrecision,
             channelMode = config.ChannelMode == ChannelMode.Grayscale ? "Gray" : "Color",
             numClasses = root.TryGetProperty("numClasses", out var nc) ? nc.GetInt32() : 1,
@@ -299,10 +312,11 @@ public sealed class DetectionTrainingService
             Module = "detection",
             CompletedEpochs = finished,
             TargetEpochs = target,
-            Seed = root.TryGetProperty("seed", out var sd) ? sd.GetInt32() : config.Seed,
+            Seed = ReadSeedOrDefault(root, config.Seed),
             Device = meta.device,
             DeviceMode = DeviceModeName(config.DeviceMode),
             Architecture = config.Architecture.ToString(),
+            SpeedPreset = speedPresetWire,
             WeightsFile = StudioFormat.DetectionWeightsFileName,
             OptimizerFile = StudioFormat.DetectionOptimizerFileName,
             Curves = curves.Points
@@ -310,11 +324,62 @@ public sealed class DetectionTrainingService
         ResumeCheckpointStore.Save(NodeDir(projectRoot, nodeId), resume);
 
         var split = LoadSplitOrDefault(projectRoot, nodeId);
-        var fp = $"{meta.architecture}|{meta.highPrecision}|{meta.channelMode}|{meta.inputWidth}x{meta.inputHeight}|{finished}|{meta.trainedUtc:O}";
+        var fp = $"{meta.architecture}|{meta.speedPreset}|{meta.highPrecision}|{meta.channelMode}|{meta.inputWidth}x{meta.inputHeight}|{finished}|{meta.trainedUtc:O}";
         DatasetSplitService.ClearRecommendationsIfModelChanged(split, fp);
         SaveSplit(projectRoot, split);
     }
 
+    /// <summary>讀取目前已訓練檢測模型的檔位與規格摘要（供介面顯示；尚未訓練時回傳提示字串）。</summary>
+    public string ReadModelPresetSummary(string projectRoot, string nodeId)
+    {
+        var dir = NodeDir(projectRoot, nodeId);
+        var weights = Path.Combine(dir, StudioFormat.DetectionWeightsFileName);
+        if (!File.Exists(weights))
+            return "目前模型：尚未訓練";
+
+        var metaPath = Path.Combine(dir, StudioFormat.ModelMetaFileName);
+        if (!File.Exists(metaPath))
+            return "目前模型：已存在權重（舊版未含中繼檔，預設均衡）";
+
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(metaPath));
+            var root = doc.RootElement;
+            var presetRaw = root.TryGetProperty("speedPreset", out var sp) && sp.ValueKind == JsonValueKind.String
+                ? sp.GetString()
+                : (root.TryGetProperty("preset", out var pr) && pr.ValueKind == JsonValueKind.String ? pr.GetString() : null);
+            var preset = DetectionSpeedPresetHelper.ParseOrDefault(presetRaw);
+            var arch = root.TryGetProperty("architecture", out var a) ? a.GetString() ?? "Simple" : "Simple";
+            int iw = root.TryGetProperty("inputWidth", out var w) ? w.GetInt32() : 256;
+            int ih = root.TryGetProperty("inputHeight", out var h) ? h.GetInt32() : 256;
+            return $"目前模型：{DetectionSpeedPresetHelper.DisplayName(preset)}（{arch}，{iw}×{ih}）";
+        }
+        catch
+        {
+            return "目前模型：均衡（預設）";
+        }
+    }
+
+    /// <summary>判斷 model-meta.json 的 channelMode 是否為灰階。</summary>
+    public static bool IsGrayChannel(string? channelMode) =>
+        string.Equals(channelMode, "Gray", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(channelMode, "Grayscale", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>安全讀取原生訓練回傳的 seed（原生端隨機 seed 為無號整數，可能大於 Int32.MaxValue）。</summary>
+    public static int ReadSeedOrDefault(JsonElement root, int fallback)
+    {
+        if (!root.TryGetProperty("seed", out var sd) || sd.ValueKind != JsonValueKind.Number)
+            return fallback;
+        if (sd.TryGetInt32(out var i32))
+            return i32;
+        if (sd.TryGetUInt32(out var u32))
+            return unchecked((int)u32);
+        if (sd.TryGetInt64(out var i64))
+            return unchecked((int)i64);
+        if (sd.TryGetUInt64(out var u64))
+            return unchecked((int)u64);
+        return fallback;
+    }
     private static DetectionPredictionCache ParseDetectionCache(string imageId, int width, int height, string json)
     {
         var cache = new DetectionPredictionCache { ImageId = imageId, Width = width, Height = height };
@@ -405,6 +470,7 @@ public sealed class DetectionTrainingService
         return $$"""
             {
               "architecture": "{{config.Architecture}}",
+              "speedPreset": "{{DetectionSpeedPresetHelper.ToWireName(config.SpeedPreset)}}",
               "highPrecision": {{(config.HighPrecision ? "true" : "false")}},
               "trainMode": "{{config.TrainMode}}",
               "resume": {{(config.TrainMode == TrainMode.Resume ? "true" : "false")}},

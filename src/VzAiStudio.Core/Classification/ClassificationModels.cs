@@ -19,6 +19,15 @@ public sealed class ClassificationPalette
     public byte SelectedLabelId { get; set; } = 1;
 }
 
+/// <summary>單一視圖的分類標注記錄。</summary>
+public sealed class ClassificationViewRecord
+{
+    public string ViewId { get; set; } = "full";
+    public byte ClassId { get; set; }
+    public ClassificationImageStatus Status { get; set; } = ClassificationImageStatus.Unlabeled;
+    public bool HasIgnore { get; set; }
+}
+
 /// <summary>單張／視圖分類標注。點標籤即可，不做像素標注。</summary>
 public sealed class ClassificationImageRecord
 {
@@ -28,6 +37,7 @@ public sealed class ClassificationImageRecord
     public bool HasIgnore { get; set; }
     public bool HasReferenceImage { get; set; }
     public string? ReferenceImageId { get; set; }
+    public Dictionary<string, ClassificationViewRecord> Views { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 /// <summary>分類標注文件。</summary>

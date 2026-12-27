@@ -1,6 +1,7 @@
 #include "vz_json.h"
 #include "vz_seg_engine.h"
 #include "vz_torch_runtime.h"
+#include "vz_conv_bn_fusion.h"
 
 #include <torch/torch.h>
 
@@ -84,7 +85,24 @@ struct ConvBnImpl : torch::nn::Module {
         conv = register_module("conv", torch::nn::Conv2d(torch::nn::Conv2dOptions(in_ch, out_ch, k).stride(s).padding(k / 2).bias(false)));
         bn = register_module("bn", torch::nn::BatchNorm2d(out_ch));
     }
-    torch::Tensor forward(torch::Tensor x) { return torch::relu(bn(conv(x))); }
+    // 推論期 Conv+BN 融合狀態：融合偏置登記為 buffer，精度／裝置轉換時一併處理。
+    bool bn_fused_ = false;
+    torch::Tensor fused_bias_;
+
+    torch::Tensor forward(torch::Tensor x) {
+        // 已折疊：只跑含融合偏置的卷積，跳過 BatchNorm。
+        if (bn_fused_) return torch::relu(vz_fusion::fused_conv2d(x, conv, fused_bias_));
+        return torch::relu(bn(conv(x)));
+    }
+
+    /// 僅供推論載入後呼叫：把 conv+bn 折疊成單一含偏置卷積。
+    void fuse_for_inference() {
+        if (bn_fused_) return;
+        auto b = vz_fusion::fold_conv_bn(conv, bn);
+        if (!b.defined()) return;
+        fused_bias_ = register_buffer("fused_bias", b);
+        bn_fused_ = true;
+    }
 };
 TORCH_MODULE(ConvBn);
 
@@ -122,6 +140,13 @@ struct LocNetImpl : torch::nn::Module {
         if (predict_size)
             heads.push_back(sz(f));
         return heads;
+    }
+
+    /// 僅供推論載入後呼叫：折疊主幹 Conv+BN（熱圖／偏移等 head 卷積本身沒有 BN）。
+    void fuse_for_inference() {
+                if (!c1.is_empty()) c1->fuse_for_inference();
+        if (!c2.is_empty()) c2->fuse_for_inference();
+        if (!c3.is_empty()) c3->fuse_for_inference();
     }
 };
 TORCH_MODULE(LocNet);
@@ -440,6 +465,10 @@ EngineResult train_location(
         if (!choice.ok) { result.code = 1; result.error = choice.error; return result; }
         auto device = choice.device;
         int in_ch = (cfg.channel_mode == "Gray" || cfg.channel_mode == "Grayscale") ? 1 : 3;
+        // 先決定本次訓練的亂數種子，並在建構模型（權重初始化）之前固定 LibTorch 亂數產生器，
+        // 確保相同 Seed 的權重初始化可重現；此種子同時沿用給下方資料增強／洗牌的 std::mt19937。
+        unsigned seed = cfg.seed != 0 ? static_cast<unsigned>(cfg.seed) : std::random_device{}();
+        apply_training_seed(static_cast<uint64_t>(seed));
         auto model = LocNet(in_ch, cfg.num_classes, cfg.architecture, cfg.predict_angle, cfg.predict_size);
         std::string weights_out = cfg.weights_out.empty() ? path_to_utf8(utf8_to_path(output_dir) / "model.vzloc.pt") : cfg.weights_out;
         std::string optim_out = cfg.optimizer_out.empty() ? path_to_utf8(utf8_to_path(output_dir) / "optim.vzloc.pt") : cfg.optimizer_out;
@@ -464,7 +493,6 @@ EngineResult train_location(
         if (cfg.resume && fs::exists(utf8_to_path(optim_out)))
             { std::ifstream in(utf8_to_path(optim_out), std::ios::binary); if (!in) throw std::runtime_error(std::string("無法讀取最佳化器：") + optim_out); torch::load(optimizer, in); }
 
-        unsigned seed = cfg.seed != 0 ? static_cast<unsigned>(cfg.seed) : std::random_device{}();
         std::mt19937 rng{seed};
         std::vector<int> order(samples.size());
         for (size_t i = 0; i < order.size(); ++i) order[i] = static_cast<int>(i);
@@ -582,6 +610,7 @@ EngineResult train_location(
             last_prec = last_recall;
             auto e1 = std::chrono::steady_clock::now();
             double ms = std::chrono::duration<double, std::milli>(e1 - e0).count();
+            if (steps == 0 && stop_flag && *stop_flag) break;
             finished = epoch;
             if (!first_new) curve << ",";
             first_new = false;
@@ -595,32 +624,35 @@ EngineResult train_location(
             }
         }
         curve << "]";
-        save_module(model, weights_out);
-        { std::ofstream out(utf8_to_path(optim_out), std::ios::binary); if (!out) throw std::runtime_error(std::string("無法寫入最佳化器：") + optim_out); torch::save(optimizer, out); }
+        bool saved_checkpoint = (finished > completed_before);
         auto t1 = std::chrono::steady_clock::now();
         double total_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+        if (saved_checkpoint) {
+            save_module(model, weights_out);
+            { std::ofstream out(utf8_to_path(optim_out), std::ios::binary); if (!out) throw std::runtime_error(std::string("無法寫入最佳化器：") + optim_out); torch::save(optimizer, out); }
+            std::ostringstream meta;
+            meta << "{\"format\":\"vzmodel\",\"architecture\":\"" << json_escape(cfg.architecture)
+                 << "\",\"predictAngle\":" << (cfg.predict_angle ? "true" : "false")
+                 << ",\"predictSize\":" << (cfg.predict_size ? "true" : "false")
+                 << ",\"numClasses\":" << cfg.num_classes
+                 << ",\"inputWidth\":" << cfg.input_w << ",\"inputHeight\":" << cfg.input_h
+                 << ",\"weightsFile\":\"model.vzloc.pt\"}";
+            { std::ofstream mf(utf8_to_path(output_dir) / "model-meta.json"); mf << meta.str(); }
 
-        std::ostringstream meta;
-        meta << "{\"format\":\"vzmodel\",\"architecture\":\"" << json_escape(cfg.architecture)
-             << "\",\"predictAngle\":" << (cfg.predict_angle ? "true" : "false")
-             << ",\"predictSize\":" << (cfg.predict_size ? "true" : "false")
-             << ",\"numClasses\":" << cfg.num_classes
-             << ",\"inputWidth\":" << cfg.input_w << ",\"inputHeight\":" << cfg.input_h
-             << ",\"weightsFile\":\"model.vzloc.pt\"}";
-        { std::ofstream mf(utf8_to_path(output_dir) / "model-meta.json"); mf << meta.str(); }
-
-        std::ostringstream resume;
-        resume << "{\"format\":\"vzresume\",\"completedEpochs\":" << finished
-               << ",\"targetEpochs\":" << target
-               << ",\"seed\":" << seed
-               << ",\"device\":\"" << json_escape(device_name(device))
-               << "\",\"deviceMode\":\"" << json_escape(choice.requested)
-               << "\",\"architecture\":\"" << json_escape(cfg.architecture)
-               << "\",\"weightsFile\":\"model.vzloc.pt\",\"optimizerFile\":\"optim.vzloc.pt\",\"curves\":" << curve.str() << "}";
-        { std::ofstream rf(utf8_to_path(output_dir) / "resume-meta.json"); rf << resume.str(); }
+            std::ostringstream resume;
+            resume << "{\"format\":\"vzresume\",\"completedEpochs\":" << finished
+                   << ",\"targetEpochs\":" << target
+                   << ",\"seed\":" << seed
+                   << ",\"device\":\"" << json_escape(device_name(device))
+                   << "\",\"deviceMode\":\"" << json_escape(choice.requested)
+                   << "\",\"architecture\":\"" << json_escape(cfg.architecture)
+                   << "\",\"weightsFile\":\"model.vzloc.pt\",\"optimizerFile\":\"optim.vzloc.pt\",\"curves\":" << curve.str() << "}";
+            { std::ofstream rf(utf8_to_path(output_dir) / "resume-meta.json"); rf << resume.str(); }
+        }
 
         std::ostringstream os;
         os << "{\"ok\":true,\"stopped\":" << ((stop_flag && *stop_flag) ? "true" : "false")
+           << ",\"savedCheckpoint\":" << (saved_checkpoint ? "true" : "false")
            << ",\"epochsFinished\":" << finished << ",\"targetEpochs\":" << target
            << ",\"seed\":" << seed << ",\"lastLoss\":" << last_loss
            << ",\"numClasses\":" << cfg.num_classes

@@ -29,7 +29,9 @@
                 <Button Content="保存並跳轉" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding SaveAndNextCommand}" />
                 <Button Content="套用字串模板" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding ApplyStringTemplateCommand}" />
                 <Button Content="訓練／測試／評估" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,4,4" Command="{Binding OpenTrainingCommand}" />
-                <Button Content="適應視窗" Style="{StaticResource SubtleButtonStyle}" Command="{Binding FitCommand}" />
+                <Button Content="適應視窗" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,8,4" Command="{Binding FitCommand}" />
+                <TextBlock Text="視圖：" VerticalAlignment="Center" Margin="4,0,4,4" Foreground="{StaticResource TextSecondaryBrush}" />
+                <ComboBox ItemsSource="{Binding Views}" SelectedItem="{Binding SelectedView}" DisplayMemberPath="DisplayText" Width="210" Margin="0,0,4,4" />
             </WrapPanel>
         </Border>
         <Border DockPanel.Dock="Bottom" Padding="10,4" Background="{StaticResource BgPanelBrush}">

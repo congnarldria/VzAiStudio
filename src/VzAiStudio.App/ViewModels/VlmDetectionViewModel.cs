@@ -22,8 +22,13 @@ public sealed class VlmDetectionViewModel : ViewModelBase
     private readonly ImageLoaderService _loader = new();
     private readonly VlmAnnotationDocument _document;
     private VlmEditorState _editor;
+    private BitmapSource? _sourceBitmap;
+    private RgbImageBuffer? _sourceRgb;
     private BitmapSource? _currentBitmap;
     private VlmImageItem? _selectedImage;
+    private ModuleViewTarget? _selectedView;
+    private bool _suppressViewSwitch;
+    private string _upstreamNote = "";
     private VlmLabelItem? _selectedLabel;
     private string _statusText = "就緒";
     private string _nodeTitle = "VLM 檢測";
@@ -126,6 +131,7 @@ public sealed class VlmDetectionViewModel : ViewModelBase
     public string CurveSummary { get => _curveSummary; set => SetProperty(ref _curveSummary, value); }
 
     public ObservableCollection<VlmImageItem> Images { get; } = new();
+    public ObservableCollection<ModuleViewTarget> Views { get; } = new();
     public ObservableCollection<VlmLabelItem> Labels { get; } = new();
     public ObservableCollection<string> BoxList { get; } = new();
     public ObservableCollection<string> PredList { get; } = new();
@@ -139,6 +145,18 @@ public sealed class VlmDetectionViewModel : ViewModelBase
                 LoadImage(value);
         }
     }
+
+    public ModuleViewTarget? SelectedView
+    {
+        get => _selectedView;
+        set
+        {
+            if (SetProperty(ref _selectedView, value) && !_suppressViewSwitch && value is not null)
+                SwitchView(value);
+        }
+    }
+
+    public string CurrentViewId => _selectedView?.ViewId ?? ViewClipBuilder.FullViewId;
 
     public VlmLabelItem? SelectedLabel
     {
@@ -168,6 +186,65 @@ public sealed class VlmDetectionViewModel : ViewModelBase
     public ICommand EvaluateCommand { get; private set; } = null!;
     public ICommand TrainCommand { get; private set; } = null!;
     public ICommand ResumeCommand { get; private set; } = null!;
+    // ── 不學習區畫筆透明顏色／透明度（與分割標注共用同一個偏好設定）──
+    private double _ignoreOpacity = AnnotationOverlayComposer.DefaultFillOpacity;
+    private bool _ignoreOpacityLoaded;
+
+    /// <summary>不學習區疊加填色不透明度（0.0～1.0）；0 代表透明（純外框），仍保留輪廓。</summary>
+    public double IgnoreOpacity
+    {
+        get
+        {
+            EnsureIgnoreOpacityLoaded();
+            return _ignoreOpacity;
+        }
+        set
+        {
+            EnsureIgnoreOpacityLoaded();
+            if (SetProperty(ref _ignoreOpacity, AnnotationOverlayComposer.ClampOpacity(value)))
+            {
+                OnPropertyChanged(nameof(IgnoreOpacityPercentText));
+                SaveIgnoreOpacity();
+                RequestRefresh?.Invoke();
+            }
+        }
+    }
+
+    /// <summary>透明度滑桿旁的即時百分比文字。</summary>
+    public string IgnoreOpacityPercentText => $"{AnnotationOverlayComposer.ToPercent(IgnoreOpacity)}%";
+
+    /// <summary>透明度快捷按鈕：參數為百分比字串（0、25、45、75、100）。</summary>
+    public ICommand SetIgnoreOpacityCommand { get; private set; } = null!;
+
+    private void EnsureIgnoreOpacityLoaded()
+    {
+        if (_ignoreOpacityLoaded)
+            return;
+        _ignoreOpacityLoaded = true;
+        try
+        {
+            _ignoreOpacity = AnnotationOverlayComposer.ClampOpacity(_session.Preferences.LoadPreferences().AnnotationFillOpacity);
+        }
+        catch
+        {
+            _ignoreOpacity = AnnotationOverlayComposer.DefaultFillOpacity;
+        }
+    }
+
+    private void SaveIgnoreOpacity()
+    {
+        try
+        {
+            var pref = _session.Preferences.LoadPreferences();
+            pref.AnnotationFillOpacity = _ignoreOpacity;
+            _session.Preferences.SavePreferences(pref);
+        }
+        catch
+        {
+            // 偏好設定寫入失敗不影響標注操作。
+        }
+    }
+
     public ICommand FitCommand { get; private set; } = null!;
     public ICommand BackCommand { get; private set; } = null!;
     public ICommand SaveOkCommand { get; private set; } = null!;
@@ -201,6 +278,11 @@ public sealed class VlmDetectionViewModel : ViewModelBase
         TrainCommand = new RelayCommand(() => Train(resume: false));
         ResumeCommand = new RelayCommand(() => Train(resume: true));
         FitCommand = new RelayCommand(() => RequestFit?.Invoke());
+        SetIgnoreOpacityCommand = new RelayCommand(parameter =>
+        {
+            if (parameter is string text && double.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double percent))
+                IgnoreOpacity = AnnotationOverlayComposer.FromPercent(percent);
+        });
         BackCommand = new RelayCommand(() => RequestClose?.Invoke());
     }
 
@@ -240,16 +322,53 @@ public sealed class VlmDetectionViewModel : ViewModelBase
         var project = _session.ActiveProject!;
         var record = project.Catalog.Images.First(i => i.Id == item.Id);
         var path = ProjectService.ResolveImagePath(project.RootPath, record);
-        _currentBitmap = _loader.LoadFullImage(path);
+        _sourceBitmap = _loader.LoadFullImage(path);
+        _sourceRgb = RgbImageBufferConverter.FromBitmap(_sourceBitmap);
+
+        IEnumerable<string>? storedViews = _document.Images.TryGetValue(item.Id, out var imgRec)
+            ? imgRec.Views.Values.Where(v => v.Boxes.Count > 0 || v.HasIgnore).Select(v => v.ViewId)
+            : null;
+        var (choices, preferred, resolution) = UpstreamViewResolver.BuildViewChoices(
+            project.Flow, _nodeId, item.Id,
+            vcId => _session.ViewConverters.PeekOrDefault(project.RootPath, vcId),
+            storedViews);
+        _upstreamNote = resolution.HasUpstream ? resolution.StatusNote : "";
+
+        Views.Clear();
+        foreach (var c in choices)
+            Views.Add(c);
+        _suppressViewSwitch = true;
+        try { SelectedView = preferred; }
+        finally { _suppressViewSwitch = false; }
+
+        SwitchView(preferred);
+    }
+
+    private void SwitchView(ModuleViewTarget target)
+    {
+        var project = _session.ActiveProject!;
+        if (_sourceBitmap is null || _sourceRgb is null || SelectedImage is null)
+            return;
+
+        _currentBitmap = target.View is null
+            ? _sourceBitmap
+            : RgbImageBufferConverter.ToBitmap(ViewImageCropper.Crop(_sourceRgb, target.View));
+        OnPropertyChanged(nameof(CurrentBitmap));
+
         int w = _currentBitmap.PixelWidth;
         int h = _currentBitmap.PixelHeight;
         _editor = new VlmEditorState(w, h, _document.Palette);
-        var boxes = _session.VlmDetections.LoadBoxes(project.RootPath, _nodeId, item.Id, ViewClipBuilder.FullViewId);
-        var ignore = _session.VlmDetections.LoadIgnore(project.RootPath, _nodeId, item.Id, ViewClipBuilder.FullViewId, w, h);
+        var boxes = _session.VlmDetections.LoadBoxes(project.RootPath, _nodeId, SelectedImage.Id, target.ViewId);
+        var ignore = _session.VlmDetections.LoadIgnore(project.RootPath, _nodeId, SelectedImage.Id, target.ViewId, w, h);
         _editor.Load(boxes, ignore);
-        TryShowCachedPredictions(item.Id);
+        var cacheId = Views.Count(v => v.View is not null) > 1
+            ? UpstreamViewResolver.MakeSampleId(SelectedImage.Id, target.ViewId)
+            : SelectedImage.Id;
+        TryShowCachedPredictions(cacheId);
         RefreshBoxes();
-        StatusText = $"已載入 {item.FileName}（{w}×{h}）";
+        StatusText = string.IsNullOrEmpty(_upstreamNote)
+            ? $"已載入 {SelectedImage.FileName}｜{target.DisplayText}（{w}×{h}）"
+            : $"已載入 {SelectedImage.FileName}｜{target.DisplayText}（{w}×{h}）　{_upstreamNote}";
         RequestRefresh?.Invoke();
         RequestFit?.Invoke();
     }
@@ -260,7 +379,7 @@ public sealed class VlmDetectionViewModel : ViewModelBase
         if (SelectedImage is null)
             return;
         _session.VlmDetections.SaveView(
-            project.RootPath, _document, SelectedImage.Id, ViewClipBuilder.FullViewId,
+            project.RootPath, _document, SelectedImage.Id, CurrentViewId,
             _editor.Width, _editor.Height, _editor.Boxes, _editor.Ignore, status);
         ReloadImages();
         StatusText = status == VlmImageStatus.Ok ? "已保存為 OK 圖。" : "已保存 VLM 檢測標注。";
@@ -315,8 +434,11 @@ public sealed class VlmDetectionViewModel : ViewModelBase
             _session.VlmTraining.SaveThresholds(_session.ActiveProject!.RootPath, _nodeId, infer);
             var rgb = RgbImageBufferConverter.FromBitmap(_currentBitmap);
             StatusText = "正在推理…";
+            var cacheId = Views.Count(v => v.View is not null) > 1
+                ? UpstreamViewResolver.MakeSampleId(SelectedImage.Id, CurrentViewId)
+                : SelectedImage.Id;
             var result = await _session.VlmTraining.InferImageAsync(
-                _session.ActiveProject, _nodeId, SelectedImage.Id, rgb, _document.Palette, infer);
+                _session.ActiveProject, _nodeId, cacheId, rgb, _document.Palette, infer);
             HonestyText = result.Honesty;
             if (!result.Success)
             {
@@ -429,31 +551,22 @@ public sealed class VlmDetectionViewModel : ViewModelBase
     private List<VlmTrainSample> CollectTrainSamples()
     {
         var project = _session.ActiveProject!;
-        var list = new List<VlmTrainSample>();
-        foreach (var img in project.Catalog.Images)
-        {
-            var path = ProjectService.ResolveImagePath(project.RootPath, img);
-            BitmapSource bmp;
-            try { bmp = _loader.LoadFullImage(path); }
-            catch { continue; }
-            var rgb = RgbImageBufferConverter.FromBitmap(bmp);
-            var boxes = _session.VlmDetections.LoadBoxes(project.RootPath, _nodeId, img.Id, ViewClipBuilder.FullViewId);
-            var ignore = _session.VlmDetections.LoadIgnore(project.RootPath, _nodeId, img.Id, ViewClipBuilder.FullViewId, rgb.Width, rgb.Height);
-            if (boxes.Count == 0 && !_document.Images.ContainsKey(img.Id))
-                continue;
-            list.Add(new VlmTrainSample
+        return ModuleViewSampleBuilder.BuildVlmSamples(
+            project,
+            _nodeId,
+            _document,
+            project.Catalog.Images.Select(i => i.Id),
+            id =>
             {
-                ImageId = img.Id,
-                Width = rgb.Width,
-                Height = rgb.Height,
-                Channels = 3,
-                Image = rgb.Rgb,
-                Ignore = ignore,
-                Boxes = boxes
-            });
-        }
-
-        return list;
+                var img = project.Catalog.Images.FirstOrDefault(x => x.Id == id);
+                if (img is null) return null;
+                var path = ProjectService.ResolveImagePath(project.RootPath, img);
+                if (!File.Exists(path)) return null;
+                try { return RgbImageBufferConverter.FromBitmap(_loader.LoadFullImage(path)); }
+                catch { return null; }
+            },
+            _session.VlmDetections,
+            _session.ViewConverters);
     }
 
     private void TryShowCachedPredictions(string imageId)

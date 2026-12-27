@@ -36,6 +36,7 @@ public static class StudioFormat
     public const string ResumeFormatId = "vzresume";
     public const string SplitFormatId = "vzsplit";
     public const string ModelFormatId = "vzmodel";
+    public const string ModelVersionFormatId = "vzmodelver";
     public const string CurveFormatId = "vzcurve";
     public const string EvalFormatId = "vzeval";
     public const string PendingRollbackFormatId = "vzrollback";
@@ -65,6 +66,7 @@ public static class StudioFormat
     public const string ClassificationPredictionSuffix = ".vzclsprd.json";
     public const string LocationDocumentFileName = "palette.vzloc.json";
     public const string LocationPointSuffix = ".vzpts.json";
+    public const string LocationPredictionSuffix = ".vzlocprd.json";
     public const string LocationWeightsFileName = "model.vzloc.pt";
     public const string LocationOptimizerFileName = "optim.vzloc.pt";
     public const string GeometricMatchDocumentFileName = "geom.vzgeo.json";
@@ -76,6 +78,7 @@ public static class StudioFormat
     public const string OcrOptimizerFileName = "optim.vzocr.pt";
     public const string ElOcrDocumentFileName = "elocr.vzelocr.json";
     public const string UnsuperSegDocumentFileName = "palette.vzuseg.json";
+    public const string UnsuperSegTrainConfigFileName = "unsuper-seg-train-config.json";
     public const string UnsuperClsDocumentFileName = "palette.vzucls.json";
     public const string UnsuperSegWeightsFileName = "model.vzuseg.pt";
     public const string UnsuperSegOptimizerFileName = "optim.vzuseg.pt";
@@ -100,8 +103,14 @@ public static class StudioFormat
     public const string FocusMaskSuffix = ".focus.vzrle";
     public const string IgnoreMaskSuffix = ".ignore.vzrle";
     public const string ModelWeightsFileName = "model.vzseg.pt";
+    public const string ModelOptimizerFileName = "optim.vzseg.pt";
+    public const string ModelEmaWeightsFileName = "model.vzseg.ema.pt";
+    public const string ModelBestWeightsFileName = "model.vzseg.best.pt";
+    public const string ModelLastWeightsFileName = "model.vzseg.last.pt";
     public const string LegacyModelWeightsFileName = "model.pt";
     public const string ModelMetaFileName = "model-meta.json";
+    public const string ModelVersionSnapshotFileName = "snapshot.vzmodelver.json";
+    public const string ReplaySettingsFileName = "replay-settings.json";
     public const string SplitFileName = "split.json";
     public const string ThresholdsFileName = "thresholds.json";
     public const string CurvesFileName = "curves.json";
@@ -115,6 +124,7 @@ public static class StudioFormat
     public const string LabelsFolderName = "labels";
     public const string ViewsFolderName = "views";
     public const string ModelsFolderName = "models";
+    public const string ModelVersionsFolderName = "model-versions";
     public const string JudgmentsFolderName = "judgments";
     public const string ToolsFolderName = "tools";
     public const string PredictionsFolderName = "predictions";
@@ -136,3 +146,4 @@ public static class StudioFormat
     public const int MaxTagHotkeySlot = 9;
     public const int GalleryTagCapsuleLimit = 3;
 }
+

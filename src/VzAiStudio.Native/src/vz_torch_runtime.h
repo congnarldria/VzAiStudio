@@ -33,6 +33,10 @@ std::string torch_version_text();
 /// 只把浮點參數／緩衝轉型，絕不呼叫 model->to(kFloat32/kFloat16)，以免破壞 BatchNorm2d::num_batches_tracked。
 void convert_floating_dtype(torch::nn::Module& module, torch::ScalarType dtype);
 
+/// 在建構模型（權重初始化）之前固定 LibTorch 亂數種子，確保相同 Seed 的權重初始化可重現。
+/// CUDA 只在 cuda_available_safe() 確認可用時才設定，沒有 nvcuda.dll 也不會崩潰。
+void apply_training_seed(uint64_t seed);
+
 bool read_file_bytes(const std::string& path, std::vector<uint8_t>& out);
 
 }  // namespace vz

@@ -30,7 +30,7 @@ public partial class VlmCanvasControl : System.Windows.Controls.UserControl
         MouseDown += OnMouseDown;
         MouseMove += OnMouseMove;
         MouseUp += OnMouseUp;
-        MouseLeave += (_, _) => InvalidateVisual();
+        MouseLeave += (_, _) => { _ignoreHover = null; InvalidateVisual(); };
         SizeChanged += (_, _) => InvalidateVisual();
     }
 
@@ -96,26 +96,64 @@ public partial class VlmCanvasControl : System.Windows.Controls.UserControl
         dc.Pop();
     }
 
+    /// <summary>不學習區疊加的填色不透明度（0.0～1.0）；0 為透明（純外框），仍保留輪廓。</summary>
+    public double IgnoreOpacity { get; set; } = Core.Segmentation.AnnotationOverlayComposer.DefaultFillOpacity;
+
+    private Point? _ignoreHover;
+
     private void DrawIgnore(DrawingContext dc)
     {
         if (_editor is null)
             return;
-        var brush = new SolidColorBrush(Color.FromArgb(90, 130, 130, 140));
+        // 不學習區透明度跟著「標注透明度」設定；0% 時內部透明，邊界仍畫出清楚的灰色輪廓。
+        byte fillAlpha = Core.Segmentation.AnnotationOverlayComposer.ScaledIgnoreFillAlpha(IgnoreOpacity, 90);
+        byte edgeAlpha = Core.Segmentation.AnnotationOverlayComposer.BoundaryAlpha(IgnoreOpacity);
+        var brush = new SolidColorBrush(Color.FromArgb(fillAlpha, 130, 130, 140));
         brush.Freeze();
-        for (int y = 0; y < _editor.Height; y++)
+        var edgeBrush = new SolidColorBrush(Color.FromArgb(edgeAlpha, 150, 150, 160));
+        edgeBrush.Freeze();
+        int width = _editor.Width;
+        int height = _editor.Height;
+        for (int y = 0; y < height; y++)
         {
             int run = -1;
-            for (int x = 0; x <= _editor.Width; x++)
+            for (int x = 0; x <= width; x++)
             {
-                bool on = x < _editor.Width && _editor.Ignore[y * _editor.Width + x] != 0;
-                if (on && run < 0) run = x;
-                if (!on && run >= 0)
+                bool on = x < width && _editor.Ignore[y * width + x] != 0;
+                bool boundary = on && Core.Segmentation.AnnotationOverlayComposer.IsMaskBoundary(_editor.Ignore, width, height, x, y);
+                if (boundary)
+                    dc.DrawRectangle(edgeBrush, null, new Rect(x, y, 1, 1));
+                bool interior = on && !boundary;
+                if (interior && run < 0)
+                    run = x;
+                if (!interior && run >= 0)
                 {
-                    dc.DrawRectangle(brush, null, new Rect(run, y, x - run, 1));
+                    if (fillAlpha > 0)
+                        dc.DrawRectangle(brush, null, new Rect(run, y, x - run, 1));
                     run = -1;
                 }
             }
         }
+
+        DrawIgnoreBrushCursor(dc);
+    }
+
+    /// <summary>不學習區畫筆游標：外框清楚，內部依目前透明度半透明或全透明。</summary>
+    private bool IsIgnoreBrushActive() => _editor is not null && Tool == VlmTool.IgnoreBrush;
+
+    private void DrawIgnoreBrushCursor(DrawingContext dc)
+    {
+        if (_ignoreHover is not { } hover || _image is null || !IsIgnoreBrushActive())
+            return;
+        var img = ToImage(hover);
+        byte fill = Core.Segmentation.AnnotationOverlayComposer.ScaledIgnoreFillAlpha(IgnoreOpacity, 90);
+        var fillBrush = new SolidColorBrush(Color.FromArgb(fill, 130, 130, 140));
+        fillBrush.Freeze();
+        var outline = new Pen(new SolidColorBrush(Color.FromArgb(0xC0, 0, 0, 0)), 2.6 / _zoom);
+        var pen = new Pen(new SolidColorBrush(Color.FromRgb(210, 210, 215)), 1.2 / _zoom);
+        double radius = Math.Max(1, _editor!.IgnoreBrushSize);
+        dc.DrawEllipse(fillBrush, outline, img, radius, radius);
+        dc.DrawEllipse(null, pen, img, radius, radius);
     }
 
     private void DrawBox(DrawingContext dc, VlmBox box, Color color, double thickness, bool dashed)
@@ -206,6 +244,9 @@ public partial class VlmCanvasControl : System.Windows.Controls.UserControl
     private void OnMouseMove(object sender, MouseEventArgs e)
     {
         var p = e.GetPosition(this);
+        _ignoreHover = p;
+        if (!_drawing && !_panning)
+            InvalidateVisual();
         if (_panning)
         {
             _offsetX += p.X - _lastPan.X;

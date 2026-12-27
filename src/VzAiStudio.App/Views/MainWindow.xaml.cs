@@ -135,6 +135,7 @@ public partial class MainWindow : Window
         _vm.RequestDataPackage += () => new DataPackageDialog(_vm.Session) { Owner = this }.ShowDialog();
         _vm.RequestAnnotationConvert += () => new AnnotationConvertDialog(_vm.Session, _vm.FactoryMode) { Owner = this }.ShowDialog();
         _vm.RequestThirdPartyImport += () => new ThirdPartyImportDialog(_vm.Session, _vm.FactoryMode) { Owner = this }.ShowDialog();
+        _vm.RequestLabelmeExport += () => new LabelmeExportDialog(_vm.Session) { Owner = this }.ShowDialog();
         _vm.RequestTrainingQueue += () => new TrainingQueueDialog(_vm.Session) { Owner = this }.ShowDialog();
         _vm.RequestModelExport += () => new ModelExportDialog(_vm.Session) { Owner = this }.ShowDialog();
         _vm.RequestModelInsight += () => new ModelInsightDialog(_vm.Session) { Owner = this }.ShowDialog();
@@ -156,7 +157,7 @@ public partial class MainWindow : Window
         _vm.RequestOpenLocalHelp += OpenOperationManual;
         _vm.RequestSampleProject += OpenSampleProject;
         _vm.RequestSecondaryDev += () => new SecondaryDevWindow(_vm.Session) { Owner = this }.ShowDialog();
-        _vm.RequestAqLabelHonesty += () => new AqLabelHonestyDialog { Owner = this }.ShowDialog();
+        _vm.RequestAqLabelHonesty += () => new AqlabelImportDialog(_vm.Session, _vm.FactoryMode) { Owner = this }.ShowDialog();
     }
 
     private void OpenOperationManual()

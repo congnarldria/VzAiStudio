@@ -33,19 +33,20 @@ public static class ConnectedComponentEngine
                 label?.Name ?? $"類別{classId}",
                 label?.Color ?? "#E74C3C",
                 i => canvas.Defect[i] == classId,
-                result);
+                result,
+                LabelClassAttributes.NormalizeClassAttribute(label?.Attribute));
         }
 
         if (includeFocus)
         {
             ExtractBinary(canvas, imageId, viewId, AnnotationLayerType.FocusLearning, 0, "重點學習區", "#F1C40F",
-                i => canvas.Focus[i] != 0, result);
+                i => canvas.Focus[i] != 0, result, LabelClassAttributes.FocusLearning);
         }
 
         if (includeIgnore)
         {
             ExtractBinary(canvas, imageId, viewId, AnnotationLayerType.Ignore, 0, "不學習區", "#7D8798",
-                i => canvas.Ignore[i] != 0, result);
+                i => canvas.Ignore[i] != 0, result, LabelClassAttributes.Ignore);
         }
 
         return result;
@@ -60,7 +61,8 @@ public static class ConnectedComponentEngine
         string className,
         string classColor,
         Func<int, bool> predicate,
-        List<AnnotationComponentInfo> output)
+        List<AnnotationComponentInfo> output,
+        string classAttribute)
     {
         var visited = new bool[canvas.PixelCount];
         int[] dx = [1, -1, 0, 0, 1, 1, -1, -1];
@@ -125,7 +127,8 @@ public static class ConnectedComponentEngine
                     AngleDeg = angle,
                     Area = pixels.Count,
                     CenterX = cxMean,
-                    CenterY = cyMean
+                    CenterY = cyMean,
+                    ClassAttribute = classAttribute
                 });
                 _ = boxW;
                 _ = boxH;

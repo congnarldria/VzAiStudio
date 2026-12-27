@@ -76,6 +76,15 @@ public sealed class ClassificationTrainingService
         JsonFileStore.Write(Path.Combine(NodeDir(projectRoot, nodeId), StudioFormat.ThresholdsFileName), config);
     }
 
+    /// <summary>寫入指定影像的分類推理快取（工廠模式合併多視圖結果時使用）。</summary>
+    public void SavePrediction(string projectRoot, string nodeId, ClassificationPredictionCache cache)
+    {
+        ArgumentNullException.ThrowIfNull(cache);
+        var path = PredictionPath(projectRoot, nodeId, cache.ImageId);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        JsonFileStore.Write(path, cache);
+    }
+
     public ClassificationPredictionCache? TryLoadPrediction(string projectRoot, string nodeId, string imageId)
     {
         var path = PredictionPath(projectRoot, nodeId, imageId);
@@ -123,7 +132,7 @@ public sealed class ClassificationTrainingService
         int numClasses = Math.Max(2, labels.Palette.Classes.Count);
         var json = BuildTrainJson(config, numClasses, dir, device);
         var result = _native.TrainClassification(json, sampleJson, dir, shouldStop, progress);
-        if (!result.Success)
+        if (!result.Success || !NativeSegmentationBridge.DidSaveCheckpoint(result.Json))
             return result;
         PersistTrainResult(project.RootPath, nodeId, config, result, device, numClasses);
         return result;
@@ -155,6 +164,9 @@ public sealed class ClassificationTrainingService
 
         int numClasses = 2, iw = 128, ih = 128;
         string arch = "Fast";
+        // 通道模式與小目標偵測以訓練寫入的 model-meta.json 為準；一鍵推理、工廠模式與 SDK 不會傳入訓練設定 hint。
+        bool gray = hint?.ChannelMode == ChannelMode.Grayscale;
+        bool detectSmall = hint?.DetectSmallObjects == true;
         var metaPath = Path.Combine(NodeDir(project.RootPath, nodeId), StudioFormat.ModelMetaFileName);
         if (File.Exists(metaPath))
         {
@@ -164,6 +176,10 @@ public sealed class ClassificationTrainingService
             iw = root.TryGetProperty("inputWidth", out var w) ? w.GetInt32() : 128;
             ih = root.TryGetProperty("inputHeight", out var h) ? h.GetInt32() : 128;
             arch = root.TryGetProperty("architecture", out var a) ? a.GetString() ?? "Fast" : "Fast";
+            if (root.TryGetProperty("channelMode", out var cm) && cm.ValueKind == JsonValueKind.String)
+                gray = DetectionTrainingService.IsGrayChannel(cm.GetString());
+            if (root.TryGetProperty("detectSmallObjects", out var ds) && (ds.ValueKind == JsonValueKind.True || ds.ValueKind == JsonValueKind.False))
+                detectSmall = ds.GetBoolean();
         }
 
         bool fp16 = ComputeDeviceSelector.ShouldUseFp16(device.Resolved, infer.UseFp16);
@@ -171,7 +187,7 @@ public sealed class ClassificationTrainingService
             {
               "weights": "{{Escape(weights)}}",
               "architecture": "{{arch}}",
-              "channelMode": "{{(hint?.ChannelMode == ChannelMode.Grayscale ? "Gray" : "Color")}}",
+              "channelMode": "{{(gray ? "Gray" : "Color")}}",
               "numClasses": {{numClasses}},
               "inputWidth": {{iw}},
               "inputHeight": {{ih}},
@@ -179,7 +195,7 @@ public sealed class ClassificationTrainingService
               "useFp16": {{(fp16 ? "true" : "false")}},
               "deviceMode": "{{DeviceModeName(infer.DeviceMode)}}",
               "cpuThreads": {{device.CpuThreads}},
-              "detectSmallObjects": {{(hint?.DetectSmallObjects == true ? "true" : "false")}}
+              "detectSmallObjects": {{(detectSmall ? "true" : "false")}}
             }
             """;
         var cam = new float[width * height];
@@ -295,6 +311,7 @@ public sealed class ClassificationTrainingService
             nodeId,
             architecture = config.Architecture.ToString(),
             channelMode = config.ChannelMode == ChannelMode.Grayscale ? "Gray" : "Color",
+            detectSmallObjects = config.DetectSmallObjects,
             numClasses,
             inputWidth = config.InputWidth,
             inputHeight = config.InputHeight,
@@ -310,7 +327,7 @@ public sealed class ClassificationTrainingService
             Module = "classification",
             CompletedEpochs = finished,
             TargetEpochs = target,
-            Seed = root.TryGetProperty("seed", out var sd) ? sd.GetInt32() : config.Seed,
+            Seed = DetectionTrainingService.ReadSeedOrDefault(root, config.Seed),
             Device = meta.device,
             DeviceMode = DeviceModeName(config.DeviceMode),
             Architecture = config.Architecture.ToString(),

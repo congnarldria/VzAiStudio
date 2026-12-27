@@ -1,11 +1,14 @@
 #include "vz_json.h"
 #include "vz_seg_engine.h"
 #include "vz_torch_runtime.h"
+#include "vz_conv_bn_fusion.h"
 
 #include <torch/torch.h>
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
+#include <mutex>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -35,6 +38,7 @@ struct Sample {
 
 struct TrainConfig {
     std::string architecture = "Simple";
+    std::string speed_preset = "balanced";
     std::string train_mode = "Regular";
     std::string channel_mode = "Color";
     bool high_precision = false;
@@ -57,6 +61,7 @@ struct TrainConfig {
 struct InferConfig {
     std::string weights;
     std::string architecture = "Simple";
+    std::string speed_preset = "balanced";
     std::string channel_mode = "Color";
     std::string infer_mode = "FastStart";
     bool high_precision = false;
@@ -75,11 +80,28 @@ int stride_of(const std::string& arch) {
     return 4;
 }
 
-int base_ch(const std::string& arch, bool hp) {
+/// 正規化檢測速度／精度三檔預設字串，缺失或未知值一律回退 "balanced" 以維持向後相容。
+std::string normalize_speed_preset(const std::string& raw) {
+    std::string s;
+    s.reserve(raw.size());
+    for (unsigned char ch : raw) {
+        if (ch == ' ' || ch == '-') continue;
+        s.push_back(static_cast<char>(std::tolower(ch)));
+    }
+    if (s == "fast" || s == "speed") return "fast";
+    if (s == "high_precision" || s == "highprecision" || s == "hp") return "high_precision";
+    return "balanced";
+}
+
+/// 依網路架構、高精度旗標與三檔速度／精度預設計算基礎通道寬度（維持 4/8 倍數以利純 CPU 向量化）。
+int base_ch(const std::string& arch, bool hp, const std::string& speed_preset = "balanced") {
     int b = 16;
     if (arch == "Medium") b = 24;
     if (arch == "Complex") b = 32;
     if (hp) b *= 2;
+    const std::string p = normalize_speed_preset(speed_preset);
+    if (p == "fast") return std::max(8, b / 2);
+    if (p == "high_precision") return (b * 3) / 2;
     return b;
 }
 
@@ -90,13 +112,32 @@ struct ConvBnImpl : torch::nn::Module {
         conv = register_module("conv", torch::nn::Conv2d(torch::nn::Conv2dOptions(in_ch, out_ch, k).stride(s).padding(k / 2).bias(false)));
         bn = register_module("bn", torch::nn::BatchNorm2d(out_ch));
     }
-    torch::Tensor forward(torch::Tensor x) { return torch::relu(bn(conv(x))); }
+    // 推論期 Conv+BN 融合狀態：融合偏置登記為 buffer，精度／裝置轉換時一併處理。
+    bool bn_fused_ = false;
+    torch::Tensor fused_bias_;
+
+    torch::Tensor forward(torch::Tensor x) {
+        // 已折疊：只跑含融合偏置的卷積，跳過 BatchNorm。
+        if (bn_fused_) return torch::relu(vz_fusion::fused_conv2d(x, conv, fused_bias_));
+        return torch::relu(bn(conv(x)));
+    }
+
+    /// 僅供推論載入後呼叫：把 conv+bn 折疊成單一含偏置卷積。
+    void fuse_for_inference() {
+        if (bn_fused_) return;
+        auto b = vz_fusion::fold_conv_bn(conv, bn);
+        if (!b.defined()) return;
+        fused_bias_ = register_buffer("fused_bias", b);
+        bn_fused_ = true;
+    }
 };
 TORCH_MODULE(ConvBn);
 
 /// Anchor-free CenterNet-lite。Simple 單尺度、Medium 雙尺度、Complex 多尺度 FPN。
 struct CenterNetImpl : torch::nn::Module {
     ConvBn c1{nullptr}, c2{nullptr}, c3{nullptr}, c4{nullptr};
+    // 高精度檔位專屬特徵細化殘差層（均衡與高速檔位不註冊，維持舊模型權重 100% 相容）。
+    ConvBn refine2a{nullptr}, refine2b{nullptr}, refine4a{nullptr}, refine4b{nullptr};
     ConvBn fpn3{nullptr}, fpn2{nullptr};
     torch::nn::Conv2d hm{nullptr}, wh{nullptr}, off{nullptr};
     torch::nn::Conv2d hm2{nullptr}, wh2{nullptr}, off2{nullptr};
@@ -104,16 +145,25 @@ struct CenterNetImpl : torch::nn::Module {
     int num_classes = 1;
     int scales = 1;
     int in_ch = 3;
+    bool use_refine = false;
 
-    CenterNetImpl(int input_channels, int classes, const std::string& arch, bool hp) {
+    CenterNetImpl(int input_channels, int classes, const std::string& arch, bool hp, const std::string& speed_preset = "balanced") {
         in_ch = input_channels;
         num_classes = std::max(1, classes);
-        int b = base_ch(arch, hp);
+        const std::string preset = normalize_speed_preset(speed_preset);
+        int b = base_ch(arch, hp, preset);
+        use_refine = (preset == "high_precision");
         scales = arch == "Complex" ? 3 : (arch == "Medium" ? 2 : 1);
         c1 = register_module("c1", ConvBn(in_ch, b, 3, 2));
         c2 = register_module("c2", ConvBn(b, b * 2, 3, 2));
         c3 = register_module("c3", ConvBn(b * 2, b * 4, 3, 2));
         c4 = register_module("c4", ConvBn(b * 4, b * 4, 3, 1));
+        if (use_refine) {
+            refine2a = register_module("refine2a", ConvBn(b * 2, b * 2, 3, 1));
+            refine2b = register_module("refine2b", ConvBn(b * 2, b * 2, 3, 1));
+            refine4a = register_module("refine4a", ConvBn(b * 4, b * 4, 3, 1));
+            refine4b = register_module("refine4b", ConvBn(b * 4, b * 4, 3, 1));
+        }
         hm = register_module("hm", torch::nn::Conv2d(torch::nn::Conv2dOptions(b * 2, num_classes, 1)));
         wh = register_module("wh", torch::nn::Conv2d(torch::nn::Conv2dOptions(b * 2, 2, 1)));
         off = register_module("off", torch::nn::Conv2d(torch::nn::Conv2dOptions(b * 2, 2, 1)));
@@ -144,8 +194,14 @@ struct CenterNetImpl : torch::nn::Module {
     std::vector<torch::Tensor> forward_heads(torch::Tensor x) {
         auto e1 = c1->forward(x);
         auto e2 = c2->forward(e1);
+        if (use_refine) {
+            e2 = e2 + refine2b->forward(refine2a->forward(e2));
+        }
         auto e3 = c3->forward(e2);
         auto e4 = c4->forward(e3);
+        if (use_refine) {
+            e4 = e4 + refine4b->forward(refine4a->forward(e4));
+        }
         torch::Tensor feat = e2;
         if (scales >= 2) {
             feat = fpn3->forward(torch::cat({up_to(e4, e2), e2}, 1));
@@ -172,6 +228,20 @@ struct CenterNetImpl : torch::nn::Module {
         }
         return heads;
     }
+
+    /// 僅供推論載入後呼叫：折疊主幹、殘差細化區塊與 FPN 的 Conv+BN（各尺度 head 卷積本身沒有 BN）。
+    void fuse_for_inference() {
+        if (!c1.is_empty()) c1->fuse_for_inference();
+        if (!c2.is_empty()) c2->fuse_for_inference();
+        if (!c3.is_empty()) c3->fuse_for_inference();
+        if (!c4.is_empty()) c4->fuse_for_inference();
+        if (!refine2a.is_empty()) refine2a->fuse_for_inference();
+        if (!refine2b.is_empty()) refine2b->fuse_for_inference();
+        if (!refine4a.is_empty()) refine4a->fuse_for_inference();
+        if (!refine4b.is_empty()) refine4b->fuse_for_inference();
+        if (!fpn3.is_empty()) fpn3->fuse_for_inference();
+        if (!fpn2.is_empty()) fpn2->fuse_for_inference();
+    }
 };
 TORCH_MODULE(CenterNet);
 
@@ -196,6 +266,56 @@ void save_optimizer(torch::optim::Adam& optimizer, const std::string& path) {
 
 void load_optimizer(torch::optim::Adam& optimizer, const std::string& path) {
     { std::ifstream in(utf8_to_path(path), std::ios::binary); if (!in) throw std::runtime_error(std::string("無法讀取最佳化器：") + path); torch::load(optimizer, in); }
+}
+
+/// 檢測推論快取：以權重檔 mtime/size、裝置、精度、架構、三檔預設與融合狀態為鍵，避免每次推論重複讀檔與融合。
+struct CachedDetModel {
+    std::string key;
+    CenterNet model{nullptr};
+};
+
+std::mutex g_det_infer_cache_mutex;
+CachedDetModel g_det_infer_cache;
+
+CenterNet get_or_load_det_model(
+    const InferConfig& cfg,
+    int in_ch,
+    const torch::Device& device,
+    bool use_fp16) {
+    const bool fuse = vz_fusion::conv_bn_fusion_enabled();
+    const auto wpath = utf8_to_path(cfg.weights);
+    std::error_code ec;
+    const auto fsize = fs::file_size(wpath, ec);
+    const auto fmtime = fs::last_write_time(wpath, ec).time_since_epoch().count();
+    std::ostringstream ks;
+    ks << cfg.weights << "|" << fsize << "|" << fmtime << "|"
+       << device_name(device) << "|" << (use_fp16 ? 1 : 0) << "|"
+       << cfg.architecture << "|" << cfg.speed_preset << "|"
+       << (cfg.high_precision ? 1 : 0) << "|" << cfg.num_classes << "|"
+       << in_ch << "|" << (fuse ? 1 : 0);
+    const std::string key = ks.str();
+
+    std::lock_guard<std::mutex> lock(g_det_infer_cache_mutex);
+    if (!g_det_infer_cache.model.is_empty() && g_det_infer_cache.key == key) {
+        return g_det_infer_cache.model;
+    }
+
+    auto model = CenterNet(in_ch, cfg.num_classes, cfg.architecture, cfg.high_precision, cfg.speed_preset);
+    try {
+        load_module(model, cfg.weights, device);
+    } catch (const std::exception& ex) {
+        throw std::runtime_error(
+            std::string("載入檢測權重失敗（速度／精度預設檔位「") + cfg.speed_preset +
+            "」、網路架構或類別數與權重檔不相容）：" + ex.what());
+    }
+    model->eval();
+    if (fuse) {
+        model->fuse_for_inference();
+    }
+    convert_floating_dtype(*model, use_fp16 ? torch::kFloat16 : torch::kFloat32);
+    g_det_infer_cache.key = key;
+    g_det_infer_cache.model = model;
+    return model;
 }
 
 void to_gray(Sample& s) {
@@ -549,6 +669,10 @@ bool load_sample(const Json& js, Sample& s, std::string& error) {
 TrainConfig parse_train(const Json& js) {
     TrainConfig c;
     c.architecture = js.get_string("architecture", "Simple");
+    std::string raw_preset = js.has("speedPreset")
+        ? js.get_string("speedPreset", "balanced")
+        : js.get_string("preset", "balanced");
+    c.speed_preset = normalize_speed_preset(raw_preset);
     c.train_mode = js.get_string("trainMode", "Regular");
     c.channel_mode = js.get_string("channelMode", "Color");
     c.high_precision = js.get_bool("highPrecision", false);
@@ -641,7 +765,11 @@ EngineResult train_detection(
         if (!choice.ok) { result.code = 1; result.error = choice.error; return result; }
         auto device = choice.device;
         int in_ch = (cfg.channel_mode == "Gray" || cfg.channel_mode == "Grayscale") ? 1 : 3;
-        auto model = CenterNet(in_ch, cfg.num_classes, cfg.architecture, cfg.high_precision);
+        // 先決定本次訓練的亂數種子，並在建構模型（權重初始化）之前固定 LibTorch 亂數產生器，
+        // 確保相同 Seed 的權重初始化可重現；此種子同時沿用給下方資料增強／洗牌的 std::mt19937。
+        unsigned seed = cfg.seed != 0 ? static_cast<unsigned>(cfg.seed) : std::random_device{}();
+        apply_training_seed(static_cast<uint64_t>(seed));
+        auto model = CenterNet(in_ch, cfg.num_classes, cfg.architecture, cfg.high_precision, cfg.speed_preset);
         std::string weights_out = cfg.weights_out.empty() ? path_to_utf8(utf8_to_path(output_dir) / "model.vzdet.pt") : cfg.weights_out;
         std::string optim_out = cfg.optimizer_out.empty() ? path_to_utf8(utf8_to_path(output_dir) / "optim.vzdet.pt") : cfg.optimizer_out;
         int start_epoch = 1;
@@ -650,7 +778,14 @@ EngineResult train_detection(
             if (!fs::exists(utf8_to_path(weights_out))) {
                 result.code = 1; result.error = "續訓／增量找不到既有檢測權重：" + weights_out; return result;
             }
-            load_module(model, weights_out, device);
+            try {
+                load_module(model, weights_out, device);
+            } catch (const std::exception& ex) {
+                result.code = 2;
+                result.error = std::string("續訓／增量載入既有檢測權重失敗（可能切換了速度／精度預設檔位「") +
+                    cfg.speed_preset + "」、網路架構或類別數導致權重形狀不相容）：" + ex.what();
+                return result;
+            }
             if (cfg.resume) {
                 if (!fs::exists(utf8_to_path(optim_out))) {
                     result.code = 1; result.error = "續訓找不到優化器狀態：" + optim_out; return result;
@@ -665,7 +800,6 @@ EngineResult train_detection(
         if (cfg.resume && fs::exists(utf8_to_path(optim_out)))
             load_optimizer(optimizer, optim_out);
 
-        unsigned seed = cfg.seed != 0 ? static_cast<unsigned>(cfg.seed) : std::random_device{}();
         std::mt19937 rng{seed};
         std::vector<int> order(samples.size());
         for (size_t i = 0; i < order.size(); ++i) order[i] = static_cast<int>(i);
@@ -778,6 +912,7 @@ EngineResult train_detection(
             last_prec = last_recall;
             auto e1 = std::chrono::steady_clock::now();
             double ms = std::chrono::duration<double, std::milli>(e1 - e0).count();
+            if (steps == 0 && stop_flag && *stop_flag) break;
             finished = epoch;
             if (!first_new) curve << ",";
             first_new = false;
@@ -791,31 +926,35 @@ EngineResult train_detection(
             }
         }
         curve << "]";
-        save_module(model, weights_out);
-        save_optimizer(optimizer, optim_out);
+        bool saved_checkpoint = (finished > completed_before);
         auto t1 = std::chrono::steady_clock::now();
         double total_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+        if (saved_checkpoint) {
+            save_module(model, weights_out);
+            save_optimizer(optimizer, optim_out);
+            std::ostringstream meta;
+            meta << "{\"format\":\"vzmodel\",\"architecture\":\"" << json_escape(cfg.architecture)
+                 << "\",\"highPrecision\":" << (cfg.high_precision ? "true" : "false")
+                 << ",\"numClasses\":" << cfg.num_classes
+                 << ",\"inputWidth\":" << cfg.input_w << ",\"inputHeight\":" << cfg.input_h
+                 << ",\"weightsFile\":\"model.vzdet.pt\"}";
+            { std::ofstream mf(utf8_to_path(output_dir) / "model-meta.json"); mf << meta.str(); }
 
-        std::ostringstream meta;
-        meta << "{\"format\":\"vzmodel\",\"architecture\":\"" << json_escape(cfg.architecture)
-             << "\",\"highPrecision\":" << (cfg.high_precision ? "true" : "false")
-             << ",\"numClasses\":" << cfg.num_classes
-             << ",\"inputWidth\":" << cfg.input_w << ",\"inputHeight\":" << cfg.input_h
-             << ",\"weightsFile\":\"model.vzdet.pt\"}";
-        { std::ofstream mf(utf8_to_path(output_dir) / "model-meta.json"); mf << meta.str(); }
-
-        std::ostringstream resume;
-        resume << "{\"format\":\"vzresume\",\"completedEpochs\":" << finished
-               << ",\"targetEpochs\":" << target
-               << ",\"seed\":" << seed
-               << ",\"device\":\"" << json_escape(device_name(device))
-               << "\",\"deviceMode\":\"" << json_escape(choice.requested)
-               << "\",\"architecture\":\"" << json_escape(cfg.architecture)
-               << "\",\"weightsFile\":\"model.vzdet.pt\",\"optimizerFile\":\"optim.vzdet.pt\",\"curves\":" << curve.str() << "}";
-        { std::ofstream rf(utf8_to_path(output_dir) / "resume-meta.json"); rf << resume.str(); }
+            std::ostringstream resume;
+            resume << "{\"format\":\"vzresume\",\"completedEpochs\":" << finished
+                   << ",\"targetEpochs\":" << target
+                   << ",\"seed\":" << seed
+                   << ",\"device\":\"" << json_escape(device_name(device))
+                   << "\",\"deviceMode\":\"" << json_escape(choice.requested)
+                   << "\",\"architecture\":\"" << json_escape(cfg.architecture)
+                   << "\",\"speedPreset\":\"" << json_escape(cfg.speed_preset)
+                   << "\",\"weightsFile\":\"model.vzdet.pt\",\"optimizerFile\":\"optim.vzdet.pt\",\"curves\":" << curve.str() << "}";
+            { std::ofstream rf(utf8_to_path(output_dir) / "resume-meta.json"); rf << resume.str(); }
+        }
 
         std::ostringstream os;
         os << "{\"ok\":true,\"stopped\":" << ((stop_flag && *stop_flag) ? "true" : "false")
+           << ",\"savedCheckpoint\":" << (saved_checkpoint ? "true" : "false")
            << ",\"epochsFinished\":" << finished << ",\"targetEpochs\":" << target
            << ",\"seed\":" << seed << ",\"lastLoss\":" << last_loss
            << ",\"numClasses\":" << cfg.num_classes
@@ -823,6 +962,7 @@ EngineResult train_detection(
            << ",\"totalMs\":" << total_ms
            << ",\"device\":\"" << json_escape(device_name(device))
            << "\",\"resolvedDevice\":\"" << json_escape(choice.resolved)
+           << "\",\"speedPreset\":\"" << json_escape(cfg.speed_preset)
            << "\",\"fp16\":false,\"curves\":" << curve.str() << "}";
         result.json = os.str();
         result.code = 0;
@@ -847,6 +987,10 @@ EngineResult infer_detection(
     InferConfig cfg;
     cfg.weights = cfgj.get_string("weights");
     cfg.architecture = cfgj.get_string("architecture", "Simple");
+    std::string raw_preset = cfgj.has("speedPreset")
+        ? cfgj.get_string("speedPreset", "balanced")
+        : cfgj.get_string("preset", "balanced");
+    cfg.speed_preset = normalize_speed_preset(raw_preset);
     cfg.channel_mode = cfgj.get_string("channelMode", "Color");
     cfg.infer_mode = cfgj.get_string("inferMode", "FastStart");
     cfg.high_precision = cfgj.get_bool("highPrecision", false);
@@ -868,10 +1012,8 @@ EngineResult infer_detection(
         auto choice = resolve_device(cfg.device_mode, cfg.device_mode != "cpu", cfg.use_fp16, cfg.cpu_threads);
         if (!choice.ok) { result.code = 1; result.error = choice.error; return result; }
         int in_ch = (cfg.channel_mode == "Gray" || cfg.channel_mode == "Grayscale") ? 1 : 3;
-        auto model = CenterNet(in_ch, cfg.num_classes, cfg.architecture, cfg.high_precision);
-        load_module(model, cfg.weights, choice.device);
-        model->eval();
-        convert_floating_dtype(*model, (cfg.use_fp16 && choice.use_cuda) ? torch::kFloat16 : torch::kFloat32);
+        const bool use_fp16 = (cfg.use_fp16 && choice.use_cuda);
+        auto model = get_or_load_det_model(cfg, in_ch, choice.device, use_fp16);
 
         Sample s;
         s.width = width; s.height = height; s.channels = channels;
@@ -930,6 +1072,7 @@ EngineResult infer_detection(
         std::ostringstream os;
         os << "{\"ok\":true,\"elapsedMs\":" << ms
            << ",\"device\":\"" << json_escape(device_name(choice.device))
+           << "\",\"speedPreset\":\"" << json_escape(cfg.speed_preset)
            << "\",\"fp16\":" << ((cfg.use_fp16 && choice.use_cuda) ? "true" : "false")
            << ",\"tensorRt\":false,\"boxes\":" << boxes.str()
            << ",\"note\":\"未連結 TensorRT。候選框以低分門檻輸出，閾值變更由呼叫端重算。\"}";
@@ -1042,6 +1185,167 @@ EngineResult run_detection_self_test(const std::string& work_dir_or_json) {
     } catch (const std::exception& ex) {
         result.code = 3;
         result.error = std::string("檢測自我測試失敗：") + ex.what();
+        return result;
+    }
+}
+
+
+EngineResult benchmark_detection_speed(const std::string& config_json) {
+    EngineResult result;
+    try {
+        std::string err;
+        Json js = Json::parse(config_json, err);
+        if (!err.empty()) {
+            result.code = 2;
+            result.error = "檢測速度預估設定 JSON 無法解析：" + err;
+            return result;
+        }
+
+        const std::string arch = js.get_string("architecture", "Simple");
+        const std::string raw_preset = js.has("speedPreset")
+            ? js.get_string("speedPreset", "balanced")
+            : js.get_string("preset", "balanced");
+        const std::string speed_preset = normalize_speed_preset(raw_preset);
+        const bool hp = js.get_bool("highPrecision", false);
+        const std::string channel_mode = js.get_string("channelMode", "Color");
+        const int input_w = js.get_int("inputWidth", 320);
+        const int input_h = js.get_int("inputHeight", 320);
+        const int num_classes = js.get_int("numClasses", 1);
+        const int warmup_runs = std::clamp(js.get_int("warmupRuns", 2), 1, 10);
+        const int runs = std::clamp(js.get_int("runs", 6), 1, 30);
+        const bool prefer_cuda = js.get_bool("preferCuda", true);
+        const bool use_fp16 = js.get_bool("useFp16", false);
+        const int cpu_threads = js.get_int("cpuThreads", 0);
+
+        if (input_w < 16 || input_h < 16 || input_w > 4096 || input_h > 4096) {
+            result.code = 2;
+            result.error = "目標檢測速度預估的輸入解析度無效（寬高須介於 16～4096）。";
+            return result;
+        }
+        if (num_classes < 1 || num_classes > 1024) {
+            result.code = 2;
+            result.error = "目標檢測速度預估的類別數無效（須介於 1～1024）。";
+            return result;
+        }
+
+        int in_ch = (channel_mode == "Gray" || channel_mode == "Grayscale") ? 1 : 3;
+        if (js.has("channels")) {
+            const int req_ch = js.get_int("channels", in_ch);
+            if (req_ch < 1 || req_ch > 16) {
+                result.code = 2;
+                result.error = "目標檢測速度預估的輸入通道數無效（須介於 1～16）。";
+                return result;
+            }
+            in_ch = req_ch;
+        }
+
+        std::string raw_device = js.has("device")
+            ? js.get_string("device", "auto")
+            : js.get_string("deviceMode", "auto");
+        std::string norm_dev = raw_device;
+        for (char& c : norm_dev)
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (!norm_dev.empty() && norm_dev != "auto" && norm_dev != "cpu" && norm_dev != "cuda" && norm_dev != "gpu") {
+            result.code = 2;
+            result.error = "不支援的運算裝置模式：" + raw_device + "（僅支援 auto、cuda、cpu）。";
+            return result;
+        }
+
+        DeviceChoice dc = resolve_device(raw_device, prefer_cuda, use_fp16, cpu_threads);
+        if (!dc.ok) {
+            result.code = 2;
+            result.error = dc.error.empty() ? "無法初始化指定的運算裝置。" : dc.error;
+            return result;
+        }
+        const bool fell_back_to_cpu = (dc.requested == "auto" && !dc.use_cuda);
+
+        // 在記憶體中建立真實 CenterNet 模型，絕不落盤也不動推論快取。
+        CenterNet model(in_ch, num_classes, arch, hp, speed_preset);
+        model->eval();
+
+        int64_t param_count = 0;
+        for (const auto& p : model->parameters())
+            param_count += p.numel();
+
+        bool conv_bn_fused = false;
+        if (vz_fusion::conv_bn_fusion_enabled()) {
+            model->fuse_for_inference();
+            conv_bn_fused = true;
+        }
+
+        model->to(dc.device);
+        if (dc.use_fp16)
+            convert_floating_dtype(*model, torch::kFloat16);
+
+        torch::NoGradGuard nograd;
+        auto opts = torch::TensorOptions()
+            .dtype(dc.use_fp16 ? torch::kFloat16 : torch::kFloat32)
+            .device(dc.device);
+        auto input = torch::randn({1, in_ch, input_h, input_w}, opts);
+
+        auto sync_cuda = [&]() {
+#if VZ_LIBTORCH_HAS_CUDA
+            if (dc.use_cuda) torch::cuda::synchronize();
+#endif
+        };
+
+        for (int i = 0; i < warmup_runs; ++i) {
+            auto heads = model->forward_heads(input);
+            (void)heads;
+            sync_cuda();
+        }
+
+        std::vector<double> times;
+        times.reserve(static_cast<size_t>(runs));
+        for (int i = 0; i < runs; ++i) {
+            sync_cuda();
+            auto t0 = std::chrono::steady_clock::now();
+            auto heads = model->forward_heads(input);
+            (void)heads;
+            sync_cuda();
+            auto t1 = std::chrono::steady_clock::now();
+            double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+            times.push_back(ms);
+        }
+
+        std::sort(times.begin(), times.end());
+        const double min_ms = times.front();
+        const size_t n = times.size();
+        const double median_ms = (n % 2 == 1)
+            ? times[n / 2]
+            : 0.5 * (times[n / 2 - 1] + times[n / 2]);
+        const size_t p90_idx = std::min(n - 1, static_cast<size_t>(std::ceil(0.9 * static_cast<double>(n))) - 1);
+        const double p90_ms = times[p90_idx];
+        const double fps = median_ms > 1e-9 ? (1000.0 / median_ms) : 0.0;
+
+        std::ostringstream os;
+        os << "{"
+           << "\"ok\":true,"
+           << "\"module\":\"detection\","
+           << "\"architecture\":\"" << json_escape(arch) << "\","
+           << "\"speedPreset\":\"" << json_escape(speed_preset) << "\","
+           << "\"actualDevice\":\"" << json_escape(dc.resolved) << "\","
+           << "\"fellBackToCpu\":" << (fell_back_to_cpu ? "true" : "false") << ","
+           << "\"deviceStatusText\":\"" << json_escape(dc.message) << "\","
+           << "\"inputWidth\":" << input_w << ","
+           << "\"inputHeight\":" << input_h << ","
+           << "\"channels\":" << in_ch << ","
+           << "\"numClasses\":" << num_classes << ","
+           << "\"paramCount\":" << param_count << ","
+           << "\"medianMs\":" << median_ms << ","
+           << "\"minMs\":" << min_ms << ","
+           << "\"p90Ms\":" << p90_ms << ","
+           << "\"fps\":" << fps << ","
+           << "\"convBnFused\":" << (conv_bn_fused ? "true" : "false") << ","
+           << "\"runs\":" << runs << ","
+           << "\"warmupRuns\":" << warmup_runs
+           << "}";
+        result.json = os.str();
+        result.code = 0;
+        return result;
+    } catch (const std::exception& ex) {
+        result.code = 3;
+        result.error = std::string("目標檢測訓練前推理速度預估失敗：") + ex.what();
         return result;
     }
 }

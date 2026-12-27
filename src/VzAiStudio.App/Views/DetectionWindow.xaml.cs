@@ -35,6 +35,7 @@ public partial class DetectionWindow : Window
     private void RefreshCanvas()
     {
         Canvas.Tool = _vm.CurrentTool;
+        Canvas.IgnoreOpacity = _vm.IgnoreOpacity;
         _vm.SmartStrokes = Canvas.SmartStrokes;
         Canvas.Bind(_vm.Editor, _vm.CurrentBitmap);
     }

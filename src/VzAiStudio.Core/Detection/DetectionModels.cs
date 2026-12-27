@@ -134,6 +134,8 @@ public sealed class DetectionTrainConfig
     public int BatchSize { get; set; } = 4;
     public Training.TrainMode TrainMode { get; set; } = Training.TrainMode.Regular;
     public DetectionArchitecture Architecture { get; set; } = DetectionArchitecture.Simple;
+    /// <summary>P2-1：檢測 CNN 速度／精度三檔預設，預設 Balanced 以維持向後相容。</summary>
+    public DetectionSpeedPreset SpeedPreset { get; set; } = DetectionSpeedPreset.Balanced;
     public bool HighPrecision { get; set; }
     public int MaxSide { get; set; } = 512;
     public int? CustomInputWidth { get; set; }
@@ -144,6 +146,10 @@ public sealed class DetectionTrainConfig
     public Training.ComputeDeviceMode DeviceMode { get; set; } = Training.ComputeDeviceMode.Auto;
     public int CpuThreads { get; set; }
     public int Seed { get; set; }
+
+    /// <summary>套用指定速度／精度預設的建議參數（最大邊長、批次大小等），後續仍可手動調整。</summary>
+    public void ApplySpeedPreset(DetectionSpeedPreset preset) =>
+        DetectionSpeedPresetHelper.ApplyPreset(this, preset);
 
     public void Clamp()
     {
@@ -226,8 +232,29 @@ public sealed class ResumeMetaDocument
     public string Device { get; set; } = "";
     public string DeviceMode { get; set; } = "";
     public string Architecture { get; set; } = "";
+    /// <summary>P2-6：監督分割使用的骨幹架構（"unet" 或 "repvgg"，舊檢查點預設 "unet"）。</summary>
+    public string Backbone { get; set; } = "unet";
+    /// <summary>P2-1：檢測訓練使用的速度／精度預設（"fast" / "balanced" / "high_precision"）。</summary>
+    public string SpeedPreset { get; set; } = "balanced";
     public string WeightsFile { get; set; } = "";
     public string OptimizerFile { get; set; } = "";
+    public string? EmaWeightsFile { get; set; }
+    public string? BestWeightsFile { get; set; }
+    public int EmaSteps { get; set; }
+    public int BestEpoch { get; set; }
+    public double? BestValLoss { get; set; }
+    public double? BestValDice { get; set; }
+    public string? BestWeightSource { get; set; }
+    /// <summary>P1-1：訓練使用的損失模式（"focal_dice" 或 "focal_tversky"），續訓時保持一致。</summary>
+    public string LossMode { get; set; } = "focal_dice";
+    /// <summary>P1-1：Tversky Alpha（誤報權重）。</summary>
+    public double TverskyAlpha { get; set; } = 0.3;
+    /// <summary>P1-1：Tversky Beta（漏檢權重）。</summary>
+    public double TverskyBeta { get; set; } = 0.7;
+    /// <summary>P1-1：是否啟用像素級困難樣本挖掘。</summary>
+    public bool UsePixelOhem { get; set; }
+    /// <summary>P1-1：困難背景保留比例。</summary>
+    public double OhemTopKRatio { get; set; } = 0.25;
     public List<Training.TrainingCurvePoint> Curves { get; set; } = new();
 }
 
