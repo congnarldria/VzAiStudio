@@ -45,6 +45,19 @@ public partial class SegmentationCanvasControl : System.Windows.Controls.UserCon
     private readonly List<MaskPoint> _freehand = new();
     private AnnotationComponentInfo? _highlight;
 
+    // 智能標注筆劃顏色約定（與紅色缺陷遮罩明顯區分）：
+    // 「增加筆」（前景）＝亮綠色 #00E676 實線；「刪除筆」（背景）＝琥珀色 #F1C40F 虛線。
+    // 兩者都先畫一層半透明深色外框，讓筆劃在螺絲的亮面反光上仍然清楚。
+    private static readonly Brush SmartForegroundBrush = Freeze(new SolidColorBrush(Color.FromRgb(0x00, 0xE6, 0x76)));
+    private static readonly Brush SmartBackgroundBrush = Freeze(new SolidColorBrush(Color.FromRgb(0xF1, 0xC4, 0x0F)));
+    private static readonly Brush SmartOutlineBrush = Freeze(new SolidColorBrush(Color.FromArgb(0xB0, 0x00, 0x00, 0x00)));
+
+    private static Brush Freeze(Brush brush)
+    {
+        brush.Freeze();
+        return brush;
+    }
+
     public SegmentationCanvasControl()
     {
         InitializeComponent();
@@ -129,6 +142,7 @@ public partial class SegmentationCanvasControl : System.Windows.Controls.UserCon
             dc.DrawRectangle(null, pen, new Rect(_highlight.X, _highlight.Y, _highlight.Width, _highlight.Height));
         }
 
+        DrawSmartStrokes(dc);
         DrawPreview(dc);
         DrawBrushCursor(dc);
         dc.Pop();
@@ -151,17 +165,26 @@ public partial class SegmentationCanvasControl : System.Windows.Controls.UserCon
             dc.DrawGeometry(null, previewPen, geo);
         }
 
-        if (_freehand.Count > 1)
+        if (_freehand.Count > 0)
         {
-            var geo = new StreamGeometry();
-            using (var ctx = geo.Open())
+            if (Tool is SegmentationCanvasTool.SmartForeground or SegmentationCanvasTool.SmartBackground)
             {
-                ctx.BeginFigure(new Point(_freehand[0].X + 0.5, _freehand[0].Y + 0.5), false, false);
-                for (int i = 1; i < _freehand.Count; i++)
-                    ctx.LineTo(new Point(_freehand[i].X + 0.5, _freehand[i].Y + 0.5), true, false);
+                // 拖曳中的智能標注筆劃預覽，顏色與放開後保留的筆劃一致。
+                bool foreground = Tool == SegmentationCanvasTool.SmartForeground;
+                DrawSmartStroke(dc, _freehand, Math.Max(1, _editor?.BrushSize / 2 ?? 1), foreground);
             }
+            else if (_freehand.Count > 1)
+            {
+                var geo = new StreamGeometry();
+                using (var ctx = geo.Open())
+                {
+                    ctx.BeginFigure(new Point(_freehand[0].X + 0.5, _freehand[0].Y + 0.5), false, false);
+                    for (int i = 1; i < _freehand.Count; i++)
+                        ctx.LineTo(new Point(_freehand[i].X + 0.5, _freehand[i].Y + 0.5), true, false);
+                }
 
-            dc.DrawGeometry(null, previewPen, geo);
+                dc.DrawGeometry(null, previewPen, geo);
+            }
         }
 
         if (_drawing && Tool == SegmentationCanvasTool.TwoPointCircle)
@@ -175,6 +198,70 @@ public partial class SegmentationCanvasControl : System.Windows.Controls.UserCon
             dc.DrawRectangle(null, new Pen((Brush)FindResource("StatusOkBrush"), 1.2 / _zoom),
                 new Rect(roi.X, roi.Y, roi.Width, roi.Height));
         }
+    }
+
+    /// <summary>
+    /// 持續畫出已完成的智能標注筆劃，直到清除筆劃、套用智能標注或切換影像／視圖
+    /// （這些操作都會清空 <see cref="SegmentationEditorState.SmartStrokes"/> 並重新繫結畫布）。
+    /// </summary>
+    private void DrawSmartStrokes(DrawingContext dc)
+    {
+        if (_editor is null || _editor.SmartStrokes.Count == 0)
+            return;
+        foreach (var stroke in _editor.SmartStrokes)
+            DrawSmartStroke(dc, stroke.Points, Math.Max(1, stroke.Radius), stroke.Kind == SmartStrokeKind.Foreground);
+    }
+
+    private void DrawSmartStroke(DrawingContext dc, IReadOnlyList<MaskPoint> points, int radius, bool foreground)
+    {
+        if (points.Count == 0)
+            return;
+
+        // 線寬約等於筆劃實際影響範圍，並保證在畫面上至少約 2.5 像素，縮小檢視時也看得到。
+        double thickness = Math.Max(radius * 2.0, 2.5 / _zoom);
+        double outlineExtra = Math.Max(2.0 / _zoom, thickness * 0.35);
+        var colorBrush = foreground ? SmartForegroundBrush : SmartBackgroundBrush;
+
+        var outlinePen = new Pen(SmartOutlineBrush, thickness + outlineExtra)
+        {
+            StartLineCap = PenLineCap.Round,
+            EndLineCap = PenLineCap.Round,
+            LineJoin = PenLineJoin.Round
+        };
+        var colorPen = new Pen(colorBrush, thickness)
+        {
+            StartLineCap = PenLineCap.Round,
+            EndLineCap = PenLineCap.Round,
+            LineJoin = PenLineJoin.Round
+        };
+        if (!foreground)
+        {
+            // 刪除筆用虛線，和實線的增加筆、紅色缺陷遮罩區隔。
+            var dash = new DashStyle([2.0, 1.5], 0);
+            outlinePen.DashStyle = dash;
+            colorPen.DashStyle = dash;
+        }
+
+        if (points.Count == 1)
+        {
+            var center = new Point(points[0].X + 0.5, points[0].Y + 0.5);
+            double r = thickness / 2.0;
+            dc.DrawEllipse(null, outlinePen, center, r + outlineExtra / 2.0, r + outlineExtra / 2.0);
+            dc.DrawEllipse(colorBrush, null, center, r, r);
+            return;
+        }
+
+        var geo = new StreamGeometry();
+        using (var ctx = geo.Open())
+        {
+            ctx.BeginFigure(new Point(points[0].X + 0.5, points[0].Y + 0.5), false, false);
+            for (int i = 1; i < points.Count; i++)
+                ctx.LineTo(new Point(points[i].X + 0.5, points[i].Y + 0.5), true, false);
+        }
+
+        geo.Freeze();
+        dc.DrawGeometry(null, outlinePen, geo);
+        dc.DrawGeometry(null, colorPen, geo);
     }
 
     private void DrawBrushCursor(DrawingContext dc)
@@ -412,7 +499,9 @@ public partial class SegmentationCanvasControl : System.Windows.Controls.UserCon
                         Tool == SegmentationCanvasTool.SmartForeground ? SmartStrokeKind.Foreground : SmartStrokeKind.Background,
                         _freehand,
                         Math.Max(1, _editor.BrushSize / 2));
-                    StatusHint?.Invoke("已加入智能標注筆劃，請按「預覽」查看結果。");
+                    StatusHint?.Invoke(Tool == SegmentationCanvasTool.SmartForeground
+                        ? "已加入「增加筆」筆劃（綠色實線），請按「預覽智能標注」查看結果。"
+                        : "已加入「刪除筆」筆劃（琥珀色虛線），請按「預覽智能標注」查看結果。");
                 }
 
                 _freehand.Clear();

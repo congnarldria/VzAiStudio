@@ -10,6 +10,28 @@
         WindowStartupLocation="CenterOwner"
         Background="{StaticResource BgDeepBrush}"
         Foreground="{StaticResource TextPrimaryBrush}">
+    <Window.Resources>
+        <!-- 目前選取的圖層／繪圖工具按鈕：以強調藍外框與較亮底色標示，滑鼠移過時仍維持選取外觀。 -->
+        <Style x:Key="SegmentationActiveToolButtonStyle" TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
+            <Setter Property="Background" Value="{StaticResource BgPressedBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource AccentBlueBrush}" />
+            <Setter Property="BorderThickness" Value="2" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="3"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
     <DockPanel>
         <Border DockPanel.Dock="Top"
                 Background="{StaticResource BgPanelBrush}"
@@ -31,25 +53,25 @@
                 BorderThickness="0,0,0,1"
                 Padding="8,6">
             <WrapPanel>
-                <Button Content="缺陷標注" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding LayerDefectCommand}" />
-                <Button Content="重點學習區" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding LayerFocusCommand}" />
-                <Button Content="不學習區" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,8,4" Command="{Binding LayerIgnoreCommand}" />
-                <Button Content="圓形筆" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding ToolCommand}" CommandParameter="CircleBrush" />
-                <Button Content="方形筆" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding ToolCommand}" CommandParameter="SquareBrush" />
-                <Button Content="線形筆" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding ToolCommand}" CommandParameter="LineBrush" />
-                <Button Content="方形線筆" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding ToolCommand}" CommandParameter="SquareLineBrush" />
-                <Button Content="鋼筆填充" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding ToolCommand}" CommandParameter="PenFill" />
-                <Button Content="鉛筆填充" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding ToolCommand}" CommandParameter="PencilFill" />
-                <Button Content="兩點畫圓" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding ToolCommand}" CommandParameter="TwoPointCircle" />
-                <Button Content="魔術棒" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding ToolCommand}" CommandParameter="MagicWand" />
-                <Button Content="增加筆" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding ToolCommand}" CommandParameter="SmartForeground" />
-                <Button Content="刪除筆" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding ToolCommand}" CommandParameter="SmartBackground" />
-                <Button Content="橡皮擦" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding ToolCommand}" CommandParameter="Eraser" />
-                <Button Content="平移" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,8,4" Command="{Binding ToolCommand}" CommandParameter="Pan" />
+                <Button x:Name="LayerDefectButton" Content="缺陷標注" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding LayerDefectCommand}" />
+                <Button x:Name="LayerFocusButton" Content="重點學習區" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding LayerFocusCommand}" />
+                <Button x:Name="LayerIgnoreButton" Content="不學習區" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,8,4" Command="{Binding LayerIgnoreCommand}" />
+                <Button x:Name="ToolCircleBrushButton" Content="圓形筆" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding ToolCommand}" CommandParameter="CircleBrush" />
+                <Button x:Name="ToolSquareBrushButton" Content="方形筆" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding ToolCommand}" CommandParameter="SquareBrush" />
+                <Button x:Name="ToolLineBrushButton" Content="線形筆" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding ToolCommand}" CommandParameter="LineBrush" />
+                <Button x:Name="ToolSquareLineBrushButton" Content="方形線筆" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding ToolCommand}" CommandParameter="SquareLineBrush" />
+                <Button x:Name="ToolPenFillButton" Content="鋼筆填充" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding ToolCommand}" CommandParameter="PenFill" />
+                <Button x:Name="ToolPencilFillButton" Content="鉛筆填充" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding ToolCommand}" CommandParameter="PencilFill" />
+                <Button x:Name="ToolTwoPointCircleButton" Content="兩點畫圓" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding ToolCommand}" CommandParameter="TwoPointCircle" />
+                <Button x:Name="ToolMagicWandButton" Content="魔術棒" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding ToolCommand}" CommandParameter="MagicWand" />
+                <Button x:Name="ToolSmartForegroundButton" ToolTip="智能標注前景筆：在缺陷上畫幾筆，放開滑鼠後筆劃會以綠色實線留在畫布上，供「預覽智能標注」使用。這不是一般缺陷標注畫筆。" Content="增加筆" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding ToolCommand}" CommandParameter="SmartForeground" />
+                <Button x:Name="ToolSmartBackgroundButton" ToolTip="智能標注背景筆：在不是缺陷的地方畫幾筆，放開滑鼠後筆劃會以琥珀色虛線留在畫布上，告訴智能標注這些區域不要圈選。" Content="刪除筆" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding ToolCommand}" CommandParameter="SmartBackground" />
+                <Button x:Name="ToolEraserButton" Content="橡皮擦" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding ToolCommand}" CommandParameter="Eraser" />
+                <Button x:Name="ToolPanButton" Content="平移" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,8,4" Command="{Binding ToolCommand}" CommandParameter="Pan" />
                 <Button Content="反選" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding InvertCommand}" />
                 <Button Content="復原" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding UndoCommand}" />
                 <Button Content="重做" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,8,4" Command="{Binding RedoCommand}" />
-                <Button Content="保存" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,4,4" Command="{Binding SaveCommand}" />
+                <Button Content="保存" ToolTip="保存目前這張圖的缺陷標注（一般畫筆塗的紅色區域）。智能標注的預覽要先按「套用智能標注」寫入，再按這裡保存。" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,4,4" Command="{Binding SaveCommand}" />
                 <Button Content="保存並下一張" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding SaveAndNextCommand}" />
                 <Button Content="保存為 OK 並下一張" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding SaveOkAndNextCommand}" />
                 <Button Content="保存測試結果為標注" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Command="{Binding SaveTestResultCommand}" ToolTip="有推理結果時寫回標注；無結果時誠實提示" />
@@ -107,8 +129,8 @@
                     <TextBox Width="48" Text="{Binding MorphRadius}" Margin="0,0,6,0" ToolTip="正值膨脹、負值腐蝕" />
                     <CheckBox Content="方形結構元素" IsChecked="{Binding MorphSquare}" VerticalAlignment="Center" Margin="0,0,8,0" />
                     <Button Content="套用腐蝕膨脹" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,8,0" Command="{Binding MorphologyCommand}" />
-                    <Button Content="預覽智能標注" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,0" Command="{Binding PreviewSmartCommand}" />
-                    <Button Content="套用" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,4,0" Command="{Binding ApplySmartCommand}" />
+                    <Button Content="預覽智能標注" ToolTip="依上方「增加筆」（綠色實線）與「刪除筆」（琥珀色虛線）的筆劃產生智能標注預覽。一般畫筆塗的缺陷標注不會當成智能標注筆劃；預覽本身不會寫入標注。" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,0" Command="{Binding PreviewSmartCommand}" />
+                    <Button Content="套用智能標注" ToolTip="把智能標注預覽寫入目前圖層。這不是保存，寫入後仍要按上方「保存」才會存檔。" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,0" Command="{Binding ApplySmartCommand}" />
                     <Button Content="清除筆劃" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,8,0" Command="{Binding ClearSmartCommand}" />
                     <CheckBox Content="智能填孔" IsChecked="{Binding SmartFillHoles}" VerticalAlignment="Center" Margin="0,0,8,0" />
                     <CheckBox Content="平滑" IsChecked="{Binding SmartSmooth}" VerticalAlignment="Center" />

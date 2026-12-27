@@ -39,6 +39,9 @@ public sealed class OcrViewModel : ViewModelBase
 
     public event Action? RequestRefresh, RequestFit, RequestClose, RequestOpenTraining;
     public event Action<string, string>? RequestNotice;
+
+    /// <summary>「編輯」工具點到字元框時，請視窗詢問新的字元內容；回傳 null 表示取消。</summary>
+    public event Func<string, string?>? RequestText;
     public OcrEditorState Editor => _editor;
     public BitmapSource? CurrentBitmap => _bitmap;
     public string NodeTitle { get => _nodeTitle; set => SetProperty(ref _nodeTitle, value); }
@@ -90,9 +93,33 @@ public sealed class OcrViewModel : ViewModelBase
         var project = _session.ActiveProject!;
         _bitmap = _loader.LoadFullImage(ProjectService.ResolveImagePath(project.RootPath, project.Catalog.Images.First(i => i.Id == item.Id)));
         _editor = new OcrEditorState(_bitmap.PixelWidth, _bitmap.PixelHeight, _document.Palette);
-        _editor.Load(_session.Ocrs.LoadBoxes(project.RootPath, _nodeId, item.Id, ViewClipBuilder.FullViewId), new byte[_bitmap.PixelWidth * _bitmap.PixelHeight]);
+        // 先前這裡固定傳入全 0 的不學習遮罩，重新開啟後再按保存就會把已存的不學習區清成空白。
+        var ignore = _session.Ocrs.LoadIgnore(project.RootPath, _nodeId, item.Id, ViewClipBuilder.FullViewId, _bitmap.PixelWidth, _bitmap.PixelHeight);
+        _editor.Load(_session.Ocrs.LoadBoxes(project.RootPath, _nodeId, item.Id, ViewClipBuilder.FullViewId), ignore);
+        StatusText = $"已載入 {item.FileName}（{_bitmap.PixelWidth}×{_bitmap.PixelHeight}），字元框 {_editor.Boxes.Count}";
         RequestRefresh?.Invoke();
         RequestFit?.Invoke();
+    }
+
+    /// <summary>「編輯」工具：修改指定字元框的文字，並同步對應的字元類別。</summary>
+    public void EditBoxText(string boxId)
+    {
+        var box = _editor.Boxes.FirstOrDefault(b => b.Id == boxId);
+        if (box is null)
+            return;
+        var input = RequestText?.Invoke(box.Text);
+        if (input is null)
+            return;
+        var text = input.Trim();
+        if (text.Length == 0)
+        {
+            RequestNotice?.Invoke("編輯字元", "字元內容不可空白，這次沒有修改。");
+            return;
+        }
+
+        _editor.EditBox(box.Id, text: text);
+        StatusText = $"已將字元框改為「{text}」，請記得按「保存」。";
+        RequestRefresh?.Invoke();
     }
 
     private void SaveCurrent()

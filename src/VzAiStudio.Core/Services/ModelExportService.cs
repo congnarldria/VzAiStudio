@@ -43,7 +43,10 @@ public sealed class ModelExportService
         foreach (var file in Directory.GetFiles(source, "*", SearchOption.AllDirectories))
         {
             var relative = Path.GetRelativePath(source, file);
-            if (relative.StartsWith("train-cache", StringComparison.OrdinalIgnoreCase))
+            var firstSegment = relative.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)[0];
+            // 排除訓練暫存與專案內影像推理快取，避免匯出的模型封裝夾帶龐大的 .vzprd 快取檔。
+            if (string.Equals(firstSegment, "train-cache", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(firstSegment, StudioFormat.PredictionsFolderName, StringComparison.OrdinalIgnoreCase))
                 continue;
             var dest = Path.Combine(destinationDir, relative);
             Directory.CreateDirectory(Path.GetDirectoryName(dest)!);

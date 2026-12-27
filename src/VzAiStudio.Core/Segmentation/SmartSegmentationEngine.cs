@@ -10,6 +10,12 @@ public sealed class SmartSegmentationEngine : ISmartSegmentationProvider
     public const string AlgorithmDescription =
         "目前為純影像演算法智能標注（不依賴訓練模型）；後續第 7／8 階段訓練模型後可擴充模型輔助提案。";
 
+    /// <summary>分割標注視窗提示列顯示的智能標注使用步驟與顏色約定。</summary>
+    public const string UsageHint =
+        "智能標注：先用上方「增加筆」／「刪除筆」標記前景與背景，再按「預覽智能標注」與「套用智能標注」；" +
+        "增加筆筆劃顯示為綠色實線，刪除筆筆劃顯示為琥珀色虛線。套用後仍需按上方「保存」才會存檔。" +
+        AlgorithmDescription;
+
     public string Description => AlgorithmDescription;
     public bool RequiresTrainedModel => false;
 
@@ -29,7 +35,7 @@ public sealed class SmartSegmentationEngine : ISmartSegmentationProvider
             return new SmartSegmentationPreview
             {
                 Success = false,
-                Message = "請先用增加工具筆標記要圈選的缺陷區域。",
+                Message = "請先用上方工具列的「增加筆」在缺陷上畫幾筆（一般畫筆塗的缺陷標注不會當成智能標注筆劃），再按「預覽智能標注」。",
                 Width = image.Width,
                 Height = image.Height,
                 Mask = new byte[image.Width * image.Height]

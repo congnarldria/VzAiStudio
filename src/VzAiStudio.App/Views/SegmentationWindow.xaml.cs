@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using VzAiStudio.App.Controls;
 using VzAiStudio.App.ViewModels;
+using VzAiStudio.Core.Segmentation;
 using VzAiStudio.Core.Services;
 
 namespace VzAiStudio.App.Views;
@@ -66,11 +67,19 @@ public partial class SegmentationWindow : Window
                 SegmentationCanvasToolKind.Pan => SegmentationCanvasTool.Pan,
                 _ => SegmentationCanvasTool.CircleBrush
             };
-            _vm.StatusText = "目前工具：" + tool;
+            _vm.StatusText = "目前工具：" + SegmentationToolDisplayNames.GetDisplayName(tool.ToString());
+            UpdateToolHighlight();
         };
         Canvas.DocumentEdited += () => _vm.NotifyCanvasEdited();
         Canvas.StatusHint += hint => _vm.StatusText = hint;
-        Loaded += (_, _) => RefreshCanvas();
+        Loaded += (_, _) =>
+        {
+            // 事件都接好之後才載入第一張圖，確保需要詢問時會跳出三選一對話框。
+            _vm.LoadInitialImage();
+            RefreshCanvas();
+            // 開啟視窗時預設工具為「圓形筆」、預設圖層為「缺陷標注」，立即標示出來。
+            UpdateToolHighlight();
+        };
         PreviewKeyDown += OnPreviewKeyDown;
     }
 
@@ -78,6 +87,36 @@ public partial class SegmentationWindow : Window
     {
         Canvas.OverlayOpacity = _vm.OverlayOpacity;
         Canvas.Bind(_vm.Editor, _vm.CurrentBitmap, _vm.Highlight);
+        UpdateToolHighlight();
+    }
+
+    /// <summary>把目前選取的圖層與繪圖工具按鈕換成醒目的選取樣式，其餘按鈕恢復次要樣式。</summary>
+    private void UpdateToolHighlight()
+    {
+        var normal = (Style)FindResource("SubtleButtonStyle");
+        var active = (Style)FindResource("SegmentationActiveToolButtonStyle");
+
+        LayerDefectButton.Style = _vm.CurrentLayer == AnnotationLayerType.Defect ? active : normal;
+        LayerFocusButton.Style = _vm.CurrentLayer == AnnotationLayerType.FocusLearning ? active : normal;
+        LayerIgnoreButton.Style = _vm.CurrentLayer == AnnotationLayerType.Ignore ? active : normal;
+
+        (Button Button, SegmentationCanvasTool Tool)[] tools =
+        [
+            (ToolCircleBrushButton, SegmentationCanvasTool.CircleBrush),
+            (ToolSquareBrushButton, SegmentationCanvasTool.SquareBrush),
+            (ToolLineBrushButton, SegmentationCanvasTool.LineBrush),
+            (ToolSquareLineBrushButton, SegmentationCanvasTool.SquareLineBrush),
+            (ToolPenFillButton, SegmentationCanvasTool.PenFill),
+            (ToolPencilFillButton, SegmentationCanvasTool.PencilFill),
+            (ToolTwoPointCircleButton, SegmentationCanvasTool.TwoPointCircle),
+            (ToolMagicWandButton, SegmentationCanvasTool.MagicWand),
+            (ToolSmartForegroundButton, SegmentationCanvasTool.SmartForeground),
+            (ToolSmartBackgroundButton, SegmentationCanvasTool.SmartBackground),
+            (ToolEraserButton, SegmentationCanvasTool.Eraser),
+            (ToolPanButton, SegmentationCanvasTool.Pan)
+        ];
+        foreach (var (button, tool) in tools)
+            button.Style = Canvas.Tool == tool ? active : normal;
     }
 
     private void OnLabelDoubleClick(object sender, MouseButtonEventArgs e)

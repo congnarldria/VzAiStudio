@@ -79,17 +79,20 @@ public partial class LocationCanvasControl : System.Windows.Controls.UserControl
             var color = ParseColor(cls?.Color ?? _editor.Palette.DrawingColor);
             var pen = new Pen(new SolidColorBrush(color), Math.Max(0.8, _editor.Palette.StrokeWidth / Math.Max(0.2, _zoom)));
             pen.Freeze();
-            double s = Math.Max(2, p.Width);
-            dc.DrawRectangle(null, pen, new Rect(p.X - s / 2, p.Y - s / 2, s, s));
-        }
-
-        foreach (var box in _editor.Boxes)
-        {
-            var pen = new Pen(new SolidColorBrush(ParseColor(_editor.Palette.DrawingColor)), 1.2);
-            pen.Freeze();
-            dc.PushTransform(new RotateTransform(box.AngleDeg, box.Cx, box.Cy));
-            dc.DrawRectangle(null, pen, new Rect(box.Cx - box.Width / 2, box.Cy - box.Height / 2, box.Width, box.Height));
-            dc.Pop();
+            // 快速定位產生的關鍵點會記錄寬、高與角度；重新載入後 Boxes 清單是空的，
+            // 所以這裡直接依關鍵點資料畫旋轉框，避免重開後角度消失、只剩正方形。
+            double w = Math.Max(2, p.Width);
+            double h = Math.Max(2, p.Height > 0 ? p.Height : p.Width);
+            if (Math.Abs(p.AngleDeg) > 1e-6)
+            {
+                dc.PushTransform(new RotateTransform(p.AngleDeg, p.X, p.Y));
+                dc.DrawRectangle(null, pen, new Rect(p.X - w / 2, p.Y - h / 2, w, h));
+                dc.Pop();
+            }
+            else
+            {
+                dc.DrawRectangle(null, pen, new Rect(p.X - w / 2, p.Y - h / 2, w, h));
+            }
         }
 
         dc.Pop();

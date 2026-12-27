@@ -28,7 +28,8 @@ if (parsed.Probe || (!parsed.Synthetic && string.IsNullOrWhiteSpace(parsed.Proje
     var hw = runner.ProbeHardware();
     if (parsed.Json)
     {
-        Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(hw, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+        // --json 且後面還會輸出推理結果時，探測 JSON 改寫到標準錯誤，讓標準輸出只剩一份 JSON。
+        SdkSampleConsole.ProbeJsonWriter(parsed).WriteLine(System.Text.Json.JsonSerializer.Serialize(hw, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
     }
     else
     {
@@ -54,17 +55,17 @@ try
         tempRoot = Path.Combine(Path.GetTempPath(), "VzAiStudioSdkSample", Guid.NewGuid().ToString("N"));
         var project = VzSyntheticDemo.CreateProject(tempRoot, "合成示範");
         runner.LoadProject(project);
-        Console.WriteLine("已建立合成示範專案：" + project);
+        SdkSampleConsole.WriteStatus(parsed.Json, "已建立合成示範專案：" + project);
     }
     else if (!string.IsNullOrWhiteSpace(parsed.Package))
     {
         runner.LoadModelPackage(parsed.Package);
-        Console.WriteLine("已載入模型封裝：" + parsed.Package);
+        SdkSampleConsole.WriteStatus(parsed.Json, "已載入模型封裝：" + parsed.Package);
     }
     else if (!string.IsNullOrWhiteSpace(parsed.Project))
     {
         runner.LoadProject(parsed.Project);
-        Console.WriteLine("已載入專案：" + parsed.Project);
+        SdkSampleConsole.WriteStatus(parsed.Json, "已載入專案：" + parsed.Project);
     }
     else
     {
@@ -76,13 +77,13 @@ try
     if (!string.IsNullOrWhiteSpace(parsed.Image))
     {
         image = VzImageInput.FromFile(parsed.Image);
-        Console.WriteLine($"已用 FromFile 載入影像：{parsed.Image}（{image.Width}×{image.Height}，通道 {image.Channels}）");
+        SdkSampleConsole.WriteStatus(parsed.Json, $"已用 FromFile 載入影像：{parsed.Image}（{image.Width}×{image.Height}，通道 {image.Channels}）");
         if (parsed.Raw)
         {
             var raw = image.Channels == 1
                 ? VzImageInput.FromRawPixels(ToGray(image), image.Width, image.Height, 1)
                 : VzImageInput.FromRawPixels(image.Rgb, image.Width, image.Height, 3);
-            Console.WriteLine("已再用 FromRawPixels 建立同一張圖的原始緩衝區輸入。");
+            SdkSampleConsole.WriteStatus(parsed.Json, "已再用 FromRawPixels 建立同一張圖的原始緩衝區輸入。");
             image = raw;
         }
     }
@@ -91,16 +92,16 @@ try
         var bmp = Path.Combine(tempRoot!, "合成測試圖.bmp");
         VzSyntheticDemo.WriteNgBitmap(bmp);
         var fromFile = VzImageInput.FromFile(bmp);
-        Console.WriteLine($"合成圖 FromFile：{bmp}（{fromFile.Width}×{fromFile.Height}）");
+        SdkSampleConsole.WriteStatus(parsed.Json, $"合成圖 FromFile：{bmp}（{fromFile.Width}×{fromFile.Height}）");
         image = parsed.Raw
             ? VzImageInput.FromRawPixels(fromFile.Rgb, fromFile.Width, fromFile.Height, 3)
             : fromFile;
         if (parsed.Raw)
-            Console.WriteLine("合成圖已改走 FromRawPixels。");
+            SdkSampleConsole.WriteStatus(parsed.Json, "合成圖已改走 FromRawPixels。");
         else
         {
             var rawDemo = VzImageInput.FromRawPixels(fromFile.Rgb, fromFile.Width, fromFile.Height, 3);
-            Console.WriteLine($"同時示範 FromRawPixels：{rawDemo.Width}×{rawDemo.Height}，通道 {rawDemo.Channels}");
+            SdkSampleConsole.WriteStatus(parsed.Json, $"同時示範 FromRawPixels：{rawDemo.Width}×{rawDemo.Height}，通道 {rawDemo.Channels}");
         }
     }
     else

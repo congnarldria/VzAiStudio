@@ -167,6 +167,20 @@ public sealed class OcrService
         return File.Exists(path) ? JsonFileStore.Read<OcrBoxFile>(path, "OCR 字元檔").Boxes ?? [] : [];
     }
 
+    /// <summary>讀取 OCR 不學習遮罩；沒有檔案或尺寸不符時回傳全 0，不會改動原檔。</summary>
+    public byte[] LoadIgnore(string projectRoot, string nodeId, string imageId, string viewId, int width, int height)
+    {
+        var dest = new byte[Math.Max(0, width * height)];
+        var dir = Path.Combine(LocationService.NodeDir(projectRoot, nodeId), "masks", SegmentationService.ValidateId(imageId, "影像識別碼"));
+        var path = PathGuard.ResolveInside(dir, SegmentationService.ValidateId(viewId, "視圖識別碼") + StudioFormat.IgnoreMaskSuffix, "不學習遮罩檔名");
+        if (!File.Exists(path) || dest.Length == 0)
+            return dest;
+        var decoded = MaskRleCodec.DecodeBytes(File.ReadAllBytes(path), out var w, out var h);
+        if (w == width && h == height && decoded.Length >= dest.Length)
+            Buffer.BlockCopy(decoded, 0, dest, 0, dest.Length);
+        return dest;
+    }
+
     public void SaveView(string projectRoot, OcrAnnotationDocument document, string imageId, string viewId, int width, int height, IReadOnlyList<OcrCharBox> boxes, byte[] ignore, OcrImageStatus? forced = null)
     {
         var dir = Path.Combine(LocationService.NodeDir(projectRoot, document.NodeId), "chars", imageId);

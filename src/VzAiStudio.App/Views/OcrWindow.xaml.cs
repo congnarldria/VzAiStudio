@@ -19,6 +19,13 @@ public partial class OcrWindow : Window
         _vm.RequestOpenTraining += () => new OcrTrainingWindow(session, nodeId) { Owner = this }.ShowDialog();
         _vm.RequestNotice += (t, m) => new NoticeDialog(t, m, false) { Owner = this }.ShowDialog();
         Canvas.DocumentEdited += () => _vm.NotifyCanvasEdited();
+        Canvas.StatusHint += hint => _vm.StatusText = hint;
+        Canvas.EditBoxRequested += id => _vm.EditBoxText(id);
+        _vm.RequestText += current =>
+        {
+            var dlg = new TextInputDialog("編輯字元", "請輸入這個字元框的正確內容", current) { Owner = this };
+            return dlg.ShowDialog() == true ? dlg.Value : null;
+        };
         Loaded += (_, _) => { Canvas.Tool = _vm.CurrentTool; Canvas.Bind(_vm.Editor, _vm.CurrentBitmap); };
     }
 }

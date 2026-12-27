@@ -397,4 +397,38 @@ public sealed class Phase14ToolsTests
             Assert.InRange(p.Y, 0, 80);
         });
     }
+
+    [Fact]
+    public void ModelExport_ExcludesPredictionCachesAndTrainCache()
+    {
+        using var tmp = new TempWorkspace();
+        tmp.CreateWorkspaceFolder();
+        var project = tmp.Session.CreateProject("模型匯出過濾測試");
+        var flow = new FlowEditorState(project.Flow);
+        flow.AddNode("segment", flow.Document.Nodes[0].Id);
+        project.Flow = flow.Document;
+        tmp.Session.SaveActiveProjectFlow();
+        var node = project.Flow.Nodes.First(n => n.TypeId == "segment");
+
+        var modelDir = Path.Combine(project.RootPath, StudioFormat.ModelsFolderName, node.Id);
+        var predDir = Path.Combine(modelDir, StudioFormat.PredictionsFolderName);
+        var cacheDir = Path.Combine(modelDir, "train-cache");
+        Directory.CreateDirectory(predDir);
+        Directory.CreateDirectory(cacheDir);
+        File.WriteAllText(Path.Combine(modelDir, "model.vzseg.pt"), "weights");
+        File.WriteAllText(Path.Combine(modelDir, StudioFormat.ModelMetaFileName), "{\"architecture\":\"SmallDefect\"}");
+        File.WriteAllText(Path.Combine(predDir, "img01" + StudioFormat.PredictionCacheSuffix), "cached-prob-map");
+        File.WriteAllText(Path.Combine(cacheDir, "sample01.bin"), "train-temp");
+
+        var dest = Path.Combine(tmp.Root, "export-clean");
+        tmp.Session.ModelExport.Export(project, node.Id, node.TypeId, node.DisplayName, dest);
+        var manifest = tmp.Session.ModelExport.ReadManifest(dest);
+
+        Assert.Contains("model.vzseg.pt", manifest.Files);
+        Assert.Contains(StudioFormat.ModelMetaFileName, manifest.Files);
+        Assert.DoesNotContain(manifest.Files, f => f.StartsWith(StudioFormat.PredictionsFolderName + "/", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(manifest.Files, f => f.StartsWith("train-cache/", StringComparison.OrdinalIgnoreCase));
+        Assert.False(Directory.Exists(Path.Combine(dest, StudioFormat.PredictionsFolderName)));
+        Assert.False(Directory.Exists(Path.Combine(dest, "train-cache")));
+    }
 }

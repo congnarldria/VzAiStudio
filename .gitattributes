@@ -1,0 +1,23 @@
+# VzAiStudio 換行規則
+# 儲存庫內的文字檔一律以 LF 保存；這裡讓 Git 自動判斷文字檔並正規化換行，
+# 避免 Windows 工作目錄是 CRLF、儲存庫是 LF 時，git status 冒出大量「只有換行不同」的假修改。
+# 注意：加入本檔不會改寫既有工作目錄的檔案，只影響之後的比對、提交與取出。
+
+# 文字檔自動判斷，取出時統一為 LF
+* text=auto eol=lf
+
+# 二進位檔：不做任何換行轉換
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
+*.bmp binary
+*.gif binary
+*.pt binary
+*.dll binary
+*.exe binary
+*.lib binary
+*.pdb binary
+*.zip binary
+*.vzrle binary
+*.vzmsk binary

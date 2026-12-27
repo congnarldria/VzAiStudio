@@ -36,6 +36,12 @@ public partial class OcrCanvasControl : System.Windows.Controls.UserControl
     }
 
     public event Action? DocumentEdited;
+
+    /// <summary>「編輯」工具點到某個字元框時觸發，參數為字元框 Id。</summary>
+    public event Action<string>? EditBoxRequested;
+
+    /// <summary>「編輯」工具點在空白處時的提示。</summary>
+    public event Action<string>? StatusHint;
     public OcrTool Tool { get; set; } = OcrTool.FreeBox;
 
     public void Bind(OcrEditorState editor, BitmapSource? image)
@@ -104,6 +110,17 @@ public partial class OcrCanvasControl : System.Windows.Controls.UserControl
 
         if (_editor is null)
             return;
+        if (Tool == OcrTool.Edit)
+        {
+            // 編輯工具只選取既有字元框，不會再新增框。
+            var hit = _editor.Boxes.LastOrDefault(b => img.X >= b.X && img.X <= b.X + b.Width && img.Y >= b.Y && img.Y <= b.Y + b.Height);
+            if (hit is null)
+                StatusHint?.Invoke("編輯：請點選要修改的字元框。");
+            else
+                EditBoxRequested?.Invoke(hit.Id);
+            return;
+        }
+
         if (Tool == OcrTool.StandardBox)
         {
             _editor.AddStandardBox(img.X, img.Y);
@@ -152,8 +169,10 @@ public partial class OcrCanvasControl : System.Windows.Controls.UserControl
         var img = ToImage(e.GetPosition(this));
         if (Tool == OcrTool.QuickLabel)
             _editor.BeginQuickBox(_start.X, _start.Y, img.X, img.Y);
-        else
+        else if (Tool == OcrTool.FreeBox)
             _editor.AddFreeBox(_start.X, _start.Y, img.X, img.Y);
+        else
+            return; // 其他工具拖曳不新增字元框
         DocumentEdited?.Invoke();
         InvalidateVisual();
     }

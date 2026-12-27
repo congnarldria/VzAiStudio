@@ -47,7 +47,7 @@ public sealed class SegmentationViewModel : ViewModelBase
     private string _drawingColor = "#FFFFFF";
     private string _filterClassId = "";
     private int _filterCollectionIndex;
-    private string _smartHint = SmartSegmentationEngine.AlgorithmDescription;
+    private string _smartHint = SmartSegmentationEngine.UsageHint;
     private AnnotationComponentInfo? _highlight;
 
     // ── VZA-9：畫布載入狀態追蹤 ──
@@ -74,8 +74,9 @@ public sealed class SegmentationViewModel : ViewModelBase
         BindCommands();
         ReloadLabels();
         ReloadImageList();
-        if (Images.Count > 0)
-            SelectedImage = Images[0];
+        // 不在建構式載入第一張圖：此時視窗還沒接上 RequestMaskChoice，
+        // 若第一張圖遇到遮罩尺寸不符或上游視圖幾何改變，三選一對話框不會出現，只會默默變成「僅先檢視」。
+        // 改由視窗在接好事件後呼叫 LoadInitialImage()。
     }
 
     public event Action? RequestRefresh;
@@ -109,6 +110,9 @@ public sealed class SegmentationViewModel : ViewModelBase
     public SegmentationEditorState Editor => _editor;
     public BitmapSource? CurrentBitmap { get => _currentBitmap; private set => SetProperty(ref _currentBitmap, value); }
     public AnnotationComponentInfo? Highlight => _highlight;
+
+    /// <summary>目前編輯中的圖層，供工具列標示選取的圖層按鈕。</summary>
+    public AnnotationLayerType CurrentLayer => _layer;
     public string NodeTitle { get => _nodeTitle; private set => SetProperty(ref _nodeTitle, value); }
     public string StatusText { get => _statusText; set => SetProperty(ref _statusText, value); }
     public string SmartHint { get => _smartHint; private set => SetProperty(ref _smartHint, value); }
@@ -301,6 +305,13 @@ public sealed class SegmentationViewModel : ViewModelBase
             _editor.EraseOnlyClassId = _eraseOnlyClassId;
             OnPropertyChanged();
         }
+    }
+
+    /// <summary>載入第一張圖。必須在視窗接上 RequestMaskChoice 之後呼叫，三選一對話框才會真的出現。</summary>
+    public void LoadInitialImage()
+    {
+        if (SelectedImage is null && Images.Count > 0)
+            SelectedImage = Images[0];
     }
 
     public void NotifyCanvasEdited()

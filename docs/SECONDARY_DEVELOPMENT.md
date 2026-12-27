@@ -158,7 +158,7 @@ dotnet run --project samples/VzAiStudio.SdkSample -- --synthetic --device cpu --
 - `--image <圖檔路徑>` 或 `--synthetic`
 - `--device auto|cuda|cpu`
 - `--max-gpu 0|1`
-- `--json`：輸出結構化 JSON
+- `--json`：輸出結構化 JSON。此時標準輸出（stdout）只會有一份合法 JSON，原本的中文狀態說明（例如「已建立合成示範專案」）會改寫到標準錯誤（stderr），方便其他程式直接解析；沒有 `--json` 時，人類可讀輸出仍維持在標準輸出。
 - `--raw`：改走 `FromRawPixels`
 
 範例會同時示範 `FromFile` 與 `FromRawPixels`，並在無顯卡時印出自動改用 CPU 的說明。
