@@ -47,6 +47,12 @@ public partial class MainWindow : Window
             dlg.ShowDialog();
         };
 
+        _vm.RequestShowImageProperties += (body, path) =>
+        {
+            var props = new ImagePropertiesDialog(body, path) { Owner = this };
+            props.ShowDialog();
+        };
+
         _vm.RequestShowInfo += (title, body) =>
         {
             var dlg = new InfoDialog(title, body) { Owner = this };
@@ -234,6 +240,8 @@ public partial class MainWindow : Window
         FlowCanvas.RequestDeletePair += OnDeleteFlowPair;
         FlowCanvas.RequestOpenShell += OnOpenNodeShell;
         FlowCanvas.RequestOpenTraining += OnOpenSegmentationTraining;
+        FlowCanvas.RequestNodeProperties += OnShowFlowNodeProperties;
+        FlowCanvas.RequestManageTrainingSet += OnManageFlowNodeTrainingSet;
         FlowCanvas.RequestConnect += (from, to) => _vm.HandleFlowConnect(from, to);
         FlowCanvas.RequestUndo += () => _vm.UndoFlow();
         FlowCanvas.RequestRedo += () => _vm.RedoFlow();
@@ -458,6 +466,58 @@ public partial class MainWindow : Window
         dlg.ShowDialog();
     }
 
+
+    private void OnShowFlowNodeProperties(string nodeId)
+    {
+        if (!_vm.HasOpenProject || _vm.Session.ActiveProject is null)
+        {
+            new NoticeDialog("節點內容／屬性", "請先開啟或建立專案。", isError: true) { Owner = this }.ShowDialog();
+            return;
+        }
+
+        try
+        {
+            var text = VzAiStudio.Core.Diagnostics.StudioContextSummaryService.DescribeNode(
+                _vm.Session.ActiveProject,
+                _vm.FlowEditor.Document,
+                nodeId);
+            _vm.Session.Logs.Info("查看節點內容：節點 " + nodeId);
+            new InfoDialog("節點內容／屬性", text) { Owner = this }.ShowDialog();
+        }
+        catch (Exception ex)
+        {
+            _vm.Session.Logs.Error("節點內容／屬性", ex.Message, ex);
+            new NoticeDialog("節點內容／屬性", ex.Message, isError: true) { Owner = this }.ShowDialog();
+        }
+    }
+
+    private void OnManageFlowNodeTrainingSet(string nodeId)
+    {
+        if (!_vm.HasOpenProject || _vm.Session.ActiveProject is null)
+        {
+            new NoticeDialog("管理訓練集", "請先開啟或建立專案。", isError: true) { Owner = this }.ShowDialog();
+            return;
+        }
+
+        var node = _vm.FindFlowNode(nodeId);
+        if (node is null || !VzAiStudio.Core.Diagnostics.StudioContextSummaryService.IsTrainableNode(node.TypeId))
+        {
+            new NoticeDialog("管理訓練集", "這個節點沒有訓練集／測試集劃分。", isError: true) { Owner = this }.ShowDialog();
+            return;
+        }
+
+        try
+        {
+            _vm.Session.Logs.Info("開啟管理訓練集：節點 " + node.Id + "（" + node.DisplayName + "，" + node.TypeId + "）");
+            var dlg = new TrainingSetManagerDialog(_vm.Session.ActiveProject, node.Id, node.DisplayName) { Owner = this };
+            dlg.ShowDialog();
+        }
+        catch (Exception ex)
+        {
+            _vm.Session.Logs.Error("管理訓練集", ex.Message, ex);
+            new NoticeDialog("管理訓練集", ex.Message, isError: true) { Owner = this }.ShowDialog();
+        }
+    }
     private void OnOpenSegmentationTraining(string nodeId)
     {
         if (!_vm.HasOpenProject || _vm.Session.ActiveProject is null)

@@ -521,8 +521,15 @@ public sealed partial class MainViewModel : ViewModelBase
 
     public string? TryOpenProject(string folder) => CaptureError(() =>
     {
+        var previousName = _session.ActiveProject?.Document.Name;
+        var previousPath = _session.ActiveProject?.RootPath;
         _session.OpenProject(folder);
         ReloadActiveProjectViews();
+        var opened = _session.ActiveProject;
+        if (!string.IsNullOrWhiteSpace(previousPath) && !string.Equals(previousPath, opened?.RootPath, StringComparison.OrdinalIgnoreCase))
+            _session.Logs.Info("切換工程：" + previousName + "（" + previousPath + "）→ " + opened?.Document.Name + "（" + opened?.RootPath + "）");
+        else
+            _session.Logs.Info("開啟工程：" + opened?.Document.Name + "（" + opened?.RootPath + "）");
         StatusMessage = $"已開啟專案：{_session.ActiveProject!.Document.Name}";
         EnterWorkspace();
         MaybeWarnPendingRollback();
@@ -532,6 +539,7 @@ public sealed partial class MainViewModel : ViewModelBase
     {
         _session.CreateProject(name, notes);
         ReloadActiveProjectViews();
+        _session.Logs.Info("新建並開啟工程：" + _session.ActiveProject?.Document.Name + "（" + _session.ActiveProject?.RootPath + "）");
         StatusMessage = $"已新建並開啟專案：{_session.ActiveProject!.Document.Name}";
         EnterWorkspace();
     });
@@ -746,7 +754,10 @@ public sealed partial class MainViewModel : ViewModelBase
     {
         RunStudio(() =>
         {
+            var closingName = _session.ActiveProject?.Document.Name;
+            var closingPath = _session.ActiveProject?.RootPath;
             _session.CloseCurrentProject();
+            _session.Logs.Info("關閉工程：" + closingName + "（" + closingPath + "）");
             if (HasOpenProject)
                 ReloadActiveProjectViews();
             else
@@ -767,6 +778,7 @@ public sealed partial class MainViewModel : ViewModelBase
         RunStudio(() =>
         {
             _session.CloseAllProjects();
+            _session.Logs.Info("關閉所有工程。");
             ClearGalleryInternal();
             ReloadFlowFromSession();
             RefreshProjectUi();
@@ -906,8 +918,11 @@ public sealed partial class MainViewModel : ViewModelBase
     {
         RunStudio(() =>
         {
+            var beforeName = _session.ActiveProject?.Document.Name;
+            var beforePath = _session.ActiveProject?.RootPath;
             _session.SetActiveProjectById(projectId);
             ReloadActiveProjectViews();
+            _session.Logs.Info("切換工程：" + beforeName + "（" + beforePath + "）→ " + _session.ActiveProject?.Document.Name + "（" + _session.ActiveProject?.RootPath + "）");
             StatusMessage = $"已切換目前工程：{_session.ActiveProject!.Document.Name}";
             MaybeWarnPendingRollback();
         });

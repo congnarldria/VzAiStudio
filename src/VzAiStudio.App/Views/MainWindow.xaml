@@ -602,15 +602,16 @@
                                     </MenuItem>
                                     <Separator />
                                     <MenuItem Header="設為專案縮圖" Command="{Binding SetProjectThumbnailFromSelectionCommand}" />
-                                    <MenuItem Header="在檔案總管中顯示" Command="{Binding RevealInExplorerCommand}" />
+                                    <MenuItem Header="開啟檔案所在資料夾" Command="{Binding RevealInExplorerCommand}" />
                                     <MenuItem Header="複製檔名" Command="{Binding CopyFileNameCommand}" />
                                     <MenuItem Header="複製完整路徑" Command="{Binding CopyFullPathCommand}" />
                                     <Separator />
                                     <MenuItem Header="匯出選取影像..." Command="{Binding ExportSelectedImagesCommand}" />
-                                    <MenuItem Header="從專案移除..." Command="{Binding RemoveSelectedImagesCommand}" />
-                                    <MenuItem Header="檢視影像詳細資訊" Command="{Binding ShowSelectedImageDetailsCommand}" />
+                                    <MenuItem Header="刪除影像..." Command="{Binding RemoveSelectedImagesCommand}" />
+                                    <MenuItem Header="影像內容／屬性" Command="{Binding ShowSelectedImageDetailsCommand}" />
                                     <Separator />
-                                    <MenuItem Header="加入訓練集" Command="{Binding AddSelectedImagesToTrainSetCommand}" />
+                                    <MenuItem Header="設為訓練集" Command="{Binding AddSelectedImagesToTrainSetCommand}" />
+                                    <MenuItem Header="設為測試集" Command="{Binding SetSelectedImagesAsTestSetCommand}" />
                                     <MenuItem Header="標注" Command="{Binding AnnotateSelectedImagesCommand}" />
                                     <MenuItem Header="送入工廠模式" Command="{Binding SendToFactoryCommand}" />
                                 </ContextMenu>

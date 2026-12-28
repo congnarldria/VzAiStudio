@@ -30,4 +30,14 @@
     <ProjectReference Include="..\..\src\VzAiStudio.Runtime\VzAiStudio.Runtime.csproj" />
   </ItemGroup>
 
+  <!-- dotnet clean 會清掉測試輸出目錄裡手動放入的原生 DLL；建置時若找得到就自動複製回來。 -->
+  <Target Name="CopyVzAiStudioNativeDll" AfterTargets="Build">
+    <PropertyGroup>
+      <_VzNativeDll Condition="Exists('$(MSBuildThisFileDirectory)..\..\src\VzAiStudio.App\bin\$(Configuration)\net10.0-windows\VzAiStudio.Native.dll')">$(MSBuildThisFileDirectory)..\..\src\VzAiStudio.App\bin\$(Configuration)\net10.0-windows\VzAiStudio.Native.dll</_VzNativeDll>
+      <_VzNativeDll Condition="'$(_VzNativeDll)' == '' and Exists('D:\third_party\vz-native-build\Release\VzAiStudio.Native.dll')">D:\third_party\vz-native-build\Release\VzAiStudio.Native.dll</_VzNativeDll>
+      <_VzNativeDll Condition="'$(_VzNativeDll)' == '' and Exists('D:\third_party\vz-native-build\Debug\VzAiStudio.Native.dll')">D:\third_party\vz-native-build\Debug\VzAiStudio.Native.dll</_VzNativeDll>
+    </PropertyGroup>
+    <Copy SourceFiles="$(_VzNativeDll)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" Condition="'$(_VzNativeDll)' != '' and '$(OutDir)' != ''" />
+  </Target>
+
 </Project>

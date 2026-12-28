@@ -1121,6 +1121,7 @@ public sealed partial class SegmentationViewModel : ViewModelBase
             }
 
             _session.Segmentations.SaveCanvas(project.RootPath, _document, persistImageId, persistViewId, _editor.Canvas);
+            _session.Logs.Info("分割標注存檔（離開或切換時自動保存）：節點 " + _nodeId + "，影像 " + persistImageId + "，視圖 " + persistViewId);
             if (_loadedViewGeometry is not null)
                 _session.Segmentations.SetViewGeometry(project.RootPath, _document, persistImageId, persistViewId, _loadedViewGeometry);
         }
@@ -1163,10 +1164,12 @@ public sealed partial class SegmentationViewModel : ViewModelBase
             else if (asOk)
             {
                 _session.Segmentations.SaveAsOk(project.RootPath, _document, imageId, viewId, _editor.Canvas);
+                _session.Logs.Info("分割標注存檔（保存為 OK）：節點 " + _nodeId + "，影像 " + imageId + "，視圖 " + viewId);
             }
             else
             {
                 _session.Segmentations.SaveCanvas(project.RootPath, _document, imageId, viewId, _editor.Canvas);
+                _session.Logs.Info("分割標注存檔：節點 " + _nodeId + "，影像 " + imageId + "，視圖 " + viewId);
             }
 
             if (_loadedViewGeometry is not null)

@@ -83,6 +83,11 @@ public sealed partial class MainViewModel
     {
         _flowEditor.SelectedNodeId = string.IsNullOrWhiteSpace(nodeId) ? null : nodeId;
         RefreshFlowSummary();
+        if (!string.IsNullOrWhiteSpace(_flowEditor.SelectedNodeId))
+        {
+            var node = FlowGraph.FindNode(_flowEditor.Document, _flowEditor.SelectedNodeId);
+            _session.Logs.Info("點選流程節點：" + _flowEditor.SelectedNodeId + "（" + (node?.DisplayName ?? "") + "，類型 " + (node?.TypeId ?? "") + "）");
+        }
     }
 
     public void HandleFlowConnect(string fromNodeId, string toNodeId)

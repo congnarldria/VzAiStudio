@@ -78,6 +78,7 @@ public sealed partial class MainViewModel
             return;
         }
 
+        _session.Logs.Info("開啟綜合判定：節點 " + FindJudgmentNodeId());
         RequestOpenJudgmentWorkbench?.Invoke();
     }
 
@@ -112,11 +113,13 @@ public sealed partial class MainViewModel
             ApplyJudgmentBadge(result.FinalClass, result.FinalColor);
             ApplyJudgmentOverlay();
             StatusMessage = result.Message;
+            _session.Logs.Info("執行綜合判定：節點 " + nodeId + "，影像 " + imageId + "，結果 " + result.FinalClass);
         }
         catch (Exception ex)
         {
             JudgmentBadgeText = "未判定 (--)";
             JudgmentBadgeBrush = Brushes.Gray;
+            _session.Logs.Error("綜合判定", "執行綜合判定失敗：" + ex.Message, ex);
             StatusMessage = "綜合判定失敗：" + ex.Message;
         }
     }

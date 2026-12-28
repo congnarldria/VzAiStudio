@@ -37,6 +37,7 @@ public partial class JudgmentWorkbenchWindow : Window
         _imageIndex = imageIndex;
         var project = session.ActiveProject ?? throw new InvalidOperationException("尚未開啟專案。");
         _document = session.Judgments.LoadOrCreate(project, nodeId);
+        session.Logs.Info("開啟綜合判定工作區：節點 " + nodeId);
         TitleText.Text = "綜合判定 — " + (FlowGraph.FindNode(project.Flow, nodeId)?.DisplayName ?? nodeId);
         AgentModeText.Text = session.JudgmentAgent.DescribeCurrentMode();
         GraphEditor.DocumentChanged += OnGraphChanged;
@@ -447,6 +448,7 @@ public partial class JudgmentWorkbenchWindow : Window
         var image = _images[Math.Clamp(_imageIndex, 0, _images.Count - 1)];
         var library = _session.JudgmentFunctions.LoadShared();
         var result = _session.Judgments.Evaluate(project, _document, image.ImageId, JudgmentBitmapHelper.ToJudgmentImage(image.GetBitmap()), library);
+        _session.Logs.Info("執行綜合判定：節點 " + _nodeId + "，影像 " + image.ImageId + "，結果 " + result.FinalClass);
         LastFinalClass = result.FinalClass;
         LastFinalColor = result.FinalColor;
         StatusText.Text = result.Message + $" 最終類別：{result.FinalClass}";

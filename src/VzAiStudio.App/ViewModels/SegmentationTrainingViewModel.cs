@@ -661,6 +661,7 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
 
     private async Task StartTrainAsync()
     {
+        _session.Logs.Info("開始訓練：分割節點 " + _nodeId);
         var project = RequireProject();
         if (_train.Architecture == SegmentationArchitecture.Contrast)
         {
@@ -726,10 +727,12 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
         {
             _busy = false;
         }
+        _session.Logs.Info("結束訓練：分割節點 " + _nodeId + "，狀態：" + StatusText);
     }
 
     private async Task InferAsync()
     {
+        _session.Logs.Info("開始推論：分割節點 " + _nodeId);
         var project = RequireProject();
         _busy = true;
         StatusText = "正在推理…";
@@ -796,6 +799,7 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
         {
             _busy = false;
         }
+        _session.Logs.Info("結束推論：分割節點 " + _nodeId + "，狀態：" + StatusText);
     }
 
     private void RecalcThresholds()

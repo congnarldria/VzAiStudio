@@ -50,6 +50,8 @@ public partial class FlowCanvasControl : UserControl
     public event Action<string>? RequestDeletePair;
     public event Action<string>? RequestOpenShell;
     public event Action<string>? RequestOpenTraining;
+    public event Action<string>? RequestNodeProperties;
+    public event Action<string>? RequestManageTrainingSet;
     public event Action<string, string>? RequestConnect;
     public event Action? RequestUndo;
     public event Action? RequestRedo;
@@ -580,6 +582,10 @@ public partial class FlowCanvasControl : UserControl
 
         var pair = FlowPairing.FindPairForNode(_editor.Document, node.Id);
         var menu = new ContextMenu();
+        menu.Items.Add(CreateMenu("節點內容／屬性", () => RequestNodeProperties?.Invoke(node.Id)));
+        if (VzAiStudio.Core.Diagnostics.StudioContextSummaryService.IsTrainableNode(node.TypeId))
+            menu.Items.Add(CreateMenu("管理訓練集", () => RequestManageTrainingSet?.Invoke(node.Id)));
+        menu.Items.Add(new Separator());
         menu.Items.Add(CreateMenu("從此節點後新增子節點", () => RequestAddChild?.Invoke(node.Id)));
         menu.Items.Add(CreateMenu("新增綜合判定", () => RequestAddIntegration?.Invoke(node.Id)));
         menu.Items.Add(new Separator());
