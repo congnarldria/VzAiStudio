@@ -249,6 +249,8 @@ public partial class MainWindow : Window
         _vm.RequestOpenJudgmentWorkbench += OnOpenJudgmentWorkbench;
         _vm.RequestOpenJudgmentLibrary += OnOpenJudgmentLibrary;
         PreviewKeyDown += OnMainPreviewKeyDown;
+        // 關閉主視窗時，若內嵌分割標注工作區仍開著，先把目前畫布標注寫回。
+        Closing += (_, _) => _embeddedSegmentation?.FlushPendingAnnotation();
     }
 
     private void RefreshFlowCanvas()
@@ -695,6 +697,20 @@ public partial class MainWindow : Window
 
     private void OnMainPreviewKeyDown(object sender, KeyEventArgs e)
     {
+        // 內嵌分割標注工作區顯示中：先把快捷鍵轉交給工作區（Ctrl+Z／Ctrl+Y／A／D／Enter／Esc），
+        // 並擋下主流程的 Delete（刪除選取影像），避免在標注時誤刪影像。
+        if (_embeddedSegmentation is not null && SegmentationWorkspaceHost.Visibility == Visibility.Visible)
+        {
+            if (_embeddedSegmentation.HandleShortcut(e))
+                return;
+            if (e.Key == Key.Delete && Keyboard.FocusedElement is not System.Windows.Controls.TextBox
+                && Keyboard.FocusedElement is not System.Windows.Controls.ComboBox)
+            {
+                e.Handled = true;
+                return;
+            }
+        }
+
         if (e.Key != Key.Space)
             return;
         if (Keyboard.FocusedElement is System.Windows.Controls.TextBox)
@@ -822,8 +838,8 @@ public partial class MainWindow : Window
         {
             _vm.Session.ActiveProject.Flow = VzAiStudio.Core.Flow.FlowGraph.Clone(_vm.FlowEditor.Document);
             _vm.Session.SaveActiveProjectFlow();
-            var dlg = new SegmentationWindow(_vm.Session, nodeId) { Owner = this };
-            dlg.ShowDialog();
+            // 單一主視窗：直接在主視窗內嵌切換到分割標注工作區，不再另開獨立視窗。
+            ShowEmbeddedSegmentationWorkspace(nodeId);
         }
         catch (Exception ex)
         {
@@ -1205,6 +1221,49 @@ public partial class MainWindow : Window
             var dlg = new NoticeDialog(label, $"開啟本機路徑失敗：\n{path}\n\n{ex.Message}", isError: true) { Owner = this };
             dlg.ShowDialog();
         }
+    }
+
+    // ==================== 內嵌分割標注工作區 ====================
+
+    private SegmentationWorkspaceView? _embeddedSegmentation;
+
+    /// <summary>目前是否正在主視窗內顯示分割標注工作區。</summary>
+    public bool IsSegmentationWorkspaceEmbedded => _embeddedSegmentation is not null && SegmentationWorkspaceHost.Visibility == Visibility.Visible;
+
+    /// <summary>在主視窗內嵌顯示指定分割節點的標注工作區（不另開視窗）。</summary>
+    private void ShowEmbeddedSegmentationWorkspace(string nodeId)
+    {
+        if (_embeddedSegmentation is not null)
+            CloseEmbeddedSegmentationWorkspace();
+
+        var view = new SegmentationWorkspaceView(_vm.Session, nodeId);
+        view.RequestClose += CloseEmbeddedSegmentationWorkspace;
+        _embeddedSegmentation = view;
+        SegmentationWorkspaceHost.Content = view;
+        SegmentationWorkspaceHost.Visibility = Visibility.Visible;
+        view.Focus();
+    }
+
+    /// <summary>離開內嵌分割標注工作區：先把目前畫布標注寫回，再釋放工作區並回到主流程。</summary>
+    private void CloseEmbeddedSegmentationWorkspace()
+    {
+        var view = _embeddedSegmentation;
+        if (view is null)
+            return;
+        try
+        {
+            view.FlushPendingAnnotation();
+        }
+        catch (Exception ex)
+        {
+            new NoticeDialog("分割標注", "返回主流程時保存標注失敗：" + ex.Message, isError: true) { Owner = this }.ShowDialog();
+        }
+
+        _embeddedSegmentation = null;
+        SegmentationWorkspaceHost.Visibility = Visibility.Collapsed;
+        SegmentationWorkspaceHost.Content = null;
+        // 標注可能已改變，回到主流程後重新整理流程畫布。
+        RefreshFlowCanvas();
     }
 }
 

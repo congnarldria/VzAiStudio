@@ -957,6 +957,9 @@ public sealed class SegmentationViewModel : ViewModelBase
         return RequestMaskChoice?.Invoke(title, message) ?? MaskConflictChoice.ViewOnly;
     }
 
+    /// <summary>離開標注工作區或開啟訓練前，把目前畫布的標注寫回（與切換圖像時的自動保存行為一致）。</summary>
+    public void FlushPendingAnnotation() => PersistCurrentCanvas();
+
     private void PersistCurrentCanvas()
     {
         // 畫布尚未真正載入（例如剛建構時的 1×1 佔位畫布）時，禁止寫回磁碟。

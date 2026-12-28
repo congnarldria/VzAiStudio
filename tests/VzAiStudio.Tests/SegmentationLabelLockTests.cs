@@ -131,7 +131,7 @@ public sealed class SegmentationLabelLockTests
         string? xaml = null;
         while (dir is not null)
         {
-            var candidate = Path.Combine(dir.FullName, "src", "VzAiStudio.App", "Views", "SegmentationWindow.xaml");
+            var candidate = Path.Combine(dir.FullName, "src", "VzAiStudio.App", "Views", "SegmentationWorkspaceView.xaml");
             if (File.Exists(candidate)) { xaml = candidate; break; }
             dir = dir.Parent;
         }

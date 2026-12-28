@@ -187,7 +187,7 @@ public sealed class AnnotationFilterRangeTests
     public void SegmentationWindow_ExposesRangeFilterInputs()
     {
         // 確認分割標注工作區的「標注管理」頁籤真的有位置、寬、高、角度、面積篩選輸入與清除按鈕。
-        var xaml = File.ReadAllText(FindRepoFile(Path.Combine("src", "VzAiStudio.App", "Views", "SegmentationWindow.xaml")));
+        var xaml = File.ReadAllText(FindRepoFile(Path.Combine("src", "VzAiStudio.App", "Views", "SegmentationWorkspaceView.xaml")));
         foreach (var name in new[]
                  {
                      "FilterMinX", "FilterMaxX", "FilterMinY", "FilterMaxY",

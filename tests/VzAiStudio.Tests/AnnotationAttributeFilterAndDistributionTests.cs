@@ -216,7 +216,7 @@ public sealed class AnnotationAttributeFilterAndDistributionTests
     [Fact]
     public void SegmentationWindow_ExposesAttributeFilterAndNineGrid()
     {
-        var xaml = File.ReadAllText(FindRepoFile(Path.Combine("src", "VzAiStudio.App", "Views", "SegmentationWindow.xaml")));
+        var xaml = File.ReadAllText(FindRepoFile(Path.Combine("src", "VzAiStudio.App", "Views", "SegmentationWorkspaceView.xaml")));
         foreach (var name in new[]
                  {
                      "AttributeFilterNames", "FilterAttributeIndex", "SelectedLabelAttribute", "ApplyLabelAttributeCommand",

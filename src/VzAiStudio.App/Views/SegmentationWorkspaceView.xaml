@@ -1,0 +1,699 @@
+<UserControl x:Class="VzAiStudio.App.Views.SegmentationWorkspaceView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:VzAiStudio.App.Controls"
+             Background="{StaticResource BgDeepBrush}"
+             Foreground="{StaticResource TextPrimaryBrush}"
+             Focusable="True">
+    <UserControl.Resources>
+        <!-- 目前選取的圖層／繪圖工具按鈕：以強調藍外框與較亮底色標示，滑鼠移過時仍維持選取外觀。 -->
+        <Style x:Key="SegmentationActiveToolButtonStyle" TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
+            <Setter Property="Background" Value="{StaticResource BgPressedBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource AccentBlueBrush}" />
+            <Setter Property="BorderThickness" Value="2" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="4"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 左側直式工具欄的正方形向量 Icon 按鈕（34×34）。滑鼠移上 150ms 即顯示繁體中文提示，提示停留 8 秒。 -->
+        <Style x:Key="SegIconToolButtonStyle" TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
+            <Setter Property="Width" Value="34" />
+            <Setter Property="Height" Value="34" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Margin" Value="0,1" />
+            <Setter Property="ToolTipService.InitialShowDelay" Value="150" />
+            <Setter Property="ToolTipService.ShowDuration" Value="8000" />
+            <Setter Property="ToolTipService.Placement" Value="Right" />
+        </Style>
+        <Style x:Key="SegIconToolActiveButtonStyle" TargetType="Button" BasedOn="{StaticResource SegmentationActiveToolButtonStyle}">
+            <Setter Property="Width" Value="34" />
+            <Setter Property="Height" Value="34" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Margin" Value="0,1" />
+            <Setter Property="ToolTipService.InitialShowDelay" Value="150" />
+            <Setter Property="ToolTipService.ShowDuration" Value="8000" />
+            <Setter Property="ToolTipService.Placement" Value="Right" />
+        </Style>
+
+        <!-- 頂部動作列的向量 Icon 按鈕（30×30）。 -->
+        <Style x:Key="SegTopIconButtonStyle" TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
+            <Setter Property="Width" Value="30" />
+            <Setter Property="Height" Value="30" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Margin" Value="2,0" />
+            <Setter Property="ToolTipService.InitialShowDelay" Value="150" />
+            <Setter Property="ToolTipService.ShowDuration" Value="8000" />
+        </Style>
+
+        <!-- 頂部模式切換膠囊（缺陷／重點學習／不學習）。 -->
+        <Style x:Key="SegModePillStyle" TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
+            <Setter Property="Height" Value="28" />
+            <Setter Property="Padding" Value="12,0" />
+            <Setter Property="Margin" Value="1,0" />
+            <Setter Property="ToolTipService.InitialShowDelay" Value="150" />
+            <Setter Property="ToolTipService.ShowDuration" Value="8000" />
+        </Style>
+        <Style x:Key="SegModePillActiveStyle" TargetType="Button" BasedOn="{StaticResource SegmentationActiveToolButtonStyle}">
+            <Setter Property="Height" Value="28" />
+            <Setter Property="Padding" Value="12,0" />
+            <Setter Property="Margin" Value="1,0" />
+            <Setter Property="ToolTipService.InitialShowDelay" Value="150" />
+            <Setter Property="ToolTipService.ShowDuration" Value="8000" />
+        </Style>
+
+        <!-- 屬性列上的小型文字按鈕與快選按鈕。 -->
+        <Style x:Key="SegPropButtonStyle" TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
+            <Setter Property="Height" Value="26" />
+            <Setter Property="Padding" Value="7,0" />
+            <Setter Property="Margin" Value="0,0,4,0" />
+            <Setter Property="ToolTipService.InitialShowDelay" Value="150" />
+            <Setter Property="ToolTipService.ShowDuration" Value="8000" />
+        </Style>
+
+        <!-- ===== 100% 原創自繪向量圖示（18×18 座標） ===== -->
+        <Style x:Key="SegIconPath" TargetType="Path">
+            <Setter Property="Stroke" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+            <Setter Property="StrokeThickness" Value="1.5" />
+            <Setter Property="StrokeStartLineCap" Value="Round" />
+            <Setter Property="StrokeEndLineCap" Value="Round" />
+            <Setter Property="StrokeLineJoin" Value="Round" />
+            <Setter Property="Fill" Value="Transparent" />
+            <Setter Property="Width" Value="18" />
+            <Setter Property="Height" Value="18" />
+            <Setter Property="Stretch" Value="None" />
+        </Style>
+        <Style x:Key="SegIconFillPath" TargetType="Path" BasedOn="{StaticResource SegIconPath}">
+            <Setter Property="Fill" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+            <Setter Property="StrokeThickness" Value="0" />
+        </Style>
+    </UserControl.Resources>
+    <DockPanel>
+        <!-- ==================== 頂部單行標題與動作列（42px） ==================== -->
+        <Border DockPanel.Dock="Top" Height="42"
+                Background="{StaticResource BgPanelBrush}"
+                BorderBrush="{StaticResource BorderSubtleBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="8,0">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="UndoIconButton" Style="{StaticResource SegTopIconButtonStyle}" Command="{Binding UndoCommand}"
+                            ToolTip="復原 — 復原上一步標注編輯（Ctrl+Z）">
+                        <Grid Width="18" Height="18">
+                            <Path Style="{StaticResource SegIconPath}" Data="M4,7 H11 A4,4 0 1 1 7,14" />
+                            <Path Style="{StaticResource SegIconPath}" Data="M7,3.5 L3.5,7 L7,10.5" />
+                        </Grid>
+                    </Button>
+                    <Button x:Name="RedoIconButton" Style="{StaticResource SegTopIconButtonStyle}" Command="{Binding RedoCommand}"
+                            ToolTip="重做 — 重做剛剛復原的標注編輯（Ctrl+Y）">
+                        <Grid Width="18" Height="18">
+                            <Path Style="{StaticResource SegIconPath}" Data="M14,7 H7 A4,4 0 1 0 11,14" />
+                            <Path Style="{StaticResource SegIconPath}" Data="M11,3.5 L14.5,7 L11,10.5" />
+                        </Grid>
+                    </Button>
+                    <Button x:Name="InvertIconButton" Style="{StaticResource SegTopIconButtonStyle}" Command="{Binding InvertCommand}"
+                            ToolTip="反選 — 反轉目前圖層的標注區域與未標注區域">
+                        <Grid Width="18" Height="18">
+                            <Path Style="{StaticResource SegIconPath}" Data="M9,2.5 A6.5,6.5 0 1 1 8.99,2.5 Z" />
+                            <Path Style="{StaticResource SegIconFillPath}" Data="M9,2.5 A6.5,6.5 0 0 1 9,15.5 Z" />
+                        </Grid>
+                    </Button>
+                    <Button x:Name="FitIconButton" Style="{StaticResource SegTopIconButtonStyle}" Command="{Binding FitCommand}"
+                            ToolTip="適應視窗 — 將影像縮放至完整顯示在畫布中">
+                        <Grid Width="18" Height="18">
+                            <Path Style="{StaticResource SegIconPath}" Data="M3,7 V3 H7 M11,3 H15 V7 M15,11 V15 H11 M7,15 H3 V11" />
+                            <Path Style="{StaticResource SegIconPath}" Data="M6.5,6.5 H11.5 V11.5 H6.5 Z" />
+                        </Grid>
+                    </Button>
+                    <Border Width="1" Background="{StaticResource BorderSubtleBrush}" Margin="6,10" />
+                    <Button x:Name="SaveIconButton" Style="{StaticResource SegTopIconButtonStyle}" Command="{Binding SaveCommand}"
+                            ToolTip="保存 — 保存目前這張圖的標注。智能標注或貼邊的預覽要先套用寫入，再按這裡保存。">
+                        <Grid Width="18" Height="18">
+                            <Path Style="{StaticResource SegIconPath}" Data="M3,3 H12.5 L15,5.5 V15 H3 Z" />
+                            <Path Style="{StaticResource SegIconPath}" Data="M6,3 V7 H11.5 V3" />
+                            <Path Style="{StaticResource SegIconPath}" Data="M5.5,15 V10 H12.5 V15" />
+                        </Grid>
+                    </Button>
+                    <Button x:Name="SaveNextIconButton" Style="{StaticResource SegTopIconButtonStyle}" Command="{Binding SaveAndNextCommand}"
+                            ToolTip="保存並下一張 — 保存目前這張圖的標注，並切換到圖像清單的下一張">
+                        <Grid Width="18" Height="18">
+                            <Path Style="{StaticResource SegIconPath}" Data="M2,3 H9.5 L12,5.5 V15 H2 Z" />
+                            <Path Style="{StaticResource SegIconPath}" Data="M4.5,3 V6.5 H9 V3" />
+                            <Path Style="{StaticResource SegIconPath}" Data="M13,6.5 L16,9 L13,11.5" />
+                        </Grid>
+                    </Button>
+                    <Button x:Name="OkNextIconButton" Style="{StaticResource SegTopIconButtonStyle}" Command="{Binding SaveOkAndNextCommand}"
+                            ToolTip="保存為 OK 並下一張 — 將目前這張圖保存為 OK（無缺陷），並切換到下一張">
+                        <Grid Width="18" Height="18">
+                            <Path Style="{StaticResource SegIconPath}" Data="M2,9.5 L5,12.5 L11,5" />
+                            <Path Style="{StaticResource SegIconPath}" Data="M12.5,6.5 L15.5,9 L12.5,11.5" />
+                        </Grid>
+                    </Button>
+                    <Button x:Name="SaveTestIconButton" Style="{StaticResource SegTopIconButtonStyle}" Command="{Binding SaveTestResultCommand}"
+                            ToolTip="保存測試結果為標注 — 有推理結果時將測試結果寫回標注；沒有結果時會如實提示">
+                        <Grid Width="18" Height="18">
+                            <Path Style="{StaticResource SegIconPath}" Data="M3,3 H11 V11 H3 Z" />
+                            <Path Style="{StaticResource SegIconPath}" Data="M7,7 H15 V15 H7 Z" />
+                            <Path Style="{StaticResource SegIconPath}" Data="M8.5,11 L10,12.5 L13,9" />
+                        </Grid>
+                    </Button>
+                    <Border Width="1" Background="{StaticResource BorderSubtleBrush}" Margin="6,10" />
+                    <Button x:Name="OpenTrainingButton" Content="訓練／測試／評估" Style="{StaticResource PrimaryButtonStyle}"
+                            Height="30" Padding="12,0" Margin="2,0" Command="{Binding OpenTrainingCommand}"
+                            ToolTipService.InitialShowDelay="150" ToolTipService.ShowDuration="8000"
+                            ToolTip="訓練／測試／評估 — 開啟此分割節點的訓練、測試與評估視窗" />
+                    <Button x:Name="HelpIconButton" Style="{StaticResource SegTopIconButtonStyle}" Click="OnHelpClick"
+                            ToolTipService.InitialShowDelay="150" ToolTipService.ShowDuration="8000">
+                        <Button.ToolTip>
+                            <StackPanel MaxWidth="440">
+                                <TextBlock Text="操作說明 — 顯示標注工作區的快捷鍵與智能標注用法（點一下會同步顯示在底部狀態列）" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                <TextBlock Text="快捷鍵：A 放大／D 縮小畫筆，Ctrl+Z 復原，Ctrl+Y 重做，Enter 完成多邊形或套用貼邊，Esc 取消預覽。" TextWrapping="Wrap" Margin="0,4,0,4" />
+                                <TextBlock Text="{Binding SmartHint}" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Button.ToolTip>
+                        <Grid Width="18" Height="18">
+                            <Path Style="{StaticResource SegIconPath}" Data="M9,2.5 A6.5,6.5 0 1 1 8.99,2.5 Z" />
+                            <Path Style="{StaticResource SegIconPath}" Data="M6.8,7 A2.2,2.2 0 1 1 9,9.4 V10.8" />
+                            <Path Style="{StaticResource SegIconFillPath}" Data="M9,12.6 A0.9,0.9 0 1 1 8.99,12.6 Z" />
+                        </Grid>
+                    </Button>
+                </StackPanel>
+
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="BackButton" Content="← 返回主流程" Style="{StaticResource SubtleButtonStyle}"
+                            Height="28" Padding="10,0" Margin="0,0,10,0" Command="{Binding BackCommand}"
+                            ToolTipService.InitialShowDelay="150" ToolTipService.ShowDuration="8000"
+                            ToolTip="返回主流程 — 保存目前畫布的標注並回到主流程畫面" />
+                    <TextBlock Text="{Binding NodeTitle}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,14,0" />
+                    <Border Background="{StaticResource BgDeepBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="15" Padding="2">
+                        <StackPanel Orientation="Horizontal">
+                            <Button x:Name="LayerDefectButton" Content="缺陷" Style="{StaticResource SegModePillStyle}" Command="{Binding LayerDefectCommand}"
+                                    ToolTip="缺陷標注 — 切換到缺陷圖層，繪製工具會把缺陷區域寫入目前選取的類別" />
+                            <Button x:Name="LayerFocusButton" Content="重點學習" Style="{StaticResource SegModePillStyle}" Command="{Binding LayerFocusCommand}"
+                                    ToolTip="重點學習區 — 切換到重點學習圖層，標出訓練時要特別學習的區域" />
+                            <Button x:Name="LayerIgnoreButton" Content="不學習" Style="{StaticResource SegModePillStyle}" Command="{Binding LayerIgnoreCommand}"
+                                    ToolTip="不學習區 — 切換到不學習圖層，標出訓練時要忽略的區域" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- ==================== 底部狀態列 ==================== -->
+        <Border DockPanel.Dock="Bottom"
+                Background="{StaticResource BgPanelBrush}"
+                BorderBrush="{StaticResource BorderSubtleBrush}"
+                BorderThickness="0,1,0,0"
+                Padding="10,4">
+            <TextBlock Text="{Binding StatusText}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11.5" />
+        </Border>
+
+        <!-- 單行動態屬性列：橫跨整個工作區寬度，確保 1280 寬螢幕下所有控制項都不被裁切 -->
+        <DockPanel>
+                    <Border DockPanel.Dock="Top" Height="38"
+                            Background="{StaticResource BgElevatedBrush}"
+                            BorderBrush="{StaticResource BorderSubtleBrush}"
+                            BorderThickness="0,0,0,1"
+                            Padding="8,0">
+                        <DockPanel>
+                            <!-- 標注透明度：各工具共用，固定在屬性列右側 -->
+                            <StackPanel x:Name="OpacityGroup" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Border Width="1" Background="{StaticResource BorderSubtleBrush}" Margin="6,8" />
+                                <TextBlock Text="標注透明度" VerticalAlignment="Center" Margin="0,0,6,0" ToolTip="調整標注筆與遮罩疊加的填色不透明度。0% 為透明（純外框），只保留彩色輪廓邊線，方便看清底圖紋理。" />
+                                <Slider Width="80" Minimum="0" Maximum="1" TickFrequency="0.05" IsSnapToTickEnabled="False" Value="{Binding OverlayOpacity}" VerticalAlignment="Center" Margin="0,0,4,0" ToolTip="標注填色不透明度 0%～100%" />
+                                <TextBlock Text="{Binding OverlayOpacityPercentText}" Width="36" VerticalAlignment="Center" Margin="0,0,4,0" />
+                                <Button Content="0%" Style="{StaticResource SegPropButtonStyle}" Command="{Binding SetOverlayOpacityCommand}" CommandParameter="0" ToolTip="透明（純外框 0%）— 填色完全透明，只顯示彩色輪廓邊線，可完整看到底圖紋理。" />
+                                <Button Content="25%" Style="{StaticResource SegPropButtonStyle}" Command="{Binding SetOverlayOpacityCommand}" CommandParameter="25" ToolTip="淡 25% — 標注填色不透明度設為 25%" />
+                                <Button Content="45%" Style="{StaticResource SegPropButtonStyle}" Command="{Binding SetOverlayOpacityCommand}" CommandParameter="45" ToolTip="標準 45% — 標注填色不透明度設為 45%" />
+                                <Button Content="75%" Style="{StaticResource SegPropButtonStyle}" Command="{Binding SetOverlayOpacityCommand}" CommandParameter="75" ToolTip="濃 75% — 標注填色不透明度設為 75%" />
+                                <Button Content="100%" Style="{StaticResource SegPropButtonStyle}" Margin="0" Command="{Binding SetOverlayOpacityCommand}" CommandParameter="100" ToolTip="不透明 100% — 標注填色完全不透明" />
+                            </StackPanel>
+    
+                            <Grid VerticalAlignment="Center">
+                                <!-- 筆刷類 -->
+                                <StackPanel x:Name="PropBrushPanel" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock x:Name="PropBrushTitle" Text="畫筆大小" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                    <TextBox Width="44" Text="{Binding BrushSize}" VerticalAlignment="Center" Margin="0,0,6,0" ToolTip="畫筆大小（像素）" />
+                                    <Slider Width="120" Minimum="1" Maximum="512" Value="{Binding BrushSize}" VerticalAlignment="Center" Margin="0,0,8,0" ToolTip="拖曳調整畫筆大小（A 放大／D 縮小）" />
+                                    <TextBlock Text="px（A 放大／D 縮小）" VerticalAlignment="Center" Foreground="{StaticResource TextMutedBrush}" />
+                                </StackPanel>
+    
+                                <!-- 魔術棒 -->
+                                <StackPanel x:Name="PropMagicPanel" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
+                                    <TextBlock Text="魔術棒容差" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                    <Slider Width="100" Minimum="0" Maximum="255" Value="{Binding MagicTolerance}" VerticalAlignment="Center" Margin="0,0,8,0" ToolTip="魔術棒顏色容差 0～255，數值越大選取的顏色範圍越廣" />
+                                    <CheckBox Content="填孔" IsChecked="{Binding MagicFillHoles}" VerticalAlignment="Center" Margin="0,0,10,0" ToolTip="勾選後自動填滿選取區域內的孔洞" />
+                                    <Button Content="框選 ROI" Style="{StaticResource SegPropButtonStyle}" Command="{Binding SelectRoiCommand}" ToolTip="框選 ROI — 在畫布拖曳矩形，限制魔術棒／智能標注只在此範圍內作用" />
+                                    <Button Content="清除 ROI" Style="{StaticResource SegPropButtonStyle}" Command="{Binding ClearRoiCommand}" ToolTip="清除 ROI — 取消作用範圍限制" />
+                                </StackPanel>
+    
+                                <!-- 橡皮擦（畫筆大小共用 PropBrushPanel 之外，另放一份） -->
+                                <StackPanel x:Name="PropEraserPanel" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
+                                    <TextBlock Text="畫筆大小" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                    <TextBox Width="44" Text="{Binding BrushSize}" VerticalAlignment="Center" Margin="0,0,6,0" ToolTip="橡皮擦大小（像素）" />
+                                    <Slider Width="100" Minimum="1" Maximum="512" Value="{Binding BrushSize}" VerticalAlignment="Center" Margin="0,0,10,0" ToolTip="拖曳調整橡皮擦大小（A 放大／D 縮小）" />
+                                    <TextBlock Text="形狀" VerticalAlignment="Center" Margin="0,0,4,0" />
+                                    <ComboBox Width="72" ItemsSource="{Binding EraserShapeNames}" SelectedIndex="{Binding EraserShapeIndex}" VerticalAlignment="Center" Margin="0,0,8,0" ToolTip="橡皮擦形狀：圓形、方形、線性" />
+                                    <TextBlock Text="範圍" VerticalAlignment="Center" Margin="0,0,4,0" />
+                                    <ComboBox Width="110" ItemsSource="{Binding EraseTargetNames}" SelectedIndex="{Binding EraseTargetIndex}" VerticalAlignment="Center" ToolTip="擦除範圍：所有類別或目前類別" />
+                                </StackPanel>
+    
+                                <!-- 智能增加筆／刪除筆 -->
+                                <StackPanel x:Name="PropSmartPanel" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
+                                    <Button Content="預覽智能標注" Style="{StaticResource SegPropButtonStyle}" Command="{Binding PreviewSmartCommand}" ToolTip="依「智能增加筆」（綠色實線）與「智能刪除筆」（琥珀色虛線）的筆劃產生智能標注預覽。一般畫筆塗的缺陷標注不會當成智能標注筆劃；預覽本身不會寫入標注。" />
+                                    <Button Content="套用智能標注" Style="{StaticResource SegPropButtonStyle}" Command="{Binding ApplySmartCommand}" ToolTip="把智能標注預覽寫入目前圖層。這不是保存，寫入後仍要按上方「保存」才會存檔。" />
+                                    <Button Content="清除筆劃" Style="{StaticResource SegPropButtonStyle}" Command="{Binding ClearSmartCommand}" ToolTip="清除智能標注的前景／背景筆劃與預覽" />
+                                    <CheckBox Content="智能填孔" IsChecked="{Binding SmartFillHoles}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                    <CheckBox Content="平滑" IsChecked="{Binding SmartSmooth}" VerticalAlignment="Center" Margin="0,0,10,0" />
+                                    <TextBlock Text="畫筆大小" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                    <TextBox Width="40" Text="{Binding BrushSize}" VerticalAlignment="Center" Margin="0,0,4,0" />
+                                    <Slider Width="80" Minimum="1" Maximum="512" Value="{Binding BrushSize}" VerticalAlignment="Center" ToolTip="拖曳調整畫筆大小（A 放大／D 縮小）" />
+                                </StackPanel>
+    
+                                <!-- 貼邊框選／貼邊點選 -->
+                                <StackPanel x:Name="PropEdgePanel" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
+                                    <TextBlock Text="靈敏度" VerticalAlignment="Center" Margin="0,0,4,0" ToolTip="半自動貼邊標注的靈敏度／容差 0～100，數值越大越容易納入與背景差異較小的像素。調整後會即時重算貼邊預覽。" />
+                                    <Slider Width="70" Minimum="0" Maximum="100" TickFrequency="1" IsSnapToTickEnabled="True" Value="{Binding EdgeSnapSensitivity}" VerticalAlignment="Center" Margin="0,0,3,0" />
+                                    <TextBlock Text="{Binding EdgeSnapSensitivity, StringFormat={}{0:0}}" Width="24" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                    <CheckBox Content="排除暗背景" IsChecked="{Binding EdgeSnapExcludeDark}" VerticalAlignment="Center" Margin="0,0,6,0" ToolTip="勾選後，亮度低於右側閾值的純黑／暗背景（例如螺絲外圍黑底）不會被貼邊選取。" />
+                                    <TextBlock Text="閾值" VerticalAlignment="Center" Margin="0,0,3,0" ToolTip="暗背景閾值" />
+                                    <Slider Width="56" Minimum="0" Maximum="255" TickFrequency="1" IsSnapToTickEnabled="True" Value="{Binding EdgeSnapDarkThreshold}" VerticalAlignment="Center" Margin="0,0,3,0" />
+                                    <TextBlock Text="{Binding EdgeSnapDarkThreshold, StringFormat={}{0:0}}" Width="24" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                    <TextBlock Text="邊緣平滑" VerticalAlignment="Center" Margin="0,0,3,0" ToolTip="貼邊結果的形態學平滑半徑 0～5，0 表示不平滑。" />
+                                    <TextBox Width="32" Text="{Binding EdgeSnapSmoothRadius}" VerticalAlignment="Center" Margin="0,0,6,0" ToolTip="貼邊結果的形態學平滑半徑 0～5" />
+                                    <Button Content="套用（Enter）" Style="{StaticResource SegPropButtonStyle}" Command="{Binding ApplyEdgeSnapCommand}" ToolTip="把貼邊預覽寫入目前選中的標籤並記入復原紀錄（Enter）。這不是保存，寫入後仍要按上方「保存」才會存檔。" />
+                                    <Button Content="取消（Esc）" Style="{StaticResource SegPropButtonStyle}" Command="{Binding CancelEdgeSnapCommand}" ToolTip="清除貼邊預覽，不改動正式標注（Esc）。" />
+                                </StackPanel>
+    
+                                <!-- 腐蝕膨脹 -->
+                                <StackPanel x:Name="PropMorphPanel" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
+                                    <TextBlock Text="腐蝕膨脹半徑" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                    <TextBox Width="48" Text="{Binding MorphRadius}" VerticalAlignment="Center" Margin="0,0,8,0" ToolTip="正值膨脹、負值腐蝕" />
+                                    <CheckBox Content="方形結構元素" IsChecked="{Binding MorphSquare}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                    <Button Content="套用腐蝕膨脹" Style="{StaticResource SegPropButtonStyle}" Command="{Binding MorphologyCommand}" ToolTip="依半徑對目前類別的標注做膨脹（正值）或腐蝕（負值）" />
+                                </StackPanel>
+    
+                                <!-- 平移／鋼筆填充／兩點畫圓 -->
+                                <StackPanel x:Name="PropHintPanel" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
+                                    <TextBlock x:Name="PropHintText" Text="" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
+                                </StackPanel>
+                            </Grid>
+                        </DockPanel>
+                    </Border>
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="230" MinWidth="180" />
+                <ColumnDefinition Width="4" />
+                <ColumnDefinition Width="48" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="4" />
+                <ColumnDefinition Width="330" MinWidth="280" />
+            </Grid.ColumnDefinitions>
+
+            <!-- 左側圖像清單 -->
+            <DockPanel Grid.Column="0" Margin="8">
+                <TextBlock DockPanel.Dock="Top" Text="圖像清單" FontWeight="SemiBold" Margin="0,0,0,6" />
+                <TextBox DockPanel.Dock="Top" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6" ToolTip="依圖像名稱搜尋" />
+                <ComboBox DockPanel.Dock="Top" Margin="0,0,0,6" ItemsSource="{Binding ImageTags}" DisplayMemberPath="Name" SelectedValuePath="Id" SelectedValue="{Binding SelectedImageTagId}" />
+                <ComboBox DockPanel.Dock="Top" Margin="0,0,0,6" ItemsSource="{Binding Views}" DisplayMemberPath="DisplayText" SelectedItem="{Binding SelectedView}" ToolTip="整張圖或第 5 階段視圖" />
+                <ListBox ItemsSource="{Binding Images}" DisplayMemberPath="DisplayText" SelectedItem="{Binding SelectedImage}" />
+            </DockPanel>
+
+            <GridSplitter Grid.Column="1" Width="4" HorizontalAlignment="Stretch" />
+
+            <!-- ==================== 左側直式向量 Icon 工具欄（48px，緊貼畫布左側） ==================== -->
+            <Border Grid.Column="2" Background="{StaticResource BgPanelBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="0,0,1,0">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel HorizontalAlignment="Center" Margin="0,4">
+                        <!-- 分組 1：手繪筆刷 -->
+                        <Button x:Name="ToolCircleBrushButton" Style="{StaticResource SegIconToolButtonStyle}" Command="{Binding ToolCommand}" CommandParameter="CircleBrush"
+                                ToolTip="圓形筆 — 以圓形筆刷塗抹標注區域（A 放大／D 縮小畫筆）">
+                            <Grid Width="18" Height="18">
+                                <Ellipse Width="14" Height="14" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.5" />
+                                <Ellipse Width="5" Height="5" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                            </Grid>
+                        </Button>
+                        <Button x:Name="ToolSquareBrushButton" Style="{StaticResource SegIconToolButtonStyle}" Command="{Binding ToolCommand}" CommandParameter="SquareBrush"
+                                ToolTip="方形筆 — 以方形筆刷塗抹標注區域（A 放大／D 縮小畫筆）">
+                            <Grid Width="18" Height="18">
+                                <Rectangle Width="14" Height="14" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.5" />
+                                <Rectangle Width="5" Height="5" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                            </Grid>
+                        </Button>
+                        <Button x:Name="ToolLineBrushButton" Style="{StaticResource SegIconToolButtonStyle}" Command="{Binding ToolCommand}" CommandParameter="LineBrush"
+                                ToolTip="線形筆 — 以圓頭線條拖曳描繪細長的標注（A 放大／D 縮小畫筆）">
+                            <Path Style="{StaticResource SegIconPath}" StrokeThickness="3" Data="M3.5,14.5 L14.5,3.5" />
+                        </Button>
+                        <Button x:Name="ToolSquareLineBrushButton" Style="{StaticResource SegIconToolButtonStyle}" Command="{Binding ToolCommand}" CommandParameter="SquareLineBrush"
+                                ToolTip="方形線筆 — 以方頭線條拖曳描繪標注（A 放大／D 縮小畫筆）">
+                            <Grid Width="18" Height="18">
+                                <Path Style="{StaticResource SegIconPath}" StrokeThickness="3.2" Data="M5.5,12.5 L12.5,5.5" />
+                                <Rectangle Width="5" Height="5" HorizontalAlignment="Left" VerticalAlignment="Bottom" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.3" />
+                                <Rectangle Width="5" Height="5" HorizontalAlignment="Right" VerticalAlignment="Top" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.3" />
+                            </Grid>
+                        </Button>
+                        <Button x:Name="ToolPenFillButton" Style="{StaticResource SegIconToolButtonStyle}" Command="{Binding ToolCommand}" CommandParameter="PenFill"
+                                ToolTip="鋼筆填充 — 逐點點出多邊形頂點，按 Enter 閉合並填充為標注（Esc 取消）">
+                            <Grid Width="18" Height="18">
+                                <!-- 鋼筆筆尖：朝右上的筆桿＋朝左下的尖端 -->
+                                <Path Style="{StaticResource SegIconPath}" Data="M15.5,2.5 L8,10 L6,8 Z" />
+                                <Path Style="{StaticResource SegIconPath}" Data="M6,8 L8,10 L4.5,13.5 L2.5,15.5 L3.5,12.5 Z" />
+                                <Path Style="{StaticResource SegIconPath}" Data="M4.2,13.8 L2.5,15.5" />
+                            </Grid>
+                        </Button>
+                        <Button x:Name="ToolPencilFillButton" Style="{StaticResource SegIconToolButtonStyle}" Command="{Binding ToolCommand}" CommandParameter="PencilFill"
+                                ToolTip="鉛筆填充 — 按住拖曳自由描繪輪廓，放開後自動閉合並填充為標注">
+                            <Grid Width="18" Height="18">
+                                <Path Style="{StaticResource SegIconPath}" Data="M3,15 L4.2,11.2 L12.5,2.9 L15.1,5.5 L6.8,13.8 Z" />
+                                <Path Style="{StaticResource SegIconPath}" Data="M10.8,4.6 L13.4,7.2" />
+                            </Grid>
+                        </Button>
+                        <Button x:Name="ToolTwoPointCircleButton" Style="{StaticResource SegIconToolButtonStyle}" Command="{Binding ToolCommand}" CommandParameter="TwoPointCircle"
+                                ToolTip="兩點畫圓 — 先點圓心、再點圓周上一點，產生圓形標注（Esc 取消）">
+                            <Grid Width="18" Height="18">
+                                <Ellipse Width="14" Height="14" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.5" />
+                                <Ellipse Width="3" Height="3" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                <Ellipse Width="3.4" Height="3.4" HorizontalAlignment="Right" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                            </Grid>
+                        </Button>
+
+                        <Border Height="1" Width="26" Background="{StaticResource BorderSubtleBrush}" Margin="0,5" />
+
+                        <!-- 分組 2：智慧輔助 -->
+                        <Button x:Name="ToolMagicWandButton" Style="{StaticResource SegIconToolButtonStyle}" Command="{Binding ToolCommand}" CommandParameter="MagicWand"
+                                ToolTip="魔術棒 — 點一下，依顏色容差自動選取相近顏色的連續區域作為標注">
+                            <Grid Width="18" Height="18">
+                                <Path Style="{StaticResource SegIconPath}" StrokeThickness="2" Data="M3,15 L10.5,7.5" />
+                                <Path Style="{StaticResource SegIconPath}" Data="M12.5,2 V5 M12.5,8 V11 M8,6.5 H11 M14,6.5 H17 M10,4 L11.2,5.2 M15,4 L13.8,5.2" />
+                            </Grid>
+                        </Button>
+                        <Button x:Name="ToolSmartForegroundButton" Style="{StaticResource SegIconToolButtonStyle}" Command="{Binding ToolCommand}" CommandParameter="SmartForeground"
+                                ToolTip="智能增加筆 — 在缺陷上畫幾筆（綠色實線），再按「預覽智能標注」產生標注；這不是一般缺陷標注畫筆">
+                            <Grid Width="18" Height="18">
+                                <Path Style="{StaticResource SegIconPath}" Data="M2.5,13.5 L9.5,6.5 L12,9 L5,16 H2.5 Z" />
+                                <Path Style="{StaticResource SegIconPath}" StrokeThickness="1.8" Data="M13.5,1.5 V8.5 M10,5 H17" />
+                            </Grid>
+                        </Button>
+                        <Button x:Name="ToolSmartBackgroundButton" Style="{StaticResource SegIconToolButtonStyle}" Command="{Binding ToolCommand}" CommandParameter="SmartBackground"
+                                ToolTip="智能刪除筆 — 在不是缺陷的地方畫幾筆（琥珀色虛線），告訴智能標注這些區域不要圈選">
+                            <Grid Width="18" Height="18">
+                                <Path Style="{StaticResource SegIconPath}" Data="M2.5,13.5 L9.5,6.5 L12,9 L5,16 H2.5 Z" />
+                                <Path Style="{StaticResource SegIconPath}" StrokeThickness="1.8" Data="M10,5 H17" />
+                            </Grid>
+                        </Button>
+                        <Button x:Name="ToolEdgeSnapBoxButton" Style="{StaticResource SegIconToolButtonStyle}" Command="{Binding ToolCommand}" CommandParameter="EdgeSnapBox"
+                                ToolTip="貼邊框選 — 在瑕疵周圍拖曳矩形框，自動貼齊瑕疵輪廓；只顯示預覽，按 Enter 才寫入（Esc 取消）">
+                            <Grid Width="18" Height="18">
+                                <Rectangle Width="15" Height="15" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.4" StrokeDashArray="2,1.5" />
+                                <Ellipse Width="6" Height="6" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                            </Grid>
+                        </Button>
+                        <Button x:Name="ToolEdgeSnapPointButton" Style="{StaticResource SegIconToolButtonStyle}" Command="{Binding ToolCommand}" CommandParameter="EdgeSnapPoint"
+                                ToolTip="貼邊點選 — 在瑕疵內部點一下，自動向外成長並停在瑕疵邊緣；只顯示預覽，按 Enter 才寫入（Esc 取消）">
+                            <Grid Width="18" Height="18">
+                                <Ellipse Width="10" Height="10" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.4" />
+                                <Path Style="{StaticResource SegIconPath}" Data="M9,1 V5 M9,13 V17 M1,9 H5 M13,9 H17" />
+                            </Grid>
+                        </Button>
+
+                        <Border Height="1" Width="26" Background="{StaticResource BorderSubtleBrush}" Margin="0,5" />
+
+                        <!-- 分組 3：編修與瀏覽 -->
+                        <Button x:Name="ToolEraserButton" Style="{StaticResource SegIconToolButtonStyle}" Command="{Binding ToolCommand}" CommandParameter="Eraser"
+                                ToolTip="橡皮擦 — 擦除標注區域，可選圓形／方形與擦除範圍（A 放大／D 縮小）">
+                            <Grid Width="18" Height="18">
+                                <Path Style="{StaticResource SegIconPath}" Data="M2.5,11 L9.5,4 L15.5,9 L9,15.5 H6.5 Z" />
+                                <Path Style="{StaticResource SegIconPath}" Data="M6,7.5 L12,12.5" />
+                            </Grid>
+                        </Button>
+                        <Button x:Name="ToolPanButton" Style="{StaticResource SegIconToolButtonStyle}" Command="{Binding ToolCommand}" CommandParameter="Pan"
+                                ToolTip="平移 — 拖曳移動畫布檢視位置，不會修改標注">
+                            <Path Style="{StaticResource SegIconPath}" Data="M9,2 V16 M2,9 H16 M9,2 L6.8,4.2 M9,2 L11.2,4.2 M9,16 L6.8,13.8 M9,16 L11.2,13.8 M2,9 L4.2,6.8 M2,9 L4.2,11.2 M16,9 L13.8,6.8 M16,9 L13.8,11.2" />
+                        </Button>
+                        <Button x:Name="MorphPanelButton" Style="{StaticResource SegIconToolButtonStyle}" Click="OnMorphPanelClick"
+                                ToolTip="腐蝕膨脹 — 在上方屬性列顯示半徑與結構元素，對目前類別的標注做腐蝕（負值）或膨脹（正值）">
+                            <Grid Width="18" Height="18">
+                                <Rectangle Width="7" Height="7" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.4" />
+                                <Path Style="{StaticResource SegIconPath}" Data="M2,6 V2 H6 M12,2 H16 V6 M16,12 V16 H12 M6,16 H2 V12" />
+                            </Grid>
+                        </Button>
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+
+            <!-- ==================== 畫布區：單行動態屬性列 + 影像畫布 ==================== -->
+            <DockPanel Grid.Column="3" Margin="0">
+                <controls:SegmentationCanvasControl x:Name="Canvas" Margin="4" />
+            </DockPanel>
+
+            <GridSplitter Grid.Column="4" Width="4" HorizontalAlignment="Stretch" />
+
+            <TabControl Grid.Column="5" Margin="8">
+                <TabItem Header="標籤">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8">
+                        <StackPanel>
+                            <CheckBox Content="使用預設標籤" IsChecked="{Binding UseDefaultLabel}" Margin="0,0,0,8" />
+                            <DockPanel Margin="0,0,0,8">                                 <TextBlock DockPanel.Dock="Right" Text="{Binding LockedLabelText}" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11" Margin="8,0,0,0" />                                 <CheckBox Content="鎖定單一標籤" IsChecked="{Binding IsLabelLocked, Mode=TwoWay}" VerticalAlignment="Center" ToolTip="勾選後鎖定目前選取的類別：之後在清單點選其他類別，缺陷圖層的畫筆、填充、智能標注與腐蝕膨脹仍使用鎖定的類別。鎖定狀態會隨專案保存。" />                             </DockPanel>
+                            <TextBlock Text="勾選標籤可控制畫布是否顯示該類別遮罩。雙擊切換可見性。" Foreground="{StaticResource TextMutedBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,6" />
+                            <ListBox ItemsSource="{Binding Labels}" DisplayMemberPath="DisplayText" SelectedItem="{Binding SelectedLabel}" Height="180" MouseDoubleClick="OnLabelDoubleClick" />
+                            <Label Content="名稱" /><TextBox Text="{Binding NewLabelName}" />
+                            <Label Content="唯一顏色（#RRGGBB）" /><TextBox Text="{Binding NewLabelColor}" />
+                            <Button Content="新增類別" Style="{StaticResource SubtleButtonStyle}" Margin="0,8,0,4" Command="{Binding AddLabelCommand}" />
+                            <Button Content="重新命名" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,0,4" Command="{Binding RenameLabelCommand}" />
+                            <Button Content="修改顏色" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,0,4" Command="{Binding RecolorLabelCommand}" />
+                            <!-- 類別屬性：供「標注管理」的屬性篩選使用，會隨專案保存 -->
+                            <Label Content="類別屬性（選取的類別）" />
+                            <ComboBox IsEditable="True" ItemsSource="{Binding LabelAttributeChoices}" Text="{Binding SelectedLabelAttribute, UpdateSourceTrigger=PropertyChanged, Mode=TwoWay}" ToolTip="可選擇「NG 缺陷」、「OK／背景」，或直接輸入自訂屬性。" />
+                            <Button Content="套用類別屬性" Style="{StaticResource SubtleButtonStyle}" Margin="0,4,0,8" Command="{Binding ApplyLabelAttributeCommand}" ToolTip="把上方的類別屬性套用到目前選取的類別，並保存到專案。" />
+                            <TextBlock Text="快捷色票（點一下立即套用到選取的類別）" Foreground="{StaticResource TextMutedBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,2,0,4" />
+                            <ItemsControl ItemsSource="{Binding QuickLabelColors}" Margin="0,0,0,8">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <WrapPanel />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Button Width="26" Height="22" Margin="0,0,4,4" Padding="0"
+                                                Command="{Binding DataContext.QuickRecolorCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                CommandParameter="{Binding}"
+                                                ToolTip="{Binding}">
+                                            <Border Width="18" Height="14" CornerRadius="2" BorderBrush="#FF000000" BorderThickness="1">
+                                                <Border.Background>
+                                                    <SolidColorBrush Color="{Binding}" />
+                                                </Border.Background>
+                                            </Border>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <Button Content="刪除類別" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,0,8" Command="{Binding DeleteLabelCommand}" />
+                            <Label Content="繪製過程顏色" /><TextBox Text="{Binding DrawingColor}" />
+                            <Button Content="套用繪製過程顏色" Style="{StaticResource SubtleButtonStyle}" Margin="0,8,0,0" Command="{Binding ApplyDrawingColorCommand}" />
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+                <TabItem Header="標注管理">
+                    <DockPanel Margin="8">
+                        <StackPanel DockPanel.Dock="Top">
+                            <Label Content="顯示範圍" />
+                            <ComboBox ItemsSource="{Binding ScopeNames}" SelectedIndex="{Binding ScopeIndex}" Margin="0,0,0,6" />
+                            <Label Content="集合" />
+                            <ComboBox ItemsSource="{Binding CollectionNames}" SelectedIndex="{Binding FilterCollectionIndex}" Margin="0,0,0,6" />
+                            <Label Content="類別 ID（空白＝全部）" />
+                            <TextBox Text="{Binding FilterClassId}" Margin="0,0,0,6" />
+                            <Label Content="屬性" />
+                            <ComboBox ItemsSource="{Binding AttributeFilterNames}" SelectedIndex="{Binding FilterAttributeIndex, Mode=TwoWay}" Margin="0,0,0,6" ToolTip="依類別屬性篩選：全部屬性、NG 缺陷、OK／背景、重點學習區、不學習區，以及類別上設定的自訂屬性。" />
+                            <!-- 標注篩選：位置、寬度、高度、角度、面積範圍（空白＝不限制），對應說明書的標注篩選項 -->
+                            <Grid Margin="0,0,0,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="64" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="14" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <TextBlock Grid.Row="0" Grid.Column="1" Text="最小" HorizontalAlignment="Center" Foreground="{StaticResource TextMutedBrush}" FontSize="11" />
+                                <TextBlock Grid.Row="0" Grid.Column="3" Text="最大" HorizontalAlignment="Center" Foreground="{StaticResource TextMutedBrush}" FontSize="11" />
+                                <TextBlock Grid.Row="1" Grid.Column="0" Text="位置 X" VerticalAlignment="Center" ToolTip="標注外接框左上角 X（像素）" />
+                                <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding FilterMinX, UpdateSourceTrigger=PropertyChanged}" Margin="0,1" ToolTip="位置 X 最小值，空白＝不限制" />
+                                <TextBlock Grid.Row="1" Grid.Column="2" Text="～" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                <TextBox Grid.Row="1" Grid.Column="3" Text="{Binding FilterMaxX, UpdateSourceTrigger=PropertyChanged}" Margin="0,1" ToolTip="位置 X 最大值，空白＝不限制" />
+                                <TextBlock Grid.Row="2" Grid.Column="0" Text="位置 Y" VerticalAlignment="Center" ToolTip="標注外接框左上角 Y（像素）" />
+                                <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding FilterMinY, UpdateSourceTrigger=PropertyChanged}" Margin="0,1" ToolTip="位置 Y 最小值，空白＝不限制" />
+                                <TextBlock Grid.Row="2" Grid.Column="2" Text="～" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                <TextBox Grid.Row="2" Grid.Column="3" Text="{Binding FilterMaxY, UpdateSourceTrigger=PropertyChanged}" Margin="0,1" ToolTip="位置 Y 最大值，空白＝不限制" />
+                                <TextBlock Grid.Row="3" Grid.Column="0" Text="寬度" VerticalAlignment="Center" />
+                                <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding FilterMinWidth, UpdateSourceTrigger=PropertyChanged}" Margin="0,1" ToolTip="外接框寬度最小值（像素）" />
+                                <TextBlock Grid.Row="3" Grid.Column="2" Text="～" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                <TextBox Grid.Row="3" Grid.Column="3" Text="{Binding FilterMaxWidth, UpdateSourceTrigger=PropertyChanged}" Margin="0,1" ToolTip="外接框寬度最大值（像素）" />
+                                <TextBlock Grid.Row="4" Grid.Column="0" Text="高度" VerticalAlignment="Center" />
+                                <TextBox Grid.Row="4" Grid.Column="1" Text="{Binding FilterMinHeight, UpdateSourceTrigger=PropertyChanged}" Margin="0,1" ToolTip="外接框高度最小值（像素）" />
+                                <TextBlock Grid.Row="4" Grid.Column="2" Text="～" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                <TextBox Grid.Row="4" Grid.Column="3" Text="{Binding FilterMaxHeight, UpdateSourceTrigger=PropertyChanged}" Margin="0,1" ToolTip="外接框高度最大值（像素）" />
+                                <TextBlock Grid.Row="5" Grid.Column="0" Text="角度" VerticalAlignment="Center" ToolTip="外接框角度（度）" />
+                                <TextBox Grid.Row="5" Grid.Column="1" Text="{Binding FilterMinAngle, UpdateSourceTrigger=PropertyChanged}" Margin="0,1" ToolTip="角度最小值（度）" />
+                                <TextBlock Grid.Row="5" Grid.Column="2" Text="～" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                <TextBox Grid.Row="5" Grid.Column="3" Text="{Binding FilterMaxAngle, UpdateSourceTrigger=PropertyChanged}" Margin="0,1" ToolTip="角度最大值（度）" />
+                                <TextBlock Grid.Row="6" Grid.Column="0" Text="面積" VerticalAlignment="Center" ToolTip="標注像素面積" />
+                                <TextBox Grid.Row="6" Grid.Column="1" Text="{Binding FilterMinArea, UpdateSourceTrigger=PropertyChanged}" Margin="0,1" ToolTip="面積最小值（像素數，整數）" />
+                                <TextBlock Grid.Row="6" Grid.Column="2" Text="～" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                <TextBox Grid.Row="6" Grid.Column="3" Text="{Binding FilterMaxArea, UpdateSourceTrigger=PropertyChanged}" Margin="0,1" ToolTip="面積最大值（像素數，整數）" />
+                            </Grid>
+                            <DockPanel Margin="0,2,0,4">
+                                <Button DockPanel.Dock="Right" Content="清除篩選" Style="{StaticResource SubtleButtonStyle}" Margin="4,0,0,0" Command="{Binding ResetAnnotationFilterCommand}" ToolTip="清除類別、屬性、集合、位置、寬、高、角度、面積的全部篩選條件" />
+                                <Button Content="重新整理／套用篩選" Style="{StaticResource SubtleButtonStyle}" Command="{Binding RefreshComponentsCommand}" />
+                            </DockPanel>
+                            <TextBlock Text="{Binding FilterSummary}" TextWrapping="Wrap" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11" Margin="0,0,0,6" />
+                        </StackPanel>
+                        <TextBlock DockPanel.Dock="Bottom" Text="{Binding ComponentDetail}" TextWrapping="Wrap" Margin="0,8,0,0" Foreground="{StaticResource TextSecondaryBrush}" />
+                        <ListBox ItemsSource="{Binding Components}" DisplayMemberPath="DisplayText" SelectedItem="{Binding SelectedComponent}" />
+                    </DockPanel>
+                </TabItem>
+                <TabItem Header="標注分佈">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8">
+                        <StackPanel>
+                            <TextBlock Text="{Binding DistributionSummary}" TextWrapping="Wrap" Margin="0,0,0,8" />
+                            <TextBlock Text="類別分佈" FontWeight="SemiBold" />
+                            <ItemsControl ItemsSource="{Binding ClassBars}" Margin="0,4,0,8">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <DockPanel Margin="0,2">
+                                            <TextBlock DockPanel.Dock="Right" Text="{Binding Count}" Width="36" />
+                                            <TextBlock Text="{Binding Label}" Width="90" TextTrimming="CharacterEllipsis" />
+                                            <Border Height="10" Background="{StaticResource AccentBlueBrush}" Width="{Binding BarWidth}" HorizontalAlignment="Left" />
+                                        </DockPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock Text="位置（3×3 九宮格）" FontWeight="SemiBold" />
+                            <TextBlock Text="{Binding PositionBasisText}" TextWrapping="Wrap" Foreground="{StaticResource TextMutedBrush}" FontSize="11" Margin="0,2,0,4" />
+                            <ItemsControl ItemsSource="{Binding NineGridCells}" Margin="0,0,0,8">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <UniformGrid Columns="3" />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="3" Margin="2" Padding="4" Background="#FF1E2430">
+                                            <StackPanel>
+                                                <TextBlock Text="{Binding Label}" HorizontalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11" />
+                                                <TextBlock Text="{Binding Count}" HorizontalAlignment="Center" FontWeight="SemiBold" FontSize="14" Foreground="{StaticResource TextPrimaryBrush}" />
+                                                <TextBlock Text="{Binding PercentText}" HorizontalAlignment="Center" Foreground="{StaticResource TextMutedBrush}" FontSize="11" />
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock Text="X 軸位置區間（相對座標）" FontWeight="SemiBold" />
+                            <ItemsControl ItemsSource="{Binding PositionXBars}" Margin="0,4,0,8">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <DockPanel Margin="0,2">
+                                            <TextBlock DockPanel.Dock="Right" Text="{Binding DetailText}" Width="72" TextAlignment="Right" />
+                                            <TextBlock Text="{Binding Label}" Width="100" />
+                                            <Border Height="10" Background="{StaticResource StatusOkBrush}" Width="{Binding BarWidth}" HorizontalAlignment="Left" />
+                                        </DockPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock Text="Y 軸位置區間（相對座標）" FontWeight="SemiBold" />
+                            <ItemsControl ItemsSource="{Binding PositionYBars}" Margin="0,4,0,8">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <DockPanel Margin="0,2">
+                                            <TextBlock DockPanel.Dock="Right" Text="{Binding DetailText}" Width="72" TextAlignment="Right" />
+                                            <TextBlock Text="{Binding Label}" Width="100" />
+                                            <Border Height="10" Background="{StaticResource StatusOkBrush}" Width="{Binding BarWidth}" HorizontalAlignment="Left" />
+                                        </DockPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock Text="位置（四象限，舊版統計）" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}" />
+                            <ItemsControl ItemsSource="{Binding PositionBars}" Margin="0,4,0,8">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <DockPanel Margin="0,2">
+                                            <TextBlock DockPanel.Dock="Right" Text="{Binding DetailText}" Width="72" TextAlignment="Right" />
+                                            <TextBlock Text="{Binding Label}" Width="90" />
+                                            <Border Height="10" Background="{StaticResource StatusOkBrush}" Width="{Binding BarWidth}" HorizontalAlignment="Left" />
+                                        </DockPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock Text="寬度直方圖" FontWeight="SemiBold" />
+                            <ItemsControl ItemsSource="{Binding WidthBars}" Margin="0,4,0,8">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <DockPanel Margin="0,2">
+                                            <TextBlock DockPanel.Dock="Right" Text="{Binding Count}" Width="36" />
+                                            <TextBlock Text="{Binding Label}" Width="140" TextTrimming="CharacterEllipsis" />
+                                            <Border Height="10" Background="{StaticResource AccentBlueBrush}" Width="{Binding BarWidth}" HorizontalAlignment="Left" />
+                                        </DockPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock Text="高度直方圖" FontWeight="SemiBold" />
+                            <ItemsControl ItemsSource="{Binding HeightBars}" Margin="0,4,0,8">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <DockPanel Margin="0,2">
+                                            <TextBlock DockPanel.Dock="Right" Text="{Binding Count}" Width="36" />
+                                            <TextBlock Text="{Binding Label}" Width="140" TextTrimming="CharacterEllipsis" />
+                                            <Border Height="10" Background="{StaticResource AccentBlueBrush}" Width="{Binding BarWidth}" HorizontalAlignment="Left" />
+                                        </DockPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock Text="角度直方圖" FontWeight="SemiBold" />
+                            <ItemsControl ItemsSource="{Binding AngleBars}" Margin="0,4,0,8">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <DockPanel Margin="0,2">
+                                            <TextBlock DockPanel.Dock="Right" Text="{Binding Count}" Width="36" />
+                                            <TextBlock Text="{Binding Label}" Width="140" TextTrimming="CharacterEllipsis" />
+                                            <Border Height="10" Background="{StaticResource AccentBlueBrush}" Width="{Binding BarWidth}" HorizontalAlignment="Left" />
+                                        </DockPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock Text="面積直方圖" FontWeight="SemiBold" />
+                            <ItemsControl ItemsSource="{Binding AreaBars}" Margin="0,4,0,8">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <DockPanel Margin="0,2">
+                                            <TextBlock DockPanel.Dock="Right" Text="{Binding Count}" Width="36" />
+                                            <TextBlock Text="{Binding Label}" Width="140" TextTrimming="CharacterEllipsis" />
+                                            <Border Height="10" Background="{StaticResource AccentBlueBrush}" Width="{Binding BarWidth}" HorizontalAlignment="Left" />
+                                        </DockPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+            </TabControl>
+        </Grid>
+        </DockPanel>
+    </DockPanel>
+</UserControl>

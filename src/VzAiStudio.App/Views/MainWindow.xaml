@@ -884,6 +884,13 @@
                 </StackPanel>
             </DockPanel>
         </Border>
+        <!-- ==================== 6. 內嵌分割標注工作區（單一主視窗內切換，不再另開視窗） ==================== -->
+        <ContentControl x:Name="SegmentationWorkspaceHost"
+                        Grid.Row="0"
+                        Grid.RowSpan="4"
+                        Panel.ZIndex="100"
+                        Visibility="Collapsed" />
+
         <!-- ==================== 5. 歡迎首頁（沒有開啟工程，或從工作區按「首頁」時顯示） ==================== -->
         <views:WelcomeHomeView x:Name="WelcomeHome"
                                Grid.Row="1"
