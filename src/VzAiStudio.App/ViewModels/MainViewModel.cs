@@ -74,6 +74,10 @@ public sealed partial class MainViewModel : ViewModelBase
     public event Action? RequestRecentProjects;
     /// <summary>歡迎首頁顯示狀態改變時通知主視窗重新整理首頁內容。</summary>
     public event Action? WelcomeHomeShown;
+    /// <summary>切換、開啟或關閉工程前觸發，讓主視窗先安全存檔並釋放目前的內嵌工作區。</summary>
+    public event Action? BeforeActiveProjectChanged;
+    /// <summary>工程切換完成後觸發，讓主視窗回到新工程的預設主流程視圖。</summary>
+    public event Action? ActiveProjectChanged;
     /// <summary>關閉或刪除專案後，若已沒有任何開啟中的工程，通知主視窗（歡迎首頁會重新整理）。</summary>
     public event Action? ProjectRequired;
     public event Func<string, string, string?, bool>? RequestConfirm;
@@ -523,6 +527,7 @@ public sealed partial class MainViewModel : ViewModelBase
     {
         var previousName = _session.ActiveProject?.Document.Name;
         var previousPath = _session.ActiveProject?.RootPath;
+        BeforeActiveProjectChanged?.Invoke();
         _session.OpenProject(folder);
         ReloadActiveProjectViews();
         var opened = _session.ActiveProject;
@@ -920,6 +925,7 @@ public sealed partial class MainViewModel : ViewModelBase
         {
             var beforeName = _session.ActiveProject?.Document.Name;
             var beforePath = _session.ActiveProject?.RootPath;
+            BeforeActiveProjectChanged?.Invoke();
             _session.SetActiveProjectById(projectId);
             ReloadActiveProjectViews();
             _session.Logs.Info("切換工程：" + beforeName + "（" + beforePath + "）→ " + _session.ActiveProject?.Document.Name + "（" + _session.ActiveProject?.RootPath + "）");
@@ -1050,6 +1056,7 @@ public sealed partial class MainViewModel : ViewModelBase
             _isSwitchingProject = false;
         }
 
+        ActiveProjectChanged?.Invoke();
         // 切換完成後才對目前影像執行一次綜合判定（只讀取，不覆寫流程）。
         if (HasOpenProject && SelectedImage is not null && _rawBitmap is not null)
             EvaluateActiveJudgment();
