@@ -255,6 +255,14 @@ public sealed class ResumeMetaDocument
     public bool UsePixelOhem { get; set; }
     /// <summary>P1-1：困難背景保留比例。</summary>
     public double OhemTopKRatio { get; set; } = 0.25;
+    /// <summary>訓練使用的基礎學習率。</summary>
+    public double LearningRate { get; set; } = 0.001;
+    /// <summary>學習率排程模式（"cosine_annealing" 或 "constant"），續訓時沿用。</summary>
+    public string LrScheduleMode { get; set; } = "cosine_annealing";
+    /// <summary>餘弦退火暖身輪數。</summary>
+    public int WarmupEpochs { get; set; }
+    /// <summary>餘弦退火最低學習率比例。</summary>
+    public double MinLrRatio { get; set; } = 0.05;
     public List<Training.TrainingCurvePoint> Curves { get; set; } = new();
 }
 

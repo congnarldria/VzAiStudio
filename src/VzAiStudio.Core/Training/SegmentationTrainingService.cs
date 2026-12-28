@@ -448,7 +448,8 @@ public sealed class SegmentationTrainingService
                         PixelPrecision = p.GetProperty("pixelPrecision").GetDouble(),
                         ElapsedMs = p.TryGetProperty("elapsedMs", out var em) ? em.GetDouble() : 0,
                         ValLoss = p.TryGetProperty("valLoss", out var vl) && vl.ValueKind == JsonValueKind.Number ? vl.GetDouble() : null,
-                        ValDice = p.TryGetProperty("valDice", out var vd) && vd.ValueKind == JsonValueKind.Number ? vd.GetDouble() : null
+                        ValDice = p.TryGetProperty("valDice", out var vd) && vd.ValueKind == JsonValueKind.Number ? vd.GetDouble() : null,
+                        LearningRate = p.TryGetProperty("learningRate", out var lr) && lr.ValueKind == JsonValueKind.Number ? lr.GetDouble() : null
                     });
                 }
             }
@@ -511,7 +512,11 @@ public sealed class SegmentationTrainingService
             TverskyAlpha = lossSettings.TverskyAlpha,
             TverskyBeta = lossSettings.TverskyBeta,
             UsePixelOhem = lossSettings.UsePixelOhem,
-            OhemTopKRatio = lossSettings.OhemTopKRatio
+            OhemTopKRatio = lossSettings.OhemTopKRatio,
+            LearningRate = config.LearningRate,
+            LrScheduleMode = LrScheduleHelper.ToWireName(config.LrScheduleMode),
+            WarmupEpochs = config.WarmupEpochs,
+            MinLrRatio = config.MinLrRatio
         };
         var snapshotCreatedAt = DateTimeOffset.Now;
         var versionId = ModelVersionComparisonEngine.AllocateVersionId(project.RootPath, nodeId, snapshotCreatedAt);
@@ -543,6 +548,10 @@ public sealed class SegmentationTrainingService
             TverskyBeta = lossSettings.TverskyBeta,
             UsePixelOhem = lossSettings.UsePixelOhem,
             OhemTopKRatio = lossSettings.OhemTopKRatio,
+            LearningRate = config.LearningRate,
+            LrScheduleMode = LrScheduleHelper.ToWireName(config.LrScheduleMode),
+            WarmupEpochs = config.WarmupEpochs,
+            MinLrRatio = config.MinLrRatio,
             Curves = curves.Points
         });
 
@@ -1161,6 +1170,9 @@ public sealed class SegmentationTrainingService
               "batchSize": {{config.BatchSize}},
               "seed": {{config.Seed}},
               "learningRate": {{config.LearningRate.ToString("R", System.Globalization.CultureInfo.InvariantCulture)}},
+              "lrScheduleMode": "{{LrScheduleHelper.ToWireName(config.LrScheduleMode)}}",
+              "warmupEpochs": {{config.WarmupEpochs}},
+              "minLrRatio": {{config.MinLrRatio.ToString("R", System.Globalization.CultureInfo.InvariantCulture)}},
               "inputWidth": {{w}},
               "inputHeight": {{h}},
               "numClasses": {{numClasses}},

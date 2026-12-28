@@ -119,7 +119,18 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
         }
         var existingMeta = session.Training.TryLoadMeta(project.RootPath, nodeId);
         if (existingMeta is not null)
+        {
             _train.Backbone = SegmentationBackboneHelper.FromWireName(existingMeta.Backbone);
+            _train.WidthMultiplier = existingMeta.WidthMultiplier > 0
+                ? existingMeta.WidthMultiplier
+                : (_train.Backbone == SegmentationBackbone.RepVggNarrow ? 0.5 : 1.0);
+            if (existingMeta.LearningRate > 0 && double.IsFinite(existingMeta.LearningRate))
+                _train.LearningRate = existingMeta.LearningRate;
+            _train.LrScheduleMode = LrScheduleHelper.FromWireName(existingMeta.LrScheduleMode);
+            _train.WarmupEpochs = Math.Max(0, existingMeta.WarmupEpochs);
+            if (double.IsFinite(existingMeta.MinLrRatio) && existingMeta.MinLrRatio >= 0 && existingMeta.MinLrRatio <= 1)
+                _train.MinLrRatio = existingMeta.MinLrRatio;
+        }
         var node = FlowGraph.FindNode(project.Flow, nodeId);
         NodeTitle = (node?.DisplayName ?? "分割") + " — 訓練／測試／評估";
         foreach (var img in project.Catalog.Images)
@@ -235,12 +246,53 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
 
     public int BackboneIndex
     {
-        get => _train.Backbone == SegmentationBackbone.RepVgg ? 1 : 0;
+        get => _train.Backbone switch
+        {
+            SegmentationBackbone.RepVgg => 1,
+            SegmentationBackbone.RepVggNarrow => 2,
+            _ => 0
+        };
         set
         {
-            _train.Backbone = value == 1 ? SegmentationBackbone.RepVgg : SegmentationBackbone.StandardUNet;
+            _train.Backbone = value switch
+            {
+                1 => SegmentationBackbone.RepVgg,
+                2 => SegmentationBackbone.RepVggNarrow,
+                _ => SegmentationBackbone.StandardUNet
+            };
+            _train.WidthMultiplier = _train.Backbone == SegmentationBackbone.RepVggNarrow ? 0.5 : 1.0;
             OnPropertyChanged();
             NotifyModelUiChanged();
+        }
+    }
+
+    public int LrScheduleModeIndex
+    {
+        get => _train.LrScheduleMode == LrScheduleMode.Constant ? 1 : 0;
+        set
+        {
+            _train.LrScheduleMode = value == 1 ? LrScheduleMode.Constant : LrScheduleMode.CosineAnnealing;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(IsCosineLrSchedule));
+        }
+    }
+
+    /// <summary>僅於餘弦退火排程時啟用暖身輪數與最低學習率比例輸入。</summary>
+    public bool IsCosineLrSchedule => _train.LrScheduleMode == LrScheduleMode.CosineAnnealing;
+
+    public int WarmupEpochs
+    {
+        get => _train.WarmupEpochs;
+        set { _train.WarmupEpochs = Math.Clamp(value, 0, 10000); OnPropertyChanged(); }
+    }
+
+    public double MinLrRatio
+    {
+        get => _train.MinLrRatio;
+        set
+        {
+            _train.MinLrRatio = double.IsFinite(value) ? Math.Clamp(value, 0.0, 1.0) : 0.05;
+            OnPropertyChanged();
         }
     }
     public bool StableTransform { get => _train.StableTransform; set { _train.StableTransform = value; OnPropertyChanged(); } }
@@ -340,6 +392,21 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
 
     public int InferBatch { get => _infer.BatchSize; set { _infer.BatchSize = value; OnPropertyChanged(); } }
     public int InferModeIndex { get => (int)_infer.InferMode; set { _infer.InferMode = (InferMode)Math.Clamp(value, 0, 2); OnPropertyChanged(); OnPropertyChanged(nameof(InferNote)); } }
+    public int InferencePrecisionModeIndex
+    {
+        get => _infer.PrecisionMode == InferencePrecisionMode.Fp32 ? 1 : 0;
+        set
+        {
+            _infer.PrecisionMode = value == 1 ? InferencePrecisionMode.Fp32 : InferencePrecisionMode.Auto;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(InferNote));
+        }
+    }
+    public bool FastDecisionMode
+    {
+        get => _infer.FastDecisionMode;
+        set { _infer.FastDecisionMode = value; OnPropertyChanged(); }
+    }
     public string InferNote => _infer.InferModeHonestyNote;
     public double PixelThreshold { get => _infer.PixelThreshold; set { _infer.PixelThreshold = value; OnPropertyChanged(); } }
     public double RegionThreshold { get => _infer.RegionThreshold; set { _infer.RegionThreshold = value; OnPropertyChanged(); } }
@@ -389,8 +456,10 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
     public ICommand? RefreshPostResultCommand { get; private set; }
 
     public IReadOnlyList<string> ArchitectureNames { get; } = ["小缺陷模型（SmallDefect）", "綜合模型（Comprehensive）", "對比模型（Contrast，需雙圖）"];
-    public IReadOnlyList<string> BackboneNames { get; } = ["標準 UNet（預設）", "可重參數化 RepVGG（推論單卷積融合）"];
+    public IReadOnlyList<string> BackboneNames { get; } = ["標準 UNet（預設）", "可重參數化 RepVGG（推論單卷積融合）", "輕量窄版 RepVGG（0.5×，產線極速）"];
+    public IReadOnlyList<string> LrScheduleModeNames { get; } = ["餘弦退火（Cosine Annealing）", "固定學習率（Constant）"];
     public IReadOnlyList<string> InferModeNames { get; } = ["快速啟動", "極速推理（高精度）", "極速推理"];
+    public IReadOnlyList<string> InferencePrecisionModeNames { get; } = ["自動（GPU 用 FP16、CPU 用 FP32）", "強制 FP32（單精度）"];
     public IReadOnlyList<string> SplitModeNames { get; } = ["比例劃分", "數量劃分", "自動類間均衡"];
     public IReadOnlyList<string> ScopeNames { get; } = ["所有", "名稱檢索", "視圖 Tag", "圖像 Tag", "訓練集", "測試集"];
     public IReadOnlyList<string> LevelNames { get; } = ["圖片級", "區域級"];
@@ -613,6 +682,8 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
             _infer.FeatureThresholds = FeatureRows.ToList();
             _session.Training.SaveThresholds(project.RootPath, _nodeId, _infer);
             var times = new List<double>();
+            int fastNgCount = 0;
+            bool fastMode = _infer.FastDecisionMode;
             foreach (var image in project.Catalog.Images)
             {
                 var path = ProjectService.ResolveImagePath(project.RootPath, image);
@@ -622,25 +693,44 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
                 try { bmp = _loader.LoadFullImage(path); }
                 catch { continue; }
                 var rgb = RgbImageBufferConverter.FromBitmap(bmp);
-                var result = await Task.Run(() => _session.Training.InferImage(
-                    project, _nodeId, image.Id, rgb.Rgb, rgb.Width, rgb.Height, 3, _infer, _train));
-                if (!result.Success)
+                if (fastMode)
                 {
-                    RequestNotice?.Invoke("推理失敗", result.Message);
-                    StatusText = result.Message;
-                    return;
+                    var fast = await Task.Run(() => _session.Training.InferImageFast(
+                        project, _nodeId, rgb.Rgb, rgb.Width, rgb.Height, 3, _infer));
+                    if (!fast.Success)
+                    {
+                        RequestNotice?.Invoke("推理失敗", fast.Message);
+                        StatusText = fast.Message;
+                        return;
+                    }
+                    times.Add(fast.ElapsedMs);
+                    if (fast.Items.Any(it => it.IsNg))
+                        fastNgCount++;
                 }
+                else
+                {
+                    var result = await Task.Run(() => _session.Training.InferImage(
+                        project, _nodeId, image.Id, rgb.Rgb, rgb.Width, rgb.Height, 3, _infer, _train));
+                    if (!result.Success)
+                    {
+                        RequestNotice?.Invoke("推理失敗", result.Message);
+                        StatusText = result.Message;
+                        return;
+                    }
 
-                var cached = _session.Training.TryLoadPrediction(project.RootPath, _nodeId, image.Id);
-                if (cached is not null)
-                    times.Add(cached.ElapsedMs);
+                    var cached = _session.Training.TryLoadPrediction(project.RootPath, _nodeId, image.Id);
+                    if (cached is not null)
+                        times.Add(cached.ElapsedMs);
+                }
             }
 
             var eval = _session.Training.TryLoadEval(project.RootPath, _nodeId) ?? new EvaluationReport { NodeId = _nodeId };
             eval.Timing.ImageAvgMs = times.Count == 0 ? 0 : times.Average();
             eval.Timing.ImageMaxMs = times.Count == 0 ? 0 : times.Max();
             _session.Training.SaveEval(project.RootPath, eval);
-            StatusText = $"推理完成，共 {times.Count} 張。變更閾值可立即重算，不必重跑 GPU。";
+            StatusText = fastMode
+                ? $"極速判定完成，共 {times.Count} 張（NG {fastNgCount}／OK {times.Count - fastNgCount}，平均 {eval.Timing.ImageAvgMs:0.0} ms）。此模式不輸出熱圖，需檢視熱圖或重調閾值請關閉極速判定。"
+                : $"推理完成，共 {times.Count} 張。變更閾值可立即重算，不必重跑 GPU。";
         }
         catch (Exception ex)
         {

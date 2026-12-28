@@ -101,3 +101,13 @@ public enum InferencePrecisionMode
     /// <summary>強制使用 FP32 單精度。</summary>
     Fp32 = 3
 }
+
+/// <summary>學習率排程模式。</summary>
+public enum LrScheduleMode
+{
+    /// <summary>餘弦退火排程（預設，支援線性暖身與最低學習率比例）。</summary>
+    CosineAnnealing = 0,
+
+    /// <summary>固定學習率（每輪維持基礎學習率不衰減）。</summary>
+    Constant = 1
+}

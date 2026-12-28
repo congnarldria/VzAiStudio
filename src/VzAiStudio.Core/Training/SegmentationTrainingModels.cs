@@ -93,8 +93,14 @@ public sealed class SegmentationTrainConfig
     public int ExtraEpochs { get; set; }
     public int Seed { get; set; }
 
-    /// <summary>P2-3：基礎學習率（預設 0.001，與原生舊版固定值相同；採餘弦退火排程，自動參數搜尋會在小範圍內調整此值）。</summary>
+    /// <summary>P2-3：基礎學習率（預設 0.001，與原生舊版固定值相同；自動參數搜尋會在小範圍內調整此值）。</summary>
     public double LearningRate { get; set; } = 0.001;
+    /// <summary>學習率排程模式（預設 CosineAnnealing 餘弦退火；可改為 Constant 固定學習率）。</summary>
+    public LrScheduleMode LrScheduleMode { get; set; } = LrScheduleMode.CosineAnnealing;
+    /// <summary>餘弦退火前的線性暖身輪數（預設 0，會依總輪數自動夾限於 0～Epochs-1）。</summary>
+    public int WarmupEpochs { get; set; }
+    /// <summary>餘弦退火最低學習率比例（相對於基礎學習率，預設 0.05 即降至 5%，可自訂如 0.01）。</summary>
+    public double MinLrRatio { get; set; } = 0.05;
     public double HardExampleRate { get; set; }
     public PrecisionLevelMode PrecisionMode { get; set; } = PrecisionLevelMode.AutoRecommend;
     public int PrecisionLevel { get; set; } = 1;
@@ -269,6 +275,67 @@ public sealed class SegmentationTrainConfig
         if (double.IsNaN(LearningRate) || double.IsInfinity(LearningRate) || LearningRate <= 0)
             LearningRate = 0.001;
         LearningRate = Math.Clamp(LearningRate, 1e-6, 1.0);
+        if (!Enum.IsDefined(LrScheduleMode))
+            LrScheduleMode = LrScheduleMode.CosineAnnealing;
+        WarmupEpochs = Math.Clamp(WarmupEpochs, 0, 10000);
+        if (double.IsNaN(MinLrRatio) || double.IsInfinity(MinLrRatio))
+            MinLrRatio = 0.05;
+        MinLrRatio = Math.Clamp(MinLrRatio, 0.0, 1.0);
+    }
+}
+
+/// <summary>學習率排程名稱轉換與各輪學習率計算輔助（與原生 C++ 公式完全同步）。</summary>
+public static class LrScheduleHelper
+{
+    public static string ToWireName(LrScheduleMode mode) => mode switch
+    {
+        LrScheduleMode.Constant => "constant",
+        _ => "cosine_annealing"
+    };
+
+    public static LrScheduleMode FromWireName(string? wire)
+    {
+        if (string.IsNullOrWhiteSpace(wire))
+            return LrScheduleMode.CosineAnnealing;
+        string s = wire.Trim().ToLowerInvariant();
+        return s is "constant" or "fixed" or "none"
+            ? LrScheduleMode.Constant
+            : LrScheduleMode.CosineAnnealing;
+    }
+
+    public static string DisplayName(LrScheduleMode mode) => mode switch
+    {
+        LrScheduleMode.Constant => "固定學習率（Constant）",
+        _ => "餘弦退火（Cosine Annealing）"
+    };
+
+    /// <summary>計算第 epoch 輪（1-based）的實際學習率，公式與原生 C++ scheduled_lr 完全一致。</summary>
+    public static double ComputeEpochLearningRate(
+        int epoch,
+        int totalEpochs,
+        double baseLearningRate,
+        LrScheduleMode mode,
+        int warmupEpochs = 0,
+        double minLrRatio = 0.05)
+    {
+        if (mode == LrScheduleMode.Constant)
+            return baseLearningRate;
+        double clampedRatio = double.IsFinite(minLrRatio) ? Math.Clamp(minLrRatio, 0.0, 1.0) : 0.05;
+        double minLr = baseLearningRate * clampedRatio;
+        if (totalEpochs <= 1)
+            return baseLearningRate;
+        int effectiveWarmup = Math.Clamp(warmupEpochs, 0, Math.Max(0, totalEpochs - 1));
+        if (effectiveWarmup > 0 && epoch <= effectiveWarmup)
+        {
+            double frac = Math.Max(1, epoch) / (double)(effectiveWarmup + 1);
+            return minLr + (baseLearningRate - minLr) * frac;
+        }
+        int decayStart = effectiveWarmup + 1;
+        int decaySpan = totalEpochs - decayStart;
+        if (decaySpan <= 0)
+            return baseLearningRate;
+        double t = Math.Clamp((epoch - decayStart) / (double)decaySpan, 0.0, 1.0);
+        return minLr + 0.5 * (baseLearningRate - minLr) * (1.0 + Math.Cos(Math.PI * t));
     }
 }
 
@@ -509,6 +576,8 @@ public sealed class TrainingCurvePoint
     public double? ValLoss { get; set; }
     /// <summary>該輪驗證集前景 Dice（無驗證集時為 null）。</summary>
     public double? ValDice { get; set; }
+    /// <summary>該輪實際套用的學習率（舊曲線無此欄位時為 null）。</summary>
+    public double? LearningRate { get; set; }
 }
 
 /// <summary>訓練曲線文件。</summary>
@@ -621,6 +690,14 @@ public sealed class ModelMetaDocument
     public int CopyPasteGeneratedCount { get; set; }
     /// <summary>P1-7：目前活躍模型對應的版本快照識別碼（舊專案無此欄位時為空字串）。</summary>
     public string ActiveVersionId { get; set; } = "";
+    /// <summary>訓練時使用的基礎學習率（舊模型無此欄位預設 0.001）。</summary>
+    public double LearningRate { get; set; } = 0.001;
+    /// <summary>學習率排程模式（"cosine_annealing" 或 "constant"）。</summary>
+    public string LrScheduleMode { get; set; } = "cosine_annealing";
+    /// <summary>餘弦退火前的線性暖身輪數。</summary>
+    public int WarmupEpochs { get; set; }
+    /// <summary>餘弦退火最低學習率比例（預設 0.05）。</summary>
+    public double MinLrRatio { get; set; } = 0.05;
 
     /// <summary>P0-3：取出切片設定（已夾限）。</summary>
     public VzAiStudio.Core.Segmentation.SegmentationTileSettings GetTileSettings()

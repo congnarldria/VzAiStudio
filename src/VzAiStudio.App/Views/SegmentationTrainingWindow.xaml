@@ -89,7 +89,7 @@
                             <Label Content="模型架構" />
                             <ComboBox ItemsSource="{Binding ArchitectureNames}" SelectedIndex="{Binding ArchitectureIndex}" />
                             <Label Content="骨幹架構（P2-6）" />
-                            <ComboBox ItemsSource="{Binding BackboneNames}" SelectedIndex="{Binding BackboneIndex}" ToolTip="標準 UNet 為預設架構；可重參數化 RepVGG 在訓練期使用 3×3＋1×1＋恆等三分支，推論期自動折疊為單一 3×3 卷積。" />
+                            <ComboBox ItemsSource="{Binding BackboneNames}" SelectedIndex="{Binding BackboneIndex}" ToolTip="標準 UNet 為預設架構；可重參數化 RepVGG 於推論期自動折疊為單一 3×3 卷積；輕量窄版 RepVGG（0.5×）將通道數減半，算力需求約 1/4，適合產線極速檢測。" />
                             <CheckBox Content="穩定變換（約慢 20%）" IsChecked="{Binding StableTransform}" Margin="0,6,0,6" />
                             <TextBlock Text="權重平滑與最佳檢查點（P0-5）" FontWeight="SemiBold" Margin="0,4,0,4" />
                             <CheckBox Content="啟用權重平滑（EMA，推理零額外負擔）" IsChecked="{Binding UseEma}" Margin="0,0,0,4" />
@@ -142,6 +142,23 @@
                             <Label Content="顏色濾鏡 0～2（僅彩色）" /><Slider Minimum="0" Maximum="2" Value="{Binding ColorFilter}" />
                             <Label Content="光照漸變 0～2" /><Slider Minimum="0" Maximum="2" Value="{Binding LightingGradient}" />
                             <Label Content="基礎學習率（預設 0.001，自動參數搜尋可調整）" /><TextBox Text="{Binding LearningRate}" />
+                            <Label Content="學習率排程" />
+                            <ComboBox ItemsSource="{Binding LrScheduleModeNames}" SelectedIndex="{Binding LrScheduleModeIndex}" ToolTip="餘弦退火（Cosine Annealing）會隨訓練進度平滑降低學習率以利收斂，並支援線性暖身與最低學習率比例；固定學習率則全程維持基礎學習率不變。" />
+                            <Grid IsEnabled="{Binding IsCosineLrSchedule}" Margin="0,4,0,2">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="8" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <Label Content="暖身輪數（預設 0）" ToolTip="餘弦退火前的線性暖身輪數（例如 0～5 輪，依總訓練輪數自動夾限）。" />
+                                    <TextBox Text="{Binding WarmupEpochs}" ToolTip="餘弦退火前的線性暖身輪數（例如 0～5 輪，依總訓練輪數自動夾限）。" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <Label Content="最低學習率比例（預設 0.05）" ToolTip="餘弦退火結束時的最低學習率比例（0～1，預設 0.05 即降至初始學習率的 5%，亦可設為 0.01）。" />
+                                    <TextBox Text="{Binding MinLrRatio}" ToolTip="餘弦退火結束時的最低學習率比例（0～1，預設 0.05 即降至初始學習率的 5%，亦可設為 0.01）。" />
+                                </StackPanel>
+                            </Grid>
                             <Border Background="{StaticResource BgPanelBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="4" Padding="8" Margin="0,8,0,4">
                                 <StackPanel>
                                     <TextBlock Text="自動參數搜尋（P2-3：學習率、輪數、像素閾值）" FontWeight="SemiBold" Margin="0,0,0,4" />
@@ -186,7 +203,10 @@
                         <ComboBox Width="240" HorizontalAlignment="Left" ItemsSource="{Binding DeviceModeNames}" SelectedIndex="{Binding InferDeviceModeIndex}" />
                         <Label Content="推理模式" />
                         <ComboBox Width="240" HorizontalAlignment="Left" ItemsSource="{Binding InferModeNames}" SelectedIndex="{Binding InferModeIndex}" />
-                        <CheckBox Content="高解析自動切塊推理（第 5 階段 AutoSplitSettings）" IsChecked="{Binding AutoSplitEnabled}" Margin="0,8,0,8" />
+                        <Label Content="推論精度模式" Margin="0,6,0,0" />
+                        <ComboBox Width="260" HorizontalAlignment="Left" ItemsSource="{Binding InferencePrecisionModeNames}" SelectedIndex="{Binding InferencePrecisionModeIndex}" ToolTip="自動模式會在 NVIDIA GPU 上啟用 FP16 半精度大幅提速，於無 GPU 或強制 CPU 時自動回退 FP32；強制 FP32 則一律以單精度執行。" />
+                        <CheckBox Content="極速判定模式（產線純判 OK/NG，不輸出熱圖）" IsChecked="{Binding FastDecisionMode}" Margin="0,8,0,4" ToolTip="勾選後產線推論只於裝置端計算 OK/NG、缺陷面積與外接框，不拷貝整張機率熱圖回主記憶體。互動檢視熱圖或需重調閾值時建議關閉，產線純判 OK/NG 時開啟最快。" />
+                        <CheckBox Content="高解析自動切塊推理（第 5 階段 AutoSplitSettings）" IsChecked="{Binding AutoSplitEnabled}" Margin="0,4,0,8" />
                         <Label Content="像素閾值 0～1" />
                         <Slider Minimum="0" Maximum="1" Value="{Binding PixelThreshold}" />
                         <Label Content="區域閾值 0～1（整塊保留或整塊刪除）" />

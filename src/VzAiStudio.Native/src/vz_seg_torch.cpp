@@ -96,6 +96,13 @@ struct TrainConfig {
     double ohem_top_k_ratio = 0.25;
     // P2-3：基礎學習率（預設 1e-3，與舊版固定值相同；自動參數搜尋可指定其他值）
     double learning_rate = 1e-3;
+    // 學習率排程（"cosine_annealing" 餘弦退火／"constant" 固定學習率）
+    std::string lr_schedule_mode = "cosine_annealing";
+    bool lr_schedule_specified = false;
+    int warmup_epochs = 0;
+    bool warmup_specified = false;
+    double min_lr_ratio = 0.05;
+    bool min_lr_ratio_specified = false;
     // P2-6：可重參數化骨幹（"unet" 預設標準 UNet，"repvgg" RepVGG，"repvgg_narrow" 輕量 0.5x 窄版 RepVGG）
     std::string backbone = "unet";
     bool backbone_specified = false;
@@ -470,6 +477,30 @@ TrainConfig parse_train(const Json& js) {
         if (!std::isfinite(raw_lr) || raw_lr <= 0.0) raw_lr = 1e-3;
         c.learning_rate = std::clamp(raw_lr, 1e-6, 1.0);
     }
+    // 學習率排程：支援 cosine_annealing（預設）與 constant，含可選線性暖身與最低學習率比例。
+    {
+        std::string raw_sched = js.get_string("lrScheduleMode", "");
+        if (!raw_sched.empty()) {
+            c.lr_schedule_specified = true;
+            std::string lower;
+            lower.reserve(raw_sched.size());
+            for (unsigned char ch : raw_sched) lower.push_back(static_cast<char>(std::tolower(ch)));
+            if (lower == "constant" || lower == "fixed" || lower == "none")
+                c.lr_schedule_mode = "constant";
+            else
+                c.lr_schedule_mode = "cosine_annealing";
+        }
+        if (js.has("warmupEpochs")) {
+            c.warmup_specified = true;
+            c.warmup_epochs = std::clamp(js.get_int("warmupEpochs", 0), 0, 10000);
+        }
+        if (js.has("minLrRatio")) {
+            c.min_lr_ratio_specified = true;
+            double raw_ratio = js.get_number("minLrRatio", 0.05);
+            if (!std::isfinite(raw_ratio)) raw_ratio = 0.05;
+            c.min_lr_ratio = std::clamp(raw_ratio, 0.0, 1.0);
+        }
+    }
     c.weights_in = js.get_string("weightsIn");
     c.weights_out = js.get_string("weightsOut");
     c.optimizer_out = js.get_string("optimizerOut");
@@ -824,6 +855,11 @@ struct ResumeExtraState {
     double best_val_loss = 0.0;
     double best_val_dice = 0.0;
     std::string best_source;
+    std::string lr_schedule_mode;
+    bool has_warmup_epochs = false;
+    int warmup_epochs = 0;
+    bool has_min_lr_ratio = false;
+    double min_lr_ratio = 0.05;
 };
 
 ResumeExtraState read_resume_extra(const std::string& output_dir) {
@@ -849,6 +885,18 @@ ResumeExtraState read_resume_extra(const std::string& output_dir) {
         if (std::isfinite(d)) st.best_val_dice = d;
     }
     st.best_source = js.get_string("bestWeightSource", "");
+    st.lr_schedule_mode = js.get_string("lrScheduleMode", "");
+    if (js.has("warmupEpochs")) {
+        st.has_warmup_epochs = true;
+        st.warmup_epochs = std::clamp(js.get_int("warmupEpochs", 0), 0, 10000);
+    }
+    if (js.has("minLrRatio") && js.get("minLrRatio").type == Json::Type::Number) {
+        double r = js.get("minLrRatio").n;
+        if (std::isfinite(r)) {
+            st.has_min_lr_ratio = true;
+            st.min_lr_ratio = std::clamp(r, 0.0, 1.0);
+        }
+    }
     return st;
 }
 
@@ -1534,13 +1582,35 @@ std::string loss_settings_json_fields(const TrainConfig& cfg) {
     return os.str();
 }
 
-// 餘弦退火學習率：lr(e) = min_lr + 0.5 * (base_lr - min_lr) * (1 + cos(pi * t))
-// t = clamp((e - 1) / (horizon - 1), 0, 1)，超過 horizon 後維持 min_lr。
-double cosine_lr(int epoch, int horizon, double base_lr = kBaseLearningRate) {
-    const double min_lr = base_lr * kMinLearningRateRatio;
+// 餘弦退火學習率（支援可選線性暖身與自訂最低學習率比例）：
+// - Constant 模式：全程維持 base_lr。
+// - CosineAnnealing 模式：
+//   effective_warmup = clamp(warmup_epochs, 0, max(0, horizon - 1))
+//   暖身期（1 <= epoch <= effective_warmup）：從 min_lr 線性遞增至接近 base_lr，第 effective_warmup + 1 輪達峰值 base_lr；
+//   退火期（epoch >= effective_warmup + 1）：lr(e) = min_lr + 0.5 * (base_lr - min_lr) * (1 + cos(pi * t))，超過 horizon 後維持 min_lr。
+double scheduled_lr(
+    int epoch,
+    int horizon,
+    double base_lr = kBaseLearningRate,
+    const std::string& mode = "cosine_annealing",
+    int warmup_epochs = 0,
+    double min_lr_ratio = kMinLearningRateRatio) {
+    if (mode == "constant")
+        return base_lr;
+    const double clamped_ratio = std::clamp(min_lr_ratio, 0.0, 1.0);
+    const double min_lr = base_lr * clamped_ratio;
     if (horizon <= 1)
         return base_lr;
-    double t = static_cast<double>(epoch - 1) / static_cast<double>(horizon - 1);
+    const int effective_warmup = std::clamp(warmup_epochs, 0, std::max(0, horizon - 1));
+    if (effective_warmup > 0 && epoch <= effective_warmup) {
+        const double frac = static_cast<double>(std::max(1, epoch)) / static_cast<double>(effective_warmup + 1);
+        return min_lr + (base_lr - min_lr) * frac;
+    }
+    const int decay_start = effective_warmup + 1;
+    const int decay_span = horizon - decay_start;
+    if (decay_span <= 0)
+        return base_lr;
+    double t = static_cast<double>(epoch - decay_start) / static_cast<double>(decay_span);
     t = std::clamp(t, 0.0, 1.0);
     constexpr double kPi = 3.14159265358979323846;
     return min_lr + 0.5 * (base_lr - min_lr) * (1.0 + std::cos(kPi * t));
@@ -1922,6 +1992,14 @@ EngineResult train_segmentation(
         // - 一般訓練：horizon = 本次目標輪數。
         // - 續訓：沿用前一次的目標輪數，讓學習率延續原本的衰減曲線；
         //   若續訓超過前一次目標輪數，學習率維持在 min_lr，不會跳回較大的學習率破壞已收斂的權重。
+        if (cfg.resume) {
+            if (!cfg.lr_schedule_specified && !prev_extra.lr_schedule_mode.empty())
+                cfg.lr_schedule_mode = prev_extra.lr_schedule_mode;
+            if (!cfg.warmup_specified && prev_extra.has_warmup_epochs)
+                cfg.warmup_epochs = prev_extra.warmup_epochs;
+            if (!cfg.min_lr_ratio_specified && prev_extra.has_min_lr_ratio)
+                cfg.min_lr_ratio = prev_extra.min_lr_ratio;
+        }
         int lr_horizon = target;
         if (cfg.resume) {
             int prev_target = read_target_epochs(output_dir);
@@ -1936,7 +2014,7 @@ EngineResult train_segmentation(
             }
             auto e0 = std::chrono::steady_clock::now();
             // 每個 epoch 依全域輪次更新學習率（續訓載入的優化器狀態只保留動量，學習率由此排程決定）。
-            last_lr = cosine_lr(epoch, lr_horizon, cfg.learning_rate);
+            last_lr = scheduled_lr(epoch, lr_horizon, cfg.learning_rate, cfg.lr_schedule_mode, cfg.warmup_epochs, cfg.min_lr_ratio);
             set_optimizer_lr(optimizer, last_lr);
             // 每個 epoch 重新從原始樣本順序開始；否則難例採樣加入的額外樣本會逐輪累積，
             // 輪數一多 order 會呈指數成長，造成訓練看似卡住（VZA-32 回歸測試發現）。
@@ -2059,7 +2137,8 @@ EngineResult train_segmentation(
                 curve << ",";
             first_new = false;
             curve << "{\"epoch\":" << epoch << ",\"loss\":" << last_loss << ",\"pixelRecall\":" << last_recall
-                  << ",\"pixelPrecision\":" << last_prec << ",\"elapsedMs\":" << ms;
+                  << ",\"pixelPrecision\":" << last_prec << ",\"elapsedMs\":" << ms
+                  << ",\"learningRate\":" << last_lr;
             if (has_epoch_val) {
                 curve << ",\"valLoss\":" << epoch_val_loss << ",\"valDice\":" << epoch_val_dice;
             }
@@ -2067,7 +2146,7 @@ EngineResult train_segmentation(
             if (progress) {
                 std::ostringstream pj;
                 pj << "{\"epoch\":" << epoch << ",\"loss\":" << last_loss << ",\"pixelRecall\":" << last_recall
-                   << ",\"pixelPrecision\":" << last_prec << "}";
+                   << ",\"pixelPrecision\":" << last_prec << ",\"learningRate\":" << last_lr << "}";
                 auto s = pj.str();
                 progress(epoch, target, last_loss, last_recall, last_prec, s.c_str(), user);
             }
@@ -2131,6 +2210,11 @@ EngineResult train_segmentation(
                 meta << ",\"bestValLoss\":" << best_val_loss
                      << ",\"bestValDice\":" << best_val_dice;
             }
+            meta << ",\"learningRate\":" << cfg.learning_rate
+                 << ",\"lrScheduleMode\":\"" << json_escape(cfg.lr_schedule_mode) << "\""
+                 << ",\"warmupEpochs\":" << cfg.warmup_epochs
+                 << ",\"minLrRatio\":" << cfg.min_lr_ratio
+                 << ",\"lastLearningRate\":" << last_lr;
             meta << loss_settings_json_fields(cfg);
             meta << "}";
             {
@@ -2139,7 +2223,7 @@ EngineResult train_segmentation(
             }
             std::ostringstream resume;
             resume << "{\"format\":\"vzresume\",\"completedEpochs\":" << finished
-                   << ",\"targetEpochs\":" << target
+                   << ",\"targetEpochs\":" << std::max(lr_horizon, target)
                    << ",\"seed\":" << seed
                    << ",\"device\":\"" << json_escape(device_name(device))
                    << "\",\"deviceMode\":\"" << json_escape(choice.requested)
@@ -2155,6 +2239,11 @@ EngineResult train_segmentation(
                 resume << ",\"bestValLoss\":" << best_val_loss
                        << ",\"bestValDice\":" << best_val_dice;
             }
+            resume << ",\"learningRate\":" << cfg.learning_rate
+                   << ",\"lrScheduleMode\":\"" << json_escape(cfg.lr_schedule_mode) << "\""
+                   << ",\"warmupEpochs\":" << cfg.warmup_epochs
+                   << ",\"minLrRatio\":" << cfg.min_lr_ratio
+                   << ",\"lastLearningRate\":" << last_lr;
             resume << loss_settings_json_fields(cfg);
             resume << ",\"curves\":" << curve.str() << "}";
             {
@@ -2185,6 +2274,11 @@ EngineResult train_segmentation(
             os << "\"bestValLoss\":" << best_val_loss << ","
                << "\"bestValDice\":" << best_val_dice << ",";
         }
+        os << "\"learningRate\":" << cfg.learning_rate << ","
+           << "\"lrScheduleMode\":\"" << json_escape(cfg.lr_schedule_mode) << "\","
+           << "\"warmupEpochs\":" << cfg.warmup_epochs << ","
+           << "\"minLrRatio\":" << cfg.min_lr_ratio << ","
+           << "\"lastLearningRate\":" << last_lr << ",";
         os << loss_settings_json_fields(cfg).substr(1) << ",";
         os << "\"totalMs\":" << total_ms << ","
            << "\"epochAvgMs\":" << avg_ep << ","
