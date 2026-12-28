@@ -230,5 +230,26 @@ EngineResult benchmark_inference_speed(const std::string&) {
     return no_torch("執行訓練前推理速度預估");
 }
 
+EngineResult infer_segmentation_batch(
+    const std::string&,
+    const unsigned char*,
+    int,
+    int,
+    int,
+    int,
+    float*,
+    int) {
+    return no_torch("執行批次分割推理");
+}
+
+EngineResult infer_segmentation_fast(
+    const std::string&,
+    const unsigned char*,
+    int,
+    int,
+    int) {
+    return no_torch("執行極速判定分割推理");
+}
+
 }  // namespace vz
 

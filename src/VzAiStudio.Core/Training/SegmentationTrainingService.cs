@@ -482,6 +482,7 @@ public sealed class SegmentationTrainingService
             NodeId = nodeId,
             Architecture = config.Architecture.ToString(),
             Backbone = SegmentationBackboneHelper.ToWireName(config.Backbone),
+            WidthMultiplier = config.Backbone == SegmentationBackbone.RepVggNarrow && Math.Abs(config.WidthMultiplier - 1.0) < 1e-6 ? 0.5 : config.WidthMultiplier,
             ChannelMode = config.ChannelMode == ChannelMode.Grayscale ? "Gray" : "Color",
             NumClasses = numClasses,
             InputWidth = size.Width,
@@ -674,14 +675,35 @@ public sealed class SegmentationTrainingService
         else if (infer.AutoSplit.Enabled && (width > infer.AutoSplit.TileWidth || height > infer.AutoSplit.TileHeight))
         {
             var tiles = AutoTilingEngine.Generate(width, height, infer.AutoSplit);
-            var preds = new List<TileProbabilityStitcher.TilePrediction>();
+            var cropped = new List<(AutoSplitTile Tile, byte[] Data, int W, int H)>(tiles.Count);
             foreach (var tile in tiles)
             {
                 var crop = CropRgb(image, width, height, channels, tile);
-                var one = InferOnce(meta, weights, infer, crop.Data, crop.Width, crop.Height, channels, device);
-                if (!one.Success)
-                    return one.Result;
-                preds.Add(new TileProbabilityStitcher.TilePrediction { Tile = tile, Map = one.Map! });
+                cropped.Add((tile, crop.Data, crop.Width, crop.Height));
+            }
+
+            var preds = new List<TileProbabilityStitcher.TilePrediction>(tiles.Count);
+            if (infer.UseBatchedTileInference && cropped.Count > 1)
+            {
+                foreach (var group in cropped.GroupBy(c => (c.W, c.H)))
+                {
+                    var items = group.ToList();
+                    var batchRes = InferSameSizeBatch(meta, weights, infer, items.Select(x => x.Data).ToList(), group.Key.W, group.Key.H, channels, device);
+                    if (!batchRes.Success)
+                        return batchRes.Result;
+                    for (int i = 0; i < items.Count; i++)
+                        preds.Add(new TileProbabilityStitcher.TilePrediction { Tile = items[i].Tile, Map = batchRes.Maps![i] });
+                }
+            }
+            else
+            {
+                foreach (var item in cropped)
+                {
+                    var one = InferOnce(meta, weights, infer, item.Data, item.W, item.H, channels, device);
+                    if (!one.Success)
+                        return one.Result;
+                    preds.Add(new TileProbabilityStitcher.TilePrediction { Tile = item.Tile, Map = one.Map! });
+                }
             }
 
             map = TileProbabilityStitcher.Stitch(width, height, meta.NumClasses, preds);
@@ -852,7 +874,150 @@ public sealed class SegmentationTrainingService
         });
     }
 
-    /// <summary>P0-3：切片推論＋羽化融合。只有一塊切片（原圖不大於切片）時直接使用該塊結果。</summary>
+    /// <summary>
+    /// 極速判定推論：在 GPU（或 CPU）端直接計算 OK/NG、各類別缺陷面積與外接框，不拷貝整張 float32 機率熱圖。
+    /// </summary>
+    public FastDecisionResult InferImageFast(
+        OpenProjectState project,
+        string nodeId,
+        byte[] image,
+        int width,
+        int height,
+        int channels,
+        SegmentationInferConfig infer)
+    {
+        RequireSegmentNode(project, nodeId);
+        infer.Clamp();
+        var meta = TryLoadMeta(project.RootPath, nodeId);
+        var weights = WeightsPath(project.RootPath, nodeId);
+        if (meta is null || !File.Exists(weights))
+            return new FastDecisionResult { Success = false, Message = "尚未訓練模型，無法執行極速判定推理。" };
+
+        var ready = _native.EnsureReadyForCompute();
+        if (!ready.Success)
+            return new FastDecisionResult { Success = false, Message = ready.Message };
+        var probe = _native.Probe();
+        var device = HardwareRuntime.ResolveInfer(infer.DeviceMode, probe.CudaAvailable, infer.UseFp16, infer.CpuThreads);
+        if (!device.Success)
+            return new FastDecisionResult { Success = false, Message = device.Message };
+
+        image = SegmentationColorPreprocess.Apply(image, width, height, channels, meta.ColorPreprocessMode);
+        var json = BuildInferJson(meta, weights, infer, device, forceFastDecision: true);
+        var call = _native.InferFast(json, image, width, height, channels);
+        if (!call.Success)
+            return new FastDecisionResult { Success = false, Message = call.Message };
+        return ParseFastDecisionResult(call.Json);
+    }
+
+    public static FastDecisionResult ParseFastDecisionResult(string json)
+    {
+        var res = new FastDecisionResult { Success = true, Message = "極速判定完成。" };
+        if (string.IsNullOrWhiteSpace(json))
+            return res;
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        if (root.TryGetProperty("elapsedMs", out var e)) res.ElapsedMs = e.GetDouble();
+        if (root.TryGetProperty("fp16", out var fp)) res.Fp16 = fp.GetBoolean();
+        if (root.TryGetProperty("precision", out var pr)) res.Precision = pr.GetString() ?? "fp32";
+        if (root.TryGetProperty("precisionMessage", out var pm)) res.PrecisionMessage = pm.GetString() ?? "";
+        if (root.TryGetProperty("device", out var dv)) res.Device = dv.GetString() ?? "";
+        if (root.TryGetProperty("resolvedDevice", out var rd)) res.ResolvedDevice = rd.GetString() ?? "";
+        if (root.TryGetProperty("modelCacheHit", out var mh)) res.ModelCacheHit = mh.GetBoolean();
+        if (root.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var it in items.EnumerateArray())
+            {
+                var item = new FastDecisionItem
+                {
+                    Index = it.TryGetProperty("index", out var idx) ? idx.GetInt32() : 0,
+                    IsNg = it.TryGetProperty("isNg", out var ng) && ng.GetBoolean(),
+                    TotalDefectPixels = it.TryGetProperty("totalDefectPixels", out var tp) ? tp.GetInt64() : 0,
+                    MaxScore = it.TryGetProperty("maxScore", out var ms) ? ms.GetDouble() : 0
+                };
+                if (it.TryGetProperty("classes", out var clsArr) && clsArr.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var ce in clsArr.EnumerateArray())
+                    {
+                        var st = new FastDecisionClassStat
+                        {
+                            ClassId = ce.TryGetProperty("classId", out var cid) ? cid.GetInt32() : 0,
+                            Area = ce.TryGetProperty("area", out var ar) ? ar.GetInt64() : 0,
+                            MaxScore = ce.TryGetProperty("maxScore", out var cms) ? cms.GetDouble() : 0
+                        };
+                        if (ce.TryGetProperty("bbox", out var bb) && bb.ValueKind == JsonValueKind.Array && bb.GetArrayLength() >= 4)
+                        {
+                            st.BboxX = bb[0].GetInt32();
+                            st.BboxY = bb[1].GetInt32();
+                            st.BboxWidth = bb[2].GetInt32();
+                            st.BboxHeight = bb[3].GetInt32();
+                        }
+                        item.Classes.Add(st);
+                    }
+                }
+                res.Items.Add(item);
+            }
+        }
+        return res;
+    }
+
+    /// <summary>將多張同尺寸切片組合成連續緩衝區，一次送進原生批次推論（每批最多 maxChunk 塊以控管顯存）。</summary>
+    private (bool Success, NativeCallResult Result, List<ProbabilityMap>? Maps) InferSameSizeBatch(
+        ModelMetaDocument meta,
+        string weights,
+        SegmentationInferConfig infer,
+        IReadOnlyList<byte[]> crops,
+        int width,
+        int height,
+        int channels,
+        ComputeDeviceDecision device)
+    {
+        int maxChunk = Math.Clamp(infer.BatchSize > 1 ? infer.BatchSize : 16, 1, 32);
+        var maps = new List<ProbabilityMap>(crops.Count);
+        int oneImgBytes = width * height * channels;
+        int oneProbFloats = meta.NumClasses * width * height;
+        var json = BuildInferJson(meta, weights, infer, device);
+
+        for (int offset = 0; offset < crops.Count; offset += maxChunk)
+        {
+            int count = Math.Min(maxChunk, crops.Count - offset);
+            var packed = new byte[count * oneImgBytes];
+            for (int i = 0; i < count; i++)
+                Buffer.BlockCopy(crops[offset + i], 0, packed, i * oneImgBytes, oneImgBytes);
+
+            var outProbs = new float[count * oneProbFloats];
+            var call = _native.InferBatch(json, packed, count, width, height, channels, outProbs);
+            if (!call.Success)
+                return (false, call, null);
+
+            double ms = 0;
+            try
+            {
+                using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(call.Json) ? "{}" : call.Json);
+                if (doc.RootElement.TryGetProperty("elapsedMs", out var e))
+                    ms = e.GetDouble();
+            }
+            catch (JsonException) { }
+
+            double perTileMs = count > 0 ? ms / count : ms;
+            for (int i = 0; i < count; i++)
+            {
+                var oneScores = new float[oneProbFloats];
+                Buffer.BlockCopy(outProbs, i * oneProbFloats * sizeof(float), oneScores, 0, oneProbFloats * sizeof(float));
+                maps.Add(new ProbabilityMap
+                {
+                    Width = width,
+                    Height = height,
+                    NumClasses = meta.NumClasses,
+                    Scores = oneScores,
+                    ElapsedMs = perTileMs
+                });
+            }
+        }
+
+        return (true, new NativeCallResult { Success = true, Message = $"批次切片推論完成（{crops.Count} 塊）。" }, maps);
+    }
+
+    /// <summary>P0-3：切片推論＋羽化融合。啟用 UseBatchedTileInference 時將同尺寸切片打包為批次一次送入 GPU 前向。</summary>
     private (bool Success, NativeCallResult Result, ProbabilityMap? Map) InferTiled(
         ModelMetaDocument meta,
         string weights,
@@ -870,13 +1035,33 @@ public sealed class SegmentationTrainingService
 
         var sw = System.Diagnostics.Stopwatch.StartNew();
         var preds = new List<(SegmentationTileRect Tile, ProbabilityMap Map)>(tiles.Count);
-        foreach (var tile in tiles)
+
+        if (infer.UseBatchedTileInference && tiles.Count > 1)
         {
-            var crop = SegmentationTileEngine.CropImage(image, width, height, channels, tile);
-            var one = InferOnce(meta, weights, infer, crop, tile.Width, tile.Height, channels, device);
-            if (!one.Success)
-                return one;
-            preds.Add((tile, one.Map!));
+            var crops = new List<(SegmentationTileRect Tile, byte[] Data)>(tiles.Count);
+            foreach (var tile in tiles)
+                crops.Add((tile, SegmentationTileEngine.CropImage(image, width, height, channels, tile)));
+
+            foreach (var group in crops.GroupBy(c => (c.Tile.Width, c.Tile.Height)))
+            {
+                var items = group.ToList();
+                var batchRes = InferSameSizeBatch(meta, weights, infer, items.Select(x => x.Data).ToList(), group.Key.Width, group.Key.Height, channels, device);
+                if (!batchRes.Success)
+                    return (false, batchRes.Result, null);
+                for (int i = 0; i < items.Count; i++)
+                    preds.Add((items[i].Tile, batchRes.Maps![i]));
+            }
+        }
+        else
+        {
+            foreach (var tile in tiles)
+            {
+                var crop = SegmentationTileEngine.CropImage(image, width, height, channels, tile);
+                var one = InferOnce(meta, weights, infer, crop, tile.Width, tile.Height, channels, device);
+                if (!one.Success)
+                    return one;
+                preds.Add((tile, one.Map!));
+            }
         }
 
         var stitched = SegmentationTileEngine.Stitch(width, height, meta.NumClasses, preds, tiling.TileOverlap);
@@ -968,6 +1153,7 @@ public sealed class SegmentationTrainingService
             {
               "architecture": "{{config.Architecture}}",
               "backbone": "{{SegmentationBackboneHelper.ToWireName(config.Backbone)}}",
+              "widthMultiplier": {{(config.Backbone == SegmentationBackbone.RepVggNarrow && Math.Abs(config.WidthMultiplier - 1.0) < 1e-6 ? 0.5 : config.WidthMultiplier).ToString("R", System.Globalization.CultureInfo.InvariantCulture)}},
               "trainMode": "{{config.TrainMode}}",
               "resume": {{(config.TrainMode == TrainMode.Resume ? "true" : "false")}},
               "channelMode": "{{(config.ChannelMode == ChannelMode.Grayscale ? "Gray" : "Color")}}",
@@ -1019,15 +1205,37 @@ public sealed class SegmentationTrainingService
             """;
     }
 
-    private static string BuildInferJson(ModelMetaDocument meta, string weights, SegmentationInferConfig infer, ComputeDeviceDecision device)
+    private static string PrecisionModeName(InferencePrecisionMode mode) => mode switch
+    {
+        InferencePrecisionMode.Auto => "auto",
+        InferencePrecisionMode.Fp16 => "fp16",
+        InferencePrecisionMode.Fp32 => "fp32",
+        _ => ""
+    };
+
+    private static string BuildInferJson(
+        ModelMetaDocument meta,
+        string weights,
+        SegmentationInferConfig infer,
+        ComputeDeviceDecision device,
+        bool forceFastDecision = false)
     {
         int batch = infer.InferMode == InferMode.FastStart ? 1 : Math.Max(infer.BatchSize, 4);
         bool fp16 = ComputeDeviceSelector.ShouldUseFp16(device.Resolved, infer.UseFp16);
+        string backbone = SegmentationBackboneHelper.NormalizeWireName(meta.Backbone);
+        double wm = meta.WidthMultiplier > 0
+            ? meta.WidthMultiplier
+            : (backbone == "repvgg_narrow" ? 0.5 : 1.0);
+        if (backbone == "repvgg_narrow" && Math.Abs(wm - 1.0) < 1e-6)
+            wm = 0.5;
+        string precMode = PrecisionModeName(infer.PrecisionMode);
+        bool fastDecision = forceFastDecision || infer.FastDecisionMode;
         return $$"""
             {
               "weights": "{{Escape(weights)}}",
               "architecture": "{{Escape(meta.Architecture)}}",
-              "backbone": "{{Escape(SegmentationBackboneHelper.NormalizeWireName(meta.Backbone))}}",
+              "backbone": "{{Escape(backbone)}}",
+              "widthMultiplier": {{wm.ToString("R", System.Globalization.CultureInfo.InvariantCulture)}},
               "channelMode": "{{Escape(meta.ChannelMode)}}",
               "inferMode": "{{infer.InferMode}}",
               "numClasses": {{meta.NumClasses}},
@@ -1035,6 +1243,10 @@ public sealed class SegmentationTrainingService
               "inputHeight": {{meta.InputHeight}},
               "batchSize": {{batch}},
               "useFp16": {{(fp16 ? "true" : "false")}},
+              "precisionMode": "{{precMode}}",
+              "fastDecision": {{(fastDecision ? "true" : "false")}},
+              "pixelThreshold": {{infer.PixelThreshold.ToString("R", System.Globalization.CultureInfo.InvariantCulture)}},
+              "minDefectArea": {{Math.Max(1, infer.MinDefectArea)}},
               "stableTransform": {{(infer.StableTransform || infer.InferMode == InferMode.UltraFastHighPrecision ? "true" : "false")}},
               "preferCuda": {{(device.UseCuda ? "true" : "false")}},
               "deviceMode": "{{DeviceModeName(infer.DeviceMode)}}",

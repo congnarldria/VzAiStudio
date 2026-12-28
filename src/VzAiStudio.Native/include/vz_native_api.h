@@ -249,6 +249,33 @@ VZ_NATIVE_API int vz_run_vlm_adapter_self_test(const char* work_dir, char** out_
 /// 回傳 0 表示成功。
 VZ_NATIVE_API int vz_benchmark_inference_speed(const char* config_json, char** out_json);
 
+/// 批次分割推理：將 batch_count 張同尺寸影像（連續排列於 images，每張 width * height * channels bytes）
+/// 一次組成 (N, C, H, W) 張量送入模型前向計算，大幅降低多段／切片檢查的呼叫與啟動開銷。
+/// out_probs 長度至少 batch_count * num_classes * width * height，依 [batch][class][y][x] 排列；
+/// 若 out_probs 為 nullptr 且啟用 fastDecision=true，則僅在裝置端計算 OK/NG 與缺陷面積／外接框並透過 out_json 回傳。
+/// 成功時回傳 0，*out_json 須以 vz_free_string 釋放。
+VZ_NATIVE_API int vz_infer_segmentation_batch(
+    const char* config_json,
+    const unsigned char* images,
+    int batch_count,
+    int width,
+    int height,
+    int channels,
+    float* out_probs,
+    int out_probs_len,
+    char** out_json);
+
+/// 極速判定模式分割推理：僅在 GPU/CPU 端直接計算 OK/NG、各類別缺陷像素面積與外接框，
+/// 不拷貝整張 float32 機率熱圖回主記憶體，適合產線高速節拍檢測。
+/// 成功時回傳 0，*out_json 須以 vz_free_string 釋放。
+VZ_NATIVE_API int vz_infer_segmentation_fast(
+    const char* config_json,
+    const unsigned char* image,
+    int width,
+    int height,
+    int channels,
+    char** out_json);
+
 #ifdef __cplusplus
 }
 #endif

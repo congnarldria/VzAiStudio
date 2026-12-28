@@ -187,6 +187,60 @@ public sealed class NativeSegmentationBridge
         }
     }
 
+    /// <summary>
+    /// 批次分割推理：將 batchCount 張同尺寸影像（連續排列）一次送入裝置前向計算。
+    /// 若 outProbs 為 null，原生層將以極速判定模式執行並於 JSON 回傳 OK/NG 與缺陷面積／外接框。
+    /// </summary>
+    public NativeCallResult InferBatch(string configJson, byte[] images, int batchCount, int width, int height, int channels, float[]? outProbs)
+    {
+        var ready = EnsureReadyForCompute();
+        if (!ready.Success)
+            return ready;
+        try
+        {
+            int rc = Native.vz_infer_segmentation_batch(
+                configJson,
+                images,
+                batchCount,
+                width,
+                height,
+                channels,
+                outProbs,
+                outProbs?.Length ?? 0,
+                out var ptr);
+            var json = PtrToStringAndFree(ptr);
+            if (rc != 0)
+                return new NativeCallResult { Success = false, Message = ReadLastError() ?? "批次推理失敗。", Json = json ?? "" };
+            return new NativeCallResult { Success = true, Message = "批次推理完成。", Json = json ?? "" };
+        }
+        catch (Exception ex)
+        {
+            return new NativeCallResult { Success = false, Message = "呼叫原生批次推理失敗：" + ex.Message };
+        }
+    }
+
+    /// <summary>
+    /// 極速判定模式分割推理：僅在 GPU/CPU 端計算 OK/NG、缺陷面積與外接框，不拷貝 float32 機率熱圖。
+    /// </summary>
+    public NativeCallResult InferFast(string configJson, byte[] image, int width, int height, int channels)
+    {
+        var ready = EnsureReadyForCompute();
+        if (!ready.Success)
+            return ready;
+        try
+        {
+            int rc = Native.vz_infer_segmentation_fast(configJson, image, width, height, channels, out var ptr);
+            var json = PtrToStringAndFree(ptr);
+            if (rc != 0)
+                return new NativeCallResult { Success = false, Message = ReadLastError() ?? "極速判定推理失敗。", Json = json ?? "" };
+            return new NativeCallResult { Success = true, Message = "極速判定推理完成。", Json = json ?? "" };
+        }
+        catch (Exception ex)
+        {
+            return new NativeCallResult { Success = false, Message = "呼叫原生極速判定推理失敗：" + ex.Message };
+        }
+    }
+
     public NativeCallResult RunSelfTest(string workDir, string deviceMode = "auto")
     {
         var ready = EnsureReadyForCompute();
@@ -856,6 +910,27 @@ public sealed class NativeSegmentationBridge
             int channels,
             float[] outProb,
             int outProbLen,
+            out IntPtr outJson);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int vz_infer_segmentation_batch(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string configJson,
+            byte[] images,
+            int batchCount,
+            int width,
+            int height,
+            int channels,
+            float[]? outProbs,
+            int outProbsLen,
+            out IntPtr outJson);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int vz_infer_segmentation_fast(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string configJson,
+            byte[] image,
+            int width,
+            int height,
+            int channels,
             out IntPtr outJson);
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]

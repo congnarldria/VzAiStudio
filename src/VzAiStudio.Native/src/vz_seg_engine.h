@@ -153,4 +153,21 @@ EngineResult benchmark_inference_speed(const std::string& config_json);
 EngineResult benchmark_segmentation_speed(const std::string& config_json);
 EngineResult benchmark_detection_speed(const std::string& config_json);
 
+EngineResult infer_segmentation_batch(
+    const std::string& config_json,
+    const unsigned char* images,
+    int batch_count,
+    int width,
+    int height,
+    int channels,
+    float* out_probs,
+    int out_probs_len);
+
+EngineResult infer_segmentation_fast(
+    const std::string& config_json,
+    const unsigned char* image,
+    int width,
+    int height,
+    int channels);
+
 }  // namespace vz

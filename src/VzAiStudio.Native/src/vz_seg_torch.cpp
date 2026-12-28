@@ -96,9 +96,10 @@ struct TrainConfig {
     double ohem_top_k_ratio = 0.25;
     // P2-3：基礎學習率（預設 1e-3，與舊版固定值相同；自動參數搜尋可指定其他值）
     double learning_rate = 1e-3;
-    // P2-6：可重參數化骨幹（"unet" 預設標準 UNet，"repvgg" RepVGG 式多分支可重參數化骨幹）
+    // P2-6：可重參數化骨幹（"unet" 預設標準 UNet，"repvgg" RepVGG，"repvgg_narrow" 輕量 0.5x 窄版 RepVGG）
     std::string backbone = "unet";
     bool backbone_specified = false;
+    double width_multiplier = 1.0;
 };
 
 struct InferConfig {
@@ -111,12 +112,18 @@ struct InferConfig {
     int input_h = 256;
     int batch_size = 1;
     bool use_fp16 = false;
+    // 精度模式：""（沿用 useFp16/inferMode）、"auto"（CUDA 自動 FP16、CPU 自動 FP32）、"fp16"、"fp32"
+    std::string precision_mode;
+    bool fast_decision = false;
+    double pixel_threshold = 0.5;
+    int min_defect_area = 1;
     bool stable_transform = false;
     bool prefer_cuda = true;
     std::string device_mode = "auto";
     int cpu_threads = 0;
     // P2-6：留空時自動從權重同目錄的 model-meta.json 讀取，舊模型預設 "unet"
     std::string backbone;
+    double width_multiplier = 1.0;
 };
 
 struct DeviceChoice {
@@ -369,9 +376,37 @@ std::string normalize_backbone(std::string s) {
         ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
     while (!s.empty() && (s.back() == ' ' || s.back() == '\r' || s.back() == '\n'))
         s.pop_back();
+    if (s == "repvgg_narrow" || s == "repvgg-narrow" || s == "repvggnarrow" || s == "narrow_repvgg" || s == "repvgg0.5")
+        return "repvgg_narrow";
     if (s == "repvgg" || s == "repvgg_unet" || s == "reparam")
         return "repvgg";
     return "unet";
+}
+
+bool is_repvgg_backbone(const std::string& b) {
+    return b == "repvgg" || b == "repvgg_narrow";
+}
+
+std::string normalize_precision_mode(std::string s) {
+    for (char& ch : s)
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\r' || s.back() == '\n'))
+        s.pop_back();
+    if (s == "auto" || s == "fp16" || s == "fp32")
+        return s;
+    return "";
+}
+
+void enable_cudnn_benchmark_once() {
+#if VZ_LIBTORCH_HAS_CUDA
+    static std::once_flag flag;
+    std::call_once(flag, []() {
+        try {
+            at::globalContext().setBenchmarkCuDNN(true);
+        } catch (...) {
+        }
+    });
+#endif
 }
 
 std::string read_backbone_from_meta(const fs::path& meta_path) {
@@ -410,6 +445,10 @@ TrainConfig parse_train(const Json& js) {
         c.backbone = normalize_backbone(raw_backbone);
         c.backbone_specified = true;
     }
+    double raw_wm = js.get_number("widthMultiplier", (c.backbone == "repvgg_narrow") ? 0.5 : 1.0);
+    if (!std::isfinite(raw_wm) || raw_wm <= 0.0)
+        raw_wm = (c.backbone == "repvgg_narrow") ? 0.5 : 1.0;
+    c.width_multiplier = std::clamp(raw_wm, 0.25, 2.0);
     c.train_mode = js.get_string("trainMode", "Regular");
     c.channel_mode = js.get_string("channelMode", "Color");
     c.epochs = std::clamp(js.get_int("epochs", 10), 1, 20000);
@@ -493,9 +532,29 @@ InferConfig parse_infer(const Json& js) {
     c.prefer_cuda = js.get_bool("preferCuda", true);
     c.device_mode = js.get_string("deviceMode", c.prefer_cuda ? "auto" : "cpu");
     c.cpu_threads = js.get_int("cpuThreads", 0);
-    // 誠實對應：極速推理才要求 FP16；CPU 稍後會強制關掉。未連結 TensorRT，不假裝有 TensorRT。
-    c.use_fp16 = js.get_bool("useFp16", false) || c.infer_mode == "UltraFast";
-    if (c.infer_mode == "FastStart")
+    c.precision_mode = normalize_precision_mode(js.get_string("precisionMode", ""));
+    // 精度模式：
+    // - "fp32"：強制 FP32
+    // - "fp16" 或 "auto"：在 CUDA 上請求 FP16（CPU 端稍後會由 resolve_device 強制回退 FP32）
+    // - 空值：維持既有 useFp16 / UltraFast 行為（100% 向後相容）
+    if (c.precision_mode == "fp32") {
+        c.use_fp16 = false;
+    } else if (c.precision_mode == "fp16" || c.precision_mode == "auto") {
+        c.use_fp16 = true;
+    } else {
+        c.use_fp16 = js.get_bool("useFp16", false) || c.infer_mode == "UltraFast";
+    }
+    c.fast_decision = js.get_bool("fastDecision", false);
+    double raw_thr = js.get_number("pixelThreshold", 0.5);
+    c.pixel_threshold = std::isfinite(raw_thr) ? std::clamp(raw_thr, 0.0, 1.0) : 0.5;
+    c.min_defect_area = std::max(1, js.get_int("minDefectArea", 1));
+    double raw_wm = js.get_number("widthMultiplier", 0.0);
+    if (std::isfinite(raw_wm) && raw_wm > 0.0) {
+        c.width_multiplier = std::clamp(raw_wm, 0.25, 2.0);
+    } else {
+        c.width_multiplier = (normalize_backbone(c.backbone) == "repvgg_narrow") ? 0.5 : 1.0;
+    }
+    if (c.infer_mode == "FastStart" && !js.has("batchSize"))
         c.batch_size = 1;
     return c;
 }
@@ -581,7 +640,7 @@ struct UNetImpl : torch::nn::Module {
         in_ch = input_channels;
         base_ch = base;
         backbone_ = normalize_backbone(backbone);
-        if (backbone_ == "repvgg") {
+        if (is_repvgg_backbone(backbone_)) {
             rep_enc1 = register_module("rep_enc1", RepStageBlock(in_ch, base));
             rep_enc2 = register_module("rep_enc2", RepStageBlock(base, base * 2));
             rep_enc3 = register_module("rep_enc3", RepStageBlock(base * 2, base * 4));
@@ -602,7 +661,7 @@ struct UNetImpl : torch::nn::Module {
         pool = register_module("pool", torch::nn::MaxPool2d(torch::nn::MaxPool2dOptions(2)));
     }
 
-    bool is_repvgg() const { return backbone_ == "repvgg"; }
+    bool is_repvgg() const { return is_repvgg_backbone(backbone_); }
     bool is_reparam_fused() const { return reparam_fused_; }
 
     torch::Tensor up_cat(torch::Tensor x, torch::Tensor skip) {
@@ -616,7 +675,7 @@ struct UNetImpl : torch::nn::Module {
     }
 
     torch::Tensor forward(torch::Tensor x) {
-        if (backbone_ == "repvgg") {
+        if (is_repvgg_backbone(backbone_)) {
             auto e1 = rep_enc1->forward(x);
             auto e2 = rep_enc2->forward(pool(e1));
             auto e3 = rep_enc3->forward(pool(e2));
@@ -638,7 +697,7 @@ struct UNetImpl : torch::nn::Module {
 
     /// 僅供推論載入後呼叫：標準 UNet 做 Conv+BN 融合；RepVGG 做多分支代數重參數化折疊。
     void fuse_for_inference() {
-        if (backbone_ == "repvgg") {
+        if (is_repvgg_backbone(backbone_)) {
             if (!rep_enc1.is_empty()) rep_enc1->switch_to_deploy();
             if (!rep_enc2.is_empty()) rep_enc2->switch_to_deploy();
             if (!rep_enc3.is_empty()) rep_enc3->switch_to_deploy();
@@ -667,16 +726,26 @@ int input_channels_of(const std::string& arch, const std::string& channel_mode) 
     return base;
 }
 
-int base_channels_of(const std::string& arch) {
+int base_channels_of(const std::string& arch, const std::string& backbone = "unet", double width_multiplier = 1.0) {
+    int base = 16;
     if (arch == "Comprehensive")
-        return 32;
-    if (arch == "Contrast")
-        return 24;
-    return 16;
+        base = 32;
+    else if (arch == "Contrast")
+        base = 24;
+    double wm = width_multiplier;
+    if (backbone == "repvgg_narrow" && std::abs(wm - 1.0) < 1e-6)
+        wm = 0.5;
+    wm = std::clamp(wm, 0.25, 2.0);
+    return std::max(4, static_cast<int>(std::lround(base * wm)));
 }
 
-UNet make_model(const std::string& arch, const std::string& channel_mode, int num_classes, const std::string& backbone = "unet") {
-    return UNet(input_channels_of(arch, channel_mode), num_classes, base_channels_of(arch), backbone);
+UNet make_model(
+    const std::string& arch,
+    const std::string& channel_mode,
+    int num_classes,
+    const std::string& backbone = "unet",
+    double width_multiplier = 1.0) {
+    return UNet(input_channels_of(arch, channel_mode), num_classes, base_channels_of(arch, backbone, width_multiplier), backbone);
 }
 
 void save_optimizer(torch::optim::Adam& optimizer, const std::string& path) {
@@ -829,7 +898,7 @@ void update_ema_module(UNet& ema, UNet& src, double decay, int64_t step) {
 // 另外 train_segmentation 成功存檔後也會主動清除同一路徑的舊條目（雙重保險）。
 // 整個快取與同一個快取模型的 forward 都由 g_seg_model_cache_mutex 保護，避免多執行緒競態。
 // ---------------------------------------------------------------------------
-constexpr size_t kSegModelCacheCapacity = 4;
+constexpr size_t kSegModelCacheCapacity = 8;
 
 struct SegModelCacheEntry {
     std::string path_key;       // 正規化後的權重路徑（Windows 不分大小寫，統一轉小寫）
@@ -839,12 +908,14 @@ struct SegModelCacheEntry {
     int device_index = -1;
     int num_classes = 0;
     int in_channels = 0;
+    int base_channels = 16;
     std::string arch;
     std::string backbone = "unet";
     std::string channel_mode;
     UNet model{nullptr};
     bool conv_bn_fused = false;  // 此快取模型是否已做 Conv+BN 融合（環境變數切換時需重新載入）
     bool reparam_fused = false;  // 此快取模型是否已做 RepVGG 重參數化折疊（環境變數切換時需重新載入）
+    bool is_fp16 = false;        // 此快取模型權重與緩衝是否已轉為 CUDA FP16（避免每次推理重複轉型）
 };
 
 std::mutex g_seg_model_cache_mutex;
@@ -911,27 +982,33 @@ UNet seg_model_cache_acquire_locked(
     int num_classes,
     const std::string& resolved_device,
     const torch::Device& device,
+    bool want_fp16_in,
+    double width_multiplier,
     bool& cache_hit) {
     cache_hit = false;
     const std::string backbone = normalize_backbone(backbone_in);
-    const bool is_repvgg = (backbone == "repvgg");
+    const bool is_repvgg = is_repvgg_backbone(backbone);
     const bool want_conv_bn = is_repvgg ? vz_reparam::reparam_fusion_enabled() : vz_fusion::conv_bn_fusion_enabled();
     const bool want_reparam = is_repvgg && vz_reparam::reparam_fusion_enabled();
+    // CPU 嚴格維持 float32，絕不啟用 FP16。
+    const bool want_fp16 = want_fp16_in && device.is_cuda();
 
     std::string key = seg_weights_path_key(weights);
     long long mtime = 0;
     std::uintmax_t size = 0;
     bool stamped = seg_weights_stamp(weights, mtime, size);
     int in_ch = input_channels_of(arch, channel_mode);
+    int base_ch = base_channels_of(arch, backbone, width_multiplier);
     int dev_index = device.has_index() ? device.index() : -1;
 
     if (stamped) {
         for (auto it = g_seg_model_cache.begin(); it != g_seg_model_cache.end(); ++it) {
             if (it->path_key == key && it->mtime_ticks == mtime && it->file_size == size &&
                 it->resolved_device == resolved_device && it->device_index == dev_index &&
-                it->num_classes == num_classes && it->in_channels == in_ch &&
+                it->num_classes == num_classes && it->in_channels == in_ch && it->base_channels == base_ch &&
                 it->arch == arch && it->backbone == backbone && it->channel_mode == channel_mode &&
-                it->model && it->conv_bn_fused == want_conv_bn && it->reparam_fused == want_reparam) {
+                it->model && it->conv_bn_fused == want_conv_bn && it->reparam_fused == want_reparam &&
+                it->is_fp16 == want_fp16) {
                 g_seg_model_cache.splice(g_seg_model_cache.begin(), g_seg_model_cache, it);
                 cache_hit = true;
                 return g_seg_model_cache.front().model;
@@ -939,10 +1016,17 @@ UNet seg_model_cache_acquire_locked(
         }
     }
 
-    // 未命中：同一路徑若有舊條目（例如重訓後修改時間改變或融合開關切換），先移除以免佔用記憶體／顯示記憶體。
-    seg_model_cache_erase_path_locked(key);
+    // 同一路徑若檔案時間戳已變動（重訓覆寫），清除過期條目；但允許同一權重同時常駐 FP32 與 FP16 或不同裝置條目。
+    if (stamped) {
+        for (auto it = g_seg_model_cache.begin(); it != g_seg_model_cache.end();) {
+            if (it->path_key == key && (it->mtime_ticks != mtime || it->file_size != size))
+                it = g_seg_model_cache.erase(it);
+            else
+                ++it;
+        }
+    }
 
-    auto model = make_model(arch, channel_mode, num_classes, backbone);
+    auto model = make_model(arch, channel_mode, num_classes, backbone, width_multiplier);
     load_module(model, weights, device);
     model->to(device);
     model->eval();
@@ -951,6 +1035,19 @@ UNet seg_model_cache_acquire_locked(
     if (do_fuse) {
         torch::NoGradGuard no_grad;
         model->fuse_for_inference();
+    }
+    // 一次性於快取建置階段將權重與緩衝轉為目標精度（CUDA FP16 或 FP32），後續推理零轉型開銷。
+    {
+        torch::NoGradGuard no_grad;
+        auto dtype = want_fp16 ? torch::kFloat16 : torch::kFloat32;
+        for (auto& p : model->parameters()) {
+            if (p.is_floating_point() && p.scalar_type() != dtype)
+                p.set_data(p.to(dtype));
+        }
+        for (auto& b : model->buffers()) {
+            if (b.is_floating_point() && b.scalar_type() != dtype)
+                b.set_data(b.to(dtype));
+        }
     }
 
     if (stamped) {
@@ -962,12 +1059,14 @@ UNet seg_model_cache_acquire_locked(
         e.device_index = dev_index;
         e.num_classes = num_classes;
         e.in_channels = in_ch;
+        e.base_channels = base_ch;
         e.arch = arch;
         e.backbone = backbone;
         e.channel_mode = channel_mode;
         e.model = model;
         e.conv_bn_fused = want_conv_bn;
         e.reparam_fused = want_reparam;
+        e.is_fp16 = want_fp16;
         g_seg_model_cache.push_front(std::move(e));
         while (g_seg_model_cache.size() > kSegModelCacheCapacity)
             g_seg_model_cache.pop_back();
@@ -1719,7 +1818,7 @@ EngineResult train_segmentation(
                 cfg.backbone = existing_backbone;
         }
         apply_training_seed(static_cast<uint64_t>(seed));
-        auto model = make_model(cfg.architecture, cfg.channel_mode, cfg.num_classes, cfg.backbone);
+        auto model = make_model(cfg.architecture, cfg.channel_mode, cfg.num_classes, cfg.backbone, cfg.width_multiplier);
         std::string weights_out = cfg.weights_out.empty() ? path_to_utf8(utf8_to_path(output_dir) / "model.vzseg.pt") : cfg.weights_out;
         std::string optim_out = cfg.optimizer_out.empty() ? path_to_utf8(utf8_to_path(output_dir) / "optim.vzseg.pt") : cfg.optimizer_out;
         std::string last_out = path_to_utf8(utf8_to_path(output_dir) / "model.vzseg.last.pt");
@@ -1760,7 +1859,7 @@ EngineResult train_segmentation(
         UNet ema_model{nullptr};
         int64_t ema_steps = 0;
         if (cfg.use_ema) {
-            ema_model = make_model(cfg.architecture, cfg.channel_mode, cfg.num_classes, cfg.backbone);
+            ema_model = make_model(cfg.architecture, cfg.channel_mode, cfg.num_classes, cfg.backbone, cfg.width_multiplier);
             if (cfg.resume && fs::exists(utf8_to_path(ema_out))) {
                 load_module(ema_model, ema_out, device);
                 ema_steps = prev_extra.ema_steps;
@@ -1778,7 +1877,7 @@ EngineResult train_segmentation(
         double best_val_dice = 0.0;
         std::string best_source = cfg.use_ema ? "ema" : "raw";
         if (!val_samples.empty()) {
-            best_model = make_model(cfg.architecture, cfg.channel_mode, cfg.num_classes, cfg.backbone);
+            best_model = make_model(cfg.architecture, cfg.channel_mode, cfg.num_classes, cfg.backbone, cfg.width_multiplier);
             best_model->to(torch::kCPU);
             best_model->eval();
             // 續訓時恢復先前最佳驗證狀態，避免後續輪次未超越時覆蓋掉較佳權重。
@@ -2109,14 +2208,170 @@ EngineResult train_segmentation(
     }
 }
 
-EngineResult infer_segmentation(
-    const std::string& config_json,
-    const unsigned char* image,
+namespace {
+
+/// 裝置端批次前處理：將連續排列的 uint8 影像 (N, H, W, C) 直接上傳至目標裝置，
+/// 在 GPU（或 CPU）端一次完成 HWC→NCHW、浮點正規化（/255）、灰階轉換與縮放，
+/// 避免 CPU 端逐像素迴圈與 4 倍大的 float32 主機拷貝。
+torch::Tensor preprocess_batch_on_device(
+    const unsigned char* images,
+    int batch_count,
     int width,
     int height,
     int channels,
-    float* out_prob,
-    int out_prob_len) {
+    const std::string& channel_mode,
+    int target_w,
+    int target_h,
+    const torch::Device& device,
+    bool use_fp16) {
+    auto raw = torch::from_blob(
+        const_cast<unsigned char*>(images),
+        {batch_count, height, width, channels},
+        torch::TensorOptions().dtype(torch::kUInt8));
+
+    auto target_dtype = (use_fp16 && device.is_cuda()) ? torch::kFloat16 : torch::kFloat32;
+    torch::Tensor x = device.is_cuda()
+        ? raw.to(device).permute({0, 3, 1, 2})
+        : raw.permute({0, 3, 1, 2});
+
+    // 在目標裝置上轉為浮點並正規化至 [0, 1]
+    x = x.to(target_dtype);
+    x.mul_(1.0f / 255.0f);
+
+    const bool want_gray = (channel_mode == "Gray" || channel_mode == "Grayscale");
+    if (want_gray && channels == 3) {
+        x = x.narrow(1, 0, 1) * 0.299f + x.narrow(1, 1, 1) * 0.587f + x.narrow(1, 2, 1) * 0.114f;
+    } else if (!want_gray && channels == 1) {
+        x = x.expand({batch_count, 3, height, width}).contiguous();
+    }
+
+    if (height != target_h || width != target_w) {
+        x = torch::nn::functional::interpolate(
+            x,
+            torch::nn::functional::InterpolateFuncOptions()
+                .size(std::vector<int64_t>{target_h, target_w})
+                .mode(torch::kNearest));
+    }
+    return x.contiguous();
+}
+
+/// 裝置端極速判定：在 GPU（或 CPU）端直接由模型輸出 logits 計算每張圖的 OK/NG、
+/// 各前景類別缺陷像素面積、最大分數與外接框（並縮放回原圖座標），完全不拷貝整張 float32 機率熱圖回主記憶體。
+std::string build_fast_decisions_json(
+    const torch::Tensor& logits,
+    int orig_w,
+    int orig_h,
+    int num_classes,
+    double pixel_threshold,
+    int min_defect_area) {
+    const int64_t n = logits.size(0);
+    const int64_t h_in = logits.size(2);
+    const int64_t w_in = logits.size(3);
+    const double scale_x = static_cast<double>(orig_w) / static_cast<double>(w_in);
+    const double scale_y = static_cast<double>(orig_h) / static_cast<double>(h_in);
+    const double area_scale = scale_x * scale_y;
+
+    auto prob = torch::softmax(logits.to(torch::kFloat32), 1);
+    std::ostringstream os;
+    os << "[";
+
+    if (num_classes <= 1) {
+        for (int64_t i = 0; i < n; ++i) {
+            if (i > 0) os << ",";
+            os << "{\"index\":" << i << ",\"isNg\":false,\"totalDefectPixels\":0,\"maxScore\":0,\"classes\":[]}";
+        }
+        os << "]";
+        return os.str();
+    }
+
+    // 前景類別（1..C-1）：於裝置端一次求最大值、類別索引與總缺陷像素數
+    auto fg_prob = prob.narrow(1, 1, num_classes - 1);
+    auto max_res = fg_prob.max(1);
+    auto max_val = std::get<0>(max_res);          // (N, H_in, W_in)
+    auto max_cls = std::get<1>(max_res) + 1;      // (N, H_in, W_in), 1-based class id
+    auto defect_mask = max_val.ge(static_cast<float>(pixel_threshold));
+
+    auto total_px_cpu = defect_mask.sum({1, 2}).to(torch::kCPU);
+    auto max_score_cpu = max_val.amax({1, 2}).to(torch::kCPU);
+    auto total_px_acc = total_px_cpu.accessor<int64_t, 1>();
+    auto max_score_acc = max_score_cpu.accessor<float, 1>();
+
+    for (int64_t i = 0; i < n; ++i) {
+        if (i > 0) os << ",";
+        int64_t raw_total = total_px_acc[i];
+        int64_t scaled_total = static_cast<int64_t>(std::llround(static_cast<double>(raw_total) * area_scale));
+        float img_max_score = max_score_acc[i];
+        bool is_ng = (scaled_total >= min_defect_area);
+
+        os << "{\"index\":" << i
+           << ",\"isNg\":" << (is_ng ? "true" : "false")
+           << ",\"totalDefectPixels\":" << scaled_total
+           << ",\"maxScore\":" << img_max_score
+           << ",\"classes\":[";
+
+        if (raw_total > 0) {
+            auto mask_i = defect_mask[i];
+            auto cls_i = max_cls[i];
+            auto val_i = max_val[i];
+            bool first_cls = true;
+            for (int c = 1; c < num_classes; ++c) {
+                auto c_mask = mask_i.logical_and(cls_i.eq(c));
+                int64_t c_raw = c_mask.sum().item<int64_t>();
+                if (c_raw <= 0)
+                    continue;
+                int64_t c_scaled = static_cast<int64_t>(std::llround(static_cast<double>(c_raw) * area_scale));
+                float c_max = val_i.masked_select(c_mask).max().item<float>();
+
+                // 以 1D 投影（寬度方向與高度方向）於裝置端快速求外接框，只拷貝長度 W_in + H_in 的 bool 向量
+                auto x_proj = c_mask.any(0).to(torch::kCPU);
+                auto y_proj = c_mask.any(1).to(torch::kCPU);
+                auto x_acc = x_proj.accessor<bool, 1>();
+                auto y_acc = y_proj.accessor<bool, 1>();
+                int64_t x0 = w_in, x1 = -1, y0 = h_in, y1 = -1;
+                for (int64_t x = 0; x < w_in; ++x) {
+                    if (x_acc[x]) {
+                        if (x < x0) x0 = x;
+                        if (x > x1) x1 = x;
+                    }
+                }
+                for (int64_t y = 0; y < h_in; ++y) {
+                    if (y_acc[y]) {
+                        if (y < y0) y0 = y;
+                        if (y > y1) y1 = y;
+                    }
+                }
+                int bx = std::max(0, static_cast<int>(std::floor(x0 * scale_x)));
+                int by = std::max(0, static_cast<int>(std::floor(y0 * scale_y)));
+                int bx2 = std::min(orig_w, static_cast<int>(std::ceil((x1 + 1) * scale_x)));
+                int by2 = std::min(orig_h, static_cast<int>(std::ceil((y1 + 1) * scale_y)));
+                int bw = std::max(0, bx2 - bx);
+                int bh = std::max(0, by2 - by);
+
+                if (!first_cls) os << ",";
+                first_cls = false;
+                os << "{\"classId\":" << c
+                   << ",\"area\":" << c_scaled
+                   << ",\"maxScore\":" << c_max
+                   << ",\"bbox\":[" << bx << "," << by << "," << bw << "," << bh << "]}";
+            }
+        }
+        os << "]}";
+    }
+    os << "]";
+    return os.str();
+}
+
+}  // namespace
+
+EngineResult infer_segmentation_batch(
+    const std::string& config_json,
+    const unsigned char* images,
+    int batch_count,
+    int width,
+    int height,
+    int channels,
+    float* out_probs,
+    int out_probs_len) {
     EngineResult result;
     std::string err;
     Json cfgj = Json::parse(config_json, err);
@@ -2126,13 +2381,15 @@ EngineResult infer_segmentation(
         return result;
     }
     InferConfig cfg = parse_infer(cfgj);
-    if (width <= 0 || height <= 0 || (channels != 1 && channels != 3) || !image) {
+    if (batch_count <= 0 || width <= 0 || height <= 0 || (channels != 1 && channels != 3) || !images) {
         result.code = 1;
-        result.error = "推理影像尺寸或通道無效。";
+        result.error = "推理影像批次數、尺寸或通道無效。";
         return result;
     }
-    int need = cfg.num_classes * width * height;
-    if (!out_prob || out_prob_len < need) {
+    const bool fast_only = cfg.fast_decision || (out_probs == nullptr);
+    const int64_t one_need = static_cast<int64_t>(cfg.num_classes) * width * height;
+    const int64_t total_need = one_need * batch_count;
+    if (!fast_only && (!out_probs || static_cast<int64_t>(out_probs_len) < total_need)) {
         result.code = 1;
         result.error = "機率圖輸出緩衝不足。";
         return result;
@@ -2153,6 +2410,7 @@ EngineResult infer_segmentation(
 
     try {
         auto t0 = std::chrono::steady_clock::now();
+        const bool requested_fp16 = cfg.use_fp16;
         auto choice = resolve_device(cfg.device_mode, cfg.prefer_cuda, cfg.use_fp16, cfg.cpu_threads);
         if (!choice.ok) {
             result.code = 1;
@@ -2160,22 +2418,35 @@ EngineResult infer_segmentation(
             return result;
         }
         auto device = choice.device;
-        cfg.use_fp16 = choice.use_fp16;
-        // 常駐模型快取：命中時不再從硬碟重載權重。鎖會持有到本次推理結束，
-        // 確保同一個快取模型不會被多個執行緒同時 forward 或切換精度。
+        const bool actual_fp16 = choice.use_fp16 && choice.use_cuda && device.is_cuda();
+        cfg.use_fp16 = actual_fp16;
+        if (device.is_cuda())
+            enable_cudnn_benchmark_once();
+
+        std::string precision_msg;
+        if (actual_fp16) {
+            precision_msg = "CUDA FP16 半精度推論已啟用。";
+        } else if (requested_fp16 && !device.is_cuda()) {
+            precision_msg = "CPU 模式一律使用 float32，已自動停用 FP16 半精度。";
+        } else if (device.is_cuda()) {
+            precision_msg = "CUDA FP32 單精度推論。";
+        } else {
+            precision_msg = "CPU FP32 單精度推論。";
+        }
+
+        // 常駐模型快取：命中時免重載權重且權重已位於目標精度（FP16 或 FP32），零轉型開銷。
         std::unique_lock<std::mutex> cache_lock(g_seg_model_cache_mutex);
         bool model_cache_hit = false;
         const std::string resolved_backbone = resolve_infer_backbone(cfg);
+        double effective_wm = cfg.width_multiplier;
+        if (resolved_backbone == "repvgg_narrow" && std::abs(effective_wm - 1.0) < 1e-6)
+            effective_wm = 0.5;
         auto model = seg_model_cache_acquire_locked(
-            cfg.weights, cfg.architecture, resolved_backbone, cfg.channel_mode, cfg.num_classes, choice.resolved, device, model_cache_hit);
+            cfg.weights, cfg.architecture, resolved_backbone, cfg.channel_mode, cfg.num_classes,
+            choice.resolved, device, actual_fp16, effective_wm, model_cache_hit);
 
-        Sample s;
-        s.width = width;
-        s.height = height;
-        s.channels = channels;
-        s.image.assign(image, image + width * height * channels);
-        if (cfg.channel_mode == "Gray" || cfg.channel_mode == "Grayscale")
-            to_gray(s);
+        torch::NoGradGuard no_grad;
+        torch::Tensor input;
         if (cfg.architecture == "Contrast") {
             auto ref_path = cfgj.get_string("referencePath");
             std::vector<uint8_t> raw;
@@ -2184,84 +2455,70 @@ EngineResult infer_segmentation(
                 result.error = "無法讀取對比模型參考圖。";
                 return result;
             }
-            s.ref_image.assign(raw.begin(), raw.begin() + width * height * channels);
-            s.has_ref = true;
+            auto img_t = preprocess_batch_on_device(
+                images, batch_count, width, height, channels, cfg.channel_mode, cfg.input_w, cfg.input_h, device, actual_fp16);
+            auto ref_t = preprocess_batch_on_device(
+                raw.data(), 1, width, height, channels, cfg.channel_mode, cfg.input_w, cfg.input_h, device, actual_fp16)
+                .expand({batch_count, -1, -1, -1});
+            input = torch::cat({img_t, ref_t}, 1).contiguous();
+        } else {
+            input = preprocess_batch_on_device(
+                images, batch_count, width, height, channels, cfg.channel_mode, cfg.input_w, cfg.input_h, device, actual_fp16);
         }
 
-        torch::NoGradGuard no_grad;
-        auto input = sample_to_input(s, cfg.architecture, cfg.input_w, cfg.input_h).unsqueeze(0).to(device);
-        if (cfg.stable_transform) {
-            // 穩定變換：水平翻轉後再推理，與原結果平均，提升輕微變換適應性。
-        }
-        torch::Tensor logits;
-        if (cfg.use_fp16 && choice.use_cuda && device.is_cuda()) {
-            for (auto& p : model->parameters()) p.set_data(p.to(torch::kFloat16));
-            for (auto& b : model->buffers()) {
-                if (b.is_floating_point()) b.set_data(b.to(torch::kFloat16));
-            }
-            logits = model->forward(input.to(torch::kFloat16)).to(torch::kFloat32);
-        } else {
-            // CPU 一律 float32，停用僅限 CUDA 的半精度。
-            for (auto& p : model->parameters()) p.set_data(p.to(torch::kFloat32));
-            for (auto& b : model->buffers()) {
-                if (b.is_floating_point()) b.set_data(b.to(torch::kFloat32));
-            }
-            logits = model->forward(input.to(torch::kFloat32));
-        }
+        auto logits = model->forward(input);
         if (cfg.stable_transform) {
             auto flipped = torch::flip(input, {3});
-            torch::Tensor logits_f;
-            if (cfg.use_fp16 && choice.use_cuda && device.is_cuda())
-                logits_f = model->forward(flipped.to(torch::kFloat16)).to(torch::kFloat32);
-            else
-                logits_f = model->forward(flipped.to(torch::kFloat32));
-            logits_f = torch::flip(logits_f, {3});
-            logits = (logits + logits_f) * 0.5;
+            auto logits_f = torch::flip(model->forward(flipped), {3});
+            logits = (logits + logits_f) * 0.5f;
         }
-        auto prob = torch::softmax(logits, 1);
-        prob = torch::nn::functional::interpolate(
-            prob,
-            torch::nn::functional::InterpolateFuncOptions()
-                .size(std::vector<int64_t>{height, width})
-                .mode(torch::kBilinear)
-                .align_corners(false));
-        prob = prob.to(torch::kCPU).contiguous();
-        auto acc = prob.accessor<float, 4>();
-        for (int c = 0; c < cfg.num_classes; ++c) {
-            for (int y = 0; y < height; ++y) {
-                for (int x = 0; x < width; ++x)
-                    out_prob[(c * height + y) * width + x] = acc[0][c][y][x];
+
+        std::string fast_items_json;
+        if (fast_only) {
+            fast_items_json = build_fast_decisions_json(
+                logits, width, height, cfg.num_classes, cfg.pixel_threshold, cfg.min_defect_area);
+        } else {
+            auto prob = torch::softmax(logits.to(torch::kFloat32), 1);
+            if (prob.size(2) != height || prob.size(3) != width) {
+                prob = torch::nn::functional::interpolate(
+                    prob,
+                    torch::nn::functional::InterpolateFuncOptions()
+                        .size(std::vector<int64_t>{height, width})
+                        .mode(torch::kBilinear)
+                        .align_corners(false));
             }
+            prob = prob.to(torch::kCPU).contiguous();
+            std::memcpy(out_probs, prob.data_ptr<float>(), static_cast<size_t>(total_need) * sizeof(float));
         }
-#if VZ_LIBTORCH_HAS_CUDA
-        if (device.is_cuda()) {
-            try {
-                // 確保非同步 CUDA 工作完成後再回報耗時。
-                torch::cuda::synchronize(device.index());
-            } catch (...) {
-            }
-        }
-#endif
+
         auto t1 = std::chrono::steady_clock::now();
         double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
         std::ostringstream os;
         os << "{"
            << "\"ok\":true,"
+           << "\"batchCount\":" << batch_count << ","
            << "\"numClasses\":" << cfg.num_classes << ","
            << "\"width\":" << width << ","
            << "\"height\":" << height << ","
            << "\"elapsedMs\":" << ms << ","
            << "\"device\":\"" << json_escape(device_name(device)) << "\","
-           << "\"fp16\":" << ((cfg.use_fp16 && choice.use_cuda && device.is_cuda()) ? "true" : "false") << ","
+           << "\"fp16\":" << (actual_fp16 ? "true" : "false") << ","
+           << "\"precision\":\"" << (actual_fp16 ? "fp16" : "fp32") << "\","
+           << "\"precisionMessage\":\"" << json_escape(precision_msg) << "\","
+           << "\"fastDecision\":" << (fast_only ? "true" : "false") << ","
            << "\"tensorRt\":false,"
            << "\"deviceMode\":\"" << json_escape(choice.requested) << "\","
            << "\"resolvedDevice\":\"" << json_escape(choice.resolved) << "\","
            << "\"deviceMessage\":\"" << json_escape(choice.message) << "\","
            << "\"inferMode\":\"" << json_escape(cfg.infer_mode) << "\","
            << "\"backbone\":\"" << json_escape(resolved_backbone) << "\","
-           << "\"reparamFused\":" << ((resolved_backbone == "repvgg" && model->is_reparam_fused()) ? "true" : "false") << ","
-           << "\"modelCacheHit\":" << (model_cache_hit ? "true" : "false") << ","
-           << "\"note\":\"未連結 TensorRT。快速啟動／極速推理僅以批次、FP16 與穩定變換對應。CPU 一律 float32。\""
+           << "\"widthMultiplier\":" << effective_wm << ","
+           << "\"reparamFused\":" << ((is_repvgg_backbone(resolved_backbone) && model->is_reparam_fused()) ? "true" : "false") << ","
+           << "\"modelCacheHit\":" << (model_cache_hit ? "true" : "false") << ",";
+        if (fast_only) {
+            os << "\"items\":" << fast_items_json << ",";
+        }
+        os << "\"note\":\"已啟用裝置端前處理與常駐模型快取；CUDA 支援 FP16 與批次推論，CPU 一律 float32。\""
            << "}";
         result.json = os.str();
         result.code = 0;
@@ -2271,6 +2528,26 @@ EngineResult infer_segmentation(
         result.error = std::string("LibTorch 推理失敗：") + ex.what();
         return result;
     }
+}
+
+EngineResult infer_segmentation(
+    const std::string& config_json,
+    const unsigned char* image,
+    int width,
+    int height,
+    int channels,
+    float* out_prob,
+    int out_prob_len) {
+    return infer_segmentation_batch(config_json, image, 1, width, height, channels, out_prob, out_prob_len);
+}
+
+EngineResult infer_segmentation_fast(
+    const std::string& config_json,
+    const unsigned char* image,
+    int width,
+    int height,
+    int channels) {
+    return infer_segmentation_batch(config_json, image, 1, width, height, channels, nullptr, 0);
 }
 
 EngineResult run_self_test(const std::string& work_dir_or_json) {
@@ -2531,11 +2808,17 @@ EngineResult benchmark_segmentation_speed(const std::string& config_json) {
         }
         const bool fell_back_to_cpu = (dc.requested == "auto" && !dc.use_cuda);
 
+        double raw_wm = js.get_number("widthMultiplier", (backbone == "repvgg_narrow") ? 0.5 : 1.0);
+        if (!std::isfinite(raw_wm) || raw_wm <= 0.0)
+            raw_wm = (backbone == "repvgg_narrow") ? 0.5 : 1.0;
+        if (dc.use_cuda)
+            enable_cudnn_benchmark_once();
+
         // 在記憶體中建立真實分割模型，不讀取也不寫入磁碟，不動任何推論快取。
-        UNet model(in_ch, num_classes, base_channels_of(arch), backbone);
+        UNet model(in_ch, num_classes, base_channels_of(arch, backbone, raw_wm), backbone);
         model->eval();
 
-        const bool is_repvgg = (backbone == "repvgg");
+        const bool is_repvgg = is_repvgg_backbone(backbone);
         bool conv_bn_fused = false;
         bool reparam_fused = false;
         if (is_repvgg) {

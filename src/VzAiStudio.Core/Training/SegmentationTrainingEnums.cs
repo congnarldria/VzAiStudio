@@ -88,3 +88,16 @@ public enum ConfusionDisplayMode
     Count = 0,
     Probability = 1
 }
+
+/// <summary>推論數值精度模式。CPU 端一律強制回退 FP32。</summary>
+public enum InferencePrecisionMode
+{
+    /// <summary>沿用 InferMode 預設規則（FastStart=FP32，UltraFast=CUDA FP16）。</summary>
+    Default = 0,
+    /// <summary>自動最佳精度：CUDA 上自動啟用 FP16，CPU 上自動回退 FP32。</summary>
+    Auto = 1,
+    /// <summary>請求 FP16 半精度（僅 CUDA 生效，CPU 自動回退 FP32 並回傳繁體中文提示）。</summary>
+    Fp16 = 2,
+    /// <summary>強制使用 FP32 單精度。</summary>
+    Fp32 = 3
+}

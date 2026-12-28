@@ -406,4 +406,39 @@ int vz_benchmark_inference_speed(const char* config_json, char** out_json) {
     return finish(vz::benchmark_inference_speed(config_json), out_json);
 }
 
+int vz_infer_segmentation_batch(
+    const char* config_json,
+    const unsigned char* images,
+    int batch_count,
+    int width,
+    int height,
+    int channels,
+    float* out_probs,
+    int out_probs_len,
+    char** out_json) {
+    if (!config_json || !images) {
+        g_last_error = "批次分割推理參數不可為空。";
+        return 1;
+    }
+    return finish(
+        vz::infer_segmentation_batch(config_json, images, batch_count, width, height, channels, out_probs, out_probs_len),
+        out_json);
+}
+
+int vz_infer_segmentation_fast(
+    const char* config_json,
+    const unsigned char* image,
+    int width,
+    int height,
+    int channels,
+    char** out_json) {
+    if (!config_json || !image) {
+        g_last_error = "極速判定分割推理參數不可為空。";
+        return 1;
+    }
+    return finish(
+        vz::infer_segmentation_fast(config_json, image, width, height, channels),
+        out_json);
+}
+
 }  // extern "C"

@@ -11,28 +11,44 @@ namespace VzAiStudio.Core.Training;
 public enum SegmentationBackbone
 {
     StandardUNet = 0,
-    RepVgg = 1
+    RepVgg = 1,
+    /// <summary>輕量窄版 RepVGG（0.5× 通道數，算力需求約 1/4，適合產線極速檢測）。</summary>
+    RepVggNarrow = 2
 }
 
 /// <summary>P2-6：監督分割骨幹名稱轉換與正規化工具。</summary>
 public static class SegmentationBackboneHelper
 {
-    public static string ToWireName(SegmentationBackbone backbone) =>
-        backbone == SegmentationBackbone.RepVgg ? "repvgg" : "unet";
+    public static string ToWireName(SegmentationBackbone backbone) => backbone switch
+    {
+        SegmentationBackbone.RepVgg => "repvgg",
+        SegmentationBackbone.RepVggNarrow => "repvgg_narrow",
+        _ => "unet"
+    };
 
     public static string NormalizeWireName(string? wire)
     {
         if (string.IsNullOrWhiteSpace(wire))
             return "unet";
         string s = wire.Trim().ToLowerInvariant();
+        if (s is "repvgg_narrow" or "repvgg-narrow" or "repvggnarrow" or "narrow_repvgg" or "repvgg0.5")
+            return "repvgg_narrow";
         return (s is "repvgg" or "repvgg_unet" or "reparam") ? "repvgg" : "unet";
     }
 
-    public static SegmentationBackbone FromWireName(string? wire) =>
-        NormalizeWireName(wire) == "repvgg" ? SegmentationBackbone.RepVgg : SegmentationBackbone.StandardUNet;
+    public static SegmentationBackbone FromWireName(string? wire) => NormalizeWireName(wire) switch
+    {
+        "repvgg" => SegmentationBackbone.RepVgg,
+        "repvgg_narrow" => SegmentationBackbone.RepVggNarrow,
+        _ => SegmentationBackbone.StandardUNet
+    };
 
-    public static string DisplayName(SegmentationBackbone backbone) =>
-        backbone == SegmentationBackbone.RepVgg ? "可重參數化 RepVGG" : "標準 UNet";
+    public static string DisplayName(SegmentationBackbone backbone) => backbone switch
+    {
+        SegmentationBackbone.RepVgg => "可重參數化 RepVGG",
+        SegmentationBackbone.RepVggNarrow => "輕量窄版 RepVGG (0.5×)",
+        _ => "標準 UNet"
+    };
 
     public static string DisplayName(string? wire) => DisplayName(FromWireName(wire));
 }
@@ -87,6 +103,8 @@ public sealed class SegmentationTrainConfig
     public SegmentationArchitecture Architecture { get; set; } = SegmentationArchitecture.SmallDefect;
     /// <summary>P2-6：網路骨幹架構（預設 StandardUNet，向後相容既有專案）。</summary>
     public SegmentationBackbone Backbone { get; set; } = SegmentationBackbone.StandardUNet;
+    /// <summary>通道寬度倍率（預設 1.0；RepVggNarrow 自動使用 0.5，可設定 0.25～2.0）。</summary>
+    public double WidthMultiplier { get; set; } = 1.0;
     public bool StableTransform { get; set; }
     public GeometryAugmentConfig Geometry { get; set; } = new();
     public PreprocessAugmentConfig Preprocess { get; set; } = new();
@@ -439,8 +457,25 @@ public sealed class SegmentationInferConfig
             DeviceMode = ComputeDeviceMode.Cpu;
     }
 
-    /// <summary>極速推理才要求 FP16；實際是否啟用由裝置決策決定，CPU 一律關閉。</summary>
-    public bool UseFp16 => InferMode == InferMode.UltraFast;
+    /// <summary>推論數值精度模式（Default 沿用 InferMode；Auto/Fp16 在 CUDA 啟用 FP16，CPU 一律回退 FP32）。</summary>
+    public InferencePrecisionMode PrecisionMode { get; set; } = InferencePrecisionMode.Default;
+
+    /// <summary>極速判定模式：僅於裝置端計算 OK/NG、缺陷面積與外接框，不拷貝整張 float32 機率熱圖回主記憶體。</summary>
+    public bool FastDecisionMode { get; set; }
+
+    /// <summary>極速判定模式下視為 NG 的最小缺陷像素總面積（預設 1）。</summary>
+    public int MinDefectArea { get; set; } = 1;
+
+    /// <summary>切片／多段推論時是否啟用批次一次前向（預設 true，大幅壓低多塊推論延遲）。</summary>
+    public bool UseBatchedTileInference { get; set; } = true;
+
+    /// <summary>是否請求 FP16；實際是否啟用由裝置決策決定，CPU 一律關閉。</summary>
+    public bool UseFp16 => PrecisionMode switch
+    {
+        InferencePrecisionMode.Fp32 => false,
+        InferencePrecisionMode.Auto or InferencePrecisionMode.Fp16 => true,
+        _ => InferMode == InferMode.UltraFast
+    };
 
     public string InferModeHonestyNote =>
         "未連結 TensorRT。快速啟動＝批次 1／FP32；極速推理（高精度）＝較大批次／FP32；極速推理＝較大批次，且僅 CUDA 才用 FP16。CPU 一律 float32。";
@@ -494,6 +529,8 @@ public sealed class ModelMetaDocument
     public string Architecture { get; set; } = "SmallDefect";
     /// <summary>P2-6：訓練使用的骨幹架構（"unet" 或 "repvgg"，舊模型無此欄位預設 "unet"）。</summary>
     public string Backbone { get; set; } = "unet";
+    /// <summary>通道寬度倍率（預設 1.0；repvgg_narrow 為 0.5）。</summary>
+    public double WidthMultiplier { get; set; } = 1.0;
     public string ChannelMode { get; set; } = "Color";
     public int NumClasses { get; set; } = 2;
     public int InputWidth { get; set; } = 256;
@@ -813,4 +850,41 @@ public enum SegmentationMorphologyOperation
     OpenThenClose = 3,
     /// <summary>先閉後開。</summary>
     CloseThenOpen = 4
+}
+
+/// <summary>極速判定模式中單一前景類別的缺陷統計。</summary>
+public sealed class FastDecisionClassStat
+{
+    public int ClassId { get; set; }
+    public long Area { get; set; }
+    public double MaxScore { get; set; }
+    public int BboxX { get; set; }
+    public int BboxY { get; set; }
+    public int BboxWidth { get; set; }
+    public int BboxHeight { get; set; }
+}
+
+/// <summary>極速判定模式中單張影像的判定結果（免拷貝機率熱圖）。</summary>
+public sealed class FastDecisionItem
+{
+    public int Index { get; set; }
+    public bool IsNg { get; set; }
+    public long TotalDefectPixels { get; set; }
+    public double MaxScore { get; set; }
+    public List<FastDecisionClassStat> Classes { get; set; } = new();
+}
+
+/// <summary>極速判定模式完整回應。</summary>
+public sealed class FastDecisionResult
+{
+    public bool Success { get; set; }
+    public string Message { get; set; } = "";
+    public double ElapsedMs { get; set; }
+    public bool Fp16 { get; set; }
+    public string Precision { get; set; } = "fp32";
+    public string PrecisionMessage { get; set; } = "";
+    public string Device { get; set; } = "";
+    public string ResolvedDevice { get; set; } = "";
+    public bool ModelCacheHit { get; set; }
+    public List<FastDecisionItem> Items { get; set; } = new();
 }
