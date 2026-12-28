@@ -290,6 +290,10 @@ public sealed class Phase14ToolsTests
         Assert.False(cuda.Success);
         Assert.Contains("未偵測到可用 CUDA 顯卡", cuda.Message);
 
+        // 這個測試會改寫行程共用的硬體設定；結束時必須還原，避免平行執行的其他測試讀到「最大 GPU 數量為 0」而被強制改用 CPU。
+        var previousHardware = HardwareRuntime.Current;
+        try
+        {
         var settings = HardwareSettingsDocument.CreateDefault();
         settings.Train.MaxGpuCount = 0;
         settings.Infer.MaxGpuCount = 0;
@@ -300,6 +304,11 @@ public sealed class Phase14ToolsTests
         Assert.Equal(ComputeDeviceMode.Cpu, infer.Resolved);
         Assert.False(train.UseFp16);
         Assert.False(infer.UseFp16);
+        }
+        finally
+        {
+            HardwareRuntime.Apply(previousHardware);
+        }
     }
 
     [Fact]

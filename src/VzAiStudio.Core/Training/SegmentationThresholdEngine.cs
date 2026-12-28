@@ -26,8 +26,15 @@ public static class SegmentationThresholdEngine
 
         int w = map.Width;
         int h = map.Height;
-        var mask = new ushort[w * h];
-        var score = new float[w * h];
+        // 內部工作緩衝改由陣列池租借，減少每次後處理的大型配置與 GC 停頓；內容不回傳給呼叫端。
+        int pixels0 = w * h;
+        var mask = System.Buffers.ArrayPool<ushort>.Shared.Rent(pixels0);
+        var score = System.Buffers.ArrayPool<float>.Shared.Rent(pixels0);
+        Array.Clear(mask, 0, pixels0);
+        Array.Clear(score, 0, pixels0);
+        int[]? stamp = null;
+        try
+        {
 
 // 直接以線性索引讀取機率圖（等同 map.At(c, x, y)），結果與舊版完全相同。
         var scores = map.Scores;
@@ -64,7 +71,9 @@ public static class SegmentationThresholdEngine
 
         bool wantGray = config.MinBackgroundGrayDiff > 0;
         bool grayAvailable = wantGray && gray is not null && gray.Length >= w * h;
-        int[]? stamp = grayAvailable ? new int[w * h] : null;
+        // 背景灰階差用的戳記陣列同樣向陣列池租借，離開時歸還。
+        stamp = grayAvailable ? System.Buffers.ArrayPool<int>.Shared.Rent(w * h) : null;
+        if (stamp is not null) Array.Clear(stamp, 0, w * h);
         int stampId = 0;
 
         foreach (var region in regions)
@@ -116,13 +125,24 @@ public static class SegmentationThresholdEngine
             FilteredRegions = filtered,
             BackgroundGrayDiffSkipped = wantGray && !grayAvailable
         };
+        }
+        finally
+        {
+            // 歸還內部緩衝；回傳的 output 遮罩是新陣列，不受影響。
+            System.Buffers.ArrayPool<ushort>.Shared.Return(mask);
+            System.Buffers.ArrayPool<float>.Shared.Return(score);
+            if (stamp is not null) System.Buffers.ArrayPool<int>.Shared.Return(stamp);
+        }
     }
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public static List<PredictedRegion> ExtractRegions(ushort[] mask, float[] score, int width, int height)
     {
         // 8 連通 flood fill。使用陣列堆疊並以索引加減取得鄰居，避免每個像素做除法／取餘數（Debug 組建下成本高）。
         // 連通定義與掃描順序和舊版相同，因此區域結果完全一致。
-        var visited = new bool[mask.Length];
+        // 造訪旗標只在本次連通域搜尋內使用，改由陣列池租借並清為 false。
+        int visitLen = width * height;
+        var visited = System.Buffers.ArrayPool<bool>.Shared.Rent(visitLen);
+        Array.Clear(visited, 0, visitLen);
         var result = new List<PredictedRegion>();
         var stack = new int[Math.Max(16, Math.Min(mask.Length, 4096))];
 
@@ -185,6 +205,7 @@ public static class SegmentationThresholdEngine
             }
         }
 
+        System.Buffers.ArrayPool<bool>.Shared.Return(visited);
         return result;
     }
 

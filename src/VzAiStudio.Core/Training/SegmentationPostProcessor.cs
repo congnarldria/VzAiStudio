@@ -52,7 +52,11 @@ public static class SegmentationPostProcessor
         if (classes.Count == 0)
             return;
 
-        var original = (ushort[])mask.Clone();
+        // 原始遮罩副本只在本次形態學運算內使用，改由陣列池租借，避免每次複製都配置大型陣列。
+        var original = System.Buffers.ArrayPool<ushort>.Shared.Rent(n);
+        Array.Copy(mask, original, n);
+        try
+        {
         var src = MorphBuffer(ref t_src, n);
         var tmp = MorphBuffer(ref t_tmp, n);
         var tmp2 = MorphBuffer(ref t_tmp2, n);
@@ -143,6 +147,11 @@ public static class SegmentationPostProcessor
                     }
                 }
             }
+        }
+        }
+        finally
+        {
+            System.Buffers.ArrayPool<ushort>.Shared.Return(original);
         }
     }
 
