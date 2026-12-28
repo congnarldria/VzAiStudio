@@ -130,6 +130,9 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
             _train.WarmupEpochs = Math.Max(0, existingMeta.WarmupEpochs);
             if (double.IsFinite(existingMeta.MinLrRatio) && existingMeta.MinLrRatio >= 0 && existingMeta.MinLrRatio <= 1)
                 _train.MinLrRatio = existingMeta.MinLrRatio;
+            if (!string.IsNullOrWhiteSpace(existingMeta.PretrainedModelPath))
+                _train.PretrainedModelPath = existingMeta.PretrainedModelPath;
+            _train.FineTuneLrScale = PretrainedWeightsLoader.ClampFineTuneLrScale(existingMeta.FineTuneLrScale);
         }
         var node = FlowGraph.FindNode(project.Flow, nodeId);
         NodeTitle = (node?.DisplayName ?? "分割") + " — 訓練／測試／評估";
@@ -238,6 +241,38 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
     public int CpuThreads { get => _train.CpuThreads; set { _train.CpuThreads = value; _infer.CpuThreads = value; OnPropertyChanged(); } }
     public bool ChannelGray { get => _train.ChannelMode == ChannelMode.Grayscale; set { _train.ChannelMode = value ? ChannelMode.Grayscale : ChannelMode.Color; OnPropertyChanged(); } }
     public bool Incremental { get => _train.TrainMode == TrainMode.Incremental; set { _train.TrainMode = value ? TrainMode.Incremental : TrainMode.Regular; OnPropertyChanged(); } }
+
+    public string PretrainedModelPath
+    {
+        get => _train.PretrainedModelPath ?? "";
+        set
+        {
+            _train.PretrainedModelPath = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(HasPretrainedModel));
+            OnPropertyChanged(nameof(EffectiveLearningRateText));
+        }
+    }
+
+    public bool HasPretrainedModel => !string.IsNullOrWhiteSpace(_train.PretrainedModelPath);
+
+    public double FineTuneLrScale
+    {
+        get => _train.FineTuneLrScale;
+        set
+        {
+            _train.FineTuneLrScale = PretrainedWeightsLoader.ClampFineTuneLrScale(value);
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(EffectiveLearningRateText));
+        }
+    }
+
+    public string EffectiveLearningRateText => HasPretrainedModel
+        ? $"微調實際起跑學習率：{_train.GetEffectiveLearningRate():0.######}（基礎 {_train.LearningRate:0.######} × {_train.FineTuneLrScale:0.##}）"
+        : $"未指定預訓練權重（將以基礎學習率 {_train.LearningRate:0.######} 從頭訓練）";
+
+    public ICommand? BrowsePretrainedModelCommand { get; private set; }
+    public ICommand? ClearPretrainedModelCommand { get; private set; }
     public int ArchitectureIndex
     {
         get => (int)_train.Architecture;
@@ -478,9 +513,30 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
         JumpHint = $"已篩選：人工「{item.GroundTruth}」／推理「{item.Prediction}」，共 {item.ImageIds.Count} 張。";
     }
 
+    private void BrowsePretrainedModel()
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "選擇既有已訓練模型或權重作為微調起跑權重",
+            Filter = "預訓練模型 (*.vzmodel;*.pt)|*.vzmodel;*.pt|封裝產線模型 (*.vzmodel)|*.vzmodel|LibTorch 權重檔 (*.pt)|*.pt|所有檔案 (*.*)|*.*",
+            CheckFileExists = true
+        };
+        if (dlg.ShowDialog() == true)
+        {
+            PretrainedModelPath = dlg.FileName;
+            StatusText = $"已選取微調起跑權重：{Path.GetFileName(dlg.FileName)}（實際起跑學習率 {_train.GetEffectiveLearningRate():0.######}）。";
+        }
+    }
+
     private void BindCommands()
     {
         ProbeCommand = new RelayCommand(RefreshDevice);
+        BrowsePretrainedModelCommand = new RelayCommand(BrowsePretrainedModel);
+        ClearPretrainedModelCommand = new RelayCommand(() =>
+        {
+            PretrainedModelPath = "";
+            StatusText = "已清空預訓練模型起跑權重設定。";
+        });
         SplitRatioCommand = new RelayCommand(() => ApplySplit(DatasetSplitMode.Ratio));
         SplitCountCommand = new RelayCommand(() => ApplySplit(DatasetSplitMode.Count));
         SplitBalanceCommand = new RelayCommand(() => ApplySplit(DatasetSplitMode.ClassBalance));
@@ -964,8 +1020,8 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
                 ImageId = image.Id,
                 Width = rgb.Width,
                 Height = rgb.Height,
-                Channels = 3,
-                Image = rgb.Rgb,
+                Channels = rgb.ModelChannels,
+                Image = rgb.ModelBytes,
                 Label = canvas.Defect,
                 Focus = canvas.Focus,
                 Ignore = canvas.Ignore

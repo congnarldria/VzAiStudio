@@ -994,7 +994,7 @@ internal sealed class SdkFlowPipeline
         ImageId = "sdk",
         Width = w,
         Height = h,
-        Channels = 3,
+        Channels = ch is 1 or 3 ? ch : 3,
         Image = rgb
     };
 

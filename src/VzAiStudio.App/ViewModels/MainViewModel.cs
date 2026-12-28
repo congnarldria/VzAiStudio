@@ -1,4 +1,4 @@
-﻿using System.Collections.ObjectModel;
+using System.Collections.ObjectModel;
 using System.IO;
 using System.Windows;
 using System.Windows.Input;
@@ -138,6 +138,8 @@ public sealed partial class MainViewModel : ViewModelBase
             "VzAiStudio");
         _session = new StudioSession(settingsDir);
         InitializeDefaultProjectDirectory();
+        _aiGatewayServer = new VzAiStudio.Core.AutoLabeling.AiLabelGatewayServer(_aiGatewayHardwareGuard);
+        InitializeAiGateway();
 
         OpenSingleImageCommand = new RelayCommand(() => RequestOpenSingleImageDialog?.Invoke());
         ImportMultipleImagesCommand = new RelayCommand(() => RequestImportMultipleImagesDialog?.Invoke());

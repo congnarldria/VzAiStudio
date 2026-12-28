@@ -70,6 +70,22 @@
                             <CheckBox Content="增量訓練（從既有權重接續）" IsChecked="{Binding Incremental}" Margin="0,0,0,4" />
                             <Border Background="{StaticResource BgPanelBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="4" Padding="8" Margin="0,2,0,8">
                                 <StackPanel>
+                                    <TextBlock Text="預訓練權重微調（載入既有 .vzmodel／.pt）" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                    <TextBlock Text="載入既有產線模型作為微調起跑權重，適用新料號快速收斂。" Foreground="{StaticResource TextMutedBrush}" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,4" />
+                                    <DockPanel Margin="0,0,0,4">
+                                        <Button DockPanel.Dock="Right" Content="清空" Style="{StaticResource SubtleButtonStyle}" Command="{Binding ClearPretrainedModelCommand}" Padding="8,2" Margin="4,0,0,0" ToolTip="清空預訓練權重路徑，改回從頭訓練" />
+                                        <Button DockPanel.Dock="Right" Content="瀏覽..." Style="{StaticResource SubtleButtonStyle}" Command="{Binding BrowsePretrainedModelCommand}" Padding="8,2" Margin="4,0,0,0" ToolTip="選擇既有的 .vzmodel 封裝模型或 .pt 權重檔作為微調起跑權重" />
+                                        <TextBox Text="{Binding PretrainedModelPath, UpdateSourceTrigger=PropertyChanged}" ToolTip="載入既有產線模型作為微調起跑權重，適用新料號快速收斂" />
+                                    </DockPanel>
+                                    <StackPanel IsEnabled="{Binding HasPretrainedModel}" Margin="0,2,0,0">
+                                        <Label Content="微調學習率倍率（0.01～2.0，預設 0.25）" />
+                                        <TextBox Text="{Binding FineTuneLrScale, UpdateSourceTrigger=PropertyChanged}" ToolTip="套用於基礎學習率的縮放倍率，避免微調初期破壞既有特徵權重" />
+                                    </StackPanel>
+                                    <TextBlock Text="{Binding EffectiveLearningRateText}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11.5" TextWrapping="Wrap" Margin="0,4,0,0" />
+                                </StackPanel>
+                            </Border>
+                            <Border Background="{StaticResource BgPanelBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="4" Padding="8" Margin="0,2,0,8">
+                                <StackPanel>
                                     <TextBlock Text="續訓舊樣本回放（P1-7，防遺忘）" FontWeight="SemiBold" Margin="0,0,0,4" />
                                     <CheckBox Content="續訓時自動混入前版舊樣本（分層保留 OK／NG）" IsChecked="{Binding EnableReplayOnResume}" Margin="0,0,0,4" ToolTip="增量續訓時依確定性種子從上次模型版本的訓練樣本中同時抽樣舊 OK 與舊 NG 樣本與新樣本合併訓練，減緩遺忘舊特徵。" />
                                     <StackPanel IsEnabled="{Binding ReplayOptionsEnabled}" Margin="12,0,0,0">

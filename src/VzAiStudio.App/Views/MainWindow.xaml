@@ -872,6 +872,18 @@
                                FontSize="11.5"
                                Foreground="{StaticResource TextSecondaryBrush}"
                                VerticalAlignment="Center" />
+                    <Border Width="1" Height="13" Background="{StaticResource BorderSubtleBrush}" Margin="10,0" />
+                    <Button x:Name="AiGatewayStatusBadgeButton"
+                            Content="{Binding AiGatewayBadgeText}"
+                            ToolTip="{Binding AiGatewayBadgeTooltip}"
+                            Command="{Binding OpenAiGatewaySettingsCommand}"
+                            Style="{StaticResource SubtleButtonStyle}"
+                            FontSize="11"
+                            Height="22"
+                            Padding="8,0"
+                            VerticalAlignment="Center"
+                            ToolTipService.InitialShowDelay="150"
+                            ToolTipService.ShowDuration="10000" />
                 </StackPanel>
 
                 <!-- 左側：即時狀態訊息與流程摘要 -->

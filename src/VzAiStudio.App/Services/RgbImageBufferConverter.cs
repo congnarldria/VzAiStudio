@@ -13,6 +13,7 @@ public static class RgbImageBufferConverter
     public static RgbImageBuffer FromBitmap(BitmapSource source)
     {
         ArgumentNullException.ThrowIfNull(source);
+        bool isGrayscale = IsGrayscaleSource(source);
         BitmapSource bitmap = source;
         if (bitmap.Format != PixelFormats.Bgra32 && bitmap.Format != PixelFormats.Pbgra32 && bitmap.Format != PixelFormats.Bgr32)
         {
@@ -34,7 +35,29 @@ public static class RgbImageBufferConverter
             rgb[i * 3 + 2] = bgra[p];
         }
 
-        return new RgbImageBuffer(width, height, rgb);
+        return new RgbImageBuffer(width, height, rgb, isGrayscale);
+    }
+
+    private static bool IsGrayscaleSource(BitmapSource source)
+    {
+        var fmt = source.Format;
+        if (fmt == PixelFormats.Gray8 || fmt == PixelFormats.Gray16 ||
+            fmt == PixelFormats.Gray2 || fmt == PixelFormats.Gray4 ||
+            fmt == PixelFormats.Gray32Float || fmt == PixelFormats.BlackWhite)
+            return true;
+
+        if ((fmt == PixelFormats.Indexed8 || fmt == PixelFormats.Indexed4 || fmt == PixelFormats.Indexed2 || fmt == PixelFormats.Indexed1)
+            && source.Palette?.Colors is { Count: > 0 } colors)
+        {
+            foreach (var c in colors)
+            {
+                if (c.R != c.G || c.G != c.B)
+                    return false;
+            }
+            return true;
+        }
+
+        return false;
     }
 
     /// <summary>把 Core 的 RgbImageBuffer 轉成凍結的 WPF BitmapSource，供畫布顯示裁切後的視圖影像。</summary>
@@ -63,11 +86,13 @@ public static class RgbImageBufferConverter
         MaskCanvas canvas,
         LabelPalette palette,
         double defectOpacity,
-        byte[]? smartPreview)
+        byte[]? smartPreview,
+        OverlayVisibilityOptions? visibility = null,
+        byte[]? predictionMask = null)
     {
         var bmp = new WriteableBitmap(canvas.Width, canvas.Height, 96, 96, PixelFormats.Bgra32, null);
-        // 透明度、類別顏色與 0% 純外框輪廓統一由 Core 的 AnnotationOverlayComposer 計算，方便單元測試驗證。
-        var pixels = AnnotationOverlayComposer.ComposeBgra(canvas, palette, defectOpacity, smartPreview);
+        // 透明度、類別顏色、圖層開關、推論預測遮罩與 0% 純外框輪廓統一由 Core 的 AnnotationOverlayComposer 計算。
+        var pixels = AnnotationOverlayComposer.ComposeBgra(canvas, palette, defectOpacity, smartPreview, visibility, predictionMask);
         bmp.WritePixels(new Int32Rect(0, 0, canvas.Width, canvas.Height), pixels, canvas.Width * 4, 0);
         bmp.Freeze();
         return bmp;

@@ -54,7 +54,9 @@ public static class VisionBmpCodec
         if (bpp != 24 || width <= 0 || height <= 0)
             throw new StudioException("僅支援 24-bit BMP 快取。");
         int stride = ((width * 3 + 3) / 4) * 4;
-        var rgb = new byte[width * height * 3];
+        if (offset < 54 || (long)offset + (long)stride * height > data.Length)
+            throw new StudioException("BMP 像素資料長度不足或檔頭位移無效（請確認 4-byte 列對齊格式）。");
+        var rgb = new byte[checked(width * height * 3)];
         bool bottomUp = BitConverter.ToInt32(data, 22) > 0;
         for (int y = 0; y < height; y++)
         {

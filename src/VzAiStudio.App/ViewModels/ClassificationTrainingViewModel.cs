@@ -439,15 +439,16 @@ public sealed class ClassificationTrainingViewModel : ViewModelBase
                 if (classId == 0)
                     continue;
                 var cropped = ViewImageCropper.Crop(rgb, target.View);
-                var pixels = (byte[])cropped.Rgb.Clone();
+                int ch = cropped.ModelChannels;
+                var pixels = cropped.IsGrayscale ? cropped.ToGrayscaleBytes() : (byte[])cropped.Rgb.Clone();
                 var ignore = _session.Classifications.LoadIgnore(project.RootPath, _nodeId, id, target.ViewId, cropped.Width, cropped.Height);
-                ClassificationService.WeakenIgnore(pixels, cropped.Width, cropped.Height, 3, ignore);
+                ClassificationService.WeakenIgnore(pixels, cropped.Width, cropped.Height, ch, ignore);
                 samples.Add(new ClassificationTrainSample
                 {
                     ImageId = UpstreamViewResolver.MakeSampleId(id, target.ViewId),
                     Width = cropped.Width,
                     Height = cropped.Height,
-                    Channels = 3,
+                    Channels = ch,
                     Image = pixels,
                     ClassId = classId,
                     ReferenceImage = reference

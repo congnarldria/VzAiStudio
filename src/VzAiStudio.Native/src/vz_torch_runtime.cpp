@@ -73,7 +73,8 @@ void apply_cpu_threads(int threads) {
     if (threads <= 0)
         threads = default_cpu_threads();
     threads = std::max(1, std::min(threads, 256));
-    at::set_num_threads(threads);
+    if (at::get_num_threads() != threads)
+        at::set_num_threads(threads);
 }
 
 DeviceChoice resolve_device(const std::string& mode_in, bool prefer_cuda, bool want_fp16, int cpu_threads) {

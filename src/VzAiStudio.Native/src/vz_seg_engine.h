@@ -170,4 +170,8 @@ EngineResult infer_segmentation_fast(
     int height,
     int channels);
 
+
+int set_cpu_threads(int intra_op, int inter_op);
+void get_cpu_threads(int& intra_op, int& inter_op);
+
 }  // namespace vz

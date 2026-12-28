@@ -1,0 +1,401 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using Newtonsoft.Json.Linq;
+
+namespace VzAiStudio.Runtime
+{
+    /// <summary>
+    /// 跨 .NET Framework 4.7.2 與 .NET 10 的原生 VzAiStudio.Native.dll 呼叫橋接層。
+    /// 全程採顯式 UTF-8 編解碼，確保英文版 Windows（CP1252）與含中文路徑絕不亂碼。
+    /// </summary>
+    public static class VzNativeBridge
+    {
+        public const string DllName = "VzAiStudio.Native.dll";
+
+        private static readonly object InitGate = new object();
+        private static bool _dllSearchInitialized;
+        private static string? _preferredNativeDirectory;
+
+        /// <summary>指定原生 VzAiStudio.Native.dll 與 LibTorch 搜尋目錄（可選）。</summary>
+        public static string? PreferredNativeDirectory
+        {
+            get { lock (InitGate) return _preferredNativeDirectory; }
+            set
+            {
+                lock (InitGate)
+                {
+                    _preferredNativeDirectory = string.IsNullOrWhiteSpace(value) ? null : value!.Trim();
+                    _dllSearchInitialized = false;
+                }
+            }
+        }
+
+        /// <summary>確認本機系統目錄是否存在 nvcuda.dll（NVIDIA 顯示卡驅動）。無顯卡電腦不得崩潰。</summary>
+        public static bool IsNvCudaPresent()
+        {
+            try
+            {
+                string sys = Environment.GetFolderPath(Environment.SpecialFolder.System);
+                return !string.IsNullOrEmpty(sys) && File.Exists(Path.Combine(sys, "nvcuda.dll"));
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>確保 Windows DLL 搜尋路徑包含執行目錄、PreferredNativeDirectory 與 VZ_LIBTORCH_DIR\lib。</summary>
+        public static void EnsureNativeLoaded()
+        {
+            if (_dllSearchInitialized)
+                return;
+
+            lock (InitGate)
+            {
+                if (_dllSearchInitialized)
+                    return;
+
+                var dirs = new List<string>();
+                if (!string.IsNullOrWhiteSpace(_preferredNativeDirectory) && Directory.Exists(_preferredNativeDirectory))
+                    dirs.Add(_preferredNativeDirectory!);
+
+                string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+                if (!string.IsNullOrWhiteSpace(baseDir) && Directory.Exists(baseDir))
+                    dirs.Add(baseDir);
+
+                string? libTorch = Environment.GetEnvironmentVariable("VZ_LIBTORCH_DIR");
+                string? torchLibDir = null;
+                if (!string.IsNullOrWhiteSpace(libTorch))
+                {
+                    string libDir = Path.Combine(libTorch!, "lib");
+                    if (Directory.Exists(libDir))
+                    {
+                        torchLibDir = libDir;
+                        dirs.Add(libDir);
+                    }
+                }
+                else if (Directory.Exists(@"D:\third_party\libtorch\lib"))
+                {
+                    torchLibDir = @"D:\third_party\libtorch\lib";
+                    dirs.Add(torchLibDir);
+                }
+
+                // 透過 SetDllDirectoryW 與 PATH 補齊 LibTorch 相依目錄（不呼叫 SetDefaultDllDirectories 以免關閉 PATH 搜尋）。
+                try
+                {
+                    if (!string.IsNullOrEmpty(torchLibDir))
+                        SetDllDirectoryW(torchLibDir!);
+                }
+                catch { }
+
+                try
+                {
+                    string currentPath = Environment.GetEnvironmentVariable("PATH") ?? "";
+                    var toPrepend = new List<string>();
+                    foreach (var d in dirs)
+                    {
+                        if (currentPath.IndexOf(d, StringComparison.OrdinalIgnoreCase) < 0)
+                            toPrepend.Add(d);
+                    }
+                    if (toPrepend.Count > 0)
+                        Environment.SetEnvironmentVariable("PATH", string.Join(";", toPrepend) + ";" + currentPath);
+                }
+                catch { }
+
+                // 先預載 LibTorch 核心相依（c10.dll / torch_cpu.dll），確保 .NET Framework 4.7.2 行程不因相依搜尋順序失敗。
+                if (!string.IsNullOrEmpty(torchLibDir))
+                {
+                    string c10 = Path.Combine(torchLibDir!, "c10.dll");
+                    if (File.Exists(c10)) LoadLibraryW(c10);
+                    string tcpu = Path.Combine(torchLibDir!, "torch_cpu.dll");
+                    if (File.Exists(tcpu)) LoadLibraryW(tcpu);
+                }
+
+                // 優先從已知目錄預載 VzAiStudio.Native.dll
+                foreach (var d in dirs)
+                {
+                    string candidate = Path.Combine(d, DllName);
+                    if (File.Exists(candidate))
+                    {
+                        IntPtr handle = LoadLibraryW(candidate);
+                        if (handle != IntPtr.Zero)
+                            break;
+                    }
+                }
+
+                _dllSearchInitialized = true;
+            }
+        }
+
+        /// <summary>探測原生引擎與 CUDA／CPU 狀態。</summary>
+        public static VzNativeProbeResult ProbeDevice()
+        {
+            var res = new VzNativeProbeResult { NvCudaPresent = IsNvCudaPresent() };
+            try
+            {
+                EnsureNativeLoaded();
+                int rc = vz_probe_device(out IntPtr ptr);
+                string json = PtrToUtf8StringAndFree(ptr);
+                if (rc != 0)
+                {
+                    res.DllLoaded = true;
+                    res.Message = ReadLastError() ?? "探測原生裝置失敗。";
+                    return res;
+                }
+
+                res.DllLoaded = true;
+                var obj = JObject.Parse(string.IsNullOrWhiteSpace(json) ? "{}" : json);
+                res.HasLibTorch = obj.Value<bool?>("hasLibTorch") ?? false;
+                res.CudaAvailable = obj.Value<bool?>("cudaAvailable") ?? false;
+                res.LibTorchHasCuda = obj.Value<bool?>("libtorchHasCuda") ?? false;
+                res.DeviceCount = obj.Value<int?>("deviceCount") ?? 0;
+                res.DeviceName = obj.Value<string>("deviceName") ?? "";
+                res.TorchVersion = obj.Value<string>("torchVersion") ?? "";
+                res.VramTotalMb = obj.Value<double?>("vramTotalMb") ?? 0;
+                res.VramFreeMb = obj.Value<double?>("vramFreeMb") ?? 0;
+                res.ResolvedDevice = obj.Value<string>("resolvedDevice") ?? (res.CudaAvailable ? "cuda" : "cpu");
+                res.Message = obj.Value<string>("message") ?? "";
+                if (res.HasLibTorch && !res.CudaAvailable && string.IsNullOrWhiteSpace(res.Message))
+                    res.Message = "未偵測到可用 CUDA 顯卡，自動改用 CPU 執行（FP32）。";
+                return res;
+            }
+            catch (DllNotFoundException ex)
+            {
+                res.DllLoaded = false;
+                res.Message = "找不到 VzAiStudio.Native.dll 或其相依 LibTorch DLL：" + ex.Message;
+                return res;
+            }
+            catch (Exception ex)
+            {
+                res.DllLoaded = false;
+                res.Message = "載入原生引擎失敗：" + ex.Message;
+                return res;
+            }
+        }
+
+        /// <summary>
+        /// 設定 LibTorch CPU 內部執行緒數（intra_op 與 inter_op）。
+        /// 多模型並發時建議設為 (1, 1) 以徹底停用內部 OpenMP 搶核，改由 VzRuntimeScheduler 平行排程。
+        /// </summary>
+        public static void SetCpuThreads(int intraOp, int interOp = 1)
+        {
+            EnsureNativeLoaded();
+            int rc = vz_set_cpu_threads(intraOp, interOp);
+            if (rc != 0)
+                throw new VzRuntimeException(ReadLastError() ?? "設定 LibTorch CPU 執行緒數失敗。");
+        }
+
+        /// <summary>查詢目前 LibTorch CPU 內部執行緒數。</summary>
+        public static (int IntraOp, int InterOp) GetCpuThreads()
+        {
+            EnsureNativeLoaded();
+            vz_get_cpu_threads(out int intra, out int inter);
+            return (intra, inter);
+        }
+
+        /// <summary>呼叫原生批次分割推論（支援 fastDecision=true 免複製機率圖或完整 float32 機率圖）。</summary>
+        public static string InferSegmentationBatch(
+            string configJson,
+            byte[] contiguousImages,
+            int batchCount,
+            int width,
+            int height,
+            int channels,
+            float[]? outProbs)
+        {
+            EnsureNativeLoaded();
+            IntPtr cfgPtr = StringToUtf8Ptr(configJson);
+            try
+            {
+                int outLen = outProbs?.Length ?? 0;
+                int rc = vz_infer_segmentation_batch(
+                    cfgPtr,
+                    contiguousImages,
+                    batchCount,
+                    width,
+                    height,
+                    channels,
+                    outProbs,
+                    outLen,
+                    out IntPtr outJsonPtr);
+                string json = PtrToUtf8StringAndFree(outJsonPtr);
+                if (rc != 0)
+                    throw new VzRuntimeException(ReadLastError() ?? $"原生批次分割推論失敗（代碼 {rc}）。");
+                return json;
+            }
+            finally
+            {
+                if (cfgPtr != IntPtr.Zero)
+                    Marshal.FreeHGlobal(cfgPtr);
+            }
+        }
+
+        /// <summary>呼叫原生極速判定分割推論（不回傳整張機率圖）。</summary>
+        public static string InferSegmentationFast(
+            string configJson,
+            byte[] image,
+            int width,
+            int height,
+            int channels)
+        {
+            EnsureNativeLoaded();
+            IntPtr cfgPtr = StringToUtf8Ptr(configJson);
+            try
+            {
+                int rc = vz_infer_segmentation_fast(cfgPtr, image, width, height, channels, out IntPtr outJsonPtr);
+                string json = PtrToUtf8StringAndFree(outJsonPtr);
+                if (rc != 0)
+                    throw new VzRuntimeException(ReadLastError() ?? $"原生極速分割推論失敗（代碼 {rc}）。");
+                return json;
+            }
+            finally
+            {
+                if (cfgPtr != IntPtr.Zero)
+                    Marshal.FreeHGlobal(cfgPtr);
+            }
+        }
+
+        /// <summary>呼叫原生真實模型前向速度基準測試（不落盤）。</summary>
+        public static string BenchmarkInferenceSpeed(string configJson)
+        {
+            EnsureNativeLoaded();
+            IntPtr cfgPtr = StringToUtf8Ptr(configJson);
+            try
+            {
+                int rc = vz_benchmark_inference_speed(cfgPtr, out IntPtr outJsonPtr);
+                string json = PtrToUtf8StringAndFree(outJsonPtr);
+                if (rc != 0)
+                    throw new VzRuntimeException(ReadLastError() ?? $"原生推論速度量測失敗（代碼 {rc}）。");
+                return json;
+            }
+            finally
+            {
+                if (cfgPtr != IntPtr.Zero)
+                    Marshal.FreeHGlobal(cfgPtr);
+            }
+        }
+
+        /// <summary>建立純 ASCII 暫存目錄，防止英文版 Windows（CP1252）與非 ASCII 使用者名稱造成 LibTorch 路徑錯誤。</summary>
+        public static string CreateAsciiTempDirectory(string prefix = "vzrt")
+        {
+            string baseTemp = Path.GetTempPath();
+            if (!IsPureAscii(baseTemp))
+            {
+                string publicDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "VzAiRt");
+                baseTemp = IsPureAscii(publicDir) ? publicDir : @"C:VzAiRt";
+            }
+            string root = Path.Combine(baseTemp, "VzAiRt");
+            string dir = Path.Combine(root, prefix + "_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            return dir;
+        }
+
+        internal static bool IsPureAscii(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return false;
+            for (int i = 0; i < s.Length; i++)
+            {
+                if (s[i] > 127) return false;
+            }
+            return true;
+        }
+
+        private static string? ReadLastError()
+        {
+            try
+            {
+                IntPtr p = vz_get_last_error();
+                if (p == IntPtr.Zero) return null;
+                string s = PtrToUtf8String(p);
+                return string.IsNullOrWhiteSpace(s) ? null : s;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static IntPtr StringToUtf8Ptr(string text)
+        {
+            byte[] bytes = Encoding.UTF8.GetBytes(text ?? "");
+            IntPtr ptr = Marshal.AllocHGlobal(bytes.Length + 1);
+            if (bytes.Length > 0)
+                Marshal.Copy(bytes, 0, ptr, bytes.Length);
+            Marshal.WriteByte(ptr, bytes.Length, 0);
+            return ptr;
+        }
+
+        private static string PtrToUtf8StringAndFree(IntPtr ptr)
+        {
+            if (ptr == IntPtr.Zero) return "";
+            try
+            {
+                return PtrToUtf8String(ptr);
+            }
+            finally
+            {
+                vz_free_string(ptr);
+            }
+        }
+
+        private static string PtrToUtf8String(IntPtr ptr)
+        {
+            if (ptr == IntPtr.Zero) return "";
+            int len = 0;
+            while (Marshal.ReadByte(ptr, len) != 0)
+                len++;
+            if (len == 0) return "";
+            byte[] bytes = new byte[len];
+            Marshal.Copy(ptr, bytes, 0, len);
+            return Encoding.UTF8.GetString(bytes);
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr LoadLibraryW(string lpLibFileName);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool SetDllDirectoryW(string lpPathName);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern IntPtr vz_get_last_error();
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern void vz_free_string(IntPtr s);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int vz_probe_device(out IntPtr outJson);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int vz_set_cpu_threads(int intraOp, int interOp);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int vz_get_cpu_threads(out int outIntraOp, out int outInterOp);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int vz_benchmark_inference_speed(IntPtr configJson, out IntPtr outJson);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int vz_infer_segmentation_batch(
+            IntPtr configJson,
+            byte[] images,
+            int batchCount,
+            int width,
+            int height,
+            int channels,
+            float[]? outProbs,
+            int outProbsLen,
+            out IntPtr outJson);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int vz_infer_segmentation_fast(
+            IntPtr configJson,
+            byte[] image,
+            int width,
+            int height,
+            int channels,
+            out IntPtr outJson);
+    }
+}

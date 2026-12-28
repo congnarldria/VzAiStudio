@@ -11,6 +11,15 @@ namespace VzAiStudio.Core.Segmentation;
 /// 3. 半透明時邊界輪廓至少與填色一樣明顯（取填色 alpha 與輪廓 alpha 的較大值）。
 /// 輸出為 WPF Bgra32（非預乘）排列：B、G、R、A。
 /// </summary>
+/// <summary>分割工作區頂部圖層顯示開關選項。</summary>
+public sealed class OverlayVisibilityOptions
+{
+    public bool ShowDefect { get; set; } = true;
+    public bool ShowIgnore { get; set; } = true;
+    public bool ShowPrediction { get; set; } = true;
+    public bool ShowFocus { get; set; } = true;
+}
+
 public static class AnnotationOverlayComposer
 {
     /// <summary>預設填色不透明度（標準 45%，與舊版遮罩透明度預設一致）。</summary>
@@ -24,6 +33,9 @@ public static class AnnotationOverlayComposer
 
     /// <summary>不學習區顏色（灰）。</summary>
     public static readonly (byte R, byte G, byte B) IgnoreColor = (130, 120, 120);
+
+    /// <summary>測試推論結果疊加色（青藍，與人工紅色缺陷遮罩明顯區分）。</summary>
+    public static readonly (byte R, byte G, byte B) PredictionColor = (0, 229, 255);
 
     /// <summary>把不透明度限制在 0.0～1.0；NaN 或無限大時回到預設值。</summary>
     public static double ClampOpacity(double opacity)
@@ -83,18 +95,37 @@ public static class AnnotationOverlayComposer
     }
 
     /// <summary>
-    /// 產生分割畫布的 BGRA 疊加層像素。圖層覆蓋順序與舊版相同：缺陷 → 重點學習區 → 不學習區 → 智能標注預覽。
+    /// 產生分割畫布的 BGRA 疊加層像素（全部圖層開啟）。
     /// </summary>
-    public static byte[] ComposeBgra(MaskCanvas canvas, LabelPalette palette, double fillOpacity, byte[]? smartPreview)
+    public static byte[] ComposeBgra(MaskCanvas canvas, LabelPalette palette, double fillOpacity, byte[]? smartPreview) =>
+        ComposeBgra(canvas, palette, fillOpacity, smartPreview, visibility: null, predictionMask: null);
+
+    /// <summary>
+    /// 產生分割畫布的 BGRA 疊加層像素，支援依圖層開關顯示／隱藏：
+    /// 缺陷標註 → 重點學習區 → 不學習區 → 測試推論結果 → 智能標注預覽。
+    /// </summary>
+    public static byte[] ComposeBgra(
+        MaskCanvas canvas,
+        LabelPalette palette,
+        double fillOpacity,
+        byte[]? smartPreview,
+        OverlayVisibilityOptions? visibility,
+        byte[]? predictionMask = null)
     {
         ArgumentNullException.ThrowIfNull(canvas);
         ArgumentNullException.ThrowIfNull(palette);
+        bool showDefect = visibility?.ShowDefect ?? true;
+        bool showFocus = visibility?.ShowFocus ?? true;
+        bool showIgnore = visibility?.ShowIgnore ?? true;
+        bool showPrediction = visibility?.ShowPrediction ?? true;
+
         int width = canvas.Width;
         int height = canvas.Height;
         var pixels = new byte[width * height * 4];
         byte fill = FillAlpha(fillOpacity);
         byte edge = BoundaryAlpha(fillOpacity);
         byte hatchLow = (byte)(fill / 2);
+        byte predFill = (byte)Math.Min(160, Math.Max(40, (int)fill));
 
         var colorById = new Dictionary<byte, (byte R, byte G, byte B, bool Visible)>();
         foreach (var c in palette.Classes)
@@ -107,26 +138,35 @@ public static class AnnotationOverlayComposer
                 int i = y * width + x;
                 int p = i * 4;
 
-                ushort id = canvas.Defect[i];
-                if (id != 0 && colorById.TryGetValue((byte)id, out var color) && color.Visible)
+                if (showDefect)
                 {
-                    bool boundary = IsDefectBoundary(canvas, x, y, id);
-                    Write(pixels, p, color.R, color.G, color.B, boundary ? edge : fill);
+                    ushort id = canvas.Defect[i];
+                    if (id != 0 && colorById.TryGetValue((byte)id, out var color) && color.Visible)
+                    {
+                        bool boundary = IsDefectBoundary(canvas, x, y, id);
+                        Write(pixels, p, color.R, color.G, color.B, boundary ? edge : fill);
+                    }
                 }
 
-                if (canvas.Focus[i] != 0)
+                if (showFocus && canvas.Focus[i] != 0)
                 {
                     bool boundary = IsBinaryBoundary(canvas.Focus, width, height, x, y);
                     Write(pixels, p, FocusColor.R, FocusColor.G, FocusColor.B, boundary ? edge : fill);
                 }
 
-                if (canvas.Ignore[i] != 0)
+                if (showIgnore && canvas.Ignore[i] != 0)
                 {
                     // 不學習區保留斜線感的交錯紋理，與缺陷色區隔；透明度跟著使用者設定。
                     bool boundary = IsBinaryBoundary(canvas.Ignore, width, height, x, y);
                     bool hatch = ((x + y) & 3) == 0;
                     byte a = boundary ? edge : (hatch ? fill : hatchLow);
                     Write(pixels, p, IgnoreColor.R, IgnoreColor.G, IgnoreColor.B, a);
+                }
+
+                if (showPrediction && predictionMask is not null && i < predictionMask.Length && predictionMask[i] != 0)
+                {
+                    bool boundary = IsBinaryBoundary(predictionMask, width, height, x, y);
+                    Write(pixels, p, PredictionColor.R, PredictionColor.G, PredictionColor.B, boundary ? edge : predFill);
                 }
 
                 if (smartPreview is not null && i < smartPreview.Length && smartPreview[i] != 0)

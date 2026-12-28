@@ -1,4 +1,6 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
+using System.IO;
 using System.Windows.Input;
 using System.Windows.Media.Imaging;
 using VzAiStudio.App.Services;
@@ -6,6 +8,7 @@ using VzAiStudio.Core.Flow;
 using VzAiStudio.Core.Models;
 using VzAiStudio.Core.Segmentation;
 using VzAiStudio.Core.Services;
+using VzAiStudio.Core.Training;
 using VzAiStudio.Core.Viewing;
 
 namespace VzAiStudio.App.ViewModels;
@@ -13,7 +16,7 @@ namespace VzAiStudio.App.ViewModels;
 /// <summary>
 /// 分割標注工作區畫面狀態。檔案讀寫交給 StudioSession，演算法交給 Core。
 /// </summary>
-public sealed class SegmentationViewModel : ViewModelBase
+public sealed partial class SegmentationViewModel : ViewModelBase
 {
     private readonly StudioSession _session;
     private readonly string _nodeId;
@@ -74,6 +77,27 @@ public sealed class SegmentationViewModel : ViewModelBase
     private ViewItem? _loadedViewGeometry;
     private bool _suppressViewSwitch;
     private string _upstreamNote = "";
+
+    // ── 分割工作區看圖／圖層顯示與即時資訊狀態 ──
+    private bool _showDefectLayer = true;
+    private bool _showIgnoreLayer = true;
+    private bool _showPredictionLayer = true;
+    private bool _showFocusLayer = true;
+    private bool _showLabelNames = true;
+    private bool _showDefectScores = true;
+    private bool _isImageInfoVisible;
+    private string _currentImagePath = "";
+    private string _currentImageFileName = "尚未載入影像";
+    private string _currentImageDimensionsText = "-";
+    private string _currentImageChannelText = "-";
+    private string _currentViewIdText = "-";
+    private string _currentZoomText = "Zoom: 1.00x";
+    private string _hoverCoordText = "X: -, Y: -";
+    private string _judgmentBadgeText = "未檢";
+    private bool _isJudgmentOk;
+    private bool _isJudgmentNg;
+    private byte[]? _currentPredictionMask;
+    private IReadOnlyList<PredictedRegion> _currentPredictionRegions = Array.Empty<PredictedRegion>();
 
     public SegmentationViewModel(StudioSession session, string nodeId)
     {
@@ -156,6 +180,59 @@ public sealed class SegmentationViewModel : ViewModelBase
     public AnnotationLayerType CurrentLayer => _layer;
     public string NodeTitle { get => _nodeTitle; private set => SetProperty(ref _nodeTitle, value); }
     public string StatusText { get => _statusText; set => SetProperty(ref _statusText, value); }
+
+    public bool ShowDefectLayer { get => _showDefectLayer; set { if (SetProperty(ref _showDefectLayer, value)) RequestRefresh?.Invoke(); } }
+    public bool ShowIgnoreLayer { get => _showIgnoreLayer; set { if (SetProperty(ref _showIgnoreLayer, value)) RequestRefresh?.Invoke(); } }
+    public bool ShowPredictionLayer { get => _showPredictionLayer; set { if (SetProperty(ref _showPredictionLayer, value)) RequestRefresh?.Invoke(); } }
+    public bool ShowFocusLayer { get => _showFocusLayer; set { if (SetProperty(ref _showFocusLayer, value)) RequestRefresh?.Invoke(); } }
+    public bool ShowLabelNames { get => _showLabelNames; set { if (SetProperty(ref _showLabelNames, value)) RequestRefresh?.Invoke(); } }
+    public bool ShowDefectScores { get => _showDefectScores; set { if (SetProperty(ref _showDefectScores, value)) RequestRefresh?.Invoke(); } }
+
+    public bool IsImageInfoVisible { get => _isImageInfoVisible; set => SetProperty(ref _isImageInfoVisible, value); }
+    public string CurrentImagePath { get => _currentImagePath; private set => SetProperty(ref _currentImagePath, value); }
+    public string CurrentImageFileName { get => _currentImageFileName; private set => SetProperty(ref _currentImageFileName, value); }
+    public string CurrentImageDimensionsText { get => _currentImageDimensionsText; private set => SetProperty(ref _currentImageDimensionsText, value); }
+    public string CurrentImageChannelText { get => _currentImageChannelText; private set => SetProperty(ref _currentImageChannelText, value); }
+    public string CurrentViewIdText { get => _currentViewIdText; private set => SetProperty(ref _currentViewIdText, value); }
+    public string CurrentZoomText { get => _currentZoomText; private set => SetProperty(ref _currentZoomText, value); }
+    public string HoverCoordText { get => _hoverCoordText; private set => SetProperty(ref _hoverCoordText, value); }
+    public string JudgmentBadgeText { get => _judgmentBadgeText; private set => SetProperty(ref _judgmentBadgeText, value); }
+    public bool IsJudgmentOk { get => _isJudgmentOk; private set => SetProperty(ref _isJudgmentOk, value); }
+    public bool IsJudgmentNg { get => _isJudgmentNg; private set => SetProperty(ref _isJudgmentNg, value); }
+    public byte[]? CurrentPredictionMask => _currentPredictionMask;
+    public IReadOnlyList<PredictedRegion> CurrentPredictionRegions => _currentPredictionRegions;
+    public ICommand? ToggleImageInfoCommand { get; private set; }
+
+    public OverlayVisibilityOptions BuildLayerVisibility() => new()
+    {
+        ShowDefect = _showDefectLayer,
+        ShowIgnore = _showIgnoreLayer,
+        ShowPrediction = _showPredictionLayer,
+        ShowFocus = _showFocusLayer
+    };
+
+    public void UpdateZoom(double zoom)
+    {
+        CurrentZoomText = string.Create(CultureInfo.InvariantCulture, $"Zoom: {zoom:0.00}x");
+    }
+
+    public void UpdateHoverPixel(MaskPoint? pixel, byte r, byte g, byte b, bool isGrayscale)
+    {
+        if (pixel is null)
+        {
+            HoverCoordText = "X: -, Y: -";
+            return;
+        }
+
+        if (isGrayscale)
+        {
+            HoverCoordText = string.Create(CultureInfo.InvariantCulture, $"X: {pixel.Value.X}, Y: {pixel.Value.Y} | R: {r}, G: {g}, B: {b} | Gray: {r}");
+        }
+        else
+        {
+            HoverCoordText = string.Create(CultureInfo.InvariantCulture, $"X: {pixel.Value.X}, Y: {pixel.Value.Y} | R: {r}, G: {g}, B: {b}");
+        }
+    }
     public string SmartHint { get => _smartHint; private set => SetProperty(ref _smartHint, value); }
     public string ComponentDetail { get; private set; } = "尚未選取標注";
     public string DistributionSummary { get; private set; } = "尚無統計";
@@ -213,6 +290,7 @@ public sealed class SegmentationViewModel : ViewModelBase
             if (!SetProperty(ref _selectedImage, value) || value is null)
                 return;
             LoadImage(value);
+            SyncCurrentImagePreLabelDraftToCanvas();
         }
     }
 
@@ -628,6 +706,7 @@ public sealed class SegmentationViewModel : ViewModelBase
         SaveAndNextCommand = new RelayCommand(() => SaveCurrent(jumpNext: true, asOk: false));
         SaveOkAndNextCommand = new RelayCommand(() => SaveCurrent(jumpNext: true, asOk: true));
         SaveTestResultCommand = new RelayCommand(SaveTestResult);
+        BindAiPreLabelCommands();
         OpenTrainingCommand = new RelayCommand(() => RequestOpenTraining?.Invoke());
         UndoCommand = new RelayCommand(() => { if (_editor.Undo()) { StatusText = "已復原。"; RequestRefresh?.Invoke(); } });
         RedoCommand = new RelayCommand(() => { if (_editor.Redo()) { StatusText = "已重做。"; RequestRefresh?.Invoke(); } });
@@ -639,6 +718,7 @@ public sealed class SegmentationViewModel : ViewModelBase
         ApplyEdgeSnapCommand = new RelayCommand(() => ApplyEdgeSnap());
         CancelEdgeSnapCommand = new RelayCommand(() => CancelEdgeSnap());
         FitCommand = new RelayCommand(() => RequestFit?.Invoke());
+        ToggleImageInfoCommand = new RelayCommand(() => IsImageInfoVisible = !IsImageInfoVisible);
         AddLabelCommand = new RelayCommand(AddLabel);
         RenameLabelCommand = new RelayCommand(RenameLabel);
         RecolorLabelCommand = new RelayCommand(RecolorLabel);
@@ -731,6 +811,8 @@ public sealed class SegmentationViewModel : ViewModelBase
         var project = _session.ActiveProject!;
         var record = project.Catalog.Images.First(i => i.Id == item.ImageId);
         var path = ProjectService.ResolveImagePath(project.RootPath, record);
+        CurrentImagePath = path;
+        CurrentImageFileName = string.IsNullOrWhiteSpace(record.FileName) ? Path.GetFileName(path) : record.FileName;
         try
         {
             CurrentBitmap = _loader.LoadFullImage(path);
@@ -847,7 +929,12 @@ public sealed class SegmentationViewModel : ViewModelBase
         _editor.ReplaceCanvas(canvas, clip);
         _editor.CurrentImageId = imageId;
         _editor.CurrentViewId = viewId;
-        _editor.CurrentImage = RgbImageBufferConverter.FromBitmap(CurrentBitmap);
+        var imgBuf = RgbImageBufferConverter.FromBitmap(CurrentBitmap);
+        _editor.CurrentImage = imgBuf;
+        CurrentImageDimensionsText = string.Create(CultureInfo.InvariantCulture, $"{width} × {height}");
+        CurrentImageChannelText = imgBuf.IsGrayscale ? "灰階 1ch" : "彩色 3ch";
+        CurrentViewIdText = viewId == ViewClipBuilder.FullViewId ? "整張圖 (full)" : viewId;
+        RefreshPredictionOverlayForCurrentImage(project.RootPath, imageId, width, height);
         _editor.Layer = _layer;
         _editor.BrushSize = BrushSize;
         _editor.MagicTolerance = MagicTolerance;
@@ -864,6 +951,48 @@ public sealed class SegmentationViewModel : ViewModelBase
         parts.AddRange(notes);
         StatusText = string.Join("　", parts);
         RequestRefresh?.Invoke();
+    }
+
+    private void RefreshPredictionOverlayForCurrentImage(string projectRoot, string imageId, int width, int height)
+    {
+        _currentPredictionMask = null;
+        _currentPredictionRegions = Array.Empty<PredictedRegion>();
+
+        if (!_session.Training.HasPrediction(projectRoot, _nodeId, imageId))
+        {
+            JudgmentBadgeText = "未檢";
+            IsJudgmentOk = false;
+            IsJudgmentNg = false;
+            return;
+        }
+
+        try
+        {
+            var infer = _session.Training.LoadThresholdsOrDefault(projectRoot, _nodeId);
+            var applied = _session.Training.RecalcFromCache(projectRoot, _nodeId, imageId, infer);
+            int expected = checked(width * height);
+            if (applied.Mask.Length == expected)
+            {
+                var binary = new byte[expected];
+                for (int i = 0; i < expected; i++)
+                {
+                    if (applied.Mask[i] != 0)
+                        binary[i] = 1;
+                }
+                _currentPredictionMask = binary;
+            }
+            _currentPredictionRegions = applied.Regions;
+            bool isNg = applied.Regions.Count > 0;
+            JudgmentBadgeText = isNg ? "NG" : "OK";
+            IsJudgmentOk = !isNg;
+            IsJudgmentNg = isNg;
+        }
+        catch
+        {
+            JudgmentBadgeText = "未檢";
+            IsJudgmentOk = false;
+            IsJudgmentNg = false;
+        }
     }
 
     /// <summary>

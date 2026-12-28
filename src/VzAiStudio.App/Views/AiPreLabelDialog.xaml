@@ -1,0 +1,65 @@
+<Window x:Class="VzAiStudio.App.Views.AiPreLabelDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="AI 像素級不規則預標（支援批量選圖）"
+        Width="640"
+        Height="520"
+        MinWidth="560"
+        MinHeight="460"
+        WindowStartupLocation="CenterOwner"
+        Background="{StaticResource BgDeepBrush}"
+        Foreground="{StaticResource TextPrimaryBrush}">
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TextBlock Grid.Row="0" Text="選擇 AI 來源（含用途說明）與要預標的影像範圍；產生的是像素級不規則遮罩草稿，接受後可直接用筆刷微調。"
+                   TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,12" />
+
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+                <!-- 一、AI 來源選擇 + 用途說明 -->
+                <TextBlock Text="一、選擇 AI 來源" FontWeight="SemiBold" FontSize="13" Margin="0,0,0,6" />
+                <ComboBox x:Name="ProviderCombo" DisplayMemberPath="ComboDisplayText" SelectionChanged="OnProviderChanged" Margin="0,0,0,8" />
+                <Border Background="{StaticResource BgPanelBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="5" Padding="10,8" Margin="0,0,0,14">
+                    <StackPanel>
+                        <TextBlock x:Name="ProviderCapabilityText" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource AccentBlueBrush}" />
+                        <TextBlock x:Name="ProviderPurposeText" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,4,0,0" />
+                    </StackPanel>
+                </Border>
+
+                <!-- 二、三種批量選圖模式 -->
+                <TextBlock Text="二、選擇要預標的影像" FontWeight="SemiBold" FontSize="13" Margin="0,0,0,8" />
+
+                <RadioButton x:Name="ModeCurrentRadio" Content="1. 目前這張影像（單張即時產生不規則草稿）" IsChecked="True" Margin="0,0,0,8" />
+
+                <RadioButton x:Name="ModeRangeRadio" Content="2. 指定哪幾張（1-based 編號或範圍）" Margin="0,0,0,4" />
+                <StackPanel Margin="22,0,0,10">
+                    <TextBox x:Name="RangeInputBox" Text="1-5" ToolTip="輸入格式例如：1-10, 15, 22" GotFocus="OnRangeBoxFocus" />
+                    <TextBlock x:Name="RangeHintText" Text="格式範例：1-10, 15, 22（支援逗號與連字號，自動去重並防呆越界）" FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,3,0,0" />
+                </StackPanel>
+
+                <RadioButton x:Name="ModeRandomRadio" Content="3. 隨機抽 N 張" Margin="0,0,0,6" />
+                <StackPanel Margin="22,0,0,8">
+                    <WrapPanel Margin="0,0,0,6">
+                        <TextBlock Text="抽取張數：" VerticalAlignment="Center" Margin="0,0,6,0" />
+                        <TextBox x:Name="RandomCountBox" Text="10" Width="80" GotFocus="OnRandomBoxFocus" />
+                        <TextBlock x:Name="TotalImagesHintText" VerticalAlignment="Center" Foreground="{StaticResource TextMutedBrush}" FontSize="11.5" Margin="10,0,0,0" />
+                    </WrapPanel>
+                    <CheckBox x:Name="UnlabeledOnlyCheck" Content="只從「未標註」影像中抽取" IsChecked="True" Margin="0,0,0,4" />
+                    <CheckBox x:Name="PrioritizeDefectiveCheck" Content="優先挑疑似有缺陷的圖（避免把時間浪費在良品圖上）" IsChecked="True" />
+                </StackPanel>
+
+                <TextBlock x:Name="ValidationErrorText" Foreground="{StaticResource StatusNgBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0" />
+            </StackPanel>
+        </ScrollViewer>
+
+        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+            <Button Content="開始產生不規則草稿" Style="{StaticResource PrimaryButtonStyle}" Padding="16,6" Margin="0,0,8,0" Click="OnConfirmClick" />
+            <Button Content="取消" Style="{StaticResource SubtleButtonStyle}" Padding="16,6" IsCancel="True" />
+        </StackPanel>
+    </Grid>
+</Window>

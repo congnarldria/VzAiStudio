@@ -1,0 +1,630 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Text;
+using Newtonsoft.Json.Linq;
+
+namespace VzAiStudio.Runtime
+{
+    /// <summary>
+    /// 單一 .vzmodel 的無鎖產線推論實例。
+    /// 載入時將權重解壓至純 ASCII 暫存目錄，推論過程無全域鎖，可與其他相機／站別實例真正並行。
+    /// </summary>
+    public sealed class VzModelSession : IDisposable
+    {
+        private const string ManifestFileName = "manifest.json";
+        private const string RuntimeConfigFileName = "runtime_config.json";
+        private const string WeightsFolderName = "weights";
+
+        private readonly string _extractDir;
+        private readonly Dictionary<string, string> _weightPaths;
+        private readonly object _configGate = new object();
+        private VzModelManifest _manifest;
+        private VzRuntimeConfig _runtimeConfig;
+        private VzDeviceMode _resolvedDevice;
+        private bool _usedFp16;
+        private string _deviceStatusMessage;
+        private int _cpuIntraThreads;
+        private bool _disposed;
+
+        private VzModelSession(
+            string modelPath,
+            string extractDir,
+            Dictionary<string, string> weightPaths,
+            VzModelManifest manifest,
+            VzRuntimeConfig runtimeConfig,
+            VzDeviceMode resolvedDevice,
+            bool usedFp16,
+            string deviceStatusMessage,
+            int cpuIntraThreads)
+        {
+            ModelPath = modelPath;
+            _extractDir = extractDir;
+            _weightPaths = weightPaths;
+            _manifest = manifest;
+            _runtimeConfig = runtimeConfig;
+            _resolvedDevice = resolvedDevice;
+            _usedFp16 = usedFp16;
+            _deviceStatusMessage = deviceStatusMessage;
+            _cpuIntraThreads = cpuIntraThreads;
+        }
+
+        /// <summary>原始 .vzmodel 路徑。</summary>
+        public string ModelPath { get; }
+
+        /// <summary>唯讀模型結構清單複本。</summary>
+        public VzModelManifest Manifest => _manifest.Clone();
+
+        /// <summary>目前產線可調參數複本。</summary>
+        public VzRuntimeConfig RuntimeConfig
+        {
+            get { lock (_configGate) return _runtimeConfig.Clone(); }
+        }
+
+        /// <summary>實際解析後的運算裝置（Cuda 或 Cpu）。</summary>
+        public VzDeviceMode ResolvedDevice => _resolvedDevice;
+
+        /// <summary>是否實際啟用 CUDA FP16（CPU 強制為 false）。</summary>
+        public bool UsedFp16 => _usedFp16;
+
+        /// <summary>繁體中文裝置狀態說明。</summary>
+        public string DeviceStatusMessage => _deviceStatusMessage;
+
+        /// <summary>此實例送往 LibTorch 的 CPU intra-op 執行緒數（0 表示交由全域設定，1 表示關閉內部 OpenMP 搶核）。</summary>
+        public int CpuIntraThreads
+        {
+            get => _cpuIntraThreads;
+            set => _cpuIntraThreads = Math.Max(0, Math.Min(256, value));
+        }
+
+        /// <summary>
+        /// 開啟 .vzmodel 封裝並準備推論實例。
+        /// cpuIntraThreads 預設 1（關閉內部 OpenMP，配合 VzRuntimeScheduler 進行多模型無鎖並發）。
+        /// </summary>
+        public static VzModelSession Open(
+            string vzModelPath,
+            VzDeviceMode? overrideDevice = null,
+            bool? overrideFp16 = null,
+            int cpuIntraThreads = 1)
+        {
+            if (string.IsNullOrWhiteSpace(vzModelPath) || !File.Exists(vzModelPath))
+                throw new VzRuntimeException($"找不到 .vzmodel 檔案：{vzModelPath}");
+
+            string extractDir = VzNativeBridge.CreateAsciiTempDirectory("vzmodel");
+            try
+            {
+                VzModelManifest manifest;
+                VzRuntimeConfig config;
+                var weightPaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+                using (var fs = File.OpenRead(vzModelPath))
+                using (var zip = new ZipArchive(fs, ZipArchiveMode.Read))
+                {
+                    var manifestEntry = FindEntry(zip, ManifestFileName)
+                        ?? throw new VzRuntimeException(".vzmodel 缺少 manifest.json，檔案不完整。");
+                    var configEntry = FindEntry(zip, RuntimeConfigFileName)
+                        ?? throw new VzRuntimeException(".vzmodel 缺少 runtime_config.json，檔案不完整。");
+
+                    manifest = VzRuntimeJson.Deserialize<VzModelManifest>(ReadEntryText(manifestEntry), ManifestFileName);
+                    config = VzRuntimeJson.Deserialize<VzRuntimeConfig>(ReadEntryText(configEntry), RuntimeConfigFileName);
+
+                    if (!string.Equals(manifest.Format, VzModelManifest.FormatId, StringComparison.OrdinalIgnoreCase))
+                        throw new VzRuntimeException($"不支援的模型封裝格式：{manifest.Format}（僅支援 VzAiStudio .vzmodel）。");
+
+                    ValidateReadOnlyFields(manifest, config);
+                    config.Clamp();
+
+                    int fileIndex = 0;
+                    foreach (var entry in zip.Entries)
+                    {
+                        string norm = entry.FullName.Replace('\\', '/');
+                        if (!norm.StartsWith(WeightsFolderName + "/", StringComparison.OrdinalIgnoreCase) || string.IsNullOrEmpty(entry.Name))
+                            continue;
+
+                        // 以純 ASCII 檔名解壓至純 ASCII 暫存路徑，防止英文 Windows（CP1252）與中文檔名異常。
+                        string safeName = VzNativeBridge.IsPureAscii(entry.Name)
+                            ? entry.Name
+                            : $"weight_{fileIndex++}{Path.GetExtension(entry.Name)}";
+                        string dst = Path.Combine(extractDir, safeName);
+                        using (var srcStream = entry.Open())
+                        using (var dstStream = File.Create(dst))
+                            srcStream.CopyTo(dstStream);
+
+                        weightPaths[entry.Name] = dst;
+                    }
+                }
+
+                if (overrideDevice.HasValue)
+                    config.DeviceMode = overrideDevice.Value;
+                if (overrideFp16.HasValue)
+                    config.EnableFp16 = overrideFp16.Value;
+
+                var (resolved, fp16, statusMsg) = ResolveDevice(config);
+                return new VzModelSession(
+                    Path.GetFullPath(vzModelPath),
+                    extractDir,
+                    weightPaths,
+                    manifest,
+                    config,
+                    resolved,
+                    fp16,
+                    statusMsg,
+                    Math.Max(0, Math.Min(256, cpuIntraThreads)));
+            }
+            catch
+            {
+                TryDeleteDirectory(extractDir);
+                throw;
+            }
+        }
+
+        /// <summary>動態更新產線可調參數（禁止修改唯讀結構欄位）。</summary>
+        public void UpdateRuntimeConfig(Action<VzRuntimeConfig> edit)
+        {
+            ThrowIfDisposed();
+            if (edit == null) throw new ArgumentNullException(nameof(edit));
+
+            lock (_configGate)
+            {
+                var draft = _runtimeConfig.Clone();
+                edit(draft);
+                ValidateReadOnlyFields(_manifest, draft);
+                draft.Clamp();
+                var (resolved, fp16, statusMsg) = ResolveDevice(draft);
+                _runtimeConfig = draft;
+                _resolvedDevice = resolved;
+                _usedFp16 = fp16;
+                _deviceStatusMessage = statusMsg;
+            }
+        }
+
+        /// <summary>將目前產線可調參數原子寫回 .vzmodel（或另存新檔），保留唯讀 manifest 與權重不變。</summary>
+        public void SaveRuntimeConfig(string? targetPath = null)
+        {
+            ThrowIfDisposed();
+            string destPath = string.IsNullOrWhiteSpace(targetPath) ? ModelPath : Path.GetFullPath(targetPath!);
+            VzRuntimeConfig snapshot;
+            lock (_configGate)
+                snapshot = _runtimeConfig.Clone();
+
+            var weightsBytes = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+            foreach (var kv in _weightPaths)
+                weightsBytes[kv.Key] = File.ReadAllBytes(kv.Value);
+
+            string tempZip = destPath + ".tmp_" + Guid.NewGuid().ToString("N");
+            try
+            {
+                string? dir = Path.GetDirectoryName(destPath);
+                if (!string.IsNullOrEmpty(dir))
+                    Directory.CreateDirectory(dir!);
+
+                using (var fs = File.Create(tempZip))
+                using (var zip = new ZipArchive(fs, ZipArchiveMode.Create))
+                {
+                    WriteTextEntry(zip, ManifestFileName, VzRuntimeJson.Serialize(_manifest));
+                    WriteTextEntry(zip, RuntimeConfigFileName, VzRuntimeJson.Serialize(snapshot));
+                    foreach (var kv in weightsBytes.OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase))
+                    {
+                        var entry = zip.CreateEntry(WeightsFolderName + "/" + kv.Key, CompressionLevel.NoCompression);
+                        using (var es = entry.Open())
+                            es.Write(kv.Value, 0, kv.Value.Length);
+                    }
+                }
+
+                if (File.Exists(destPath))
+                    File.Delete(destPath);
+                File.Move(tempZip, destPath);
+            }
+            finally
+            {
+                if (File.Exists(tempZip))
+                    try { File.Delete(tempZip); } catch { }
+            }
+        }
+
+        /// <summary>預熱模型：觸發原生 Conv+BN／RepVGG 權重融合快取與 cuDNN benchmark，消除首張冷啟動延遲。</summary>
+        public void Warmup(int iterations = 1)
+        {
+            ThrowIfDisposed();
+            int count = Math.Max(1, iterations);
+            VzRuntimeConfig cfg = RuntimeConfig;
+            var stage = ResolvePrimarySegmentationStage();
+            int channels = stage.InputChannels > 0 ? stage.InputChannels : Math.Max(1, _manifest.InputChannels);
+            int w = cfg.InputWidth > 0 ? cfg.InputWidth : Math.Max(32, _manifest.TrainInputWidth);
+            int h = cfg.InputHeight > 0 ? cfg.InputHeight : Math.Max(32, _manifest.TrainInputHeight);
+            var dummy = new VzCameraImage(w, h, channels == 1 ? 1 : 3, new byte[w * h * (channels == 1 ? 1 : 3)]);
+            for (int i = 0; i < count; i++)
+                Inspect(dummy);
+        }
+
+        /// <summary>單張影像無鎖推論。</summary>
+        public VzInspectionResult Inspect(VzCameraImage image)
+        {
+            ThrowIfDisposed();
+            if (image == null) throw new ArgumentNullException(nameof(image));
+            var results = InspectBatch(new[] { image });
+            return results[0];
+        }
+
+        /// <summary>
+        /// 同模型批次推論（Batch=N）。
+        /// 例如將第一段裁出的 4 張 1024×256 灰階 ROI 一次送進原生 Batch=4 前向，
+        /// 模型權重僅需載入快取一次即可連續算完 N 張，快取命中率最高。
+        /// </summary>
+        public VzInspectionResult[] InspectBatch(IReadOnlyList<VzCameraImage> images)
+        {
+            ThrowIfDisposed();
+            if (images == null) throw new ArgumentNullException(nameof(images));
+            if (images.Count == 0) return Array.Empty<VzInspectionResult>();
+
+            VzRuntimeConfig cfg;
+            VzDeviceMode resolvedDevice;
+            bool usedFp16;
+            string statusMsg;
+            lock (_configGate)
+            {
+                cfg = _runtimeConfig.Clone();
+                resolvedDevice = _resolvedDevice;
+                usedFp16 = _usedFp16;
+                statusMsg = _deviceStatusMessage;
+            }
+
+            // 套用 ROI 裁切（若有啟用）
+            var prepared = new VzCameraImage[images.Count];
+            for (int i = 0; i < images.Count; i++)
+            {
+                var src = images[i] ?? throw new VzRuntimeException($"批次中第 {i} 張影像為 null。");
+                prepared[i] = cfg.Roi.Enabled
+                    ? src.CropRoi(cfg.Roi.X, cfg.Roi.Y, cfg.Roi.Width, cfg.Roi.Height)
+                    : src;
+            }
+
+            // 檢查尺寸與通道是否一致；若不一致則逐張執行。
+            int w = prepared[0].Width;
+            int h = prepared[0].Height;
+            int ch = prepared[0].Channels;
+            bool uniform = true;
+            for (int i = 1; i < prepared.Length; i++)
+            {
+                if (prepared[i].Width != w || prepared[i].Height != h || prepared[i].Channels != ch)
+                {
+                    uniform = false;
+                    break;
+                }
+            }
+
+            if (!uniform)
+            {
+                var mixed = new VzInspectionResult[prepared.Length];
+                for (int i = 0; i < prepared.Length; i++)
+                    mixed[i] = RunUniformBatch(new[] { prepared[i] }, cfg, resolvedDevice, usedFp16, statusMsg)[0];
+                return mixed;
+            }
+
+            return RunUniformBatch(prepared, cfg, resolvedDevice, usedFp16, statusMsg);
+        }
+
+        private VzInspectionResult[] RunUniformBatch(
+            VzCameraImage[] batch,
+            VzRuntimeConfig cfg,
+            VzDeviceMode resolvedDevice,
+            bool usedFp16,
+            string statusMsg)
+        {
+            var sw = Stopwatch.StartNew();
+            var stage = ResolvePrimarySegmentationStage();
+            if (!_weightPaths.TryGetValue(stage.WeightsFile, out string? weightsPath) || !File.Exists(weightsPath))
+                throw new VzRuntimeException($"找不到階段「{stage.Id}」的權重檔：{stage.WeightsFile}");
+
+            int n = batch.Length;
+            int w = batch[0].Width;
+            int h = batch[0].Height;
+            int ch = batch[0].Channels;
+            int numClasses = stage.Classes.Count > 0 ? stage.Classes.Count : Math.Max(1, _manifest.ClassCount);
+            if (numClasses < 2) numClasses = 2;
+
+            byte[] contiguous;
+            if (n == 1)
+            {
+                contiguous = batch[0].Pixels;
+            }
+            else
+            {
+                int oneBytes = checked(w * h * ch);
+                contiguous = new byte[checked(oneBytes * n)];
+                for (int i = 0; i < n; i++)
+                    Buffer.BlockCopy(batch[i].Pixels, 0, contiguous, i * oneBytes, oneBytes);
+            }
+
+            string configJson = BuildNativeConfigJson(stage, weightsPath, cfg, resolvedDevice, usedFp16, n, numClasses);
+            float[]? probs = cfg.FastDecisionMode ? null : new float[checked(n * numClasses * w * h)];
+
+            string rawJson = VzNativeBridge.InferSegmentationBatch(configJson, contiguous, n, w, h, ch, probs);
+            sw.Stop();
+
+            return ParseBatchOutput(rawJson, probs, n, w, h, numClasses, stage, cfg, resolvedDevice, usedFp16, statusMsg, sw.Elapsed.TotalMilliseconds);
+        }
+
+        private VzInspectionResult[] ParseBatchOutput(
+            string rawJson,
+            float[]? probs,
+            int n,
+            int w,
+            int h,
+            int numClasses,
+            VzPipelineStageSpec stage,
+            VzRuntimeConfig cfg,
+            VzDeviceMode resolvedDevice,
+            bool usedFp16,
+            string statusMsg,
+            double totalWallMs)
+        {
+            var root = string.IsNullOrWhiteSpace(rawJson) ? new JObject() : JObject.Parse(rawJson);
+            double nativeMs = root.Value<double?>("elapsedMs") ?? root.Value<double?>("totalMs") ?? totalWallMs;
+            bool cacheHit = root.Value<bool?>("modelCacheHit") ?? false;
+            var batchItems = root["batchResults"] as JArray;
+
+            var results = new VzInspectionResult[n];
+            int perImgFloats = numClasses * w * h;
+            double perImgWallMs = totalWallMs / n;
+            double perImgNativeMs = nativeMs / n;
+
+            for (int b = 0; b < n; b++)
+            {
+                var defects = new List<VzDefectRegion>();
+                bool isOk = true;
+
+                if (cfg.FastDecisionMode || probs == null)
+                {
+                    JObject? item = (batchItems != null && b < batchItems.Count) ? batchItems[b] as JObject : root;
+                    if (item != null)
+                    {
+                        bool? ngFlag = item.Value<bool?>("isNg");
+                        bool? okFlag = item.Value<bool?>("isOk");
+                        int defectPixels = item.Value<int?>("defectPixels") ?? 0;
+                        if (ngFlag.HasValue) isOk = !ngFlag.Value;
+                        else if (okFlag.HasValue) isOk = okFlag.Value;
+                        else isOk = defectPixels < cfg.MinDefectArea;
+
+                        if (!isOk && defectPixels > 0)
+                        {
+                            defects.Add(new VzDefectRegion
+                            {
+                                ClassId = 1,
+                                ClassName = ResolveClassName(stage, 1),
+                                AreaPixels = defectPixels,
+                                MaxProbability = item.Value<double?>("maxProb") ?? 1.0,
+                                MeanProbability = item.Value<double?>("maxProb") ?? 1.0,
+                                X = item.Value<int?>("bboxX") ?? 0,
+                                Y = item.Value<int?>("bboxY") ?? 0,
+                                Width = item.Value<int?>("bboxW") ?? 0,
+                                Height = item.Value<int?>("bboxH") ?? 0
+                            });
+                        }
+                    }
+                }
+                else
+                {
+                    int baseOffset = b * perImgFloats;
+                    float thresh = (float)cfg.ScoreThreshold;
+                    for (int c = 1; c < numClasses; c++)
+                    {
+                        int cOffset = baseOffset + c * w * h;
+                        int area = 0;
+                        float maxP = 0f;
+                        double sumP = 0;
+                        int minX = w, minY = h, maxX = -1, maxY = -1;
+                        for (int y = 0; y < h; y++)
+                        {
+                            int rowOff = cOffset + y * w;
+                            for (int x = 0; x < w; x++)
+                            {
+                                float p = probs[rowOff + x];
+                                if (p >= thresh)
+                                {
+                                    area++;
+                                    sumP += p;
+                                    if (p > maxP) maxP = p;
+                                    if (x < minX) minX = x;
+                                    if (x > maxX) maxX = x;
+                                    if (y < minY) minY = y;
+                                    if (y > maxY) maxY = y;
+                                }
+                            }
+                        }
+                        if (area >= cfg.MinDefectArea)
+                        {
+                            defects.Add(new VzDefectRegion
+                            {
+                                ClassId = c,
+                                ClassName = ResolveClassName(stage, c),
+                                AreaPixels = area,
+                                MaxProbability = maxP,
+                                MeanProbability = sumP / area,
+                                X = minX,
+                                Y = minY,
+                                Width = maxX - minX + 1,
+                                Height = maxY - minY + 1
+                            });
+                        }
+                    }
+                    isOk = defects.Count == 0;
+                }
+
+                results[b] = new VzInspectionResult
+                {
+                    IsOk = isOk,
+                    TotalElapsedMs = perImgWallMs,
+                    NativeElapsedMs = perImgNativeMs,
+                    ResolvedDevice = resolvedDevice,
+                    UsedFp16 = usedFp16,
+                    ModelCacheHit = cacheHit,
+                    DeviceStatusMessage = statusMsg,
+                    Defects = defects,
+                    StageTimings = new List<VzStageTiming>
+                    {
+                        new VzStageTiming
+                        {
+                            StageId = stage.Id,
+                            StageName = string.IsNullOrWhiteSpace(stage.Name) ? stage.Id : stage.Name,
+                            ElapsedMs = perImgNativeMs
+                        }
+                    },
+                    RawNativeJson = rawJson
+                };
+            }
+
+            return results;
+        }
+
+        private string BuildNativeConfigJson(
+            VzPipelineStageSpec stage,
+            string weightsPath,
+            VzRuntimeConfig cfg,
+            VzDeviceMode resolvedDevice,
+            bool usedFp16,
+            int batchCount,
+            int numClasses)
+        {
+            string backbone = string.IsNullOrWhiteSpace(stage.Backbone) ? _manifest.Backbone : stage.Backbone;
+            int channels = stage.InputChannels > 0 ? stage.InputChannels : _manifest.InputChannels;
+            string channelMode = channels <= 1 ? "Gray" : "Color";
+            bool cuda = resolvedDevice == VzDeviceMode.Cuda;
+            bool fp16 = cuda && usedFp16;
+            string device = resolvedDevice == VzDeviceMode.Cuda ? "cuda" : "cpu";
+
+            var obj = new JObject
+            {
+                ["weights"] = weightsPath,
+                ["architecture"] = backbone,
+                ["backbone"] = backbone,
+                ["channelMode"] = channelMode,
+                ["inferMode"] = cfg.FastDecisionMode ? "FastStart" : "HighPrecision",
+                ["fastDecision"] = cfg.FastDecisionMode,
+                ["scoreThreshold"] = cfg.ScoreThreshold,
+                ["minDefectArea"] = cfg.MinDefectArea,
+                ["numClasses"] = numClasses,
+                ["inputWidth"] = cfg.InputWidth,
+                ["inputHeight"] = cfg.InputHeight,
+                ["batchSize"] = Math.Max(1, batchCount),
+                ["useFp16"] = fp16,
+                ["stableTransform"] = !cfg.FastDecisionMode,
+                ["preferCuda"] = cuda,
+                ["deviceMode"] = device,
+                ["cpuThreads"] = _cpuIntraThreads,
+                ["gpuIndex"] = cfg.GpuIndex
+            };
+            return obj.ToString(Newtonsoft.Json.Formatting.None);
+        }
+
+        private VzPipelineStageSpec ResolvePrimarySegmentationStage()
+        {
+            var seg = _manifest.Stages.FirstOrDefault(s => s.Kind == VzPipelineStageKind.Segmentation && !string.IsNullOrWhiteSpace(s.WeightsFile));
+            if (seg != null) return seg;
+
+            string firstWeight = _weightPaths.Keys.FirstOrDefault()
+                ?? throw new VzRuntimeException(".vzmodel 內找不到任何模型權重檔。");
+            return new VzPipelineStageSpec
+            {
+                Id = "stage1",
+                Name = "分割推論",
+                Kind = VzPipelineStageKind.Segmentation,
+                WeightsFile = firstWeight,
+                Backbone = _manifest.Backbone,
+                InputChannels = _manifest.InputChannels,
+                Classes = _manifest.Classes
+            };
+        }
+
+        private string ResolveClassName(VzPipelineStageSpec stage, int classId)
+        {
+            var c = stage.Classes.FirstOrDefault(x => x.Id == classId)
+                ?? _manifest.Classes.FirstOrDefault(x => x.Id == classId);
+            return c != null && !string.IsNullOrWhiteSpace(c.Name) ? c.Name : $"類別{classId}";
+        }
+
+        private static (VzDeviceMode Resolved, bool UsedFp16, string Message) ResolveDevice(VzRuntimeConfig cfg)
+        {
+            if (cfg.DeviceMode == VzDeviceMode.Cpu)
+            {
+                string msg = cfg.EnableFp16
+                    ? "強制使用 CPU（FP32，已自動停用 FP16）。"
+                    : "強制使用 CPU（FP32）。";
+                return (VzDeviceMode.Cpu, false, msg);
+            }
+
+            var probe = VzNativeBridge.ProbeDevice();
+            bool cudaReady = probe.DllLoaded && probe.HasLibTorch && probe.CudaAvailable && probe.NvCudaPresent;
+
+            if (cfg.DeviceMode == VzDeviceMode.Cuda)
+            {
+                if (!cudaReady)
+                    throw new VzRuntimeException("已指定強制使用 CUDA，但本機未偵測到可用 NVIDIA GPU 或 nvcuda.dll：" + probe.Message);
+                return (VzDeviceMode.Cuda, cfg.EnableFp16, $"使用 CUDA GPU（{probe.DeviceName}，{(cfg.EnableFp16 ? "FP16" : "FP32")}）。");
+            }
+
+            if (cudaReady)
+                return (VzDeviceMode.Cuda, cfg.EnableFp16, $"自動偵測 CUDA GPU（{probe.DeviceName}，{(cfg.EnableFp16 ? "FP16" : "FP32")}）。");
+
+            return (VzDeviceMode.Cpu, false, "未偵測到可用 CUDA 顯卡，自動回退至 CPU（FP32）執行。");
+        }
+
+        private static void ValidateReadOnlyFields(VzModelManifest manifest, VzRuntimeConfig config)
+        {
+            if (!string.IsNullOrWhiteSpace(config.Backbone) &&
+                !string.Equals(config.Backbone, manifest.Backbone, StringComparison.OrdinalIgnoreCase))
+                throw new VzReadOnlyManifestException($"禁止修改唯讀模型骨幹（manifest={manifest.Backbone}，輸入={config.Backbone}）。");
+
+            if (config.InputChannels.HasValue && config.InputChannels.Value != manifest.InputChannels)
+                throw new VzReadOnlyManifestException($"禁止修改唯讀輸入通道數（manifest={manifest.InputChannels}，輸入={config.InputChannels.Value}）。");
+
+            if (config.ClassCount.HasValue && manifest.ClassCount > 0 && config.ClassCount.Value != manifest.ClassCount)
+                throw new VzReadOnlyManifestException($"禁止修改唯讀類別數（manifest={manifest.ClassCount}，輸入={config.ClassCount.Value}）。");
+        }
+
+        private static ZipArchiveEntry? FindEntry(ZipArchive zip, string name) =>
+            zip.Entries.FirstOrDefault(e => string.Equals(e.FullName.Replace('\\', '/'), name, StringComparison.OrdinalIgnoreCase));
+
+        private static string ReadEntryText(ZipArchiveEntry entry)
+        {
+            using (var reader = new StreamReader(entry.Open(), Encoding.UTF8))
+                return reader.ReadToEnd();
+        }
+
+        private static void WriteTextEntry(ZipArchive zip, string name, string content)
+        {
+            var entry = zip.CreateEntry(name, CompressionLevel.Optimal);
+            using (var writer = new StreamWriter(entry.Open(), new UTF8Encoding(false)))
+                writer.Write(content);
+        }
+
+        private static void TryDeleteDirectory(string path)
+        {
+            try
+            {
+                if (Directory.Exists(path))
+                    Directory.Delete(path, true);
+            }
+            catch
+            {
+                // 暫存目錄清理失敗不影響主流程。
+            }
+        }
+
+        private void ThrowIfDisposed()
+        {
+            if (_disposed)
+                throw new ObjectDisposedException(nameof(VzModelSession));
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            TryDeleteDirectory(_extractDir);
+        }
+    }
+}

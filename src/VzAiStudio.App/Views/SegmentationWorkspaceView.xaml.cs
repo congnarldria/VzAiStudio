@@ -52,6 +52,21 @@ public partial class SegmentationWorkspaceView : UserControl
             new NoticeDialog(title, message, isError: false) { Owner = OwnerWindow() }.ShowDialog();
         };
         _vm.RequestFocusComponent += info => Canvas.FocusComponent(info);
+        _vm.RequestOpenAiPreLabelDialog += async () =>
+        {
+            var settings = VzAiStudio.Core.AutoLabeling.AiGatewaySettingsStore.Load();
+            var dlg = new AiPreLabelDialog(_vm.Images.Count, settings.SelectedProviderId) { Owner = OwnerWindow() };
+            if (dlg.ShowDialog() != true)
+                return;
+
+            settings.SelectedProviderId = dlg.SelectedProviderId;
+            VzAiStudio.Core.AutoLabeling.AiGatewaySettingsStore.Save(settings);
+
+            var (ok, message) = await _vm.RunAiPreLabelBatchAsync(dlg.SelectionRequest, dlg.SelectedProviderId);
+            if (!ok)
+                new NoticeDialog("AI 不規則預標", message, isError: false) { Owner = OwnerWindow() }.ShowDialog();
+            RefreshCanvas();
+        };
         _vm.RequestOpenTraining += () =>
         {
             // 開啟訓練前先把目前畫布寫回，確保訓練讀到最新標注。
@@ -93,6 +108,8 @@ public partial class SegmentationWorkspaceView : UserControl
         Canvas.EdgeSnapBoxSelected += rect => _vm.PreviewEdgeSnapBox(rect);
         Canvas.EdgeSnapPointClicked += pt => _vm.PreviewEdgeSnapPoint(pt.X, pt.Y);
         Canvas.StatusHint += hint => _vm.StatusText = hint;
+        Canvas.ZoomChanged += zoom => _vm.UpdateZoom(zoom);
+        Canvas.HoverPixelChanged += (pt, r, g, b, isGray) => _vm.UpdateHoverPixel(pt, r, g, b, isGray);
         Loaded += (_, _) =>
         {
             if (_initialized)
@@ -119,7 +136,13 @@ public partial class SegmentationWorkspaceView : UserControl
     private void RefreshCanvas()
     {
         Canvas.OverlayOpacity = _vm.OverlayOpacity;
+        Canvas.LayerVisibility = _vm.BuildLayerVisibility();
+        Canvas.ShowLabelNames = _vm.ShowLabelNames;
+        Canvas.ShowDefectScores = _vm.ShowDefectScores;
+        Canvas.PredictionMask = _vm.CurrentPredictionMask;
+        Canvas.PredictionRegions = _vm.CurrentPredictionRegions;
         Canvas.Bind(_vm.Editor, _vm.CurrentBitmap, _vm.Highlight);
+        _vm.UpdateZoom(Canvas.CurrentZoom);
         UpdateToolHighlight();
     }
 

@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media.Imaging;
 using VzAiStudio.App.Services;
+using VzAiStudio.Core.Segmentation;
 using VzAiStudio.Core.Anomaly;
 using VzAiStudio.Core.Flow;
 using VzAiStudio.Core.Services;
@@ -383,7 +384,7 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
                 samples.Add(new ElClassifySample
                 {
                     ImageId = img.Id, ClassId = lab.ClassId, ClassName = lab.ClassName,
-                    Width = rgb.Width, Height = rgb.Height, Channels = 3, Image = rgb.Rgb
+                    Width = rgb.Width, Height = rgb.Height, Channels = rgb.ModelChannels, Image = rgb.ModelBytes
                 });
             }
 
@@ -440,10 +441,10 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
         }
     }
 
-    private double InferOne(string imageId, (byte[] Rgb, int Width, int Height) rgb)
+    private double InferOne(string imageId, RgbImageBuffer rgb)
     {
         var project = _session.ActiveProject!;
-        var sample = new ElImageSample { ImageId = imageId, Width = rgb.Width, Height = rgb.Height, Channels = 3, Image = rgb.Rgb };
+        var sample = new ElImageSample { ImageId = imageId, Width = rgb.Width, Height = rgb.Height, Channels = rgb.ModelChannels, Image = rgb.ModelBytes };
         if (_typeId == "unsuper-segment")
         {
             var infer = new UnsupervisedSegInferConfig
@@ -544,7 +545,7 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
             if (model is not null)
             {
                 var rgb = LoadRgb(SelectedImage.Id);
-                var map = ElUnsupervisedSegEngine.InferScoreMap(model, new ElImageSample { Image = rgb.Rgb, Width = rgb.Width, Height = rgb.Height, Channels = 3 }, RegistrationError);
+                var map = ElUnsupervisedSegEngine.InferScoreMap(model, new ElImageSample { Image = rgb.ModelBytes, Width = rgb.Width, Height = rgb.Height, Channels = rgb.ModelChannels }, RegistrationError);
                 var post = ElUnsupervisedSegEngine.ApplyThresholds(map, rgb.Width, rgb.Height, new ElUnsupervisedSegConfig
                 {
                     PixelScoreThreshold = Threshold,
@@ -561,7 +562,7 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
             if (model is not null)
             {
                 var rgb = LoadRgb(SelectedImage.Id);
-                var ar = ElAnomalyClsEngine.Infer(model, new ElImageSample { Image = rgb.Rgb, Width = rgb.Width, Height = rgb.Height, Channels = 3 }, Threshold);
+                var ar = ElAnomalyClsEngine.Infer(model, new ElImageSample { Image = rgb.ModelBytes, Width = rgb.Width, Height = rgb.Height, Channels = rgb.ModelChannels }, Threshold);
                 ResultText = $"{ar.Judgment} 異常 {ar.Score:0.000} 正常得分 NormalScore={ar.NormalScore:0.000}";
             }
         }
@@ -593,8 +594,8 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
                 ImageId = img.Id,
                 Width = rgb.Width,
                 Height = rgb.Height,
-                Channels = 3,
-                Image = rgb.Rgb,
+                Channels = rgb.ModelChannels,
+                Image = rgb.ModelBytes,
                 Status = LabelOf(img.Id) == ScoreLabelKind.Ng ? UnsupervisedImageStatus.Ng : UnsupervisedImageStatus.Ok
             });
         }
@@ -610,7 +611,7 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
         {
             if (LabelOf(img.Id) == ScoreLabelKind.Ng) continue;
             var rgb = LoadRgb(img.Id);
-            list.Add(new ElImageSample { ImageId = img.Id, Width = rgb.Width, Height = rgb.Height, Channels = 3, Image = rgb.Rgb });
+            list.Add(new ElImageSample { ImageId = img.Id, Width = rgb.Width, Height = rgb.Height, Channels = rgb.ModelChannels, Image = rgb.ModelBytes });
         }
 
         if (list.Count == 0)
@@ -656,12 +657,11 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
         };
     }
 
-    private (byte[] Rgb, int Width, int Height) LoadRgb(string imageId)
+    private RgbImageBuffer LoadRgb(string imageId)
     {
         var project = _session.ActiveProject!;
         var bmp = _loader.LoadFullImage(ProjectService.ResolveImagePath(project.RootPath, project.Catalog.Images.First(i => i.Id == imageId)));
-        var rgb = RgbImageBufferConverter.FromBitmap(bmp);
-        return (rgb.Rgb, rgb.Width, rgb.Height);
+        return RgbImageBufferConverter.FromBitmap(bmp);
     }
 
     private void MaybeWarnViewChange()

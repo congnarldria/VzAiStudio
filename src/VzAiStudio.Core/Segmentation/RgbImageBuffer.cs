@@ -29,6 +29,124 @@ public sealed class RgbImageBuffer
     public byte[] Rgb { get; }
     public bool IsGrayscale { get; }
 
+    /// <summary>送入模型訓練與推論的原生通道數：灰階圖為 1，彩色圖為 3。</summary>
+    public int ModelChannels => IsGrayscale ? 1 : 3;
+
+    /// <summary>送入模型訓練與推論的原生像素緩衝：灰階圖回傳單通道（W×H），彩色圖回傳 RGB（W×H×3）。</summary>
+    public byte[] ModelBytes => IsGrayscale ? ToGrayscaleBytes() : Rgb;
+
+    /// <summary>
+    /// 取得單通道灰階位元組陣列（長度 Width × Height）。
+    /// 當 IsGrayscale 為 true 時直接取 R 通道（避免多餘加權運算，與原始單通道一致）；
+    /// 彩色圖則以標準亮度權重（77R + 150G + 29B >> 8）轉為 1ch。
+    /// </summary>
+    public byte[] ToGrayscaleBytes()
+    {
+        int count = checked(Width * Height);
+        var gray = new byte[count];
+        if (IsGrayscale)
+        {
+            for (int i = 0; i < count; i++)
+                gray[i] = Rgb[i * 3];
+        }
+        else
+        {
+            for (int i = 0; i < count; i++)
+            {
+                int p = i * 3;
+                gray[i] = (byte)((Rgb[p] * 77 + Rgb[p + 1] * 150 + Rgb[p + 2] * 29) >> 8);
+            }
+        }
+
+        return gray;
+    }
+
+    /// <summary>
+    /// 依目標模型期望通道數（null 表示沿用原圖原生通道）回傳對應的像素緩衝與通道數，
+    /// 避免在 1ch 灰階模型中強行展開成 3 通道。
+    /// </summary>
+    public (byte[] Data, int Channels) GetModelInput(int? targetChannels = null)
+    {
+        int ch = targetChannels is 1 or 3 ? targetChannels.Value : ModelChannels;
+        return ch == 1 ? (ToGrayscaleBytes(), 1) : (Rgb, 3);
+    }
+
+    /// <summary>將數值向上對齊至 4 的倍數（BMP／GDI+ LockBits 標準 4-byte stride 對齊公式）。</summary>
+    public static int AlignTo4(int value)
+    {
+        if (value <= 0)
+            throw new StudioException("對齊數值必須大於 0。");
+        return checked((value + 3) & ~3);
+    }
+
+    /// <summary>
+    /// 將帶有列尾對齊 padding 的像素緩衝逐列去 padding 轉為緊密排列（width × height × channels）。
+    /// 避免寬度非 4 倍數的 BMP／相機緩衝直接讀取造成斜切錯位。
+    /// </summary>
+    public static byte[] StripRowPadding(byte[] padded, int width, int height, int channels, int stride)
+    {
+        ArgumentNullException.ThrowIfNull(padded);
+        if (width <= 0 || height <= 0)
+            throw new StudioException("影像寬高必須大於 0。");
+        if (channels is not (1 or 3))
+            throw new StudioException($"通道數僅支援 1 或 3，實際為 {channels}。");
+        int tightRow = checked(width * channels);
+        int effectiveStride = stride > 0 ? stride : tightRow;
+        if (effectiveStride < tightRow)
+            throw new StudioException($"列步距 stride（{effectiveStride}）不可小於每列有效位元組數（{tightRow}）。");
+        long required = (long)effectiveStride * (height - 1) + tightRow;
+        if (padded.Length < required)
+            throw new StudioException($"像素緩衝長度不足：需要至少 {required} 位元組，實際為 {padded.Length}。");
+
+        var packed = new byte[checked(tightRow * height)];
+        if (effectiveStride == tightRow)
+        {
+            Buffer.BlockCopy(padded, 0, packed, 0, packed.Length);
+            return packed;
+        }
+
+        for (int y = 0; y < height; y++)
+            Buffer.BlockCopy(padded, y * effectiveStride, packed, y * tightRow, tightRow);
+        return packed;
+    }
+
+    /// <summary>
+    /// 將寬度非 4 倍數的影像安全向右補齊為 4 的倍數寬度（外部需要 4-byte 寬度對齊時使用；訓練管線預設維持原圖尺寸不硬改比例）。
+    /// replicateEdge 為 false 時補黑邊（0），為 true 時複製最右側像素邊界。
+    /// 若原本寬度已是 4 的倍數則直接回傳原實例（零複製）。
+    /// </summary>
+    public RgbImageBuffer PadWidthToMultipleOf4(bool replicateEdge = false)
+    {
+        int alignedW = AlignTo4(Width);
+        if (alignedW == Width)
+            return this;
+
+        var dst = new byte[checked(alignedW * Height * 3)];
+        int srcRowBytes = checked(Width * 3);
+        int dstRowBytes = checked(alignedW * 3);
+        for (int y = 0; y < Height; y++)
+        {
+            int srcOff = y * srcRowBytes;
+            int dstOff = y * dstRowBytes;
+            Buffer.BlockCopy(Rgb, srcOff, dst, dstOff, srcRowBytes);
+            if (replicateEdge)
+            {
+                byte r = Rgb[srcOff + srcRowBytes - 3];
+                byte g = Rgb[srcOff + srcRowBytes - 2];
+                byte b = Rgb[srcOff + srcRowBytes - 1];
+                for (int x = Width; x < alignedW; x++)
+                {
+                    int p = dstOff + x * 3;
+                    dst[p] = r;
+                    dst[p + 1] = g;
+                    dst[p + 2] = b;
+                }
+            }
+        }
+
+        return new RgbImageBuffer(alignedW, Height, dst, IsGrayscale);
+    }
+
     public int Index(int x, int y) => (y * Width + x) * 3;
 
     public void GetPixel(int x, int y, out byte r, out byte g, out byte b)

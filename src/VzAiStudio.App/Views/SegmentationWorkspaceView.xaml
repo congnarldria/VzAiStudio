@@ -136,6 +136,13 @@
                             <Path Style="{StaticResource SegIconPath}" Data="M6.5,6.5 H11.5 V11.5 H6.5 Z" />
                         </Grid>
                     </Button>
+                    <Button x:Name="AiPreLabelIconButton" Style="{StaticResource SegTopIconButtonStyle}" Command="{Binding OpenAiPreLabelCommand}"
+                            ToolTip="AI 不規則預標（支援批量選圖）— 使用分割模型或特徵貼邊產生像素級不規則遮罩草稿，支援目前這張、指定編號範圍與隨機抽 N 張">
+                        <Grid Width="18" Height="18">
+                            <Path Style="{StaticResource SegIconPath}" Data="M3,12 C4,6 8,4 12,5 C15,6 16,10 13,13 C10,16 4,15 3,12 Z" />
+                            <Path Style="{StaticResource SegIconPath}" Data="M9,2 V5 M9,13 V16 M2,9 H5 M13,9 H16" />
+                        </Grid>
+                    </Button>
                     <Border Width="1" Background="{StaticResource BorderSubtleBrush}" Margin="6,10" />
                     <Button x:Name="SaveIconButton" Style="{StaticResource SegTopIconButtonStyle}" Command="{Binding SaveCommand}"
                             ToolTip="保存 — 保存目前這張圖的標注。智能標注或貼邊的預覽要先套用寫入，再按這裡保存。">
@@ -454,7 +461,129 @@
 
             <!-- ==================== 畫布區：單行動態屬性列 + 影像畫布 ==================== -->
             <DockPanel Grid.Column="3" Margin="0">
-                <controls:SegmentationCanvasControl x:Name="Canvas" Margin="4" />
+                <Border DockPanel.Dock="Top"
+                        Background="{StaticResource BgElevatedBrush}"
+                        BorderBrush="{StaticResource AccentBlueBrush}"
+                        BorderThickness="0,0,0,1"
+                        Padding="10,6"
+                        Visibility="{Binding HasPreLabelDraft, Converter={StaticResource BoolToVis}}">
+                    <DockPanel>
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                            <Button x:Name="AcceptPreLabelDraftButton" Content="接受草稿" Style="{StaticResource PrimaryButtonStyle}" Height="26" Padding="10,0" Margin="0,0,6,0" Command="{Binding AcceptPreLabelDraftCommand}" ToolTip="接受 AI 不規則遮罩草稿並寫入標注，之後可用筆刷微調或 Ctrl+Z 復原" />
+                            <Button x:Name="DiscardPreLabelDraftButton" Content="放棄草稿" Style="{StaticResource SubtleButtonStyle}" Height="26" Padding="10,0" Command="{Binding DiscardPreLabelDraftCommand}" ToolTip="放棄目前 AI 不規則遮罩草稿，不更動原有標注" />
+                        </StackPanel>
+                        <TextBlock Text="{Binding PreLabelDraftSummary}" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" Margin="0,0,10,0" />
+                    </DockPanel>
+                </Border>
+                <!-- 頂部圖層顯示勾選列（6 項即時開關） -->
+                <Border DockPanel.Dock="Top"
+                        Background="{StaticResource BgPanelBrush}"
+                        BorderBrush="{StaticResource BorderSubtleBrush}"
+                        BorderThickness="0,0,0,1"
+                        Padding="10,4">
+                    <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="圖層顯示：" VerticalAlignment="Center" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,0" />
+                        <CheckBox x:Name="ShowDefectLayerCheck" Content="缺陷標註" IsChecked="{Binding ShowDefectLayer}" VerticalAlignment="Center" Margin="0,0,12,0" FontSize="12" ToolTip="顯示／隱藏人工缺陷標註（GT）遮罩" />
+                        <CheckBox x:Name="ShowIgnoreLayerCheck" Content="不學習區域" IsChecked="{Binding ShowIgnoreLayer}" VerticalAlignment="Center" Margin="0,0,12,0" FontSize="12" ToolTip="顯示／隱藏不學習（Ignore）遮罩區域" />
+                        <CheckBox x:Name="ShowPredictionLayerCheck" Content="測試推論結果" IsChecked="{Binding ShowPredictionLayer}" VerticalAlignment="Center" Margin="0,0,12,0" FontSize="12" ToolTip="顯示／隱藏模型測試推論預測遮罩，可與缺陷標註疊加比對" />
+                        <CheckBox x:Name="ShowFocusLayerCheck" Content="重點學習區域" IsChecked="{Binding ShowFocusLayer}" VerticalAlignment="Center" Margin="0,0,12,0" FontSize="12" ToolTip="顯示／隱藏重點學習權重區域" />
+                        <CheckBox x:Name="ShowLabelNamesCheck" Content="標籤名稱" IsChecked="{Binding ShowLabelNames}" VerticalAlignment="Center" Margin="0,0,12,0" FontSize="12" ToolTip="在缺陷區塊旁顯示類別標籤名稱" />
+                        <CheckBox x:Name="ShowDefectScoresCheck" Content="缺陷得分" IsChecked="{Binding ShowDefectScores}" VerticalAlignment="Center" Margin="0,0,4,0" FontSize="12" ToolTip="在推論預測區塊旁顯示置信度分數" />
+                    </WrapPanel>
+                </Border>
+
+                <!-- 畫布區與浮動資訊／角標疊加層 -->
+                <Grid Margin="4">
+                    <controls:SegmentationCanvasControl x:Name="Canvas" />
+
+                    <!-- 右上角「i」圖片資訊切換按鈕與可收合浮動資訊卡 -->
+                    <StackPanel HorizontalAlignment="Right" VerticalAlignment="Top" Margin="10" Panel.ZIndex="10">
+                        <Button x:Name="ImageInfoToggleButton"
+                                HorizontalAlignment="Right"
+                                Width="28" Height="28" Padding="0"
+                                Style="{StaticResource SubtleButtonStyle}"
+                                Command="{Binding ToggleImageInfoCommand}"
+                                ToolTipService.InitialShowDelay="150"
+                                ToolTip="顯示／隱藏圖片資訊">
+                            <Grid Width="18" Height="18">
+                                <Path Style="{StaticResource SegIconPath}" Data="M9,2.5 A6.5,6.5 0 1 1 8.99,2.5 Z" />
+                                <Path Style="{StaticResource SegIconFillPath}" Data="M9,5.6 A0.9,0.9 0 1 1 8.99,5.6 Z" />
+                                <Path Style="{StaticResource SegIconPath}" Data="M9,8.2 V13" />
+                            </Grid>
+                        </Button>
+                        <Border x:Name="ImageInfoCard"
+                                Margin="0,6,0,0"
+                                Padding="10,8"
+                                MaxWidth="340"
+                                CornerRadius="6"
+                                Background="#E6161B22"
+                                BorderBrush="{StaticResource BorderSubtleBrush}"
+                                BorderThickness="1"
+                                Visibility="{Binding IsImageInfoVisible, Converter={StaticResource BoolToVis}}">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,4">
+                                    <Button DockPanel.Dock="Right" Content="×" Width="20" Height="20" Padding="0"
+                                            Style="{StaticResource SubtleButtonStyle}"
+                                            Command="{Binding ToggleImageInfoCommand}"
+                                            ToolTip="關閉圖片資訊小卡" />
+                                    <TextBlock Text="圖片資訊" FontWeight="SemiBold" FontSize="12.5" Foreground="{StaticResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                                </DockPanel>
+                                <TextBlock Text="{Binding CurrentImageFileName, StringFormat='檔名：{0}'}" FontSize="11.5" Foreground="{StaticResource TextPrimaryBrush}" TextWrapping="Wrap" Margin="0,1" />
+                                <TextBlock Text="{Binding CurrentImagePath, StringFormat='路徑：{0}'}" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,1" />
+                                <StackPanel Orientation="Horizontal" Margin="0,2,0,1">
+                                    <TextBlock Text="{Binding CurrentImageDimensionsText, StringFormat='尺寸：{0}'}" FontSize="11.5" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,10,0" />
+                                    <TextBlock Text="{Binding CurrentImageChannelText, StringFormat='通道：{0}'}" FontSize="11.5" Foreground="{StaticResource TextPrimaryBrush}" />
+                                </StackPanel>
+                                <TextBlock Text="{Binding CurrentViewIdText, StringFormat='視圖：{0}'}" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,1" />
+                                <StackPanel Orientation="Horizontal" Margin="0,1">
+                                    <TextBlock Text="{Binding CurrentZoomText}" FontSize="11.5" Foreground="{StaticResource AccentBlueBrush}" Margin="0,0,10,0" />
+                                    <TextBlock Text="{Binding HoverCoordText}" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" />
+                                </StackPanel>
+                                <Border Height="1" Background="{StaticResource BorderSubtleBrush}" Margin="0,5,0,4" />
+                                <TextBlock Text="快捷鍵：滾輪縮放（最高 40× 像素銳利）· Space／中鍵平移 · A／D 調整畫筆 · Ctrl+Z／Y 復原重做" FontSize="10.5" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- 左下角醒目 OK／NG／未檢 大角標 -->
+                    <Border x:Name="JudgmentBadge"
+                            HorizontalAlignment="Left" VerticalAlignment="Bottom"
+                            Margin="12" Padding="14,6" CornerRadius="6"
+                            IsHitTestVisible="False" Panel.ZIndex="9">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Background" Value="#CC3A414A" />
+                                <Setter Property="BorderBrush" Value="#FF6B7280" />
+                                <Setter Property="BorderThickness" Value="1.5" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsJudgmentOk}" Value="True">
+                                        <Setter Property="Background" Value="#D916A34A" />
+                                        <Setter Property="BorderBrush" Value="#FF4ADE80" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding IsJudgmentNg}" Value="True">
+                                        <Setter Property="Background" Value="#D9DC2626" />
+                                        <Setter Property="BorderBrush" Value="#FFF87171" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <TextBlock Text="{Binding JudgmentBadgeText}" FontSize="20" FontWeight="Bold" Foreground="White" />
+                    </Border>
+
+                    <!-- 右下角半透明即時座標、像素值與縮放倍率資訊條 -->
+                    <Border x:Name="HoverCoordBar"
+                            HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                            Margin="12" Padding="10,4" CornerRadius="4"
+                            Background="#CC161B22"
+                            BorderBrush="{StaticResource BorderSubtleBrush}"
+                            BorderThickness="1"
+                            IsHitTestVisible="False" Panel.ZIndex="9">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="{Binding HoverCoordText}" FontSize="11.5" FontFamily="Consolas" Foreground="#FFF8FAFC" Margin="0,0,10,0" />
+                            <TextBlock Text="{Binding CurrentZoomText}" FontSize="11.5" FontFamily="Consolas" Foreground="{StaticResource AccentBlueBrush}" />
+                        </StackPanel>
+                    </Border>
+                </Grid>
             </DockPanel>
 
             <GridSplitter Grid.Column="4" Width="4" HorizontalAlignment="Stretch" />

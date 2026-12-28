@@ -251,5 +251,14 @@ EngineResult infer_segmentation_fast(
     return no_torch("執行極速判定分割推理");
 }
 
-}  // namespace vz
 
+int set_cpu_threads(int, int) {
+    return 0;
+}
+
+void get_cpu_threads(int& intra_op, int& inter_op) {
+    intra_op = 1;
+    inter_op = 1;
+}
+
+}  // namespace vz

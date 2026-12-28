@@ -45,8 +45,8 @@ public static class ModuleViewSampleBuilder
                     ImageId = UpstreamViewResolver.MakeSampleId(imageId, target.ViewId),
                     Width = cropped.Width,
                     Height = cropped.Height,
-                    Channels = 3,
-                    Image = cropped.Rgb,
+                    Channels = cropped.ModelChannels,
+                    Image = cropped.ModelBytes,
                     Ignore = ignore,
                     Boxes = boxes
                 });
@@ -147,8 +147,8 @@ public static class ModuleViewSampleBuilder
                     ImageId = UpstreamViewResolver.MakeSampleId(imageId, target.ViewId),
                     Width = cropped.Width,
                     Height = cropped.Height,
-                    Channels = 3,
-                    Image = cropped.Rgb,
+                    Channels = cropped.ModelChannels,
+                    Image = cropped.ModelBytes,
                     Ignore = ignore,
                     Points = points
                 });
@@ -188,8 +188,8 @@ public static class ModuleViewSampleBuilder
                     ImageId = UpstreamViewResolver.MakeSampleId(imageId, target.ViewId),
                     Width = cropped.Width,
                     Height = cropped.Height,
-                    Channels = 3,
-                    Image = cropped.Rgb,
+                    Channels = cropped.ModelChannels,
+                    Image = cropped.ModelBytes,
                     Ignore = ignore,
                     Boxes = boxes
                 });
@@ -231,8 +231,8 @@ public static class ModuleViewSampleBuilder
                     ImageId = UpstreamViewResolver.MakeSampleId(imageId, target.ViewId),
                     Width = cropped.Width,
                     Height = cropped.Height,
-                    Channels = 3,
-                    Image = cropped.Rgb,
+                    Channels = cropped.ModelChannels,
+                    Image = cropped.ModelBytes,
                     Ignore = ignore,
                     Boxes = boxes
                 });

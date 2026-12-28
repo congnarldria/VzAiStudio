@@ -276,6 +276,17 @@ VZ_NATIVE_API int vz_infer_segmentation_fast(
     int channels,
     char** out_json);
 
+
+/// 設定 LibTorch CPU 內部執行緒數（intra_op 與 inter_op）。
+/// 多模型／多 ROI 平行推論時可設為 (1, 1) 以關閉內部 OpenMP 互搶與同步開銷，
+/// 改由上層無鎖 Worker 執行緒池依實體核心數排程。
+/// intra_op > 0 時套用；intra_op == 0 時恢復預設；inter_op > 0 時嘗試套用（若已開始並行則安全忽略）。
+/// 回傳 0 表示成功。
+VZ_NATIVE_API int vz_set_cpu_threads(int intra_op, int inter_op);
+
+/// 查詢目前 LibTorch CPU 執行緒數（intra_op 與 inter_op）。回傳 0 表示成功。
+VZ_NATIVE_API int vz_get_cpu_threads(int* out_intra_op, int* out_inter_op);
+
 #ifdef __cplusplus
 }
 #endif

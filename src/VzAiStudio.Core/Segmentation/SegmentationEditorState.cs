@@ -356,4 +356,29 @@ public sealed class SegmentationEditorState
         _edgeSnapPreview = null;
         _edgeSnapLastResult = null;
     }
+
+    /// <summary>設定外部 AI 不規則預標草稿遮罩（僅供畫布預覽，尚未寫入正式標注）。</summary>
+    public void SetExternalPreviewMask(byte[]? mask)
+    {
+        if (mask is null)
+        {
+            _smartPreview = null;
+            return;
+        }
+        if (mask.Length != Canvas.Width * Canvas.Height)
+            return;
+        _smartPreview = (byte[])mask.Clone();
+    }
+
+    /// <summary>套用外部 AI 不規則預標草稿遮罩到缺陷圖層指定類別，並記入 Undo 供復原與後續筆刷微調。</summary>
+    public SegmentationOperationResult ApplyExternalPreviewMask(byte[] mask, byte targetClassId)
+    {
+        ArgumentNullException.ThrowIfNull(mask);
+        if (mask.Length != Canvas.Width * Canvas.Height)
+            return SegmentationOperationResult.Fail("預標草稿尺寸與目前標注畫布不一致，無法套用。");
+        ushort paintValue = targetClassId > 0 ? targetClassId : PaintValue();
+        Mutate(() => MagicWandEngine.ApplyToCanvas(Canvas, AnnotationLayerType.Defect, mask, paintValue, Clip));
+        _smartPreview = null;
+        return SegmentationOperationResult.Ok("已將 AI 不規則預標草稿寫入缺陷圖層。");
+    }
 }

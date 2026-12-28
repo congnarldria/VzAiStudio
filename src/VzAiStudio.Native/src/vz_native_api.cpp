@@ -441,4 +441,18 @@ int vz_infer_segmentation_fast(
         out_json);
 }
 
+
+int vz_set_cpu_threads(int intra_op, int inter_op) {
+    return vz::set_cpu_threads(intra_op, inter_op);
+}
+
+int vz_get_cpu_threads(int* out_intra_op, int* out_inter_op) {
+    int intra = 1;
+    int inter = 1;
+    vz::get_cpu_threads(intra, inter);
+    if (out_intra_op) *out_intra_op = intra;
+    if (out_inter_op) *out_inter_op = inter;
+    return 0;
+}
+
 }  // extern "C"

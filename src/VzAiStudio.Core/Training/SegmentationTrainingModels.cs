@@ -175,6 +175,17 @@ public sealed class SegmentationTrainConfig
     /// <summary>P1-7：續訓回放分層抽樣種子（0 表示跟隨訓練 Seed，確保完全可重現）。</summary>
     public int ReplaySeed { get; set; }
 
+    // ===== 預訓練權重微調（載入既有 .vzmodel／.pt 作為微調起跑權重） =====
+
+    /// <summary>預訓練模型或權重路徑（支援 .vzmodel 與 .pt；留空表示從頭訓練）。</summary>
+    public string? PretrainedModelPath { get; set; }
+    /// <summary>微調學習率倍率（0.01～2.0，預設 0.25；僅在指定 PretrainedModelPath 時套用）。</summary>
+    public double FineTuneLrScale { get; set; } = PretrainedWeightsLoader.DefaultFineTuneLrScale;
+
+    /// <summary>取得本次訓練實際使用的學習率（指定預訓練權重時套用 FineTuneLrScale）。</summary>
+    public double GetEffectiveLearningRate() =>
+        PretrainedWeightsLoader.ComputeEffectiveLearningRate(LearningRate, PretrainedModelPath, FineTuneLrScale);
+
     /// <summary>P1-7：取出續訓舊樣本回放設定（已夾限）。</summary>
     public TrainingReplaySettings GetReplaySettings()
     {
@@ -281,6 +292,8 @@ public sealed class SegmentationTrainConfig
         if (double.IsNaN(MinLrRatio) || double.IsInfinity(MinLrRatio))
             MinLrRatio = 0.05;
         MinLrRatio = Math.Clamp(MinLrRatio, 0.0, 1.0);
+        PretrainedModelPath = string.IsNullOrWhiteSpace(PretrainedModelPath) ? null : PretrainedModelPath.Trim();
+        FineTuneLrScale = PretrainedWeightsLoader.ClampFineTuneLrScale(FineTuneLrScale);
     }
 }
 
@@ -672,6 +685,17 @@ public sealed class ModelMetaDocument
     public int ReplayMinSamples { get; set; }
     /// <summary>P1-7：續訓回放分層抽樣種子（0 表示跟隨訓練 Seed，確保完全可重現）。</summary>
     public int ReplaySeed { get; set; }
+
+    // ===== 預訓練權重微調（載入既有 .vzmodel／.pt 作為微調起跑權重） =====
+
+    /// <summary>預訓練模型或權重路徑（支援 .vzmodel 與 .pt；留空表示從頭訓練）。</summary>
+    public string? PretrainedModelPath { get; set; }
+    /// <summary>微調學習率倍率（0.01～2.0，預設 0.25；僅在指定 PretrainedModelPath 時套用）。</summary>
+    public double FineTuneLrScale { get; set; } = PretrainedWeightsLoader.DefaultFineTuneLrScale;
+
+    /// <summary>取得本次訓練實際使用的學習率（指定預訓練權重時套用 FineTuneLrScale）。</summary>
+    public double GetEffectiveLearningRate() =>
+        PretrainedWeightsLoader.ComputeEffectiveLearningRate(LearningRate, PretrainedModelPath, FineTuneLrScale);
 
     /// <summary>P1-7：取出續訓舊樣本回放設定（已夾限）。</summary>
     public TrainingReplaySettings GetReplaySettings()

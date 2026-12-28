@@ -410,12 +410,28 @@ public sealed class SegmentationTrainingService
             }
         }
 
+        PretrainedWeightsResolution? pretrainedRes = null;
+        if (config.TrainMode != TrainMode.Resume && !string.IsNullOrWhiteSpace(config.PretrainedModelPath))
+        {
+            pretrainedRes = PretrainedWeightsLoader.Resolve(config.PretrainedModelPath, tempDirectory: work);
+            if (!pretrainedRes.Success)
+                return new NativeCallResult { Success = false, Message = pretrainedRes.Message };
+        }
+
         var sampleJson = WriteSamples(work, trainForNative, valForNative);
         var weightsOut = WeightsWritePath(project.RootPath, nodeId);
         var optimOut = Path.Combine(nodeDir, StudioFormat.ModelOptimizerFileName);
-        var configJson = BuildTrainJson(config, nodeId, numClasses, size.Width, size.Height, weightsOut, optimOut, device);
+        var configJson = BuildTrainJson(config, nodeId, numClasses, size.Width, size.Height, weightsOut, optimOut, device, pretrainedRes?.ExtractedWeightsPath);
 
-        var result = _native.Train(configJson, sampleJson, nodeDir, shouldStop, progress);
+        NativeCallResult result;
+        try
+        {
+            result = _native.Train(configJson, sampleJson, nodeDir, shouldStop, progress);
+        }
+        finally
+        {
+            PretrainedWeightsLoader.CleanupIfTemporary(pretrainedRes);
+        }
         if (!result.Success)
             return result;
         if (!NativeSegmentationBridge.DidSaveCheckpoint(result.Json))
@@ -670,6 +686,8 @@ public sealed class SegmentationTrainingService
         // P0-6：推論端依 model-meta.json 記錄的模式套用與訓練完全相同的色彩前處理，
         // 因此單張、批次、一鍵、工廠與 SDK 推論都會自動一致；標準 RGB 時直接沿用原陣列。
         image = SegmentationColorPreprocess.Apply(image, width, height, channels, meta.ColorPreprocessMode);
+        if (meta.ColorPreprocessMode != SegmentationColorPreprocessMode.StandardRgb && image.Length == checked(width * height * 3))
+            channels = 3;
 
         ProbabilityMap map;
         if (meta.EnableTiling)
@@ -911,6 +929,8 @@ public sealed class SegmentationTrainingService
             return new FastDecisionResult { Success = false, Message = device.Message };
 
         image = SegmentationColorPreprocess.Apply(image, width, height, channels, meta.ColorPreprocessMode);
+        if (meta.ColorPreprocessMode != SegmentationColorPreprocessMode.StandardRgb && image.Length == checked(width * height * 3))
+            channels = 3;
         var json = BuildInferJson(meta, weights, infer, device, forceFastDecision: true);
         var call = _native.InferFast(json, image, width, height, channels);
         if (!call.Success)
@@ -1152,24 +1172,28 @@ public sealed class SegmentationTrainingService
         _ => "auto"
     };
 
-    private static string BuildTrainJson(SegmentationTrainConfig config, string nodeId, int numClasses, int w, int h, string weightsOut, string optimOut, ComputeDeviceDecision device)
+    private static string BuildTrainJson(SegmentationTrainConfig config, string nodeId, int numClasses, int w, int h, string weightsOut, string optimOut, ComputeDeviceDecision device, string? pretrainedWeightsPath = null)
     {
         var g = config.Geometry;
         var p = config.Preprocess;
         int epochs = config.TrainMode == TrainMode.Resume && config.ExtraEpochs > 0 ? config.ExtraEpochs : config.Epochs;
+        bool usePretrained = config.TrainMode != TrainMode.Resume && !string.IsNullOrWhiteSpace(pretrainedWeightsPath);
+        string effectiveTrainMode = usePretrained ? nameof(TrainMode.Incremental) : config.TrainMode.ToString();
+        double effectiveLr = usePretrained ? config.GetEffectiveLearningRate() : config.LearningRate;
+        string weightsInPath = usePretrained ? pretrainedWeightsPath! : weightsOut;
         var lossJson = config.GetLossSettings();
         return $$"""
             {
               "architecture": "{{config.Architecture}}",
               "backbone": "{{SegmentationBackboneHelper.ToWireName(config.Backbone)}}",
               "widthMultiplier": {{(config.Backbone == SegmentationBackbone.RepVggNarrow && Math.Abs(config.WidthMultiplier - 1.0) < 1e-6 ? 0.5 : config.WidthMultiplier).ToString("R", System.Globalization.CultureInfo.InvariantCulture)}},
-              "trainMode": "{{config.TrainMode}}",
+              "trainMode": "{{effectiveTrainMode}}",
               "resume": {{(config.TrainMode == TrainMode.Resume ? "true" : "false")}},
               "channelMode": "{{(config.ChannelMode == ChannelMode.Grayscale ? "Gray" : "Color")}}",
               "epochs": {{epochs}},
               "batchSize": {{config.BatchSize}},
               "seed": {{config.Seed}},
-              "learningRate": {{config.LearningRate.ToString("R", System.Globalization.CultureInfo.InvariantCulture)}},
+              "learningRate": {{effectiveLr.ToString("R", System.Globalization.CultureInfo.InvariantCulture)}},
               "lrScheduleMode": "{{LrScheduleHelper.ToWireName(config.LrScheduleMode)}}",
               "warmupEpochs": {{config.WarmupEpochs}},
               "minLrRatio": {{config.MinLrRatio.ToString("R", System.Globalization.CultureInfo.InvariantCulture)}},
@@ -1190,7 +1214,7 @@ public sealed class SegmentationTrainingService
               "preferCuda": {{(device.UseCuda ? "true" : "false")}},
               "deviceMode": "{{DeviceModeName(config.DeviceMode)}}",
               "cpuThreads": {{device.CpuThreads}},
-              "weightsIn": "{{Escape(weightsOut)}}",
+              "weightsIn": "{{Escape(weightsInPath)}}",
               "weightsOut": "{{Escape(weightsOut)}}",
               "optimizerOut": "{{Escape(optimOut)}}",
               "geometry": {

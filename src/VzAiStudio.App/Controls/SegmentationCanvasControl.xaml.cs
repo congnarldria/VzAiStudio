@@ -4,6 +4,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using VzAiStudio.App.Services;
 using VzAiStudio.Core.Segmentation;
+using VzAiStudio.Core.Training;
 
 namespace VzAiStudio.App.Controls;
 
@@ -51,6 +52,28 @@ public partial class SegmentationCanvasControl : System.Windows.Controls.UserCon
     private readonly List<MaskPoint> _freehand = new();
     private AnnotationComponentInfo? _highlight;
     private MaskRect? _edgeSnapBoxPreview;
+    private bool _isPointerInImage;
+    private Point _hoverScreenPos;
+    private List<AnnotationComponentInfo> _cachedDefectComponents = new();
+
+    /// <summary>最高支援 40× 像素級放大。</summary>
+    public const double MaxZoom = 40.0;
+
+    /// <summary>超過此縮放倍率時啟用 NearestNeighbor 像素級銳利繪製。</summary>
+    public const double CrispScalingThreshold = 1.5;
+
+    private static readonly Pen CrosshairPen = FreezePen(new Pen(Freeze(new SolidColorBrush(Color.FromArgb(0xC8, 0xFF, 0xFF, 0xFF))), 1.0) { DashStyle = DashStyles.Dash });
+    private static readonly Pen CrosshairShadowPen = FreezePen(new Pen(Freeze(new SolidColorBrush(Color.FromArgb(0x90, 0x00, 0x00, 0x00))), 2.0) { DashStyle = DashStyles.Dash });
+    private static readonly Brush TagBgBrush = Freeze(new SolidColorBrush(Color.FromArgb(0xC8, 0x16, 0x1B, 0x22)));
+    private static readonly Brush PredScoreBgBrush = Freeze(new SolidColorBrush(Color.FromArgb(0xD8, 0x00, 0x5B, 0x70)));
+    private static readonly Brush TagTextBrush = Freeze(new SolidColorBrush(Color.FromRgb(0xF8, 0xFA, 0xFC)));
+    private static readonly Typeface UiTypeface = new("Microsoft JhengHei UI");
+
+    private static Pen FreezePen(Pen pen)
+    {
+        pen.Freeze();
+        return pen;
+    }
 
     // 智能標注筆劃顏色約定（與紅色缺陷遮罩明顯區分）：
     // 「增加筆」（前景）＝亮綠色 #00E676 實線；「刪除筆」（背景）＝琥珀色 #F1C40F 虛線。
@@ -75,12 +98,23 @@ public partial class SegmentationCanvasControl : System.Windows.Controls.UserCon
         MouseDown += OnMouseDown;
         MouseMove += OnMouseMove;
         MouseUp += OnMouseUp;
-        MouseLeave += (_, _) => InvalidateVisual();
+        MouseLeave += (_, _) =>
+        {
+            _isPointerInImage = false;
+            HoverPixelChanged?.Invoke(null, 0, 0, 0, false);
+            InvalidateVisual();
+        };
         SizeChanged += (_, _) => InvalidateVisual();
     }
 
     public event Action? DocumentEdited;
     public event Action<string>? StatusHint;
+
+    /// <summary>縮放倍率變更時觸發。</summary>
+    public event Action<double>? ZoomChanged;
+
+    /// <summary>滑鼠於影像區內移動或離開時觸發（pixel 為 null 表示離開影像區）。</summary>
+    public event Action<MaskPoint?, byte, byte, byte, bool>? HoverPixelChanged;
 
     /// <summary>貼邊框選完成拖曳時觸發，參數為影像像素座標的矩形。</summary>
     public event Action<MaskRect>? EdgeSnapBoxSelected;
@@ -90,8 +124,23 @@ public partial class SegmentationCanvasControl : System.Windows.Controls.UserCon
 
     public SegmentationCanvasTool Tool { get; set; } = SegmentationCanvasTool.CircleBrush;
     public double OverlayOpacity { get; set; } = 0.45;
+    public OverlayVisibilityOptions LayerVisibility { get; set; } = new();
+    public bool ShowLabelNames { get; set; } = true;
+    public bool ShowDefectScores { get; set; } = true;
+    public byte[]? PredictionMask { get; set; }
+    public IReadOnlyList<PredictedRegion>? PredictionRegions { get; set; }
+    public double CurrentZoom => _zoom;
     public MaskRect? RoiPreview { get; set; }
     public bool RoiSelecting { get; set; }
+
+    private void UpdateBitmapScalingMode()
+    {
+        var mode = _zoom > CrispScalingThreshold
+            ? BitmapScalingMode.NearestNeighbor
+            : BitmapScalingMode.Linear;
+        if (RenderOptions.GetBitmapScalingMode(this) != mode)
+            RenderOptions.SetBitmapScalingMode(this, mode);
+    }
 
     public void Bind(SegmentationEditorState editor, BitmapSource? image, AnnotationComponentInfo? highlight = null)
     {
@@ -110,9 +159,11 @@ public partial class SegmentationCanvasControl : System.Windows.Controls.UserCon
             return;
         var zx = ActualWidth / _image.PixelWidth;
         var zy = ActualHeight / _image.PixelHeight;
-        _zoom = Math.Clamp(Math.Min(zx, zy) * 0.96, 0.05, 32);
+        _zoom = Math.Clamp(Math.Min(zx, zy) * 0.96, 0.05, MaxZoom);
         _offsetX = (ActualWidth - _image.PixelWidth * _zoom) / 2.0;
         _offsetY = (ActualHeight - _image.PixelHeight * _zoom) / 2.0;
+        UpdateBitmapScalingMode();
+        ZoomChanged?.Invoke(_zoom);
         InvalidateVisual();
     }
 
@@ -121,9 +172,11 @@ public partial class SegmentationCanvasControl : System.Windows.Controls.UserCon
         _highlight = component;
         if (_image is null)
             return;
-        _zoom = Math.Clamp(Math.Min(ActualWidth / Math.Max(8, component.Width + 16), ActualHeight / Math.Max(8, component.Height + 16)), 0.2, 16);
+        _zoom = Math.Clamp(Math.Min(ActualWidth / Math.Max(8, component.Width + 16), ActualHeight / Math.Max(8, component.Height + 16)), 0.2, MaxZoom);
         _offsetX = ActualWidth / 2.0 - component.CenterX * _zoom;
         _offsetY = ActualHeight / 2.0 - component.CenterY * _zoom;
+        UpdateBitmapScalingMode();
+        ZoomChanged?.Invoke(_zoom);
         InvalidateVisual();
     }
 
@@ -146,6 +199,7 @@ public partial class SegmentationCanvasControl : System.Windows.Controls.UserCon
             return;
         }
 
+        UpdateBitmapScalingMode();
         dc.PushTransform(new TranslateTransform(_offsetX, _offsetY));
         dc.PushTransform(new ScaleTransform(_zoom, _zoom));
         dc.DrawImage(_image, new Rect(0, 0, _image.PixelWidth, _image.PixelHeight));
@@ -163,6 +217,10 @@ public partial class SegmentationCanvasControl : System.Windows.Controls.UserCon
         DrawBrushCursor(dc);
         dc.Pop();
         dc.Pop();
+
+        // 在螢幕座標繪製銳利文字標籤、推論置信度分數與跟隨滑鼠的十字虛線準星
+        DrawRegionAnnotations(dc);
+        DrawCrosshair(dc);
     }
 
     private void DrawPreview(DrawingContext dc)
@@ -335,8 +393,97 @@ public partial class SegmentationCanvasControl : System.Windows.Controls.UserCon
             return;
         }
 
-        // 疊加層同時顯示智能標注預覽或半自動貼邊預覽（兩者都只是預覽，不會寫入正式標注）。
-        _overlay = RgbImageBufferConverter.BuildOverlay(_editor.Canvas, _editor.Document.Palette, OverlayOpacity, _editor.CombinedPreviewMask);
+        // 疊加層同時套用頂部圖層勾選開關、測試推論結果遮罩與智能／貼邊預覽。
+        _overlay = RgbImageBufferConverter.BuildOverlay(
+            _editor.Canvas,
+            _editor.Document.Palette,
+            OverlayOpacity,
+            _editor.CombinedPreviewMask,
+            LayerVisibility,
+            PredictionMask);
+
+        _cachedDefectComponents = ShowLabelNames && LayerVisibility.ShowDefect
+            ? ConnectedComponentEngine.Extract(
+                _editor.Canvas,
+                _editor.CurrentImageId,
+                _editor.CurrentViewId,
+                _editor.Document.Palette,
+                includeFocus: false,
+                includeIgnore: false)
+            : new List<AnnotationComponentInfo>();
+    }
+
+    private void DrawRegionAnnotations(DrawingContext dc)
+    {
+        if (_image is null)
+            return;
+
+        double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+
+        if (ShowLabelNames && LayerVisibility.ShowDefect && _cachedDefectComponents.Count > 0)
+        {
+            foreach (var comp in _cachedDefectComponents)
+            {
+                if (string.IsNullOrWhiteSpace(comp.ClassName))
+                    continue;
+                double sx = _offsetX + comp.X * _zoom;
+                double sy = _offsetY + comp.Y * _zoom - 18;
+                if (sy < 4) sy = _offsetY + comp.Y * _zoom + 2;
+                if (sx < -120 || sx > ActualWidth + 120 || sy < -30 || sy > ActualHeight + 30)
+                    continue;
+                DrawTagPill(dc, comp.ClassName, sx, sy, TagBgBrush, dpi);
+            }
+        }
+
+        if (ShowDefectScores && LayerVisibility.ShowPrediction && PredictionRegions is { Count: > 0 })
+        {
+            foreach (var region in PredictionRegions)
+            {
+                string label = $"得分 {region.Score:0.00}";
+                double sx = _offsetX + region.MinX * _zoom;
+                double sy = _offsetY + (region.MaxY + 1) * _zoom + 2;
+                if (sy > ActualHeight - 22) sy = _offsetY + region.MinY * _zoom - 18;
+                if (sx < -120 || sx > ActualWidth + 120 || sy < -30 || sy > ActualHeight + 30)
+                    continue;
+                DrawTagPill(dc, label, sx, sy, PredScoreBgBrush, dpi);
+            }
+        }
+    }
+
+    private static void DrawTagPill(DrawingContext dc, string text, double x, double y, Brush bg, double dpi)
+    {
+        var ft = new FormattedText(
+            text,
+            System.Globalization.CultureInfo.CurrentCulture,
+            FlowDirection.LeftToRight,
+            UiTypeface,
+            11,
+            TagTextBrush,
+            dpi);
+        var rect = new Rect(x, y, ft.Width + 8, ft.Height + 2);
+        dc.DrawRoundedRectangle(bg, null, rect, 3, 3);
+        dc.DrawText(ft, new Point(x + 4, y + 1));
+    }
+
+    private void DrawCrosshair(DrawingContext dc)
+    {
+        if (!_isPointerInImage || _image is null)
+            return;
+
+        double left = Math.Max(0, _offsetX);
+        double top = Math.Max(0, _offsetY);
+        double right = Math.Min(ActualWidth, _offsetX + _image.PixelWidth * _zoom);
+        double bottom = Math.Min(ActualHeight, _offsetY + _image.PixelHeight * _zoom);
+        if (right <= left || bottom <= top)
+            return;
+
+        double cx = Math.Clamp(_hoverScreenPos.X, left, right);
+        double cy = Math.Clamp(_hoverScreenPos.Y, top, bottom);
+
+        dc.DrawLine(CrosshairShadowPen, new Point(left, cy), new Point(right, cy));
+        dc.DrawLine(CrosshairShadowPen, new Point(cx, top), new Point(cx, bottom));
+        dc.DrawLine(CrosshairPen, new Point(left, cy), new Point(right, cy));
+        dc.DrawLine(CrosshairPen, new Point(cx, top), new Point(cx, bottom));
     }
 
     private void OnMouseWheel(object sender, MouseWheelEventArgs e)
@@ -344,9 +491,11 @@ public partial class SegmentationCanvasControl : System.Windows.Controls.UserCon
         var pos = e.GetPosition(this);
         var img = ScreenToImage(pos);
         var factor = e.Delta > 0 ? 1.15 : 1 / 1.15;
-        _zoom = Math.Clamp(_zoom * factor, 0.05, 32);
+        _zoom = Math.Clamp(_zoom * factor, 0.05, MaxZoom);
         _offsetX = pos.X - img.X * _zoom;
         _offsetY = pos.Y - img.Y * _zoom;
+        UpdateBitmapScalingMode();
+        ZoomChanged?.Invoke(_zoom);
         InvalidateVisual();
         e.Handled = true;
     }
@@ -441,7 +590,25 @@ public partial class SegmentationCanvasControl : System.Windows.Controls.UserCon
     private void OnMouseMove(object sender, MouseEventArgs e)
     {
         var pos = e.GetPosition(this);
+        _hoverScreenPos = pos;
+        var imgPt = ScreenToImage(pos);
+        bool inImage = _image is not null
+            && imgPt.X >= 0 && imgPt.Y >= 0
+            && imgPt.X < _image.PixelWidth && imgPt.Y < _image.PixelHeight;
+        _isPointerInImage = inImage;
         _hoverPixel = ToPixel(pos);
+
+        if (inImage && _editor?.CurrentImage is { } buf
+            && _hoverPixel.X >= 0 && _hoverPixel.X < buf.Width
+            && _hoverPixel.Y >= 0 && _hoverPixel.Y < buf.Height)
+        {
+            buf.GetPixel(_hoverPixel.X, _hoverPixel.Y, out byte r, out byte g, out byte b);
+            HoverPixelChanged?.Invoke(_hoverPixel, r, g, b, buf.IsGrayscale);
+        }
+        else
+        {
+            HoverPixelChanged?.Invoke(null, 0, 0, 0, false);
+        }
         if (_panning)
         {
             _offsetX += pos.X - _lastPan.X;

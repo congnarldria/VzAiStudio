@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>net472;net10.0</TargetFrameworks>
+    <LangVersion>12.0</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Prefer32Bit>false</Prefer32Bit>
+    <RootNamespace>VzAiStudio.Runtime</RootNamespace>
+    <AssemblyName>VzAiStudio.Runtime</AssemblyName>
+    <Product>VzAiStudio</Product>
+    <Description>VzAiStudio 原生 .NET Framework 4.7.2 / .NET 10 產線推論執行期 SDK：無 OpenMP 互搶、無綁核、無全域鎖的多 .vzmodel 並發排程器與 Batch 推論。</Description>
+    <Version>0.16.0</Version>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'net472'">
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
+  </ItemGroup>
+
+</Project>

@@ -250,7 +250,16 @@ public partial class MainWindow : Window
         _vm.RequestOpenJudgmentLibrary += OnOpenJudgmentLibrary;
         PreviewKeyDown += OnMainPreviewKeyDown;
         // 關閉主視窗時，若內嵌分割標注工作區仍開著，先把目前畫布標注寫回。
-        Closing += (_, _) => _embeddedSegmentation?.FlushPendingAnnotation();
+        _vm.RequestOpenAiGatewaySettings += () =>
+        {
+            var dlg = new AiGatewaySettingsDialog(_vm) { Owner = this };
+            dlg.ShowDialog();
+        };
+        Closing += (_, _) =>
+        {
+            _embeddedSegmentation?.FlushPendingAnnotation();
+            _vm.ShutdownAiGateway();
+        };
     }
 
     private void RefreshFlowCanvas()

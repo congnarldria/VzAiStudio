@@ -1,0 +1,312 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Converters;
+using Newtonsoft.Json.Serialization;
+
+namespace VzAiStudio.Runtime
+{
+    /// <summary>推論裝置選擇模式。</summary>
+    [JsonConverter(typeof(StringEnumConverter))]
+    public enum VzDeviceMode
+    {
+        /// <summary>自動偵測：有 CUDA 用 GPU，無顯卡自動回退 CPU（FP32）。</summary>
+        Auto = 0,
+        /// <summary>強制使用 CUDA GPU。</summary>
+        Cuda = 1,
+        /// <summary>強制使用 CPU（FP32）。</summary>
+        Cpu = 2
+    }
+
+    /// <summary>.vzmodel 流程階段類型。</summary>
+    [JsonConverter(typeof(StringEnumConverter))]
+    public enum VzPipelineStageKind
+    {
+        Segmentation = 0,
+        Crop = 1,
+        Detection = 2,
+        Classification = 3
+    }
+
+    /// <summary>推論執行期一般錯誤。</summary>
+    public class VzRuntimeException : InvalidOperationException
+    {
+        public VzRuntimeException(string message) : base(message) { }
+        public VzRuntimeException(string message, Exception innerException) : base(message, innerException) { }
+    }
+
+    /// <summary>嘗試修改 .vzmodel 唯讀結構參數時擲出。</summary>
+    public sealed class VzReadOnlyManifestException : VzRuntimeException
+    {
+        public VzReadOnlyManifestException(string message) : base(message) { }
+    }
+
+    /// <summary>類別規格。</summary>
+    public sealed class VzModelClassSpec
+    {
+        public int Id { get; set; }
+        public string Name { get; set; } = "";
+    }
+
+    /// <summary>訓練正規化常數（唯讀）。</summary>
+    public sealed class VzNormalizationConstants
+    {
+        public double[] Mean { get; set; } = new[] { 0.485, 0.456, 0.406 };
+        public double[] Std { get; set; } = new[] { 0.229, 0.224, 0.225 };
+
+        public VzNormalizationConstants Clone() => new VzNormalizationConstants
+        {
+            Mean = (double[])(Mean ?? new[] { 0.485, 0.456, 0.406 }).Clone(),
+            Std = (double[])(Std ?? new[] { 0.229, 0.224, 0.225 }).Clone()
+        };
+    }
+
+    /// <summary>流程階段定義。</summary>
+    public sealed class VzPipelineStageSpec
+    {
+        public string Id { get; set; } = "";
+        public VzPipelineStageKind Kind { get; set; } = VzPipelineStageKind.Segmentation;
+        public string Name { get; set; } = "";
+        public string WeightsFile { get; set; } = "";
+        public string Backbone { get; set; } = "";
+        public int InputChannels { get; set; }
+        public List<VzModelClassSpec> Classes { get; set; } = new List<VzModelClassSpec>();
+        public string CropClassName { get; set; } = "";
+        public int? CropClassId { get; set; }
+        public string SourceStageId { get; set; } = "";
+
+        public VzPipelineStageSpec Clone() => new VzPipelineStageSpec
+        {
+            Id = Id,
+            Kind = Kind,
+            Name = Name,
+            WeightsFile = WeightsFile,
+            Backbone = Backbone,
+            InputChannels = InputChannels,
+            Classes = Classes.Select(c => new VzModelClassSpec { Id = c.Id, Name = c.Name }).ToList(),
+            CropClassName = CropClassName,
+            CropClassId = CropClassId,
+            SourceStageId = SourceStageId
+        };
+    }
+
+    /// <summary>.vzmodel 內的 manifest.json（唯讀結構規格）。</summary>
+    public sealed class VzModelManifest
+    {
+        public const string FormatId = "vzmodel-pack";
+        public const int CurrentFormatVersion = 1;
+
+        public string Format { get; set; } = FormatId;
+        public int FormatVersion { get; set; } = CurrentFormatVersion;
+        public string Product { get; set; } = "VzAiStudio";
+        public string CompatibilityNote { get; set; } = "VzAiStudio 自有 .vzmodel 封裝格式，與第三方 .vfmodel 不相容。";
+        public DateTimeOffset CreatedUtc { get; set; } = DateTimeOffset.UtcNow;
+        public string Backbone { get; set; } = "StandardUNet";
+        public int InputChannels { get; set; } = 3;
+        public List<VzModelClassSpec> Classes { get; set; } = new List<VzModelClassSpec>();
+        public int ClassCount { get; set; }
+        public VzNormalizationConstants Normalization { get; set; } = new VzNormalizationConstants();
+        public int TrainInputWidth { get; set; } = 256;
+        public int TrainInputHeight { get; set; } = 256;
+        public List<VzPipelineStageSpec> Stages { get; set; } = new List<VzPipelineStageSpec>();
+
+        public VzModelManifest Clone() => new VzModelManifest
+        {
+            Format = Format,
+            FormatVersion = FormatVersion,
+            Product = Product,
+            CompatibilityNote = CompatibilityNote,
+            CreatedUtc = CreatedUtc,
+            Backbone = Backbone,
+            InputChannels = InputChannels,
+            Classes = Classes.Select(c => new VzModelClassSpec { Id = c.Id, Name = c.Name }).ToList(),
+            ClassCount = ClassCount,
+            Normalization = (Normalization ?? new VzNormalizationConstants()).Clone(),
+            TrainInputWidth = TrainInputWidth,
+            TrainInputHeight = TrainInputHeight,
+            Stages = Stages.Select(s => s.Clone()).ToList()
+        };
+    }
+
+    /// <summary>ROI 範圍。寬或高為 0 表示使用整張影像。</summary>
+    public sealed class VzRoiRect
+    {
+        public int X { get; set; }
+        public int Y { get; set; }
+        public int Width { get; set; }
+        public int Height { get; set; }
+
+        [JsonIgnore]
+        public bool Enabled => Width > 0 && Height > 0;
+
+        public VzRoiRect Clone() => new VzRoiRect { X = X, Y = Y, Width = Width, Height = Height };
+    }
+
+    /// <summary>.vzmodel 內的 runtime_config.json（產線可調參數）。</summary>
+    public sealed class VzRuntimeConfig
+    {
+        public VzDeviceMode DeviceMode { get; set; } = VzDeviceMode.Auto;
+        public int GpuIndex { get; set; }
+        public bool EnableFp16 { get; set; }
+        public bool FastDecisionMode { get; set; }
+        public int BatchSize { get; set; } = 1;
+        public int InputWidth { get; set; } = 256;
+        public int InputHeight { get; set; } = 256;
+        public int SplitW { get; set; } = 1;
+        public int SplitH { get; set; } = 1;
+        public int TileOverlap { get; set; }
+        public VzRoiRect Roi { get; set; } = new VzRoiRect();
+        public int MorphologyRadius { get; set; }
+        public bool MorphologyErodeFirst { get; set; } = true;
+        public bool FillHoles { get; set; }
+        public bool EnableRotationDeskew { get; set; }
+        public int CropPadding { get; set; }
+        public bool CropLargestComponentOnly { get; set; }
+
+        /// <summary>前景缺陷分數門檻（預設 0.5）。</summary>
+        public double ScoreThreshold { get; set; } = 0.5;
+
+        /// <summary>最小缺陷面積（像素，預設 1）。</summary>
+        public int MinDefectArea { get; set; } = 1;
+
+        /// <summary>若在 runtime_config.json 中出現且與 manifest 不符，將拒絕載入以保護唯讀結構。</summary>
+        public string? Backbone { get; set; }
+        public int? InputChannels { get; set; }
+        public int? ClassCount { get; set; }
+        public VzNormalizationConstants? Normalization { get; set; }
+
+        public VzRuntimeConfig Clone() => new VzRuntimeConfig
+        {
+            DeviceMode = DeviceMode,
+            GpuIndex = GpuIndex,
+            EnableFp16 = EnableFp16,
+            FastDecisionMode = FastDecisionMode,
+            BatchSize = BatchSize,
+            InputWidth = InputWidth,
+            InputHeight = InputHeight,
+            SplitW = SplitW,
+            SplitH = SplitH,
+            TileOverlap = TileOverlap,
+            Roi = (Roi ?? new VzRoiRect()).Clone(),
+            MorphologyRadius = MorphologyRadius,
+            MorphologyErodeFirst = MorphologyErodeFirst,
+            FillHoles = FillHoles,
+            EnableRotationDeskew = EnableRotationDeskew,
+            CropPadding = CropPadding,
+            CropLargestComponentOnly = CropLargestComponentOnly,
+            ScoreThreshold = ScoreThreshold,
+            MinDefectArea = MinDefectArea,
+            Backbone = Backbone,
+            InputChannels = InputChannels,
+            ClassCount = ClassCount,
+            Normalization = Normalization?.Clone()
+        };
+
+        public void Clamp()
+        {
+            BatchSize = Math.Max(1, Math.Min(64, BatchSize));
+            InputWidth = Math.Max(8, Math.Min(8192, InputWidth));
+            InputHeight = Math.Max(8, Math.Min(8192, InputHeight));
+            SplitW = Math.Max(1, Math.Min(64, SplitW));
+            SplitH = Math.Max(1, Math.Min(64, SplitH));
+            TileOverlap = Math.Max(0, TileOverlap);
+            MorphologyRadius = Math.Max(0, Math.Min(64, MorphologyRadius));
+            CropPadding = Math.Max(0, CropPadding);
+            GpuIndex = Math.Max(0, GpuIndex);
+            ScoreThreshold = Math.Max(0.01, Math.Min(0.99, ScoreThreshold));
+            MinDefectArea = Math.Max(1, MinDefectArea);
+            if (Roi == null) Roi = new VzRoiRect();
+        }
+    }
+
+    /// <summary>單一缺陷區域。</summary>
+    public sealed class VzDefectRegion
+    {
+        public int ClassId { get; set; }
+        public string ClassName { get; set; } = "";
+        public int AreaPixels { get; set; }
+        public double MaxProbability { get; set; }
+        public double MeanProbability { get; set; }
+        public int X { get; set; }
+        public int Y { get; set; }
+        public int Width { get; set; }
+        public int Height { get; set; }
+    }
+
+    /// <summary>單一階段耗時。</summary>
+    public sealed class VzStageTiming
+    {
+        public string StageId { get; set; } = "";
+        public string StageName { get; set; } = "";
+        public double ElapsedMs { get; set; }
+    }
+
+    /// <summary>單張影像推論結果。</summary>
+    public sealed class VzInspectionResult
+    {
+        public bool IsOk { get; set; } = true;
+        public string Decision => IsOk ? "OK" : "NG";
+        public double TotalElapsedMs { get; set; }
+        public double NativeElapsedMs { get; set; }
+        public VzDeviceMode ResolvedDevice { get; set; } = VzDeviceMode.Cpu;
+        public bool UsedFp16 { get; set; }
+        public bool ModelCacheHit { get; set; }
+        public string DeviceStatusMessage { get; set; } = "";
+        public List<VzDefectRegion> Defects { get; set; } = new List<VzDefectRegion>();
+        public List<VzStageTiming> StageTimings { get; set; } = new List<VzStageTiming>();
+        public string RawNativeJson { get; set; } = "";
+    }
+
+    /// <summary>原生裝置探測結果。</summary>
+    public sealed class VzNativeProbeResult
+    {
+        public bool DllLoaded { get; set; }
+        public bool HasLibTorch { get; set; }
+        public bool CudaAvailable { get; set; }
+        public bool NvCudaPresent { get; set; }
+        public bool LibTorchHasCuda { get; set; }
+        public int DeviceCount { get; set; }
+        public string DeviceName { get; set; } = "";
+        public string TorchVersion { get; set; } = "";
+        public double VramTotalMb { get; set; }
+        public double VramFreeMb { get; set; }
+        public string ResolvedDevice { get; set; } = "cpu";
+        public string Message { get; set; } = "";
+    }
+
+    /// <summary>.vzmodel JSON 序列化工具（與 VzAiStudio.Core 100% 相容）。</summary>
+    internal static class VzRuntimeJson
+    {
+        internal static readonly JsonSerializerSettings Settings = new JsonSerializerSettings
+        {
+            ContractResolver = new CamelCasePropertyNamesContractResolver(),
+            Formatting = Formatting.Indented,
+            NullValueHandling = NullValueHandling.Ignore,
+            MissingMemberHandling = MissingMemberHandling.Ignore
+        };
+
+        internal static string Serialize<T>(T value) => JsonConvert.SerializeObject(value, Settings);
+
+        internal static T Deserialize<T>(string json, string roleName)
+        {
+            if (string.IsNullOrWhiteSpace(json))
+                throw new VzRuntimeException($"{roleName} 為空白檔案，內容已損毀。");
+            try
+            {
+                var obj = JsonConvert.DeserializeObject<T>(json, Settings);
+                if (obj == null)
+                    throw new VzRuntimeException($"{roleName} 解析結果為空。");
+                return obj;
+            }
+            catch (VzRuntimeException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                throw new VzRuntimeException($"{roleName} JSON 解析失敗：{ex.Message}", ex);
+            }
+        }
+    }
+}

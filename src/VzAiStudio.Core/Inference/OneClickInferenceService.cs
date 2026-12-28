@@ -285,9 +285,10 @@ public sealed class OneClickInferenceService
         double elapsed = 0;
         foreach (var view in prepared.Views)
         {
+            var (ocrBytes, ocrCh) = view.Image.GetModelInput();
             last = _session.OcrTraining.Infer(
                 project.RootPath, node.Id, new OcrTrainConfig(), new OcrInferConfig(),
-                view.Image.Rgb, view.Image.Width, view.Image.Height, 3);
+                ocrBytes, view.Image.Width, view.Image.Height, ocrCh);
             if (!last.Success)
                 return last;
             if (!prepared.UsedUpstreamViews)
@@ -392,10 +393,13 @@ public sealed class OneClickInferenceService
             };
         }
 
+        var segMeta = _session.Training.TryLoadMeta(project.RootPath, node.Id);
+        int? targetSegCh = (string.Equals(segMeta?.ChannelMode, "Gray", StringComparison.OrdinalIgnoreCase) || string.Equals(segMeta?.ChannelMode, "Grayscale", StringComparison.OrdinalIgnoreCase)) ? 1 : null;
         if (!prepared.UsedUpstreamViews)
         {
             var full = prepared.Original;
-            return _session.Training.InferImage(project, node.Id, imageId, full.Rgb, full.Width, full.Height, 3, infer, writeProbCache: writeProbCache);
+            var (segBytes, segCh) = full.GetModelInput(targetSegCh);
+            return _session.Training.InferImage(project, node.Id, imageId, segBytes, full.Width, full.Height, segCh, infer, writeProbCache: writeProbCache);
         }
 
         var maps = new List<(ViewItem View, ProbabilityMap Map)>();
@@ -403,7 +407,8 @@ public sealed class OneClickInferenceService
         {
             // 先以視圖識別碼暫存，避免覆蓋原圖快取；全部成功後再合併映回原圖。
             var tempId = UpstreamViewResolver.MakeSampleId(imageId, view.ViewId) + "__oneclick";
-            var call = _session.Training.InferImage(project, node.Id, tempId, view.Image.Rgb, view.Image.Width, view.Image.Height, 3, infer, writeProbCache: writeProbCache);
+            var (segBytes, segCh) = view.Image.GetModelInput(targetSegCh);
+            var call = _session.Training.InferImage(project, node.Id, tempId, segBytes, view.Image.Width, view.Image.Height, segCh, infer, writeProbCache: writeProbCache);
             if (!call.Success)
             {
                 DeleteSegmentationTemp(project.RootPath, node.Id, prepared, imageId);
@@ -604,7 +609,7 @@ public sealed class OneClickInferenceService
             var full = prepared.Original;
             var scores = ElUnsupervisedSegEngine.InferScoreMap(
                 model,
-                new ElImageSample { ImageId = imageId, Image = full.Rgb, Width = full.Width, Height = full.Height, Channels = 3 },
+                new ElImageSample { ImageId = imageId, Image = full.ModelBytes, Width = full.Width, Height = full.Height, Channels = full.ModelChannels },
                 doc.Config.RegistrationError);
             sw.Stop();
             finalCache = new UnsupervisedScoreCache
@@ -625,7 +630,7 @@ public sealed class OneClickInferenceService
                     continue;
                 var scores = ElUnsupervisedSegEngine.InferScoreMap(
                     model,
-                    new ElImageSample { ImageId = view.CacheId, Image = view.Image.Rgb, Width = view.Image.Width, Height = view.Image.Height, Channels = 3 },
+                    new ElImageSample { ImageId = view.CacheId, Image = view.Image.ModelBytes, Width = view.Image.Width, Height = view.Image.Height, Channels = view.Image.ModelChannels },
                     doc.Config.RegistrationError);
                 maps.Add((view.View, new UnsupervisedScoreCache
                 {
@@ -687,7 +692,7 @@ public sealed class OneClickInferenceService
         {
             var r = ElClassificationEngine.Infer(
                 model,
-                new ElImageSample { ImageId = view.CacheId, Image = view.Image.Rgb, Width = view.Image.Width, Height = view.Image.Height, Channels = 3 },
+                new ElImageSample { ImageId = view.CacheId, Image = view.Image.ModelBytes, Width = view.Image.Width, Height = view.Image.Height, Channels = view.Image.ModelChannels },
                 doc.ScoreThreshold);
             if (chosen is null ||
                 (chosen.Accepted && !r.Accepted) ||
@@ -731,7 +736,7 @@ public sealed class OneClickInferenceService
         {
             var r = ElUnsupervisedClsEngine.Infer(
                 model,
-                new ElImageSample { ImageId = view.CacheId, Image = view.Image.Rgb, Width = view.Image.Width, Height = view.Image.Height, Channels = 3 },
+                new ElImageSample { ImageId = view.CacheId, Image = view.Image.ModelBytes, Width = view.Image.Width, Height = view.Image.Height, Channels = view.Image.ModelChannels },
                 doc.NgThreshold);
             if (chosen is null || r.Score > chosen.Score)
                 chosen = r;
@@ -771,7 +776,7 @@ public sealed class OneClickInferenceService
         {
             var r = ElAnomalyClsEngine.Infer(
                 model,
-                new ElImageSample { ImageId = view.CacheId, Image = view.Image.Rgb, Width = view.Image.Width, Height = view.Image.Height, Channels = 3 },
+                new ElImageSample { ImageId = view.CacheId, Image = view.Image.ModelBytes, Width = view.Image.Width, Height = view.Image.Height, Channels = view.Image.ModelChannels },
                 doc.Threshold);
             if (chosen is null || r.Score > chosen.Score)
                 chosen = r;

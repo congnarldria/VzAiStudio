@@ -21,7 +21,7 @@ public static class ViewImageCropper
             return source;
 
         var (rgb, outW, outH) = CropRgb(source.Rgb, source.Width, source.Height, 3, view);
-        return new RgbImageBuffer(outW, outH, rgb);
+        return new RgbImageBuffer(outW, outH, rgb, source.IsGrayscale);
     }
 
     /// <summary>

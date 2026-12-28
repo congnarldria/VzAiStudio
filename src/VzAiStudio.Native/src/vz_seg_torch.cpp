@@ -17,6 +17,7 @@
 #include <random>
 #include <limits>
 #include <list>
+#include <atomic>
 #include <mutex>
 #include <sstream>
 #include <string>
@@ -194,11 +195,20 @@ int default_cpu_threads() {
     return n == 0 ? 1 : static_cast<int>(n);
 }
 
+std::atomic<int> g_explicit_intra_threads{0};
+std::mutex g_cpu_threads_mutex;
+
 void apply_cpu_threads(int threads) {
-    if (threads <= 0)
-        threads = default_cpu_threads();
+    if (threads <= 0) {
+        int exp = g_explicit_intra_threads.load();
+        threads = exp > 0 ? exp : default_cpu_threads();
+    }
     threads = std::max(1, std::min(threads, 256));
-    at::set_num_threads(threads);
+    if (at::get_num_threads() != threads) {
+        std::lock_guard<std::mutex> lk(g_cpu_threads_mutex);
+        if (at::get_num_threads() != threads)
+            at::set_num_threads(threads);
+    }
 }
 
 DeviceChoice resolve_device(const std::string& mode_in, bool prefer_cuda, bool want_fp16, int cpu_threads) {
@@ -946,7 +956,7 @@ void update_ema_module(UNet& ema, UNet& src, double decay, int64_t step) {
 // 另外 train_segmentation 成功存檔後也會主動清除同一路徑的舊條目（雙重保險）。
 // 整個快取與同一個快取模型的 forward 都由 g_seg_model_cache_mutex 保護，避免多執行緒競態。
 // ---------------------------------------------------------------------------
-constexpr size_t kSegModelCacheCapacity = 8;
+constexpr size_t kSegModelCacheCapacity = 32;
 
 struct SegModelCacheEntry {
     std::string path_key;       // 正規化後的權重路徑（Windows 不分大小寫，統一轉小寫）
@@ -968,7 +978,13 @@ struct SegModelCacheEntry {
 
 std::mutex g_seg_model_cache_mutex;
 // 前端為最近使用（LRU）。
-std::list<SegModelCacheEntry> g_seg_model_cache;
+// 使用行程生命期常駐指標，避免 Windows 行程結束時 DllMain(DLL_PROCESS_DETACH)
+// 在 torch_cuda.dll 已先卸載後才解構 CUDA Tensor 造成 0xC0000409 異常。
+std::list<SegModelCacheEntry>& seg_model_cache_storage() {
+    static auto* cache = new std::list<SegModelCacheEntry>();
+    return *cache;
+}
+#define g_seg_model_cache (seg_model_cache_storage())
 
 // 取得正規化權重路徑鍵值；失敗時退回絕對路徑。
 std::string seg_weights_path_key(const std::string& weights) {
@@ -2538,6 +2554,8 @@ EngineResult infer_segmentation_batch(
         auto model = seg_model_cache_acquire_locked(
             cfg.weights, cfg.architecture, resolved_backbone, cfg.channel_mode, cfg.num_classes,
             choice.resolved, device, actual_fp16, effective_wm, model_cache_hit);
+        // 取得已融合且唯讀的 eval() 模型指標後立即釋放快取鎖，讓多模型／多相機可無鎖真正並發推論。
+        cache_lock.unlock();
 
         torch::NoGradGuard no_grad;
         torch::Tensor input;
@@ -3032,6 +3050,35 @@ EngineResult benchmark_inference_speed(const std::string& config_json) {
     result.code = 2;
     result.error = "不支援的速度預估模組：" + js.get_string("module", "") + "（目前支援 segment 與 detection）。";
     return result;
+}
+
+
+int set_cpu_threads(int intra_op, int inter_op) {
+    std::lock_guard<std::mutex> lk(g_cpu_threads_mutex);
+    if (intra_op > 0) {
+        int target = std::max(1, std::min(intra_op, 256));
+        g_explicit_intra_threads.store(target);
+        if (at::get_num_threads() != target)
+            at::set_num_threads(target);
+    } else if (intra_op == 0) {
+        g_explicit_intra_threads.store(0);
+    }
+    if (inter_op > 0) {
+        int target = std::max(1, std::min(inter_op, 64));
+        if (at::get_num_interop_threads() != target) {
+            try {
+                at::set_num_interop_threads(target);
+            } catch (...) {
+                // LibTorch 已開始 inter-op 並行工作後不允許修改 interop 執行緒數，安全忽略。
+            }
+        }
+    }
+    return 0;
+}
+
+void get_cpu_threads(int& intra_op, int& inter_op) {
+    intra_op = at::get_num_threads();
+    inter_op = at::get_num_interop_threads();
 }
 
 }  // namespace vz
