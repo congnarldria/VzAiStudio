@@ -421,7 +421,7 @@ internal sealed class SdkFlowPipeline
         NativeCallResult call;
         if (!targets.Any(t => t.View is not null))
         {
-            call = _segment.InferImage(project, node.Id, imageId, rgb, w, h, 3, infer, writeProbCache: _writeProbCache);
+            call = _segment.InferImage(project, node.Id, imageId, rgb, w, h, ch, infer, writeProbCache: _writeProbCache);
             if (!call.Success)
                 return SkipOrFail(node, call.Message);
         }
@@ -431,9 +431,9 @@ internal sealed class SdkFlowPipeline
             foreach (var target in targets)
             {
                 if (target.View is null) continue;
-                var (cropRgb, cw, chh) = ViewImageCropper.CropRgb(rgb, w, h, 3, target.View);
+                var (cropRgb, cw, chh) = ViewImageCropper.CropRgb(rgb, w, h, ch, target.View);
                 var tempId = UpstreamViewResolver.MakeSampleId(imageId, target.ViewId) + "__sdk";
-                var stepCall = _segment.InferImage(project, node.Id, tempId, cropRgb, cw, chh, 3, infer, writeProbCache: false);
+                var stepCall = _segment.InferImage(project, node.Id, tempId, cropRgb, cw, chh, ch, infer, writeProbCache: false);
                 if (!stepCall.Success)
                     return SkipOrFail(node, stepCall.Message);
                 var map = _segment.TryLoadPrediction(project.RootPath, node.Id, tempId);
@@ -544,9 +544,9 @@ internal sealed class SdkFlowPipeline
 
         foreach (var target in targets)
         {
-            var (cropRgb, cw, chh) = ViewImageCropper.CropRgb(rgb, w, h, 3, target.View);
+            var (cropRgb, cw, chh) = ViewImageCropper.CropRgb(rgb, w, h, ch, target.View);
             var cacheId = targets.Count == 1 ? imageId : UpstreamViewResolver.MakeSampleId(imageId, target.ViewId);
-            var call = _detection.InferImage(project, node.Id, cacheId, cropRgb, cw, chh, 3, infer);
+            var call = _detection.InferImage(project, node.Id, cacheId, cropRgb, cw, chh, ch, infer);
             if (!call.Success)
                 return SkipOrFail(node, call.Message);
             lastMsg = call.Message;
@@ -587,9 +587,9 @@ internal sealed class SdkFlowPipeline
 
         foreach (var target in targets)
         {
-            var (cropRgb, cw, chh) = ViewImageCropper.CropRgb(rgb, w, h, 3, target.View);
+            var (cropRgb, cw, chh) = ViewImageCropper.CropRgb(rgb, w, h, ch, target.View);
             var cacheId = targets.Count == 1 ? imageId : UpstreamViewResolver.MakeSampleId(imageId, target.ViewId);
-            var call = _classify.InferImage(project, node.Id, cacheId, cropRgb, cw, chh, 3, infer);
+            var call = _classify.InferImage(project, node.Id, cacheId, cropRgb, cw, chh, ch, infer);
             if (!call.Success)
                 return SkipOrFail(node, call.Message);
             lastMsg = call.Message;
@@ -616,7 +616,7 @@ internal sealed class SdkFlowPipeline
 
     private VzNodeResult RunLocation(OpenProjectState project, FlowNodeRecord node, string imageId, byte[] rgb, int w, int h, int ch, ComputeDeviceMode mode, int threads)
     {
-        var weights = Path.Combine(project.RootPath, StudioFormat.ModelsFolderName, node.Id, StudioFormat.LocationWeightsFileName);
+        var weights = BestCheckpointStore.ResolveInferWeights(Path.Combine(project.RootPath, StudioFormat.ModelsFolderName, node.Id), StudioFormat.LocationWeightsFileName);
         if (!File.Exists(weights))
             return Base(node, VzNodeStatus.Skipped, "尚未訓練定位／裝配模型，已略過且不產生假點。");
 
@@ -626,8 +626,8 @@ internal sealed class SdkFlowPipeline
 
         foreach (var target in targets)
         {
-            var (cropRgb, cw, chh) = ViewImageCropper.CropRgb(rgb, w, h, 3, target.View);
-            var call = _location.Infer(project.RootPath, node.Id, new LocationTrainConfig(), new LocationInferConfig { DeviceMode = mode, CpuThreads = threads }, cropRgb, cw, chh, 3);
+            var (cropRgb, cw, chh) = ViewImageCropper.CropRgb(rgb, w, h, ch, target.View);
+            var call = _location.Infer(project.RootPath, node.Id, new LocationTrainConfig(), new LocationInferConfig { DeviceMode = mode, CpuThreads = threads }, cropRgb, cw, chh, ch);
             if (!call.Success)
                 return SkipOrFail(node, call.Message);
             lastMsg = call.Message;
@@ -647,7 +647,33 @@ internal sealed class SdkFlowPipeline
         }
 
         result.ErrorOrNote = targets.Any(t => t.View is not null) ? $"{lastMsg}（已套用 {targets.Count} 個視圖）" : lastMsg;
-        result.NodeJudgment = result.Boxes.Count > 0 ? "OK" : "NG";
+        if (string.Equals(node.TypeId, "assembly-check", StringComparison.OrdinalIgnoreCase))
+        {
+            var points = result.Boxes.Select(b =>
+            {
+                byte classId = 1;
+                if (!string.IsNullOrWhiteSpace(b.ClassName) && b.ClassName.StartsWith("類別", StringComparison.Ordinal) &&
+                    byte.TryParse(b.ClassName.Substring(2), out var parsed))
+                    classId = parsed;
+                return new LocationPoint
+                {
+                    ClassId = classId,
+                    X = b.X,
+                    Y = b.Y,
+                    Width = b.Width,
+                    Height = b.Height,
+                    AngleDeg = b.AngleDeg,
+                    Score = b.Score
+                };
+            }).ToList();
+            var judge = AssemblyInferenceJudge.Judge(_assembly.LoadOrCreate(project, node.Id), points);
+            result.NodeJudgment = judge.Ok ? "OK" : "NG";
+            result.ErrorOrNote = string.IsNullOrWhiteSpace(result.ErrorOrNote) ? judge.Summary : result.ErrorOrNote + "；" + judge.Summary;
+        }
+        else
+        {
+            result.NodeJudgment = result.Boxes.Count > 0 ? "OK" : "NG";
+        }
         return result;
     }
 
@@ -663,8 +689,8 @@ internal sealed class SdkFlowPipeline
 
         foreach (var target in targets)
         {
-            var (cropRgb, cw, chh) = ViewImageCropper.CropRgb(rgb, w, h, 3, target.View);
-            var call = _ocr.Infer(project.RootPath, node.Id, new OcrTrainConfig(), new OcrInferConfig { DeviceMode = mode }, cropRgb, cw, chh, 3);
+            var (cropRgb, cw, chh) = ViewImageCropper.CropRgb(rgb, w, h, ch, target.View);
+            var call = _ocr.Infer(project.RootPath, node.Id, new OcrTrainConfig(), new OcrInferConfig { DeviceMode = mode }, cropRgb, cw, chh, ch);
             if (!call.Success)
                 return SkipOrFail(node, call.Message);
             lastMsg = call.Message;
@@ -706,9 +732,9 @@ internal sealed class SdkFlowPipeline
 
         foreach (var target in targets)
         {
-            var (cropRgb, cw, chh) = ViewImageCropper.CropRgb(rgb, w, h, 3, target.View);
+            var (cropRgb, cw, chh) = ViewImageCropper.CropRgb(rgb, w, h, ch, target.View);
             var cacheId = targets.Count == 1 ? imageId : UpstreamViewResolver.MakeSampleId(imageId, target.ViewId);
-            var call = _unsuperSeg.InferImage(project, node.Id, cacheId, cropRgb, cw, chh, 3, infer);
+            var call = _unsuperSeg.InferImage(project, node.Id, cacheId, cropRgb, cw, chh, ch, infer);
             if (!call.Success)
                 return SkipOrFail(node, call.Message);
             lastMsg = call.Message;
@@ -753,9 +779,9 @@ internal sealed class SdkFlowPipeline
 
         foreach (var target in targets)
         {
-            var (cropRgb, cw, chh) = ViewImageCropper.CropRgb(rgb, w, h, 3, target.View);
+            var (cropRgb, cw, chh) = ViewImageCropper.CropRgb(rgb, w, h, ch, target.View);
             var cacheId = targets.Count == 1 ? imageId : UpstreamViewResolver.MakeSampleId(imageId, target.ViewId);
-            var call = _unsuperCls.InferImage(project, node.Id, cacheId, cropRgb, cw, chh, 3, infer);
+            var call = _unsuperCls.InferImage(project, node.Id, cacheId, cropRgb, cw, chh, ch, infer);
             if (!call.Success)
                 return SkipOrFail(node, call.Message);
             lastMsg = call.Message;

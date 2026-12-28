@@ -160,6 +160,7 @@
                 <MenuItem Header="標注互轉" Command="{Binding AnnotationConvertCommand}" />
                 <MenuItem Header="Labelme／LabelImg 標注匯入" Command="{Binding ThirdPartyImportCommand}" />
                 <MenuItem Header="Labelme 標注匯出" Command="{Binding LabelmeExportCommand}" />
+                <MenuItem Header="批量標註匯入／匯出（Mask PNG／YOLO／COCO）" Command="{Binding AnnotationInterchangeCommand}" />
             </MenuItem>
 
             <MenuItem Header="訓練推理(_R)">

@@ -30,6 +30,7 @@ struct TrainConfig {
     std::string architecture = "Simple";
     std::string channel_mode = "Color";
     bool resume = false;
+    bool incremental = false;
     int epochs = 10;
     int batch_size = 4;
     int input_w = 64;
@@ -182,6 +183,7 @@ TrainConfig parse_train(const Json& js) {
     c.architecture = js.get_string("architecture", "Simple");
     c.channel_mode = js.get_string("channelMode", "Color");
     c.resume = js.get_bool("resume", false) || js.get_string("trainMode") == "Resume";
+    c.incremental = js.get_string("trainMode") == "Incremental";
     c.epochs = std::clamp(js.get_int("epochs", 10), 1, 20000);
     c.batch_size = std::clamp(js.get_int("batchSize", 4), 1, 512);
     c.input_w = std::clamp(js.get_int("inputWidth", 64), 32, 10240);
@@ -300,7 +302,12 @@ EngineResult train_unsuper_cls(
         convert_floating_dtype(*model, torch::kFloat32);
         torch::optim::Adam optimizer(model->parameters(), torch::optim::AdamOptions(1e-3));
         int start_epoch = 0;
-        if (cfg.resume) {
+        if (cfg.incremental && !cfg.resume) {
+            if (!fs::exists(utf8_to_path(cfg.weights_out))) {
+                result.code = 1; result.error = "找不到非監督分類預訓練權重：" + cfg.weights_out; return result;
+            }
+            load_module(model, cfg.weights_out, choice.device);
+        } else if (cfg.resume) {
             if (!fs::exists(utf8_to_path(cfg.weights_out)) || !fs::exists(utf8_to_path(cfg.optimizer_out))) {
                 result.code = 1; result.error = "找不到非監督分類續訓檢查點。"; return result;
             }

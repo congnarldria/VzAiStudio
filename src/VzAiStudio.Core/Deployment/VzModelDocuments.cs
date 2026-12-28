@@ -10,7 +10,28 @@ public enum VzPipelineStageKind
     Segmentation = 0,
 
     /// <summary>依上游遮罩裁切檢視小圖。</summary>
-    CropView = 1
+    CropView = 1,
+
+    /// <summary>目標檢測。</summary>
+    Detection = 2,
+
+    /// <summary>分類。</summary>
+    Classification = 3,
+
+    /// <summary>定位。</summary>
+    Location = 4,
+
+    /// <summary>字元辨識。</summary>
+    Ocr = 5,
+
+    /// <summary>裝配檢查。</summary>
+    AssemblyCheck = 6,
+
+    /// <summary>非監督異常檢測（非監督分類）。</summary>
+    UnsupervisedAnomaly = 7,
+
+    /// <summary>非監督分割。</summary>
+    UnsupervisedSegmentation = 8
 }
 
 /// <summary>正規化常數。屬於 manifest 唯讀結構。</summary>

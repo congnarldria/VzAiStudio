@@ -136,12 +136,18 @@ public sealed class OcrTrainConfig
     public int CpuThreads { get; set; }
     public Training.GeometryAugmentConfig Geometry { get; set; } = new();
     public Training.PreprocessAugmentConfig Preprocess { get; set; } = new();
+    /// <summary>跨模組預訓練微調權重（.vzmodel 或 .pt）。空白表示從頭訓練。</summary>
+    public string? PretrainedModelPath { get; set; }
+    /// <summary>微調學習率倍率（僅在指定 PretrainedModelPath 時套用）。</summary>
+    public double FineTuneLrScale { get; set; } = Training.PretrainedWeightsLoader.DefaultFineTuneLrScale;
 
     public void Clamp()
     {
         Epochs = Math.Clamp(Epochs, 1, 20000);
         BatchSize = Math.Clamp(BatchSize, 1, 512);
         MaxSide = Math.Clamp(MaxSide, 64, 30000);
+        PretrainedModelPath = string.IsNullOrWhiteSpace(PretrainedModelPath) ? null : PretrainedModelPath.Trim();
+        FineTuneLrScale = Training.PretrainedWeightsLoader.ClampFineTuneLrScale(FineTuneLrScale);
     }
 }
 

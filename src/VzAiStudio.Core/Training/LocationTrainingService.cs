@@ -44,17 +44,40 @@ public sealed class LocationTrainingService
         }
         var work = Path.Combine(dir, "train-cache");
         Directory.CreateDirectory(work);
-        var samplesJson = WriteSamples(work, samples);
-        int maxSide = config.AutoMaxSide ? 256 : config.MaxSide;
-        var json = BuildTrainJson(config, samples, maxSide, dir, device);
-        var result = _native.TrainLocation(json, samplesJson, dir, shouldStop, progress);
-        if (result.Success && NativeSegmentationBridge.DidSaveCheckpoint(result.Json))
+        var pretrained = PretrainedTrainSupport.PrepareIncremental(
+            config.TrainMode, config.PretrainedModelPath,
+            Path.Combine(dir, StudioFormat.LocationWeightsFileName), work);
+        if (!pretrained.Success)
+            return new NativeCallResult { Success = false, Message = pretrained.Message };
+        try
         {
-            Persist(dir, nodeId, config, result, device);
-            RecordChannelMode(dir, config);
+            var samplesJson = WriteSamples(work, samples);
+            int maxSide = config.AutoMaxSide ? 256 : config.MaxSide;
+            var json = BuildTrainJson(config, samples, maxSide, dir, device, pretrained.UsedPretrained);
+            var result = _native.TrainLocation(json, samplesJson, dir, shouldStop, progress);
+            if (result.Success && NativeSegmentationBridge.DidSaveCheckpoint(result.Json))
+            {
+                BestCheckpointStore.RetainAfterTrain(dir, StudioFormat.LocationWeightsFileName);
+                Persist(dir, nodeId, config, result, device);
+                RecordChannelMode(dir, config);
+                var split = LoadSplitOrDefault(project.RootPath, nodeId);
+                SaveSplit(project.RootPath, split);
+            }
+            return result;
         }
-        return result;
+        finally
+        {
+            PretrainedWeightsLoader.CleanupIfTemporary(pretrained.Resolution);
+        }
     }
+
+    /// <summary>讀取定位／裝配節點的訓練驗證切分。</summary>
+    public DatasetSplitDocument LoadSplitOrDefault(string projectRoot, string nodeId) =>
+        ModuleSplitStore.LoadOrDefault(NodeDir(projectRoot, nodeId), nodeId);
+
+    /// <summary>寫入定位／裝配節點的訓練驗證切分。</summary>
+    public void SaveSplit(string projectRoot, DatasetSplitDocument document) =>
+        ModuleSplitStore.Save(NodeDir(projectRoot, document.NodeId), document);
 
     public NativeCallResult Infer(string projectRoot, string nodeId, LocationTrainConfig train, LocationInferConfig infer, byte[] image, int width, int height, int channels)
     {
@@ -74,7 +97,7 @@ public sealed class LocationTrainingService
     public static string BuildInferConfigJson(string projectRoot, string nodeId, LocationTrainConfig train, LocationInferConfig infer, ComputeDeviceDecision device)
     {
         var nodeDir = NodeDir(projectRoot, nodeId);
-        var weights = Path.Combine(nodeDir, StudioFormat.LocationWeightsFileName);
+        var weights = BestCheckpointStore.ResolveInferWeights(nodeDir, StudioFormat.LocationWeightsFileName);
         var metaPath = Path.Combine(nodeDir, StudioFormat.ModelMetaFileName);
 
         string arch = train.NetworkKind == LocationNetworkKind.HighPrecision ? "HighPrecision" : "Fast";
@@ -172,7 +195,7 @@ public sealed class LocationTrainingService
     public static LocationPredictionCache ParseLocationCache(string imageId, string json)
     {
         var cache = new LocationPredictionCache { ImageId = imageId };
-        using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(json) ? "{}" : json);
+        using var doc = JsonDocument.Parse(SanitizeNativeJson(json));
         var root = doc.RootElement;
         if (root.ValueKind != JsonValueKind.Object)
             return cache;
@@ -228,7 +251,7 @@ public sealed class LocationTrainingService
 
     private static void Persist(string dir, string nodeId, LocationTrainConfig config, NativeCallResult result, ComputeDeviceDecision device)
     {
-        using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(result.Json) ? "{}" : result.Json);
+        using var doc = JsonDocument.Parse(SanitizeNativeJson(result.Json));
         var root = doc.RootElement;
         var curves = new List<TrainingCurvePoint>();
         if (root.TryGetProperty("curves", out var arr) && arr.ValueKind == JsonValueKind.Array)
@@ -289,14 +312,15 @@ public sealed class LocationTrainingService
         return sb.ToString();
     }
 
-    private static string BuildTrainJson(LocationTrainConfig config, IReadOnlyList<LocationTrainSample> samples, int maxSide, string dir, ComputeDeviceDecision device)
+    private static string BuildTrainJson(LocationTrainConfig config, IReadOnlyList<LocationTrainSample> samples, int maxSide, string dir, ComputeDeviceDecision device, bool usedPretrained = false)
     {
         int classes = Math.Max(1, samples.SelectMany(s => s.Points).Select(p => (int)p.ClassId).DefaultIfEmpty(1).Max());
         int epochs = config.TrainMode == TrainMode.Resume && config.ExtraEpochs > 0 ? config.ExtraEpochs : config.Epochs;
+        string trainMode = PretrainedTrainSupport.TrainModeName(config.TrainMode, usedPretrained);
         return $$"""
             {
               "architecture": "{{(config.NetworkKind == LocationNetworkKind.HighPrecision ? "HighPrecision" : "Fast")}}",
-              "trainMode": "{{config.TrainMode}}",
+              "trainMode": "{{trainMode}}",
               "resume": {{(config.TrainMode == TrainMode.Resume ? "true" : "false")}},
               "predictAngle": {{(config.PredictAngle ? "true" : "false")}},
               "predictSize": {{(config.PredictSize ? "true" : "false")}},
@@ -315,5 +339,21 @@ public sealed class LocationTrainingService
               "preprocess": { "lighting": {{config.Preprocess.Lighting.ToString(System.Globalization.CultureInfo.InvariantCulture)}} }
             }
             """;
+    }
+
+    /// <summary>把原生 JSON 中的 NaN／Infinity 換成 0，避免 System.Text.Json 解析失敗。</summary>
+    private static string SanitizeNativeJson(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+            return "{}";
+        return json
+            .Replace(": -nan", ": 0", StringComparison.OrdinalIgnoreCase)
+            .Replace(": nan", ": 0", StringComparison.OrdinalIgnoreCase)
+            .Replace(": -inf", ": 0", StringComparison.OrdinalIgnoreCase)
+            .Replace(": inf", ": 0", StringComparison.OrdinalIgnoreCase)
+            .Replace(":-nan", ":0", StringComparison.OrdinalIgnoreCase)
+            .Replace(":nan", ":0", StringComparison.OrdinalIgnoreCase)
+            .Replace(":-inf", ":0", StringComparison.OrdinalIgnoreCase)
+            .Replace(":inf", ":0", StringComparison.OrdinalIgnoreCase);
     }
 }

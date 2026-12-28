@@ -25,8 +25,15 @@ namespace VzAiStudio.Runtime
     {
         Segmentation = 0,
         Crop = 1,
+        /// <summary>與 Core 清單相容的裁切階段名稱。</summary>
+        CropView = 1,
         Detection = 2,
-        Classification = 3
+        Classification = 3,
+        Location = 4,
+        Ocr = 5,
+        AssemblyCheck = 6,
+        UnsupervisedAnomaly = 7,
+        UnsupervisedSegmentation = 8
     }
 
     /// <summary>推論執行期一般錯誤。</summary>

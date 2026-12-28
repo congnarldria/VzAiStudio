@@ -64,6 +64,7 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
     private bool _rotationAugment;
     private int _classId = 1;
     private string _className = "類別1";
+    private string _pretrainedModelPath = "";
     private readonly List<ScoreSample> _samples = [];
 
     public AnomalyWorkbenchViewModel(StudioSession session, string nodeId, string typeId)
@@ -85,6 +86,12 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
         SaveCommand = new RelayCommand(Save);
         BackCommand = new RelayCommand(() => RequestClose?.Invoke());
         OpenMaskCommand = new RelayCommand(() => RequestOpenMask?.Invoke());
+        BrowsePretrainedModelCommand = new RelayCommand(BrowsePretrainedModel);
+        ClearPretrainedModelCommand = new RelayCommand(() =>
+        {
+            PretrainedModelPath = "";
+            StatusText = "已清空預訓練模型起跑權重設定。";
+        });
         StatusText = HintOf(typeId);
         LoadModuleState();
     }
@@ -178,6 +185,18 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
     public ICommand MarkOkCommand { get; }
     public ICommand MarkNgCommand { get; }
     public ICommand TrainCommand { get; }
+    public ICommand BrowsePretrainedModelCommand { get; }
+    public ICommand ClearPretrainedModelCommand { get; }
+    public string PretrainedModelPath
+    {
+        get => _pretrainedModelPath;
+        set
+        {
+            if (SetProperty(ref _pretrainedModelPath, value ?? ""))
+                OnPropertyChanged(nameof(HasPretrainedModel));
+        }
+    }
+    public bool HasPretrainedModel => !string.IsNullOrWhiteSpace(_pretrainedModelPath);
     public ICommand InferCommand { get; }
     public ICommand RecalcCommand { get; }
     public ICommand SuggestCommand { get; }
@@ -308,6 +327,21 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
         }
     }
 
+    private void BrowsePretrainedModel()
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "選擇既有已訓練模型或權重作為微調起跑權重",
+            Filter = "預訓練模型 (*.vzmodel;*.pt)|*.vzmodel;*.pt|封裝產線模型 (*.vzmodel)|*.vzmodel|LibTorch 權重檔 (*.pt)|*.pt|所有檔案 (*.*)|*.*",
+            CheckFileExists = true
+        };
+        if (dlg.ShowDialog() == true)
+        {
+            PretrainedModelPath = dlg.FileName;
+            StatusText = $"已選取微調起跑權重：{System.IO.Path.GetFileName(dlg.FileName)}。";
+        }
+    }
+
     private void TrainDeep()
     {
         var project = _session.ActiveProject!;
@@ -328,7 +362,8 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
                 TrainMode = ResumeTrain ? TrainMode.Resume : TrainMode.Regular,
                 ExtraEpochs = ExtraEpochs,
                 Geometry = BuildGeometry(),
-                Preprocess = BuildPreprocess()
+                Preprocess = BuildPreprocess(),
+                PretrainedModelPath = string.IsNullOrWhiteSpace(PretrainedModelPath) ? null : PretrainedModelPath.Trim()
             };
             var result = _session.UnsuperSegTraining.Train(project, _nodeId, cfg, samples, trainIds);
             StatusText = result.Success ? "非監督分割訓練完成。" : result.Message;
@@ -346,7 +381,8 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
                 TrainMode = ResumeTrain ? TrainMode.Resume : TrainMode.Regular,
                 ExtraEpochs = ExtraEpochs,
                 Geometry = BuildGeometry(),
-                Preprocess = BuildPreprocess()
+                Preprocess = BuildPreprocess(),
+                PretrainedModelPath = string.IsNullOrWhiteSpace(PretrainedModelPath) ? null : PretrainedModelPath.Trim()
             };
             var result = _session.UnsuperClsTraining.Train(project, _nodeId, cfg, samples, trainIds);
             StatusText = result.Success ? "非監督分類訓練完成。" : result.Message;

@@ -37,6 +37,7 @@ struct TrainConfig {
     std::string architecture = "Simple";
     std::string channel_mode = "Color";
     bool resume = false;
+    bool incremental = false;
     bool logic_defect = false;
     bool tile_train = false;
     int epochs = 10;
@@ -760,6 +761,7 @@ TrainConfig parse_train(const Json& j) {
     c.architecture = canonical_architecture(j.get_string("architecture", "Simple"));
     c.channel_mode = j.get_string("channelMode", "Color");
     c.resume = j.get_bool("resume", false) || j.get_string("trainMode") == "Resume";
+    c.incremental = j.get_string("trainMode") == "Incremental";
     c.logic_defect = j.get_bool("logicDefect", false);
     c.tile_train = j.get_bool("tileTrain", false);
     c.epochs = std::clamp(j.get_int("epochs", 10), 1, 20000);
@@ -927,7 +929,13 @@ EngineResult train_unsuper_seg(
         }
 
         int start_epoch = 0;
-        if (cfg.resume) {
+        if (cfg.incremental && !cfg.resume) {
+            if (!fs::exists(utf8_to_path(cfg.weights_out))) {
+                result.code = 1; result.error = "找不到非監督分割預訓練權重：" + cfg.weights_out; return result;
+            }
+            if (use_draem) load_module(draem_model, cfg.weights_out, choice.device);
+            else load_module(ae_model, cfg.weights_out, choice.device);
+        } else if (cfg.resume) {
             if (!fs::exists(utf8_to_path(cfg.weights_out)) || !fs::exists(utf8_to_path(cfg.optimizer_out))) {
                 result.code = 1; result.error = "找不到非監督分割續訓檢查點。"; return result;
             }

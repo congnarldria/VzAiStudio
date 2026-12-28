@@ -27,6 +27,12 @@
                 <TextBlock Text="裝置 0/1/2" VerticalAlignment="Center" Margin="0,0,6,6" /><TextBox Width="40" Text="{Binding DeviceModeIndex}" Margin="0,0,12,6" />
                 <TextBlock Text="極性 0/1/2" VerticalAlignment="Center" Margin="0,0,6,6" /><TextBox Width="40" Text="{Binding PolarityIndex}" Margin="0,0,12,6" />
             </WrapPanel>
+            <TextBlock Text="預訓練權重微調（載入既有 .vzmodel／.pt）" FontWeight="SemiBold" Margin="0,4,0,4" />
+            <DockPanel Margin="0,0,0,8">
+                <Button DockPanel.Dock="Right" Content="清空" Style="{StaticResource SubtleButtonStyle}" Command="{Binding ClearPretrainedModelCommand}" Padding="8,2" Margin="4,0,0,0" />
+                <Button DockPanel.Dock="Right" Content="瀏覽..." Style="{StaticResource SubtleButtonStyle}" Command="{Binding BrowsePretrainedModelCommand}" Padding="8,2" Margin="4,0,0,0" />
+                <TextBox Text="{Binding PretrainedModelPath, UpdateSourceTrigger=PropertyChanged}" />
+            </DockPanel>
             <WrapPanel Margin="0,8,0,8">
                 <Button Content="開始訓練" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding StartTrainCommand}" Margin="0,0,6,6" />
                 <Button Content="中斷續訓" Style="{StaticResource SubtleButtonStyle}" Command="{Binding ResumeTrainCommand}" Margin="0,0,6,6" />

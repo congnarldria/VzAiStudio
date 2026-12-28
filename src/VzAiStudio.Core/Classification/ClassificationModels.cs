@@ -68,6 +68,10 @@ public sealed class ClassificationTrainConfig
     public Training.ComputeDeviceMode DeviceMode { get; set; } = Training.ComputeDeviceMode.Auto;
     public int CpuThreads { get; set; }
     public int Seed { get; set; }
+    /// <summary>跨模組預訓練微調權重（.vzmodel 或 .pt）。空白表示從頭訓練。</summary>
+    public string? PretrainedModelPath { get; set; }
+    /// <summary>微調學習率倍率（僅在指定 PretrainedModelPath 時套用）。</summary>
+    public double FineTuneLrScale { get; set; } = Training.PretrainedWeightsLoader.DefaultFineTuneLrScale;
 
     public void Clamp()
     {
@@ -87,6 +91,8 @@ public sealed class ClassificationTrainConfig
         if (ChannelMode == Training.ChannelMode.Grayscale)
             Preprocess.ColorFilter = 0;
         CpuThreads = CpuThreads <= 0 ? 0 : Math.Clamp(CpuThreads, 1, 256);
+        PretrainedModelPath = string.IsNullOrWhiteSpace(PretrainedModelPath) ? null : PretrainedModelPath.Trim();
+        FineTuneLrScale = Training.PretrainedWeightsLoader.ClampFineTuneLrScale(FineTuneLrScale);
     }
 }
 

@@ -124,6 +124,24 @@ public sealed class DetectionTrainingViewModel : ViewModelBase
     public int DeviceModeIndex { get => (int)_train.DeviceMode; set { _train.DeviceMode = (ComputeDeviceMode)Math.Clamp(value, 0, 2); _infer.DeviceMode = _train.DeviceMode; OnPropertyChanged(); } }
     public int CpuThreads { get => _train.CpuThreads; set { _train.CpuThreads = value; _infer.CpuThreads = value; OnPropertyChanged(); } }
     public bool ChannelGray { get => _train.ChannelMode == ChannelMode.Grayscale; set { _train.ChannelMode = value ? ChannelMode.Grayscale : ChannelMode.Color; OnPropertyChanged(); } }
+    public string PretrainedModelPath
+    {
+        get => _train.PretrainedModelPath ?? "";
+        set
+        {
+            _train.PretrainedModelPath = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(HasPretrainedModel));
+        }
+    }
+    public bool HasPretrainedModel => !string.IsNullOrWhiteSpace(_train.PretrainedModelPath);
+    public double FineTuneLrScale
+    {
+        get => _train.FineTuneLrScale;
+        set { _train.FineTuneLrScale = PretrainedWeightsLoader.ClampFineTuneLrScale(value); OnPropertyChanged(); }
+    }
+    public ICommand BrowsePretrainedModelCommand { get; private set; } = null!;
+    public ICommand ClearPretrainedModelCommand { get; private set; } = null!;
     public bool HighPrecision { get => _train.HighPrecision; set { _train.HighPrecision = value; OnPropertyChanged(); NotifyModelUiChanged(); } }
     public int SpeedPresetIndex
     {
@@ -196,9 +214,30 @@ public sealed class DetectionTrainingViewModel : ViewModelBase
         JumpHint = $"已篩選：人工「{item.GroundTruth}」／推理「{item.Prediction}」，共 {item.ImageIds.Count} 張。";
     }
 
+    private void BrowsePretrainedModel()
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "選擇既有已訓練模型或權重作為微調起跑權重",
+            Filter = "預訓練模型 (*.vzmodel;*.pt)|*.vzmodel;*.pt|封裝產線模型 (*.vzmodel)|*.vzmodel|LibTorch 權重檔 (*.pt)|*.pt|所有檔案 (*.*)|*.*",
+            CheckFileExists = true
+        };
+        if (dlg.ShowDialog() == true)
+        {
+            PretrainedModelPath = dlg.FileName;
+            StatusText = $"已選取微調起跑權重：{Path.GetFileName(dlg.FileName)}。";
+        }
+    }
+
     private void BindCommands()
     {
         ProbeCommand = new RelayCommand(RefreshDevice);
+        BrowsePretrainedModelCommand = new RelayCommand(BrowsePretrainedModel);
+        ClearPretrainedModelCommand = new RelayCommand(() =>
+        {
+            PretrainedModelPath = "";
+            StatusText = "已清空預訓練模型起跑權重設定。";
+        });
         SplitRatioCommand = new RelayCommand(() => ApplySplit(false));
         SplitCountCommand = new RelayCommand(() => ApplySplit(true));
         RecommendCommand = new RelayCommand(Recommend);

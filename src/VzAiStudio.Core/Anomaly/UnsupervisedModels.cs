@@ -45,6 +45,10 @@ public sealed class UnsupervisedSegTrainConfig
     public int Seed { get; set; }
     public GeometryAugmentConfig Geometry { get; set; } = new();
     public PreprocessAugmentConfig Preprocess { get; set; } = new();
+    /// <summary>跨模組預訓練微調權重（.vzmodel 或 .pt）。空白表示從頭訓練。</summary>
+    public string? PretrainedModelPath { get; set; }
+    /// <summary>微調學習率倍率（僅在指定 PretrainedModelPath 時套用）。</summary>
+    public double FineTuneLrScale { get; set; } = PretrainedWeightsLoader.DefaultFineTuneLrScale;
 
     public void Clamp()
     {
@@ -55,6 +59,8 @@ public sealed class UnsupervisedSegTrainConfig
         InputHeight = Math.Clamp(InputHeight, 32, 10240);
         CpuThreads = Math.Clamp(CpuThreads, 0, 256);
         ExtraEpochs = Math.Clamp(ExtraEpochs, 0, 20000);
+        PretrainedModelPath = string.IsNullOrWhiteSpace(PretrainedModelPath) ? null : PretrainedModelPath.Trim();
+        FineTuneLrScale = PretrainedWeightsLoader.ClampFineTuneLrScale(FineTuneLrScale);
     }
 }
 
@@ -110,6 +116,10 @@ public sealed class UnsupervisedClsTrainConfig
     public int Seed { get; set; }
     public GeometryAugmentConfig Geometry { get; set; } = new();
     public PreprocessAugmentConfig Preprocess { get; set; } = new();
+    /// <summary>跨模組預訓練微調權重（.vzmodel 或 .pt）。空白表示從頭訓練。</summary>
+    public string? PretrainedModelPath { get; set; }
+    /// <summary>微調學習率倍率（僅在指定 PretrainedModelPath 時套用）。</summary>
+    public double FineTuneLrScale { get; set; } = PretrainedWeightsLoader.DefaultFineTuneLrScale;
 
     public void Clamp()
     {
@@ -119,6 +129,8 @@ public sealed class UnsupervisedClsTrainConfig
         InputHeight = Math.Clamp(InputHeight, 32, 10240);
         CpuThreads = Math.Clamp(CpuThreads, 0, 256);
         ExtraEpochs = Math.Clamp(ExtraEpochs, 0, 20000);
+        PretrainedModelPath = string.IsNullOrWhiteSpace(PretrainedModelPath) ? null : PretrainedModelPath.Trim();
+        FineTuneLrScale = PretrainedWeightsLoader.ClampFineTuneLrScale(FineTuneLrScale);
     }
 }
 

@@ -44,11 +44,18 @@ public sealed class NativeVzStageInferenceBackend : IVzStageInferenceBackend
             };
         }
 
+        // 灰階模型以 1 通道直通；只有彩色模型才展開成 3 通道。
+        int declared = request.Stage.InputChannels > 0 ? request.Stage.InputChannels : request.Manifest.InputChannels;
+        bool gray = declared == 1 || request.Image.Channels == 1;
+        int channels = gray ? 1 : 3;
         var rgb = request.Image.ToRgb();
+        byte[] pixels = gray
+            ? (request.Image.Channels == 1 ? request.Image.Pixels : rgb.ToGrayscaleBytes())
+            : rgb.Rgb;
         int classes = Math.Max(1, request.Manifest.ClassCount);
         var scores = new float[classes * rgb.Width * rgb.Height];
         string json = BuildInferJson(request);
-        var call = _native.Infer(json, rgb.Rgb, rgb.Width, rgb.Height, 3, scores);
+        var call = _native.Infer(json, pixels, rgb.Width, rgb.Height, channels, scores);
         if (!call.Success)
         {
             return new VzStageInferenceOutput

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using Newtonsoft.Json.Linq;
@@ -17,7 +18,15 @@ namespace VzAiStudio.Runtime
 
         private static readonly object InitGate = new object();
         private static bool _dllSearchInitialized;
+#if NETCOREAPP
+        private static bool _resolverSet;
+#endif
         private static string? _preferredNativeDirectory;
+
+        static VzNativeBridge()
+        {
+            EnsureDllImportResolver();
+        }
 
         /// <summary>指定原生 VzAiStudio.Native.dll 與 LibTorch 搜尋目錄（可選）。</summary>
         public static string? PreferredNativeDirectory
@@ -83,47 +92,68 @@ namespace VzAiStudio.Runtime
                     dirs.Add(torchLibDir);
                 }
 
-                // 透過 SetDllDirectoryW 與 PATH 補齊 LibTorch 相依目錄（不呼叫 SetDefaultDllDirectories 以免關閉 PATH 搜尋）。
-                try
+                if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
                 {
-                    if (!string.IsNullOrEmpty(torchLibDir))
-                        SetDllDirectoryW(torchLibDir!);
-                }
-                catch { }
+                    // 透過 SetDllDirectoryW 與 PATH 補齊 LibTorch 相依目錄（不呼叫 SetDefaultDllDirectories 以免關閉 PATH 搜尋）。
+                    try
+                    {
+                        if (!string.IsNullOrEmpty(torchLibDir))
+                            SetDllDirectoryW(torchLibDir!);
+                    }
+                    catch { }
 
-                try
-                {
-                    string currentPath = Environment.GetEnvironmentVariable("PATH") ?? "";
-                    var toPrepend = new List<string>();
+                    try
+                    {
+                        string currentPath = Environment.GetEnvironmentVariable("PATH") ?? "";
+                        var toPrepend = new List<string>();
+                        foreach (var d in dirs)
+                        {
+                            if (currentPath.IndexOf(d, StringComparison.OrdinalIgnoreCase) < 0)
+                                toPrepend.Add(d);
+                        }
+                        if (toPrepend.Count > 0)
+                            Environment.SetEnvironmentVariable("PATH", string.Join(";", toPrepend) + ";" + currentPath);
+                    }
+                    catch { }
+
+                    // 先預載 LibTorch 核心相依（c10.dll / torch_cpu.dll），確保 .NET Framework 4.7.2 行程不因相依搜尋順序失敗。
+                    if (!string.IsNullOrEmpty(torchLibDir))
+                    {
+                        string c10 = Path.Combine(torchLibDir!, "c10.dll");
+                        if (File.Exists(c10)) LoadLibraryW(c10);
+                        string tcpu = Path.Combine(torchLibDir!, "torch_cpu.dll");
+                        if (File.Exists(tcpu)) LoadLibraryW(tcpu);
+                    }
+
+                    // 優先從已知目錄預載 VzAiStudio.Native.dll
                     foreach (var d in dirs)
                     {
-                        if (currentPath.IndexOf(d, StringComparison.OrdinalIgnoreCase) < 0)
-                            toPrepend.Add(d);
+                        string candidate = Path.Combine(d, DllName);
+                        if (File.Exists(candidate))
+                        {
+                            IntPtr handle = LoadLibraryW(candidate);
+                            if (handle != IntPtr.Zero)
+                                break;
+                        }
                     }
-                    if (toPrepend.Count > 0)
-                        Environment.SetEnvironmentVariable("PATH", string.Join(";", toPrepend) + ";" + currentPath);
                 }
-                catch { }
-
-                // 先預載 LibTorch 核心相依（c10.dll / torch_cpu.dll），確保 .NET Framework 4.7.2 行程不因相依搜尋順序失敗。
-                if (!string.IsNullOrEmpty(torchLibDir))
+                else
                 {
-                    string c10 = Path.Combine(torchLibDir!, "c10.dll");
-                    if (File.Exists(c10)) LoadLibraryW(c10);
-                    string tcpu = Path.Combine(torchLibDir!, "torch_cpu.dll");
-                    if (File.Exists(tcpu)) LoadLibraryW(tcpu);
-                }
-
-                // 優先從已知目錄預載 VzAiStudio.Native.dll
-                foreach (var d in dirs)
-                {
-                    string candidate = Path.Combine(d, DllName);
-                    if (File.Exists(candidate))
+                    // Linux：把 LibTorch lib 目錄加入 LD_LIBRARY_PATH，並以解析器載入 VzAiStudio.Native.so。
+                    try
                     {
-                        IntPtr handle = LoadLibraryW(candidate);
-                        if (handle != IntPtr.Zero)
-                            break;
+                        string current = Environment.GetEnvironmentVariable("LD_LIBRARY_PATH") ?? "";
+                        var prepend = new List<string>();
+                        foreach (var d in dirs)
+                        {
+                            if (current.IndexOf(d, StringComparison.Ordinal) < 0)
+                                prepend.Add(d);
+                        }
+                        if (prepend.Count > 0)
+                            Environment.SetEnvironmentVariable("LD_LIBRARY_PATH", string.Join(":", prepend) + (string.IsNullOrEmpty(current) ? "" : ":" + current));
                     }
+                    catch { }
+                    EnsureDllImportResolver();
                 }
 
                 _dllSearchInitialized = true;
@@ -257,6 +287,156 @@ namespace VzAiStudio.Runtime
                     Marshal.FreeHGlobal(cfgPtr);
             }
         }
+
+        /// <summary>呼叫原生檢測推論。</summary>
+        public static string InferDetection(string configJson, byte[] image, int width, int height, int channels) =>
+            CallImageJson(configJson, image, width, height, channels, vz_infer_detection, "檢測");
+
+        /// <summary>呼叫原生分類推論。</summary>
+        public static string InferClassification(string configJson, byte[] image, int width, int height, int channels, float[] cam)
+        {
+            EnsureNativeLoaded();
+            IntPtr cfgPtr = StringToUtf8Ptr(configJson);
+            try
+            {
+                int rc = vz_infer_classification(cfgPtr, image, width, height, channels, cam, cam.Length, out IntPtr outJsonPtr);
+                string json = PtrToUtf8StringAndFree(outJsonPtr);
+                if (rc != 0)
+                    throw new VzRuntimeException(ReadLastError() ?? $"原生分類推論失敗（代碼 {rc}）。");
+                return json;
+            }
+            finally
+            {
+                if (cfgPtr != IntPtr.Zero)
+                    Marshal.FreeHGlobal(cfgPtr);
+            }
+        }
+
+        /// <summary>呼叫原生定位推論。</summary>
+        public static string InferLocation(string configJson, byte[] image, int width, int height, int channels) =>
+            CallImageJson(configJson, image, width, height, channels, vz_infer_location, "定位");
+
+        /// <summary>呼叫原生 OCR 推論。</summary>
+        public static string InferOcr(string configJson, byte[] image, int width, int height, int channels) =>
+            CallImageJson(configJson, image, width, height, channels, vz_infer_ocr, "OCR");
+
+        /// <summary>呼叫原生非監督分割推論。</summary>
+        public static string InferUnsuperSeg(string configJson, byte[] image, int width, int height, int channels, float[] scores)
+        {
+            EnsureNativeLoaded();
+            IntPtr cfgPtr = StringToUtf8Ptr(configJson);
+            try
+            {
+                int rc = vz_infer_unsuper_seg(cfgPtr, image, width, height, channels, scores, scores.Length, out IntPtr outJsonPtr);
+                string json = PtrToUtf8StringAndFree(outJsonPtr);
+                if (rc != 0)
+                    throw new VzRuntimeException(ReadLastError() ?? $"原生非監督分割推論失敗（代碼 {rc}）。");
+                return json;
+            }
+            finally
+            {
+                if (cfgPtr != IntPtr.Zero)
+                    Marshal.FreeHGlobal(cfgPtr);
+            }
+        }
+
+        /// <summary>呼叫原生非監督分類推論。</summary>
+        public static string InferUnsuperCls(string configJson, byte[] image, int width, int height, int channels, float[] scores)
+        {
+            EnsureNativeLoaded();
+            IntPtr cfgPtr = StringToUtf8Ptr(configJson);
+            try
+            {
+                int rc = vz_infer_unsuper_cls(cfgPtr, image, width, height, channels, scores, scores.Length, out IntPtr outJsonPtr);
+                string json = PtrToUtf8StringAndFree(outJsonPtr);
+                if (rc != 0)
+                    throw new VzRuntimeException(ReadLastError() ?? $"原生非監督分類推論失敗（代碼 {rc}）。");
+                return json;
+            }
+            finally
+            {
+                if (cfgPtr != IntPtr.Zero)
+                    Marshal.FreeHGlobal(cfgPtr);
+            }
+        }
+
+        private delegate int ImageJsonFn(IntPtr configJson, byte[] image, int width, int height, int channels, out IntPtr outJson);
+
+        private static string CallImageJson(string configJson, byte[] image, int width, int height, int channels, ImageJsonFn fn, string moduleName)
+        {
+            EnsureNativeLoaded();
+            IntPtr cfgPtr = StringToUtf8Ptr(configJson);
+            try
+            {
+                int rc = fn(cfgPtr, image, width, height, channels, out IntPtr outJsonPtr);
+                string json = PtrToUtf8StringAndFree(outJsonPtr);
+                if (rc != 0)
+                    throw new VzRuntimeException(ReadLastError() ?? $"原生{moduleName}推論失敗（代碼 {rc}）。");
+                return json;
+            }
+            finally
+            {
+                if (cfgPtr != IntPtr.Zero)
+                    Marshal.FreeHGlobal(cfgPtr);
+            }
+        }
+
+        private static void EnsureDllImportResolver()
+        {
+#if NETCOREAPP
+            if (_resolverSet)
+                return;
+            lock (InitGate)
+            {
+                if (_resolverSet)
+                    return;
+                NativeLibrary.SetDllImportResolver(typeof(VzNativeBridge).Assembly, ResolveNativeLibrary);
+                _resolverSet = true;
+            }
+#endif
+        }
+
+#if NETCOREAPP
+        private static IntPtr ResolveNativeLibrary(string libraryName, Assembly assembly, DllImportSearchPath? searchPath)
+        {
+            if (!string.Equals(libraryName, DllName, StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(libraryName, "VzAiStudio.Native", StringComparison.OrdinalIgnoreCase))
+                return IntPtr.Zero;
+
+            foreach (var candidate in CandidateNativePaths())
+            {
+                if (File.Exists(candidate) && NativeLibrary.TryLoad(candidate, out var handle))
+                    return handle;
+            }
+
+            return IntPtr.Zero;
+        }
+
+        private static IEnumerable<string> CandidateNativePaths()
+        {
+            var names = RuntimeInformation.IsOSPlatform(OSPlatform.Windows)
+                ? new[] { "VzAiStudio.Native.dll" }
+                : new[] { "VzAiStudio.Native.so", "libVzAiStudio.Native.so" };
+            var dirs = new List<string>();
+            if (!string.IsNullOrWhiteSpace(_preferredNativeDirectory))
+                dirs.Add(_preferredNativeDirectory!);
+            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            if (!string.IsNullOrWhiteSpace(baseDir))
+                dirs.Add(baseDir);
+            string? env = Environment.GetEnvironmentVariable("VZ_LIBTORCH_DIR");
+            if (!string.IsNullOrWhiteSpace(env))
+            {
+                dirs.Add(env!);
+                dirs.Add(Path.Combine(env!, "lib"));
+            }
+
+            foreach (var dir in dirs)
+            {
+                foreach (var name in names)
+                    yield return Path.Combine(dir, name);
+            }
+        }
+#endif
 
         /// <summary>呼叫原生真實模型前向速度基準測試（不落盤）。</summary>
         public static string BenchmarkInferenceSpeed(string configJson)
@@ -397,5 +577,29 @@ namespace VzAiStudio.Runtime
             int height,
             int channels,
             out IntPtr outJson);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int vz_infer_detection(
+            IntPtr configJson, byte[] image, int width, int height, int channels, out IntPtr outJson);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int vz_infer_classification(
+            IntPtr configJson, byte[] image, int width, int height, int channels, float[] outCam, int outCamLen, out IntPtr outJson);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int vz_infer_location(
+            IntPtr configJson, byte[] image, int width, int height, int channels, out IntPtr outJson);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int vz_infer_ocr(
+            IntPtr configJson, byte[] image, int width, int height, int channels, out IntPtr outJson);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int vz_infer_unsuper_seg(
+            IntPtr configJson, byte[] image, int width, int height, int channels, float[] outScore, int outScoreLen, out IntPtr outJson);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int vz_infer_unsuper_cls(
+            IntPtr configJson, byte[] image, int width, int height, int channels, float[] outScore, int outScoreLen, out IntPtr outJson);
     }
 }

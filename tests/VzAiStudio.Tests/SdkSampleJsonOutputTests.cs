@@ -43,7 +43,7 @@ public class SdkSampleJsonOutputTests
     [Fact]
     public async Task SyntheticJson_StandardOutput_IsStrictlyOneJsonDocument()
     {
-        var exe = Path.Combine(AppContext.BaseDirectory, "VzAiStudio.SdkSample.exe");
+        var exe = ResolveSdkSamplePath();
         Assert.True(File.Exists(exe), "找不到範例程式：" + exe);
 
         var psi = new ProcessStartInfo(exe)
@@ -85,7 +85,7 @@ public class SdkSampleJsonOutputTests
     [Fact]
     public async Task SyntheticWithoutJson_HumanStatus_StaysOnStandardOutput()
     {
-        var exe = Path.Combine(AppContext.BaseDirectory, "VzAiStudio.SdkSample.exe");
+        var exe = ResolveSdkSamplePath();
         Assert.True(File.Exists(exe), "找不到範例程式：" + exe);
 
         var psi = new ProcessStartInfo(exe)
@@ -111,5 +111,15 @@ public class SdkSampleJsonOutputTests
         // 沒有 --json 時，人類可讀輸出維持在標準輸出。
         Assert.Contains("FromFile", stdout);
         Assert.DoesNotContain("FromFile", stderr);
+    }
+
+    /// <summary>Windows 使用 .exe，Linux 使用無副檔名的執行檔。</summary>
+    private static string ResolveSdkSamplePath()
+    {
+        var dir = AppContext.BaseDirectory;
+        var windows = Path.Combine(dir, "VzAiStudio.SdkSample.exe");
+        if (File.Exists(windows))
+            return windows;
+        return Path.Combine(dir, "VzAiStudio.SdkSample");
     }
 }

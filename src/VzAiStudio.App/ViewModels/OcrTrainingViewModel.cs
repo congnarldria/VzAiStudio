@@ -35,6 +35,12 @@ public sealed class OcrTrainingViewModel : ViewModelBase
         MountWeightsCommand = new RelayCommand(Mount);
         SelfTestCpuCommand = new RelayCommand(() => SelfTest("cpu"));
         CloseCommand = new RelayCommand(() => RequestClose?.Invoke());
+        BrowsePretrainedModelCommand = new RelayCommand(BrowsePretrainedModel);
+        ClearPretrainedModelCommand = new RelayCommand(() =>
+        {
+            PretrainedModelPath = "";
+            StatusText = "已清空預訓練模型起跑權重設定。";
+        });
         RefreshDevice();
     }
 
@@ -58,6 +64,34 @@ public sealed class OcrTrainingViewModel : ViewModelBase
     public ICommand MountWeightsCommand { get; }
     public ICommand SelfTestCpuCommand { get; }
     public ICommand CloseCommand { get; }
+    public ICommand BrowsePretrainedModelCommand { get; }
+    public ICommand ClearPretrainedModelCommand { get; }
+    public string PretrainedModelPath
+    {
+        get => _train.PretrainedModelPath ?? "";
+        set
+        {
+            _train.PretrainedModelPath = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(HasPretrainedModel));
+        }
+    }
+    public bool HasPretrainedModel => !string.IsNullOrWhiteSpace(_train.PretrainedModelPath);
+
+    private void BrowsePretrainedModel()
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "選擇既有已訓練模型或權重作為微調起跑權重",
+            Filter = "預訓練模型 (*.vzmodel;*.pt)|*.vzmodel;*.pt|封裝產線模型 (*.vzmodel)|*.vzmodel|LibTorch 權重檔 (*.pt)|*.pt|所有檔案 (*.*)|*.*",
+            CheckFileExists = true
+        };
+        if (dlg.ShowDialog() == true)
+        {
+            PretrainedModelPath = dlg.FileName;
+            StatusText = $"已選取微調起跑權重：{Path.GetFileName(dlg.FileName)}。";
+        }
+    }
 
     private void RefreshDevice()
     {

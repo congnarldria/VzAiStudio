@@ -136,18 +136,31 @@ public sealed class UnsupervisedSegTrainingService
 
         var work = Path.Combine(ProjectLayout.TempDir(project.RootPath), "train-useg-" + nodeId);
         Directory.CreateDirectory(work);
-        var used = trainIds is null ? samples : samples.Where(s => trainIds.Contains(s.ImageId)).ToList();
-        var result = _native.TrainUnsuperSeg(BuildTrainJson(config, dir, device), WriteSamples(work, used), dir, shouldStop, progress);
-        if (!result.Success || !NativeSegmentationBridge.DidSaveCheckpoint(result.Json)) return result;
-        Persist(project.RootPath, nodeId, config, result, device);
-        return result;
+        var pretrained = PretrainedTrainSupport.PrepareIncremental(
+            config.TrainMode, config.PretrainedModelPath,
+            Path.Combine(dir, StudioFormat.UnsuperSegWeightsFileName), work);
+        if (!pretrained.Success)
+            return new NativeCallResult { Success = false, Message = pretrained.Message };
+        try
+        {
+            var used = trainIds is null ? samples : samples.Where(s => trainIds.Contains(s.ImageId)).ToList();
+            var result = _native.TrainUnsuperSeg(BuildTrainJson(config, dir, device, pretrained.UsedPretrained), WriteSamples(work, used), dir, shouldStop, progress);
+            if (!result.Success || !NativeSegmentationBridge.DidSaveCheckpoint(result.Json)) return result;
+            BestCheckpointStore.RetainAfterTrain(dir, StudioFormat.UnsuperSegWeightsFileName);
+            Persist(project.RootPath, nodeId, config, result, device);
+            return result;
+        }
+        finally
+        {
+            PretrainedWeightsLoader.CleanupIfTemporary(pretrained.Resolution);
+        }
     }
 
     public NativeCallResult InferImage(OpenProjectState project, string nodeId, string imageId, byte[] image, int width, int height, int channels, UnsupervisedSegInferConfig infer, UnsupervisedSegTrainConfig? hint = null)
     {
         RequireNode(project, nodeId, TypeId, "非監督分割");
         infer.Clamp();
-        var weights = Path.Combine(NodeDir(project.RootPath, nodeId), StudioFormat.UnsuperSegWeightsFileName);
+        var weights = BestCheckpointStore.ResolveInferWeights(NodeDir(project.RootPath, nodeId), StudioFormat.UnsuperSegWeightsFileName);
         if (!File.Exists(weights))
             return new NativeCallResult { Success = false, Message = "尚未訓練非監督分割模型，無法推理。" };
         var ready = _native.EnsureReadyForCompute();
@@ -330,15 +343,16 @@ public sealed class UnsupervisedSegTrainingService
         return sb.ToString();
     }
 
-    private static string BuildTrainJson(UnsupervisedSegTrainConfig config, string dir, ComputeDeviceDecision device)
+    private static string BuildTrainJson(UnsupervisedSegTrainConfig config, string dir, ComputeDeviceDecision device, bool usedPretrained = false)
     {
         var g = config.Geometry;
         var p = config.Preprocess;
         int epochs = config.TrainMode == TrainMode.Resume && config.ExtraEpochs > 0 ? config.ExtraEpochs : config.Epochs;
+        string trainMode = PretrainedTrainSupport.TrainModeName(config.TrainMode, usedPretrained);
         return $$"""
             {
               "architecture": "{{config.ResolveNativeArchitecture()}}",
-              "trainMode": "{{config.TrainMode}}",
+              "trainMode": "{{trainMode}}",
               "resume": {{(config.TrainMode == TrainMode.Resume ? "true" : "false")}},
               "channelMode": "{{(config.ChannelMode == ChannelMode.Grayscale ? "Gray" : "Color")}}",
               "logicDefect": {{(config.LogicDefect ? "true" : "false")}},
@@ -408,6 +422,14 @@ public sealed class UnsupervisedClsTrainingService
     public static string NodeDir(string projectRoot, string nodeId) =>
         PathGuard.ResolveInside(ProjectLayout.ModelsDir(projectRoot), SegmentationService.ValidateId(nodeId, "非監督分類節點識別碼"), "非監督分類節點識別碼");
 
+    /// <summary>讀取非監督分類訓練驗證切分。</summary>
+    public DatasetSplitDocument LoadSplitOrDefault(string projectRoot, string nodeId) =>
+        ModuleSplitStore.LoadOrDefault(NodeDir(projectRoot, nodeId), nodeId);
+
+    /// <summary>寫入非監督分類訓練驗證切分。</summary>
+    public void SaveSplit(string projectRoot, DatasetSplitDocument document) =>
+        ModuleSplitStore.Save(NodeDir(projectRoot, document.NodeId), document);
+
     public static string DeletedArchiveDir(string projectRoot, string nodeId) =>
         PathGuard.ResolveInside(Path.Combine(ProjectLayout.TempDir(projectRoot), StudioFormat.DeletedModelsFolderName), SegmentationService.ValidateId(nodeId, "非監督分類節點識別碼"), "已刪除非監督分類模型識別碼");
 
@@ -457,12 +479,20 @@ public sealed class UnsupervisedClsTrainingService
 
         var work = Path.Combine(ProjectLayout.TempDir(project.RootPath), "train-ucls-" + nodeId);
         Directory.CreateDirectory(work);
+        var pretrained = PretrainedTrainSupport.PrepareIncremental(
+            config.TrainMode, config.PretrainedModelPath,
+            Path.Combine(dir, StudioFormat.UnsuperClsWeightsFileName), work);
+        if (!pretrained.Success)
+            return new NativeCallResult { Success = false, Message = pretrained.Message };
+        try
+        {
         var used = trainIds is null ? samples : samples.Where(s => trainIds.Contains(s.ImageId)).ToList();
         int epochs = config.TrainMode == TrainMode.Resume && config.ExtraEpochs > 0 ? config.ExtraEpochs : config.Epochs;
+        string trainMode = PretrainedTrainSupport.TrainModeName(config.TrainMode, pretrained.UsedPretrained);
         var json = $$"""
             {
               "architecture": "{{config.Architecture}}",
-              "trainMode": "{{config.TrainMode}}",
+              "trainMode": "{{trainMode}}",
               "resume": {{(config.TrainMode == TrainMode.Resume ? "true" : "false")}},
               "channelMode": "{{(config.ChannelMode == ChannelMode.Grayscale ? "Gray" : "Color")}}",
               "epochs": {{epochs}},
@@ -480,15 +510,21 @@ public sealed class UnsupervisedClsTrainingService
             """;
         var result = _native.TrainUnsuperCls(json, WriteSamples(work, used), dir, shouldStop, progress);
         if (!result.Success || !NativeSegmentationBridge.DidSaveCheckpoint(result.Json)) return result;
+        BestCheckpointStore.RetainAfterTrain(dir, StudioFormat.UnsuperClsWeightsFileName);
         Persist(project.RootPath, nodeId, config, result, device);
         return result;
+        }
+        finally
+        {
+            PretrainedWeightsLoader.CleanupIfTemporary(pretrained.Resolution);
+        }
     }
 
     public NativeCallResult InferImage(OpenProjectState project, string nodeId, string imageId, byte[] image, int width, int height, int channels, UnsupervisedClsInferConfig infer, UnsupervisedClsTrainConfig? hint = null)
     {
         UnsupervisedSegTrainingService.RequireNode(project, nodeId, TypeId, "非監督分類");
         infer.Clamp();
-        var weights = Path.Combine(NodeDir(project.RootPath, nodeId), StudioFormat.UnsuperClsWeightsFileName);
+        var weights = BestCheckpointStore.ResolveInferWeights(NodeDir(project.RootPath, nodeId), StudioFormat.UnsuperClsWeightsFileName);
         if (!File.Exists(weights))
             return new NativeCallResult { Success = false, Message = "尚未訓練非監督分類模型，無法推理。" };
         var ready = _native.EnsureReadyForCompute();

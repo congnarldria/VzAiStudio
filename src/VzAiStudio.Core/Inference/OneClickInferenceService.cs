@@ -221,25 +221,39 @@ public sealed class OneClickInferenceService
                 // 分割與非監督分割寫入的最終快取識別碼須為 cacheImageId（工廠模式下才不會覆寫常規原圖快取並讓 FactoryResultMapper 找不到快取）。
                 "segment" => InferSegmentation(project, node, cacheImageId, prepared, writeProbCache),
                 "unsuper-segment" => InferUnsuperSeg(project, node, cacheImageId, prepared),
-                "detection" => RunEachView(prepared, v => _session.DetectionTraining.InferImage(
-                    project, node.Id, v.CacheId, v.Image.Rgb, v.Image.Width, v.Image.Height, 3,
-                    _session.DetectionTraining.LoadThresholdsOrDefault(project.RootPath, node.Id))),
+                "detection" => RunEachView(prepared, v =>
+                {
+                    var (bytes, ch) = v.Image.GetModelInput();
+                    return _session.DetectionTraining.InferImage(
+                        project, node.Id, v.CacheId, bytes, v.Image.Width, v.Image.Height, ch,
+                        _session.DetectionTraining.LoadThresholdsOrDefault(project.RootPath, node.Id));
+                }),
                 "classify" => RunEachView(prepared, v =>
                 {
-                    var pixels = (byte[])v.Image.Rgb.Clone();
+                    var (bytes, ch) = v.Image.GetModelInput();
+                    var pixels = (byte[])bytes.Clone();
                     var ignore = _session.Classifications.LoadIgnore(project.RootPath, node.Id, annotationImageId, v.ViewId, v.Image.Width, v.Image.Height);
-                    ClassificationService.WeakenIgnore(pixels, v.Image.Width, v.Image.Height, 3, ignore);
+                    ClassificationService.WeakenIgnore(pixels, v.Image.Width, v.Image.Height, ch, ignore);
                     return _session.ClassificationTraining.InferImage(
-                        project, node.Id, v.CacheId, pixels, v.Image.Width, v.Image.Height, 3,
+                        project, node.Id, v.CacheId, pixels, v.Image.Width, v.Image.Height, ch,
                         _session.ClassificationTraining.LoadInferOrDefault(project.RootPath, node.Id));
                 }),
-                "location" or "assembly-check" => RunEachView(prepared, v => _session.LocationTraining.InferImage(
-                    project.RootPath, node.Id, v.CacheId, new LocationTrainConfig(), new LocationInferConfig(),
-                    v.Image.Rgb, v.Image.Width, v.Image.Height, 3)),
+                "location" => RunEachView(prepared, v =>
+                {
+                    var (bytes, ch) = v.Image.GetModelInput();
+                    return _session.LocationTraining.InferImage(
+                        project.RootPath, node.Id, v.CacheId, new LocationTrainConfig(), new LocationInferConfig(),
+                        bytes, v.Image.Width, v.Image.Height, ch);
+                }),
+                "assembly-check" => InferAssembly(project, node, prepared),
                 "ocr" => InferOcr(project, node, prepared),
-                "unsuper-classify" => RunEachView(prepared, v => _session.UnsuperClsTraining.InferImage(
-                    project, node.Id, v.CacheId, v.Image.Rgb, v.Image.Width, v.Image.Height, 3,
-                    _session.UnsuperClsTraining.LoadInferOrDefault(project.RootPath, node.Id))),
+                "unsuper-classify" => RunEachView(prepared, v =>
+                {
+                    var (bytes, ch) = v.Image.GetModelInput();
+                    return _session.UnsuperClsTraining.InferImage(
+                        project, node.Id, v.CacheId, bytes, v.Image.Width, v.Image.Height, ch,
+                        _session.UnsuperClsTraining.LoadInferOrDefault(project.RootPath, node.Id));
+                }),
                 "vlm-detection" => InferVlm(project, node, prepared),
                 "geometry-match" => InferGeometricMatch(project, node, cacheImageId, prepared),
                 "el-unsuper-segment" => InferElUnsuperSeg(project, node, cacheImageId, prepared),
@@ -276,6 +290,67 @@ public sealed class OneClickInferenceService
         }
 
         return last;
+    }
+
+    /// <summary>裝配檢查：真實定位推論後以布局模板判定 OK／NG，不偽造點位。</summary>
+    private NativeCallResult InferAssembly(OpenProjectState project, FlowNodeRecord node, OneClickPreparedImage prepared)
+    {
+        NativeCallResult last = new() { Success = false, Message = "沒有可推理的視圖。" };
+        var allPoints = new List<LocationPoint>();
+        double elapsed = 0;
+        foreach (var view in prepared.Views)
+        {
+            var (bytes, ch) = view.Image.GetModelInput();
+            last = _session.LocationTraining.InferImage(
+                project.RootPath, node.Id, view.CacheId, new LocationTrainConfig(), new LocationInferConfig(),
+                bytes, view.Image.Width, view.Image.Height, ch);
+            if (!last.Success)
+                return last;
+            var cache = LocationTrainingService.ParseLocationCache(view.CacheId, last.Json);
+            elapsed += cache.ElapsedMs;
+            foreach (var p in cache.RawPoints)
+            {
+                if (prepared.UsedUpstreamViews && view.View is not null)
+                {
+                    var mapped = ViewImageCropper.MapBoxToOriginal(view.View, p.X, p.Y, p.Width, p.Height);
+                    p.X = mapped.X;
+                    p.Y = mapped.Y;
+                    p.Width = mapped.Width;
+                    p.Height = mapped.Height;
+                }
+                allPoints.Add(p);
+            }
+        }
+
+        var judge = AssemblyInferenceJudge.Judge(_session, project, node.Id, allPoints);
+        var pointsJson = new JsonArray();
+        foreach (var p in allPoints)
+        {
+            pointsJson.Add(new JsonObject
+            {
+                ["classId"] = p.ClassId,
+                ["x"] = p.X,
+                ["y"] = p.Y,
+                ["w"] = p.Width,
+                ["h"] = p.Height,
+                ["angleDeg"] = p.AngleDeg,
+                ["score"] = p.Score
+            });
+        }
+
+        var payload = new JsonObject
+        {
+            ["ok"] = judge.Ok,
+            ["elapsedMs"] = elapsed,
+            ["details"] = judge.Summary,
+            ["points"] = pointsJson
+        };
+        return new NativeCallResult
+        {
+            Success = true,
+            Message = judge.Summary,
+            Json = payload.ToJsonString()
+        };
     }
 
     private NativeCallResult InferOcr(OpenProjectState project, FlowNodeRecord node, OneClickPreparedImage prepared)

@@ -40,6 +40,12 @@ public sealed class LocationTrainingViewModel : ViewModelBase
         SelfTestCpuCommand = new RelayCommand(() => SelfTest("cpu"));
         SelfTestCudaCommand = new RelayCommand(() => SelfTest("cuda"));
         CloseCommand = new RelayCommand(() => RequestClose?.Invoke());
+        BrowsePretrainedModelCommand = new RelayCommand(BrowsePretrainedModel);
+        ClearPretrainedModelCommand = new RelayCommand(() =>
+        {
+            PretrainedModelPath = "";
+            StatusText = "已清空預訓練模型起跑權重設定。";
+        });
         RefreshDevice();
     }
 
@@ -61,6 +67,24 @@ public sealed class LocationTrainingViewModel : ViewModelBase
     public ICommand SelfTestCpuCommand { get; }
     public ICommand SelfTestCudaCommand { get; }
     public ICommand CloseCommand { get; }
+    public ICommand BrowsePretrainedModelCommand { get; }
+    public ICommand ClearPretrainedModelCommand { get; }
+    public string PretrainedModelPath
+    {
+        get => _train.PretrainedModelPath ?? "";
+        set
+        {
+            _train.PretrainedModelPath = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(HasPretrainedModel));
+        }
+    }
+    public bool HasPretrainedModel => !string.IsNullOrWhiteSpace(_train.PretrainedModelPath);
+    public double FineTuneLrScale
+    {
+        get => _train.FineTuneLrScale;
+        set { _train.FineTuneLrScale = PretrainedWeightsLoader.ClampFineTuneLrScale(value); OnPropertyChanged(); }
+    }
 
     public int Epochs { get => _train.Epochs; set { _train.Epochs = value; OnPropertyChanged(); } }
     public int BatchSize { get => _train.BatchSize; set { _train.BatchSize = value; OnPropertyChanged(); } }
@@ -77,6 +101,21 @@ public sealed class LocationTrainingViewModel : ViewModelBase
     public bool FlipV { get => _train.Geometry.FlipVertical; set { _train.Geometry.FlipVertical = value; OnPropertyChanged(); } }
     public bool Rot90 { get => _train.Geometry.Rotate90; set { _train.Geometry.Rotate90 = value; OnPropertyChanged(); } }
     public double Lighting { get => _train.Preprocess.Lighting; set { _train.Preprocess.Lighting = value; OnPropertyChanged(); } }
+
+    private void BrowsePretrainedModel()
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "選擇既有已訓練模型或權重作為微調起跑權重",
+            Filter = "預訓練模型 (*.vzmodel;*.pt)|*.vzmodel;*.pt|封裝產線模型 (*.vzmodel)|*.vzmodel|LibTorch 權重檔 (*.pt)|*.pt|所有檔案 (*.*)|*.*",
+            CheckFileExists = true
+        };
+        if (dlg.ShowDialog() == true)
+        {
+            PretrainedModelPath = dlg.FileName;
+            StatusText = $"已選取微調起跑權重：{Path.GetFileName(dlg.FileName)}。";
+        }
+    }
 
     private void RefreshDevice()
     {

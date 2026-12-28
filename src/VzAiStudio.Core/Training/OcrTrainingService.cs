@@ -43,9 +43,25 @@ public sealed class OcrTrainingService
         }
         var work = Path.Combine(dir, "train-cache");
         Directory.CreateDirectory(work);
-        var result = _native.TrainOcr(BuildTrainJson(config, samples, dir, device), WriteSamples(work, samples), dir, shouldStop, progress);
+        var pretrained = PretrainedTrainSupport.PrepareIncremental(
+            config.TrainMode, config.PretrainedModelPath,
+            Path.Combine(dir, StudioFormat.OcrWeightsFileName), work);
+        if (!pretrained.Success)
+            return new NativeCallResult { Success = false, Message = pretrained.Message };
+        NativeCallResult result;
+        try
+        {
+            result = _native.TrainOcr(BuildTrainJson(config, samples, dir, device, pretrained.UsedPretrained), WriteSamples(work, samples), dir, shouldStop, progress);
+        }
+        finally
+        {
+            PretrainedWeightsLoader.CleanupIfTemporary(pretrained.Resolution);
+        }
         if (result.Success && NativeSegmentationBridge.DidSaveCheckpoint(result.Json))
         {
+            BestCheckpointStore.RetainAfterTrain(dir, StudioFormat.OcrWeightsFileName);
+            var split = LoadSplitOrDefault(project.RootPath, nodeId);
+            SaveSplit(project.RootPath, split);
             using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(result.Json) ? "{}" : result.Json);
             var root = doc.RootElement;
             var curves = new List<TrainingCurvePoint>();
@@ -119,7 +135,7 @@ public sealed class OcrTrainingService
     public static string BuildInferConfigJson(string projectRoot, string nodeId, OcrTrainConfig train, OcrInferConfig infer, ComputeDeviceDecision device)
     {
         var dir = NodeDir(projectRoot, nodeId);
-        var weights = Path.Combine(dir, StudioFormat.OcrWeightsFileName);
+        var weights = BestCheckpointStore.ResolveInferWeights(dir, StudioFormat.OcrWeightsFileName);
         int numClasses = 62;
         int inputWidth = Math.Max(32, new OcrTrainConfig().MaxSide);
         int inputHeight = inputWidth;
@@ -211,13 +227,22 @@ public sealed class OcrTrainingService
         return sb.ToString();
     }
 
-    private static string BuildTrainJson(OcrTrainConfig config, IReadOnlyList<OcrTrainSample> samples, string dir, ComputeDeviceDecision device)
+    /// <summary>讀取 OCR 節點的訓練驗證切分。</summary>
+    public DatasetSplitDocument LoadSplitOrDefault(string projectRoot, string nodeId) =>
+        ModuleSplitStore.LoadOrDefault(NodeDir(projectRoot, nodeId), nodeId);
+
+    /// <summary>寫入 OCR 節點的訓練驗證切分。</summary>
+    public void SaveSplit(string projectRoot, DatasetSplitDocument document) =>
+        ModuleSplitStore.Save(NodeDir(projectRoot, document.NodeId), document);
+
+    private static string BuildTrainJson(OcrTrainConfig config, IReadOnlyList<OcrTrainSample> samples, string dir, ComputeDeviceDecision device, bool usedPretrained = false)
     {
         int classes = Math.Max(1, samples.SelectMany(s => s.Boxes).Select(b => (int)b.ClassId).DefaultIfEmpty(1).Max());
         int epochs = config.TrainMode == TrainMode.Resume && config.ExtraEpochs > 0 ? config.ExtraEpochs : config.Epochs;
+        string trainMode = PretrainedTrainSupport.TrainModeName(config.TrainMode, usedPretrained);
         return $$"""
             {
-              "trainMode": "{{config.TrainMode}}",
+              "trainMode": "{{trainMode}}",
               "resume": {{(config.TrainMode == TrainMode.Resume ? "true" : "false")}},
               "polarity": "{{config.Polarity}}",
               "channelMode": "{{(config.ChannelMode == ChannelMode.Grayscale ? "Gray" : "Color")}}",

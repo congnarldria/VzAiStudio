@@ -1041,7 +1041,7 @@ EngineResult infer_detection(
             for (int y = 0; y < hh; ++y) {
                 for (int x = 0; x < hw; ++x) {
                     float score = ha[0][c][y][x];
-                    if (score < cfg.score_floor) continue;
+                    if (!std::isfinite(score) || score < cfg.score_floor) continue;
                     bool peak = true;
                     for (int dy = -1; dy <= 1 && peak; ++dy)
                         for (int dx = -1; dx <= 1; ++dx) {

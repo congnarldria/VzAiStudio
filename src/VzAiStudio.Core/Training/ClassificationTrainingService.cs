@@ -128,14 +128,27 @@ public sealed class ClassificationTrainingService
 
         var work = Path.Combine(ProjectLayout.TempDir(project.RootPath), "train-cls-" + nodeId);
         Directory.CreateDirectory(work);
-        var sampleJson = WriteSamples(work, samples);
-        int numClasses = Math.Max(2, labels.Palette.Classes.Count);
-        var json = BuildTrainJson(config, numClasses, dir, device);
-        var result = _native.TrainClassification(json, sampleJson, dir, shouldStop, progress);
-        if (!result.Success || !NativeSegmentationBridge.DidSaveCheckpoint(result.Json))
+        var pretrained = PretrainedTrainSupport.PrepareIncremental(
+            config.TrainMode, config.PretrainedModelPath,
+            Path.Combine(dir, StudioFormat.ClassificationWeightsFileName), work);
+        if (!pretrained.Success)
+            return new NativeCallResult { Success = false, Message = pretrained.Message };
+        try
+        {
+            var sampleJson = WriteSamples(work, samples);
+            int numClasses = Math.Max(2, labels.Palette.Classes.Count);
+            var json = BuildTrainJson(config, numClasses, dir, device, pretrained.UsedPretrained);
+            var result = _native.TrainClassification(json, sampleJson, dir, shouldStop, progress);
+            if (!result.Success || !NativeSegmentationBridge.DidSaveCheckpoint(result.Json))
+                return result;
+            BestCheckpointStore.RetainAfterTrain(dir, StudioFormat.ClassificationWeightsFileName);
+            PersistTrainResult(project.RootPath, nodeId, config, result, device, numClasses);
             return result;
-        PersistTrainResult(project.RootPath, nodeId, config, result, device, numClasses);
-        return result;
+        }
+        finally
+        {
+            PretrainedWeightsLoader.CleanupIfTemporary(pretrained.Resolution);
+        }
     }
 
     public NativeCallResult InferImage(
@@ -151,7 +164,7 @@ public sealed class ClassificationTrainingService
     {
         RequireNode(project, nodeId);
         infer.Clamp();
-        var weights = Path.Combine(NodeDir(project.RootPath, nodeId), StudioFormat.ClassificationWeightsFileName);
+        var weights = BestCheckpointStore.ResolveInferWeights(NodeDir(project.RootPath, nodeId), StudioFormat.ClassificationWeightsFileName);
         if (!File.Exists(weights))
             return new NativeCallResult { Success = false, Message = "尚未訓練分類模型，無法推理。" };
         var ready = _native.EnsureReadyForCompute();
@@ -373,15 +386,16 @@ public sealed class ClassificationTrainingService
         return sb.ToString();
     }
 
-    private static string BuildTrainJson(ClassificationTrainConfig config, int numClasses, string dir, ComputeDeviceDecision device)
+    private static string BuildTrainJson(ClassificationTrainConfig config, int numClasses, string dir, ComputeDeviceDecision device, bool usedPretrained = false)
     {
         var g = config.Geometry;
         var p = config.Preprocess;
         int epochs = config.TrainMode == TrainMode.Resume && config.ExtraEpochs > 0 ? config.ExtraEpochs : config.Epochs;
+        string trainMode = PretrainedTrainSupport.TrainModeName(config.TrainMode, usedPretrained);
         return $$"""
             {
               "architecture": "{{config.Architecture}}",
-              "trainMode": "{{config.TrainMode}}",
+              "trainMode": "{{trainMode}}",
               "resume": {{(config.TrainMode == TrainMode.Resume ? "true" : "false")}},
               "channelMode": "{{(config.ChannelMode == ChannelMode.Grayscale ? "Gray" : "Color")}}",
               "epochs": {{epochs}},

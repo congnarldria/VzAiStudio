@@ -13,6 +13,7 @@ public sealed class VzModelRuntime : IDisposable
 {
     private readonly object _gate = new();
     private readonly IVzStageInferenceBackend _backend;
+    private readonly IVzModuleInferenceBackend _moduleBackend;
     private readonly SegmentationCropViewService _crop = new();
     private readonly string _extractDir;
     private readonly Dictionary<string, string> _weightPaths;
@@ -28,13 +29,15 @@ public sealed class VzModelRuntime : IDisposable
         VzDeviceResolution device,
         IVzStageInferenceBackend backend,
         string extractDir,
-        Dictionary<string, string> weightPaths)
+        Dictionary<string, string> weightPaths,
+        IVzModuleInferenceBackend? moduleBackend = null)
     {
         ModelPath = vzModelPath;
         _manifest = manifest;
         _config = config;
         _device = device;
         _backend = backend;
+        _moduleBackend = moduleBackend ?? new NativeVzModuleInferenceBackend();
         _extractDir = extractDir;
         _weightPaths = weightPaths;
     }
@@ -99,7 +102,8 @@ public sealed class VzModelRuntime : IDisposable
     public static VzModelRuntime Load(
         string vzModelPath,
         VzDeviceMode device = VzDeviceMode.Auto,
-        IVzStageInferenceBackend? backend = null)
+        IVzStageInferenceBackend? backend = null,
+        IVzModuleInferenceBackend? moduleBackend = null)
     {
         if (string.IsNullOrWhiteSpace(vzModelPath))
             throw new VzModelException(".vzmodel 路徑不可空白。");
@@ -142,7 +146,8 @@ public sealed class VzModelRuntime : IDisposable
             resolution,
             backend ?? new NativeVzStageInferenceBackend(),
             extractDir,
-            weights);
+            weights,
+            moduleBackend);
     }
 
     /// <summary>
@@ -283,7 +288,32 @@ public sealed class VzModelRuntime : IDisposable
                 }
                 else
                 {
-                    throw new VzModelException($"不支援的流程階段種類：{stage.Kind}。");
+                    var module = RunModule(stage, work, manifest, config, device);
+                    if (!module.Success)
+                        throw new VzModelException(module.Message);
+                    foreach (var region in module.Regions)
+                    {
+                        defects.Add(new MappedDefect
+                        {
+                            ClassId = region.ClassId,
+                            ClassName = region.ClassName,
+                            Area = region.Area,
+                            Score = region.Score,
+                            Box = new CropBox(region.X + roiOffsetX, region.Y + roiOffsetY, region.Width, region.Height)
+                        });
+                    }
+
+                    if (string.Equals(module.Verdict, "NG", StringComparison.OrdinalIgnoreCase) && defects.Count == 0)
+                    {
+                        defects.Add(new MappedDefect
+                        {
+                            ClassId = 1,
+                            ClassName = "NG",
+                            Area = 1,
+                            Score = 1,
+                            Box = new CropBox(roiOffsetX, roiOffsetY, 1, 1)
+                        });
+                    }
                 }
 
                 sw.Stop();
@@ -411,6 +441,36 @@ public sealed class VzModelRuntime : IDisposable
         TryDeleteDir(_extractDir);
     }
 
+    private VzModuleInferenceOutput RunModule(
+        VzPipelineStageSpec stage,
+        RgbImageBuffer image,
+        VzModelManifest manifest,
+        VzModelRuntimeConfig config,
+        VzDeviceResolution device)
+    {
+        string weightsPath = "";
+        if (!string.IsNullOrWhiteSpace(stage.WeightsFile))
+            _weightPaths.TryGetValue(stage.WeightsFile, out weightsPath!);
+
+        return _moduleBackend.Infer(new VzStageInferenceRequest
+        {
+            StageId = stage.Id,
+            Stage = stage,
+            WeightsPath = weightsPath ?? "",
+            Image = ToInferBuffer(image),
+            Manifest = manifest,
+            Config = config,
+            ResolvedDevice = device.Resolved,
+            UseFp16 = device.UseFp16
+        });
+    }
+
+    /// <summary>灰階影像維持 1 通道，彩色維持 3 通道。</summary>
+    private static VzImageBuffer ToInferBuffer(RgbImageBuffer image) =>
+        image.IsGrayscale
+            ? VzImageBuffer.FromGray(image.Width, image.Height, image.ToGrayscaleBytes())
+            : VzImageBuffer.FromRgb(image);
+
     private VzStageInferenceOutput RunSegmentation(
         VzPipelineStageSpec stage,
         RgbImageBuffer image,
@@ -429,7 +489,7 @@ public sealed class VzModelRuntime : IDisposable
                 StageId = stage.Id,
                 Stage = stage,
                 WeightsPath = weightsPath ?? "",
-                Image = VzImageBuffer.FromRgb(image),
+                Image = ToInferBuffer(image),
                 Manifest = manifest,
                 Config = config,
                 ResolvedDevice = device.Resolved,
@@ -471,7 +531,7 @@ public sealed class VzModelRuntime : IDisposable
                     StageId = stage.Id,
                     Stage = stage,
                     WeightsPath = weightsPath,
-                    Image = VzImageBuffer.FromRgb(tile),
+                    Image = ToInferBuffer(tile),
                     Manifest = manifest,
                     Config = config,
                     ResolvedDevice = device.Resolved,

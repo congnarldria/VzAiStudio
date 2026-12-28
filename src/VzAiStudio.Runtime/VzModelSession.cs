@@ -231,7 +231,7 @@ namespace VzAiStudio.Runtime
             ThrowIfDisposed();
             int count = Math.Max(1, iterations);
             VzRuntimeConfig cfg = RuntimeConfig;
-            var stage = ResolvePrimarySegmentationStage();
+            var stage = ResolvePrimaryStage();
             int channels = stage.InputChannels > 0 ? stage.InputChannels : Math.Max(1, _manifest.InputChannels);
             int w = cfg.InputWidth > 0 ? cfg.InputWidth : Math.Max(32, _manifest.TrainInputWidth);
             int h = cfg.InputHeight > 0 ? cfg.InputHeight : Math.Max(32, _manifest.TrainInputHeight);
@@ -315,9 +315,12 @@ namespace VzAiStudio.Runtime
             string statusMsg)
         {
             var sw = Stopwatch.StartNew();
-            var stage = ResolvePrimarySegmentationStage();
+            var stage = ResolvePrimaryStage();
             if (!_weightPaths.TryGetValue(stage.WeightsFile, out string? weightsPath) || !File.Exists(weightsPath))
                 throw new VzRuntimeException($"找不到階段「{stage.Id}」的權重檔：{stage.WeightsFile}");
+
+            if (stage.Kind != VzPipelineStageKind.Segmentation)
+                return RunModuleBatch(batch, stage, weightsPath, cfg, resolvedDevice, usedFp16, statusMsg, sw);
 
             int n = batch.Length;
             int w = batch[0].Width;
@@ -362,7 +365,7 @@ namespace VzAiStudio.Runtime
             string statusMsg,
             double totalWallMs)
         {
-            var root = string.IsNullOrWhiteSpace(rawJson) ? new JObject() : JObject.Parse(rawJson);
+            var root = string.IsNullOrWhiteSpace(rawJson) ? new JObject() : JObject.Parse(SanitizeNativeJson(rawJson));
             double nativeMs = root.Value<double?>("elapsedMs") ?? root.Value<double?>("totalMs") ?? totalWallMs;
             bool cacheHit = root.Value<bool?>("modelCacheHit") ?? false;
             var batchItems = root["batchResults"] as JArray;
@@ -518,6 +521,204 @@ namespace VzAiStudio.Runtime
                 ["gpuIndex"] = cfg.GpuIndex
             };
             return obj.ToString(Newtonsoft.Json.Formatting.None);
+        }
+
+        private VzInspectionResult[] RunModuleBatch(
+            VzCameraImage[] batch,
+            VzPipelineStageSpec stage,
+            string weightsPath,
+            VzRuntimeConfig cfg,
+            VzDeviceMode resolvedDevice,
+            bool usedFp16,
+            string statusMsg,
+            Stopwatch sw)
+        {
+            var results = new VzInspectionResult[batch.Length];
+            for (int i = 0; i < batch.Length; i++)
+            {
+                var image = batch[i];
+                int channels = image.Channels == 1 || stage.InputChannels == 1 || _manifest.InputChannels == 1 ? 1 : 3;
+                byte[] pixels = image.Pixels;
+                if (channels == 1 && image.Channels != 1)
+                    pixels = ToGray(image);
+                else if (channels == 3 && image.Channels == 1)
+                    pixels = GrayToRgb(image);
+
+                string device = resolvedDevice == VzDeviceMode.Cuda ? "cuda" : "cpu";
+                string channelMode = channels == 1 ? "Gray" : "Color";
+                int classes = stage.Classes.Count > 0 ? stage.Classes.Count : Math.Max(1, _manifest.ClassCount);
+                string configJson = "{\"weights\":\"" + weightsPath.Replace("\\", "\\\\").Replace("\"", "\\\"") +
+                    "\",\"architecture\":\"" + (stage.Backbone ?? "") +
+                    "\",\"channelMode\":\"" + channelMode +
+                    "\",\"numClasses\":" + classes +
+                    ",\"inputWidth\":" + cfg.InputWidth +
+                    ",\"inputHeight\":" + cfg.InputHeight +
+                    ",\"deviceMode\":\"" + device +
+                    "\",\"cpuThreads\":" + _cpuIntraThreads +
+                    ",\"scoreFloor\":0.3}";
+
+                string raw;
+                if (stage.Kind == VzPipelineStageKind.Detection)
+                    raw = VzNativeBridge.InferDetection(configJson, pixels, image.Width, image.Height, channels);
+                else if (stage.Kind == VzPipelineStageKind.Classification)
+                {
+                    var cam = new float[image.Width * image.Height];
+                    raw = VzNativeBridge.InferClassification(configJson, pixels, image.Width, image.Height, channels, cam);
+                }
+                else if (stage.Kind == VzPipelineStageKind.Location || stage.Kind == VzPipelineStageKind.AssemblyCheck)
+                    raw = VzNativeBridge.InferLocation(configJson, pixels, image.Width, image.Height, channels);
+                else if (stage.Kind == VzPipelineStageKind.Ocr)
+                    raw = VzNativeBridge.InferOcr(configJson, pixels, image.Width, image.Height, channels);
+                else if (stage.Kind == VzPipelineStageKind.UnsupervisedSegmentation)
+                {
+                    var scores = new float[image.Width * image.Height];
+                    raw = VzNativeBridge.InferUnsuperSeg(configJson, pixels, image.Width, image.Height, channels, scores);
+                }
+                else if (stage.Kind == VzPipelineStageKind.UnsupervisedAnomaly)
+                {
+                    var scores = new float[image.Width * image.Height];
+                    raw = VzNativeBridge.InferUnsuperCls(configJson, pixels, image.Width, image.Height, channels, scores);
+                }
+                else
+                    throw new VzRuntimeException($"不支援的產線階段種類：{stage.Kind}");
+
+                results[i] = ParseModuleOutput(raw, stage, resolvedDevice, usedFp16, statusMsg, sw.Elapsed.TotalMilliseconds);
+            }
+
+            return results;
+        }
+
+        private VzInspectionResult ParseModuleOutput(
+            string rawJson,
+            VzPipelineStageSpec stage,
+            VzDeviceMode resolvedDevice,
+            bool usedFp16,
+            string statusMsg,
+            double elapsedMs)
+        {
+            var root = string.IsNullOrWhiteSpace(rawJson) ? new JObject() : JObject.Parse(SanitizeNativeJson(rawJson));
+            var defects = new List<VzDefectRegion>();
+            bool isOk = true;
+            if (stage.Kind == VzPipelineStageKind.Classification)
+            {
+                string name = root.Value<string>("className") ?? "";
+                int classId = root.Value<int?>("classId") ?? 0;
+                isOk = !(name.IndexOf("NG", StringComparison.OrdinalIgnoreCase) >= 0 || classId > 1);
+                defects.Add(new VzDefectRegion
+                {
+                    ClassId = classId,
+                    ClassName = string.IsNullOrWhiteSpace(name) ? (isOk ? "OK" : "NG") : name,
+                    MaxProbability = root.Value<double?>("confidence") ?? 1
+                });
+            }
+            else if (stage.Kind == VzPipelineStageKind.UnsupervisedAnomaly || stage.Kind == VzPipelineStageKind.UnsupervisedSegmentation)
+            {
+                bool ng = (root.Value<bool?>("isNg") ?? false) ||
+                          string.Equals(root.Value<string>("judgment"), "NG", StringComparison.OrdinalIgnoreCase);
+                isOk = !ng;
+            }
+            else
+            {
+                CollectModuleBoxes(root, defects);
+                if (stage.Kind == VzPipelineStageKind.Ocr || stage.Kind == VzPipelineStageKind.Location || stage.Kind == VzPipelineStageKind.AssemblyCheck)
+                    isOk = defects.Count > 0;
+                else
+                    isOk = defects.Count == 0;
+            }
+
+            return new VzInspectionResult
+            {
+                IsOk = isOk,
+                TotalElapsedMs = elapsedMs,
+                NativeElapsedMs = root.Value<double?>("elapsedMs") ?? elapsedMs,
+                ResolvedDevice = resolvedDevice,
+                UsedFp16 = usedFp16,
+                DeviceStatusMessage = statusMsg,
+                Defects = defects,
+                RawNativeJson = rawJson ?? ""
+            };
+        }
+
+        /// <summary>把原生 JSON 中的 NaN／Infinity 換成 0，避免 Newtonsoft 解析失敗。</summary>
+        private static string SanitizeNativeJson(string rawJson)
+        {
+            if (string.IsNullOrEmpty(rawJson))
+                return "{}";
+            rawJson = ReplaceIgnoreCase(rawJson, ": -nan", ": 0");
+            rawJson = ReplaceIgnoreCase(rawJson, ": nan", ": 0");
+            rawJson = ReplaceIgnoreCase(rawJson, ": -inf", ": 0");
+            rawJson = ReplaceIgnoreCase(rawJson, ": inf", ": 0");
+            rawJson = ReplaceIgnoreCase(rawJson, ":-nan", ":0");
+            rawJson = ReplaceIgnoreCase(rawJson, ":nan", ":0");
+            rawJson = ReplaceIgnoreCase(rawJson, ":-inf", ":0");
+            rawJson = ReplaceIgnoreCase(rawJson, ":inf", ":0");
+            return rawJson;
+        }
+
+        /// <summary>net472 沒有 StringComparison 版 Replace，改以不分大小寫搜尋取代。</summary>
+        private static string ReplaceIgnoreCase(string input, string oldValue, string newValue)
+        {
+            int idx = 0;
+            while ((idx = input.IndexOf(oldValue, idx, StringComparison.OrdinalIgnoreCase)) >= 0)
+            {
+                input = input.Substring(0, idx) + newValue + input.Substring(idx + oldValue.Length);
+                idx += newValue.Length;
+            }
+            return input;
+        }
+
+        private static void CollectModuleBoxes(JObject root, List<VzDefectRegion> defects)
+        {
+            foreach (var key in new[] { "boxes", "points", "keypoints", "chars" })
+            {
+                if (!(root[key] is JArray arr))
+                    continue;
+                foreach (var item in arr.OfType<JObject>())
+                {
+                    defects.Add(new VzDefectRegion
+                    {
+                        ClassId = item.Value<int?>("classId") ?? item.Value<int?>("id") ?? 1,
+                        ClassName = item.Value<string>("text") ?? item.Value<string>("className") ?? "",
+                        X = (int)(item.Value<double?>("x") ?? 0),
+                        Y = (int)(item.Value<double?>("y") ?? 0),
+                        Width = (int)(item.Value<double?>("w") ?? item.Value<double?>("width") ?? 1),
+                        Height = (int)(item.Value<double?>("h") ?? item.Value<double?>("height") ?? 1),
+                        MaxProbability = item.Value<double?>("score") ?? item.Value<double?>("confidence") ?? 1,
+                        AreaPixels = Math.Max(1, (int)((item.Value<double?>("w") ?? 1) * (item.Value<double?>("h") ?? 1)))
+                    });
+                }
+            }
+        }
+
+        private static byte[] ToGray(VzCameraImage image)
+        {
+            var gray = new byte[image.Width * image.Height];
+            for (int i = 0, p = 0; i < gray.Length; i++, p += image.Channels)
+                gray[i] = image.Pixels[p];
+            return gray;
+        }
+
+        private static byte[] GrayToRgb(VzCameraImage image)
+        {
+            var rgb = new byte[image.Width * image.Height * 3];
+            for (int i = 0; i < image.Width * image.Height; i++)
+            {
+                byte v = image.Pixels[i];
+                rgb[i * 3] = v;
+                rgb[i * 3 + 1] = v;
+                rgb[i * 3 + 2] = v;
+            }
+            return rgb;
+        }
+
+        private VzPipelineStageSpec ResolvePrimaryStage()
+        {
+            var stage = _manifest.Stages.FirstOrDefault(s =>
+                s.Kind != VzPipelineStageKind.Crop &&
+                s.Kind != VzPipelineStageKind.CropView &&
+                !string.IsNullOrWhiteSpace(s.WeightsFile));
+            if (stage != null) return stage;
+            return ResolvePrimarySegmentationStage();
         }
 
         private VzPipelineStageSpec ResolvePrimarySegmentationStage()

@@ -342,8 +342,7 @@ public static class FactoryResultMapper
                 result.Items.Add(BoxItem(imageId, nodeId, "location", pname, p.X, p.Y, p.Width, p.Height, p.AngleDeg, p.Score));
             }
 
-            result.PredictedOk = result.Items.Count > 0;
-            result.PredictedClass = result.Items.Count == 0 ? "NG" : result.Items[0].ClassName;
+            ApplyLocationOrAssemblyJudgment(session, project, node, result, prediction.RawPoints);
             return;
         }
 
@@ -369,6 +368,28 @@ public static class FactoryResultMapper
 
         if (result.Items.Count == 0)
             ParseJsonItems(json, imageId, nodeId, "location", result, "points", "keypoints");
+
+        ApplyLocationOrAssemblyJudgment(session, project, node, result, points);
+    }
+
+    /// <summary>定位以是否偵測到點位判定；裝配檢查改以布局模板真實計數判定。</summary>
+    private static void ApplyLocationOrAssemblyJudgment(
+        StudioSession session,
+        OpenProjectState project,
+        FlowNodeRecord node,
+        FactoryImageResult result,
+        IReadOnlyList<VzAiStudio.Core.Location.LocationPoint> points)
+    {
+        if (string.Equals(result.TypeId, "assembly-check", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(result.TypeId, "el-assembly-check", StringComparison.OrdinalIgnoreCase))
+        {
+            var judge = VzAiStudio.Core.AssemblyCheck.AssemblyInferenceJudge.Judge(session, project, node.Id, points);
+            result.PredictedOk = judge.Ok;
+            result.PredictedClass = judge.Ok ? "OK" : "NG";
+            if (!string.IsNullOrWhiteSpace(judge.Summary))
+                result.Message = judge.Summary;
+            return;
+        }
 
         result.PredictedOk = result.Items.Count > 0;
         result.PredictedClass = result.Items.Count == 0 ? "NG" : result.Items[0].ClassName;

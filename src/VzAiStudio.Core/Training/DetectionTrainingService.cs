@@ -127,17 +127,30 @@ public sealed class DetectionTrainingService
 
         var work = Path.Combine(ProjectLayout.TempDir(project.RootPath), "train-det-" + nodeId);
         Directory.CreateDirectory(work);
-        var sampleJson = WriteSamples(work, samples);
-        var first = samples[0];
-        var size = ResolveInput(config, first.Width, first.Height);
-        int numClasses = Math.Max(1, samples.SelectMany(s => s.Boxes).Select(b => (int)b.ClassId).DefaultIfEmpty(1).Max());
-        var json = BuildTrainJson(config, numClasses, size.w, size.h, dir, device);
-        var result = _native.TrainDetection(json, sampleJson, dir, shouldStop, progress);
-        if (!result.Success || !NativeSegmentationBridge.DidSaveCheckpoint(result.Json))
-            return result;
+        var pretrained = PretrainedTrainSupport.PrepareIncremental(
+            config.TrainMode, config.PretrainedModelPath,
+            Path.Combine(dir, StudioFormat.DetectionWeightsFileName), work);
+        if (!pretrained.Success)
+            return new NativeCallResult { Success = false, Message = pretrained.Message };
+        try
+        {
+            var sampleJson = WriteSamples(work, samples);
+            var first = samples[0];
+            var size = ResolveInput(config, first.Width, first.Height);
+            int numClasses = Math.Max(1, samples.SelectMany(s => s.Boxes).Select(b => (int)b.ClassId).DefaultIfEmpty(1).Max());
+            var json = BuildTrainJson(config, numClasses, size.w, size.h, dir, device, pretrained.UsedPretrained);
+            var result = _native.TrainDetection(json, sampleJson, dir, shouldStop, progress);
+            if (!result.Success || !NativeSegmentationBridge.DidSaveCheckpoint(result.Json))
+                return result;
 
-        PersistTrainResult(project.RootPath, nodeId, config, result, device);
-        return result;
+            BestCheckpointStore.RetainAfterTrain(dir, StudioFormat.DetectionWeightsFileName);
+            PersistTrainResult(project.RootPath, nodeId, config, result, device);
+            return result;
+        }
+        finally
+        {
+            PretrainedWeightsLoader.CleanupIfTemporary(pretrained.Resolution);
+        }
     }
 
     public NativeCallResult InferImage(
@@ -153,7 +166,7 @@ public sealed class DetectionTrainingService
     {
         RequireNode(project, nodeId);
         infer.Clamp();
-        var weights = Path.Combine(NodeDir(project.RootPath, nodeId), StudioFormat.DetectionWeightsFileName);
+        var weights = BestCheckpointStore.ResolveInferWeights(NodeDir(project.RootPath, nodeId), StudioFormat.DetectionWeightsFileName);
         if (!File.Exists(weights))
             return new NativeCallResult { Success = false, Message = "尚未訓練檢測模型，無法推理。" };
         var ready = _native.EnsureReadyForCompute();
@@ -432,7 +445,9 @@ public sealed class DetectionTrainingService
             var imagePath = Path.Combine(work, id + ".rgb");
             var ignorePath = Path.Combine(work, id + ".ign");
             File.WriteAllBytes(imagePath, s.Image);
-            File.WriteAllBytes(ignorePath, s.Ignore);
+            // 空 Ignore 視為無不學習區，寫入與影像同尺寸的零遮罩。
+            int pixels = Math.Max(0, s.Width * s.Height);
+            File.WriteAllBytes(ignorePath, NormalizeMask(s.Ignore, pixels));
             if (i > 0) sb.Append(',');
             sb.Append('{');
             sb.Append("\"width\":").Append(s.Width).Append(',');
@@ -460,19 +475,33 @@ public sealed class DetectionTrainingService
         return sb.ToString();
     }
 
-    private static string BuildTrainJson(DetectionTrainConfig config, int numClasses, int w, int h, string dir, ComputeDeviceDecision device)
+    /// <summary>遮罩長度不足時補零，確保原生端能讀到完整像素。</summary>
+    private static byte[] NormalizeMask(byte[]? mask, int pixels)
+    {
+        if (pixels <= 0)
+            return [];
+        if (mask is { Length: var n } && n >= pixels)
+            return mask;
+        var filled = new byte[pixels];
+        if (mask is { Length: > 0 })
+            Buffer.BlockCopy(mask, 0, filled, 0, Math.Min(mask.Length, pixels));
+        return filled;
+    }
+
+    private static string BuildTrainJson(DetectionTrainConfig config, int numClasses, int w, int h, string dir, ComputeDeviceDecision device, bool usedPretrained = false)
     {
         var g = config.Geometry;
         var p = config.Preprocess;
         int epochs = config.TrainMode == TrainMode.Resume && config.ExtraEpochs > 0
             ? config.ExtraEpochs
             : config.Epochs;
+        string trainMode = PretrainedTrainSupport.TrainModeName(config.TrainMode, usedPretrained);
         return $$"""
             {
               "architecture": "{{config.Architecture}}",
               "speedPreset": "{{DetectionSpeedPresetHelper.ToWireName(config.SpeedPreset)}}",
               "highPrecision": {{(config.HighPrecision ? "true" : "false")}},
-              "trainMode": "{{config.TrainMode}}",
+              "trainMode": "{{trainMode}}",
               "resume": {{(config.TrainMode == TrainMode.Resume ? "true" : "false")}},
               "channelMode": "{{(config.ChannelMode == ChannelMode.Grayscale ? "Gray" : "Color")}}",
               "epochs": {{epochs}},

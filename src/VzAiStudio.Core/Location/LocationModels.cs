@@ -153,6 +153,10 @@ public sealed class LocationTrainConfig
     public int CpuThreads { get; set; }
     public Training.GeometryAugmentConfig Geometry { get; set; } = new();
     public Training.PreprocessAugmentConfig Preprocess { get; set; } = new();
+    /// <summary>跨模組預訓練微調權重（.vzmodel 或 .pt）。空白表示從頭訓練。</summary>
+    public string? PretrainedModelPath { get; set; }
+    /// <summary>微調學習率倍率（僅在指定 PretrainedModelPath 時套用）。</summary>
+    public double FineTuneLrScale { get; set; } = Training.PretrainedWeightsLoader.DefaultFineTuneLrScale;
 
     public void Clamp()
     {
@@ -161,6 +165,8 @@ public sealed class LocationTrainConfig
         MaxSide = Math.Clamp(MaxSide, 64, 30000);
         ExtraEpochs = Math.Clamp(ExtraEpochs, 0, 20000);
         CpuThreads = Math.Clamp(CpuThreads, 0, 256);
+        PretrainedModelPath = string.IsNullOrWhiteSpace(PretrainedModelPath) ? null : PretrainedModelPath.Trim();
+        FineTuneLrScale = Training.PretrainedWeightsLoader.ClampFineTuneLrScale(FineTuneLrScale);
     }
 }
 

@@ -741,7 +741,8 @@ EngineResult infer_location(
             for (int y = 0; y < hh; ++y) {
                 for (int x = 0; x < hw; ++x) {
                     float score = ha[0][c][y][x];
-                    if (score < cfg.score_floor) continue;
+                    // NaN 與 score_floor 比較恆為 false，必須先排除非有限值，避免寫出非法 JSON。
+                    if (!std::isfinite(score) || score < cfg.score_floor) continue;
                     bool peak = true;
                     for (int dy = -1; dy <= 1 && peak; ++dy)
                         for (int dx = -1; dx <= 1; ++dx) {

@@ -48,10 +48,10 @@ public static class VzModelPackager
         if (request.Weights.Count == 0)
             throw new VzModelException("匯出 .vzmodel 時至少需要一份權重檔。");
 
-        foreach (var stage in manifest.Stages.Where(s => s.Kind == VzPipelineStageKind.Segmentation))
+        foreach (var stage in manifest.Stages.Where(RequiresWeights))
         {
             if (string.IsNullOrWhiteSpace(stage.WeightsFile))
-                throw new VzModelException($"分割階段「{stage.Id}」缺少權重檔名。");
+                throw new VzModelException($"階段「{stage.Id}」缺少權重檔名。");
             if (!request.Weights.ContainsKey(stage.WeightsFile))
                 throw new VzModelException($"找不到階段「{stage.Id}」宣告的權重檔：{stage.WeightsFile}");
         }
@@ -322,6 +322,10 @@ public static class VzModelPackager
             });
         }
     }
+
+    /// <summary>裁切階段不需要權重；其餘原生模組階段都必須附上權重。</summary>
+    public static bool RequiresWeights(VzPipelineStageSpec stage) =>
+        stage.Kind != VzPipelineStageKind.CropView;
 
     private static void TryDelete(string path)
     {

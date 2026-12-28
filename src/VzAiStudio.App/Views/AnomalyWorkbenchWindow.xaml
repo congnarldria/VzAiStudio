@@ -105,6 +105,12 @@
                     <TextBox Text="{Binding Threshold}" />
                     <Slider Minimum="0" Maximum="{Binding ScoreMax}" Value="{Binding Threshold}" Margin="0,4,0,8" />
 
+                    <TextBlock Text="預訓練權重微調（.vzmodel／.pt）" Visibility="{Binding TrainPanelVisibility}" Margin="0,8,0,4" />
+                    <DockPanel Margin="0,0,0,8" Visibility="{Binding TrainPanelVisibility}">
+                        <Button DockPanel.Dock="Right" Content="清空" Style="{StaticResource SubtleButtonStyle}" Command="{Binding ClearPretrainedModelCommand}" Padding="8,2" Margin="4,0,0,0" />
+                        <Button DockPanel.Dock="Right" Content="瀏覽..." Style="{StaticResource SubtleButtonStyle}" Command="{Binding BrowsePretrainedModelCommand}" Padding="8,2" Margin="4,0,0,0" />
+                        <TextBox Text="{Binding PretrainedModelPath, UpdateSourceTrigger=PropertyChanged}" />
+                    </DockPanel>
                     <Button Content="訓練／建模" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,0,4" Command="{Binding TrainCommand}" />
                     <Button Content="推理" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,0,4" Command="{Binding InferCommand}" />
                     <Button Content="即時重算（不重跑 GPU）" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,0,4" Command="{Binding RecalcCommand}" />

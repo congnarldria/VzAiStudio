@@ -351,19 +351,23 @@ public sealed class ModelExportDialog : Window
     {
         Title = "模型匯出";
         Width = 560;
-        Height = 260;
+        Height = 340;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = Phase14Ui.Bg;
         var panel = new StackPanel { Margin = new Thickness(16) };
         panel.Children.Add(Phase14Ui.Label("匯出為 VzAiStudio 自訂模型封裝（manifest.json + 權重／參數／類別設定）。"));
         panel.Children.Add(Phase14Ui.Label(ModelExportService.HonestyNote + "。"));
-        panel.Children.Add(Phase14Ui.Btn("選擇資料夾並匯出", (_, _) =>
+        var moduleBox = new ComboBox { Margin = new Thickness(0, 0, 0, 8) };
+        panel.Children.Add(Phase14Ui.Label("選擇要匯出的模組"));
+        panel.Children.Add(moduleBox);
+        panel.Children.Add(Phase14Ui.Btn("選擇資料夾並匯出模組檔", (_, _) =>
         {
             try
             {
                 var project = session.ActiveProject ?? throw new InvalidOperationException("請先開啟專案。");
-                var node = project.Flow.Nodes.FirstOrDefault(n => n.TypeId is not ToolRegistry.InputTypeId and not ToolRegistry.ViewConverterTypeId)
-                    ?? throw new InvalidOperationException("目前沒有可匯出的模組。");
+                if (moduleBox.SelectedItem is not ComboBoxItem item || item.Tag is not string id)
+                    throw new InvalidOperationException("請選擇模組。");
+                var node = FlowGraph.FindNode(project.Flow, id) ?? throw new InvalidOperationException("找不到模組。");
                 var folder = new OpenFolderDialog { Title = "選擇模型匯出資料夾" };
                 if (folder.ShowDialog(this) != true) return;
                 var dest = System.IO.Path.Combine(folder.FolderName, node.DisplayName + "-vzmodel");
@@ -375,6 +379,37 @@ public sealed class ModelExportDialog : Window
                 Phase14Ui.Info(this, "模型匯出", ex.Message, true);
             }
         }));
+        panel.Children.Add(Phase14Ui.Btn("匯出產線 .vzmodel", (_, _) =>
+        {
+            try
+            {
+                var project = session.ActiveProject ?? throw new InvalidOperationException("請先開啟專案。");
+                if (moduleBox.SelectedItem is not ComboBoxItem item || item.Tag is not string id)
+                    throw new InvalidOperationException("請選擇模組。");
+                var node = FlowGraph.FindNode(project.Flow, id) ?? throw new InvalidOperationException("找不到模組。");
+                var dlg = new SaveFileDialog
+                {
+                    Title = "匯出產線 .vzmodel",
+                    Filter = "VzAiStudio 產線模型 (*.vzmodel)|*.vzmodel",
+                    FileName = node.DisplayName + ".vzmodel"
+                };
+                if (dlg.ShowDialog(this) != true) return;
+                VzAiStudio.Core.Deployment.VzModuleModelExporter.ExportNode(project, node.Id, dlg.FileName);
+                Phase14Ui.Info(this, "模型匯出", $"已匯出產線模型：\n{dlg.FileName}\n\n無權重時會誠實失敗，不會產生假模型。");
+            }
+            catch (Exception ex)
+            {
+                Phase14Ui.Info(this, "模型匯出", ex.Message, true);
+            }
+        }));
+        Loaded += (_, _) =>
+        {
+            var project = session.ActiveProject;
+            if (project is null) return;
+            foreach (var node in project.Flow.Nodes.Where(n => n.TypeId is not ToolRegistry.InputTypeId and not ToolRegistry.ViewConverterTypeId))
+                moduleBox.Items.Add(new ComboBoxItem { Content = $"{node.DisplayName}（{node.TypeId}）", Tag = node.Id });
+            if (moduleBox.Items.Count > 0) moduleBox.SelectedIndex = 0;
+        };
         Content = panel;
     }
 }

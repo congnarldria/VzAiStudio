@@ -1143,8 +1143,10 @@ public sealed class SegmentationTrainingService
             }
 
             File.WriteAllBytes(labelPath, labelBytes);
-            File.WriteAllBytes(focusPath, s.Focus);
-            File.WriteAllBytes(ignorePath, s.Ignore);
+            // 空 Focus／Ignore 視為全圖可學、無忽略區，寫入與影像同尺寸的零遮罩，避免原生端因檔案過短失敗。
+            int pixels = Math.Max(0, s.Width * s.Height);
+            File.WriteAllBytes(focusPath, NormalizeMask(s.Focus, pixels));
+            File.WriteAllBytes(ignorePath, NormalizeMask(s.Ignore, pixels));
             if (i > 0) sb.Append(',');
             sb.Append('{');
             sb.Append("\"width\":").Append(s.Width).Append(',');
@@ -1163,6 +1165,19 @@ public sealed class SegmentationTrainingService
 
             sb.Append('}');
         }
+    }
+
+    /// <summary>遮罩長度不足時補零，確保原生端能讀到完整像素。</summary>
+    private static byte[] NormalizeMask(byte[]? mask, int pixels)
+    {
+        if (pixels <= 0)
+            return [];
+        if (mask is { Length: var n } && n >= pixels)
+            return mask;
+        var filled = new byte[pixels];
+        if (mask is { Length: > 0 })
+            Buffer.BlockCopy(mask, 0, filled, 0, Math.Min(mask.Length, pixels));
+        return filled;
     }
 
     private static string DeviceModeName(ComputeDeviceMode mode) => mode switch

@@ -1,0 +1,111 @@
+using VzAiStudio.Core.Format;
+using VzAiStudio.Core.Models;
+using VzAiStudio.Core.Services;
+using VzAiStudio.Core.Training;
+
+namespace VzAiStudio.Core.Deployment;
+
+/// <summary>
+/// 把專案內已訓練的八大原生模組權重封裝成產線 .vzmodel。
+/// 無權重時誠實失敗，不產生假模型。
+/// </summary>
+public static class VzModuleModelExporter
+{
+    /// <summary>八大原生模組 TypeId。</summary>
+    public static readonly string[] NativeModuleTypeIds =
+    [
+        "segment", "classify", "detection", "location",
+        "unsuper-classify", "ocr", "assembly-check", "unsuper-segment"
+    ];
+
+    /// <summary>依節點類型匯出單一階段 .vzmodel。</summary>
+    public static void ExportNode(OpenProjectState project, string nodeId, string destinationPath)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+        var node = project.Flow.Nodes.FirstOrDefault(n => string.Equals(n.Id, nodeId, StringComparison.OrdinalIgnoreCase))
+            ?? throw new VzModelException($"找不到節點：{nodeId}");
+        if (!NativeModuleTypeIds.Contains(node.TypeId, StringComparer.OrdinalIgnoreCase))
+            throw new VzModelException($"節點「{node.DisplayName}」不是八大原生 AI 模組，無法匯出產線 .vzmodel。");
+
+        var (kind, weightsName, backbone) = ResolveModule(node.TypeId);
+        string nodeDir = Path.Combine(project.RootPath, StudioFormat.ModelsFolderName, node.Id);
+        string weightsPath = BestCheckpointStore.ResolveInferWeights(nodeDir, weightsName);
+        if (!File.Exists(weightsPath) || new FileInfo(weightsPath).Length <= 0)
+            throw new VzModelException($"節點「{node.DisplayName}」尚未訓練或找不到權重檔 {weightsName}，已拒絕匯出假模型。");
+
+        int channels = 3;
+        int inputW = 256, inputH = 256;
+        var metaPath = Path.Combine(nodeDir, StudioFormat.ModelMetaFileName);
+        if (File.Exists(metaPath))
+        {
+            try
+            {
+                using var meta = System.Text.Json.JsonDocument.Parse(File.ReadAllText(metaPath));
+                var root = meta.RootElement;
+                if (root.TryGetProperty("channelMode", out var cm) && DetectionTrainingService.IsGrayChannel(cm.GetString()))
+                    channels = 1;
+                if (root.TryGetProperty("inputWidth", out var iw) && iw.TryGetInt32(out var iwVal) && iwVal > 0)
+                    inputW = iwVal;
+                if (root.TryGetProperty("inputHeight", out var ih) && ih.TryGetInt32(out var ihVal) && ihVal > 0)
+                    inputH = ihVal;
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                // meta 損壞時沿用預設，不偽造訓練結果。
+            }
+        }
+
+        string weightsFile = Path.GetFileName(weightsPath);
+        var request = new VzModelExportRequest
+        {
+            Manifest = new VzModelManifest
+            {
+                Backbone = backbone,
+                InputChannels = channels,
+                TrainInputWidth = inputW,
+                TrainInputHeight = inputH,
+                ClassCount = 2,
+                Classes = [new VzModelClassSpec { Id = 1, Name = "NG" }],
+                Stages =
+                [
+                    new VzPipelineStageSpec
+                    {
+                        Id = node.Id,
+                        Kind = kind,
+                        Name = node.DisplayName,
+                        WeightsFile = weightsFile,
+                        Backbone = backbone,
+                        InputChannels = channels
+                    }
+                ]
+            },
+            RuntimeConfig = new VzModelRuntimeConfig
+            {
+                DeviceMode = VzDeviceMode.Auto,
+                InputWidth = inputW,
+                InputHeight = inputH,
+                EnableRotationDeskew = false
+            },
+            Weights = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+            {
+                [weightsFile] = File.ReadAllBytes(weightsPath)
+            }
+        };
+
+        VzModelPackager.Export(request, destinationPath);
+    }
+
+    /// <summary>對應模組種類、權重檔名與骨幹名稱。</summary>
+    public static (VzPipelineStageKind Kind, string WeightsFile, string Backbone) ResolveModule(string typeId) => typeId switch
+    {
+        "segment" => (VzPipelineStageKind.Segmentation, StudioFormat.ModelWeightsFileName, "StandardUNet"),
+        "classify" => (VzPipelineStageKind.Classification, StudioFormat.ClassificationWeightsFileName, "Fast"),
+        "detection" => (VzPipelineStageKind.Detection, StudioFormat.DetectionWeightsFileName, "Simple"),
+        "location" => (VzPipelineStageKind.Location, StudioFormat.LocationWeightsFileName, "Fast"),
+        "unsuper-classify" => (VzPipelineStageKind.UnsupervisedAnomaly, StudioFormat.UnsuperClsWeightsFileName, "Autoencoder"),
+        "ocr" => (VzPipelineStageKind.Ocr, StudioFormat.OcrWeightsFileName, "OcrNet"),
+        "assembly-check" => (VzPipelineStageKind.AssemblyCheck, StudioFormat.LocationWeightsFileName, "Fast"),
+        "unsuper-segment" => (VzPipelineStageKind.UnsupervisedSegmentation, StudioFormat.UnsuperSegWeightsFileName, "Simple"),
+        _ => throw new VzModelException($"不支援的模組類型：{typeId}")
+    };
+}

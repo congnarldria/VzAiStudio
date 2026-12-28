@@ -136,6 +136,7 @@ public partial class MainWindow : Window
         _vm.RequestAnnotationConvert += () => new AnnotationConvertDialog(_vm.Session, _vm.FactoryMode) { Owner = this }.ShowDialog();
         _vm.RequestThirdPartyImport += () => new ThirdPartyImportDialog(_vm.Session, _vm.FactoryMode) { Owner = this }.ShowDialog();
         _vm.RequestLabelmeExport += () => new LabelmeExportDialog(_vm.Session) { Owner = this }.ShowDialog();
+        _vm.RequestAnnotationInterchange += () => new AnnotationInterchangeDialog(_vm.Session, _vm.FactoryMode) { Owner = this }.ShowDialog();
         _vm.RequestTrainingQueue += () => new TrainingQueueDialog(_vm.Session) { Owner = this }.ShowDialog();
         _vm.RequestModelExport += () => new ModelExportDialog(_vm.Session) { Owner = this }.ShowDialog();
         _vm.RequestModelInsight += () => new ModelInsightDialog(_vm.Session) { Owner = this }.ShowDialog();
