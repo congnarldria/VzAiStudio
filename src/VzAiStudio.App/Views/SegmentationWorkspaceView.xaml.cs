@@ -121,7 +121,9 @@ public partial class SegmentationWorkspaceView : UserControl
             // 事件都接好之後才載入第一張圖，確保需要詢問時會跳出三選一對話框。
             _vm.LoadInitialImage();
             RefreshCanvas();
-            // 開啟時預設工具為「圓形筆」、預設圖層為「缺陷標注」，立即標示出來。
+            // 開啟時預設工具為「平移／檢視」，要畫時再選筆刷，避免誤點畫出缺陷點；預設圖層為「缺陷標注」。
+            Canvas.Tool = SegmentationCanvasTool.Pan;
+            _vm.CurrentToolKind = SegmentationCanvasToolKind.Pan;
             UpdateToolHighlight();
             Focus();
         };

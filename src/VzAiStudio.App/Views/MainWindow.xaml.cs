@@ -753,25 +753,17 @@ public partial class MainWindow : Window
         {
             _vm.Session.ActiveProject.Flow = VzAiStudio.Core.Flow.FlowGraph.Clone(_vm.FlowEditor.Document);
             _vm.Session.SaveActiveProjectFlow();
-            var images = new List<(string Name, System.Windows.Media.Imaging.BitmapSource Bitmap, string ImageId)>();
+            // 只傳影像路徑，完整原圖由綜合判定工作區按需解碼；
+            // 舊做法在開啟前就把整個圖庫的完整原圖全部載入記憶體，大專案會卡住甚至記憶體不足。
+            var images = new List<JudgmentWorkbenchImage>();
             int index = 0;
-            int i = 0;
             foreach (var item in _vm.GalleryImages)
             {
                 if (item.IsMissing || !File.Exists(item.FilePath))
                     continue;
-                try
-                {
-                    var bmp = new ImageLoaderService().LoadFullImage(item.FilePath);
-                    images.Add((item.FileName, bmp, item.ProjectImageId ?? item.FileName));
-                    if (_vm.SelectedImage is not null && item.Id == _vm.SelectedImage.Id)
-                        index = i;
-                    i++;
-                }
-                catch
-                {
-                    // 缺檔或無法解碼的影像略過，其餘仍可切換。
-                }
+                if (_vm.SelectedImage is not null && item.Id == _vm.SelectedImage.Id)
+                    index = images.Count;
+                images.Add(new JudgmentWorkbenchImage(item.FileName, item.ProjectImageId ?? item.FileName, item.FilePath));
             }
 
             var dlg = new JudgmentWorkbenchWindow(_vm.Session, nodeId, images, index) { Owner = this };

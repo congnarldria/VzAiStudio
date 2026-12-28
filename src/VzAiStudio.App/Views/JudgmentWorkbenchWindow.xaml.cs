@@ -17,9 +17,9 @@ public partial class JudgmentWorkbenchWindow : Window
 {
     private readonly StudioSession _session;
     private readonly string _nodeId;
-    private readonly IReadOnlyList<(string Name, BitmapSource Bitmap, string ImageId)> _images;
+    private readonly IReadOnlyList<JudgmentWorkbenchImage> _images;
     private readonly int _imageIndex;
-    private JudgmentDocument _document;
+    private JudgmentDocument _document = null!;
     private JudgmentAiDraft? _draft;
     private JudgmentCondition? _selectedCondition;
     private bool _suppressMode;
@@ -27,7 +27,7 @@ public partial class JudgmentWorkbenchWindow : Window
     public JudgmentWorkbenchWindow(
         StudioSession session,
         string nodeId,
-        IReadOnlyList<(string Name, BitmapSource Bitmap, string ImageId)> images,
+        IReadOnlyList<JudgmentWorkbenchImage> images,
         int imageIndex)
     {
         InitializeComponent();
@@ -232,7 +232,7 @@ public partial class JudgmentWorkbenchWindow : Window
         try
         {
             var image = _images[Math.Clamp(_imageIndex, 0, _images.Count - 1)];
-            var sample = _session.Judgments.BuildSample(project, _document, image.ImageId, JudgmentBitmapHelper.ToJudgmentImage(image.Bitmap));
+            var sample = _session.Judgments.BuildSample(project, _document, image.ImageId, JudgmentBitmapHelper.ToJudgmentImage(image.GetBitmap()));
             return sample.Resolve(moduleNodeId)?.ClassNames ?? [];
         }
         catch
@@ -243,7 +243,8 @@ public partial class JudgmentWorkbenchWindow : Window
 
     private void DrawRegions(JudgmentCondition condition, bool cluster)
     {
-        var images = _images.Select(i => (i.Name, i.Bitmap)).ToList();
+        // 繪製位置／群聚範圍時才按需解碼全部影像，開啟綜合判定時不再一次載入整個圖庫。
+        var images = _images.Select(i => (i.Name, i.GetBitmap())).ToList();
         var existing = cluster
             ? (condition.ClusterCircle is null ? [] : new List<JudgmentRegionShape> { condition.ClusterCircle })
             : condition.PositionRegions;
@@ -385,7 +386,8 @@ public partial class JudgmentWorkbenchWindow : Window
 
     private void OnModeChanged(object sender, RoutedEventArgs e)
     {
-        if (_suppressMode) return;
+        // XAML 初始化時 RadioButton 預設勾選就會觸發此事件，此時 _document 尚未載入，必須直接略過。
+        if (_suppressMode || _document is null) return;
         _document.Mode = ScriptModeRadio.IsChecked == true ? JudgmentMode.CSharpScript : JudgmentMode.UiConditions;
         ApplyModeVisibility();
         StatusText.Text = _document.Mode == JudgmentMode.CSharpScript
@@ -444,7 +446,7 @@ public partial class JudgmentWorkbenchWindow : Window
         _document.ScriptSource = ScriptBox.Text;
         var image = _images[Math.Clamp(_imageIndex, 0, _images.Count - 1)];
         var library = _session.JudgmentFunctions.LoadShared();
-        var result = _session.Judgments.Evaluate(project, _document, image.ImageId, JudgmentBitmapHelper.ToJudgmentImage(image.Bitmap), library);
+        var result = _session.Judgments.Evaluate(project, _document, image.ImageId, JudgmentBitmapHelper.ToJudgmentImage(image.GetBitmap()), library);
         LastFinalClass = result.FinalClass;
         LastFinalColor = result.FinalColor;
         StatusText.Text = result.Message + $" 最終類別：{result.FinalClass}";
@@ -561,3 +563,30 @@ public partial class JudgmentWorkbenchWindow : Window
             (string.IsNullOrWhiteSpace(Condition.ClassName) ? "" : "／" + Condition.ClassName);
     }
 }
+
+    /// <summary>
+    /// 綜合判定工作區的影像項目。只保存路徑，第一次真正需要像素時才解碼完整原圖並快取，
+    /// 避免開啟綜合判定時一口氣把整個圖庫（例如 451 張）的完整原圖全部讀進記憶體。
+    /// </summary>
+    public sealed class JudgmentWorkbenchImage
+    {
+        private BitmapSource? _bitmap;
+
+        public JudgmentWorkbenchImage(string name, string imageId, string filePath)
+        {
+            Name = name;
+            ImageId = imageId;
+            FilePath = filePath;
+        }
+
+        public string Name { get; }
+        public string ImageId { get; }
+        public string FilePath { get; }
+
+        /// <summary>按需解碼完整原圖；解碼失敗時擲出例外，由呼叫端處理。</summary>
+        public BitmapSource GetBitmap()
+        {
+            _bitmap ??= new ImageLoaderService().LoadFullImage(FilePath);
+            return _bitmap;
+        }
+    }

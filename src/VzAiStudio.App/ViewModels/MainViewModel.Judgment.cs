@@ -83,6 +83,10 @@ public sealed partial class MainViewModel
 
     public void EvaluateActiveJudgment()
     {
+        // 切換工程尚未完成時不做判定，避免拿到一半舊、一半新的狀態。
+        if (_isSwitchingProject)
+            return;
+
         var project = _session.ActiveProject;
         var nodeId = FindJudgmentNodeId();
         if (project is null || nodeId is null || SelectedImage is null || _rawBitmap is null)
@@ -94,7 +98,9 @@ public sealed partial class MainViewModel
 
         try
         {
-            project.Flow = FlowGraph.Clone(_flowEditor.Document);
+            // 綜合判定是唯讀評估，不可把流程編輯器內容寫回專案流程。
+            // 流程編輯器只在使用者真正編輯流程時（PersistFlowSoon）才同步到專案並存檔；
+            // 若在這裡覆寫，切換工程時殘留的舊流程會污染新工程，並連帶封存新工程原本的節點資料。
             var doc = _session.Judgments.LoadOrCreate(project, nodeId);
             var imageId = SelectedImage.ProjectImageId ?? SelectedImage.FileName;
             var image = JudgmentBitmapHelper.ToJudgmentImage(_rawBitmap);

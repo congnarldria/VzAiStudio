@@ -31,6 +31,7 @@ public sealed partial class SegmentationViewModel : ViewModelBase
     private string _searchText = "";
     private string _selectedImageTagId = "";
     private string _statusText = "就緒";
+    private SegmentationCanvasToolKind _currentToolKind = SegmentationCanvasToolKind.Pan;
     private string _nodeTitle = "分割標注";
     private int _brushSize = 8;
     private double _overlayOpacity = 0.45;
@@ -132,6 +133,13 @@ public sealed partial class SegmentationViewModel : ViewModelBase
     public event Action? RequestRefresh;
     public event Action? RequestFit;
     public event Action<SegmentationCanvasToolKind>? RequestTool;
+
+    /// <summary>目前選取的標注工具。進入分割標注時預設為「平移／檢視」，避免誤點畫出筆刷點。</summary>
+    public SegmentationCanvasToolKind CurrentToolKind
+    {
+        get => _currentToolKind;
+        set => SetProperty(ref _currentToolKind, value);
+    }
     public event Action? RequestClose;
     public event Func<string, string, bool>? RequestConfirm;
     /// <summary>遮罩尺寸不符或上游視圖幾何改變時，請使用者三選一。</summary>
@@ -749,6 +757,7 @@ public sealed partial class SegmentationViewModel : ViewModelBase
             {
                 if (tool is SegmentationCanvasToolKind.CircleBrush) _editor.BrushShape = BrushShape.Circle;
                 if (tool is SegmentationCanvasToolKind.SquareBrush) _editor.BrushShape = BrushShape.Square;
+                CurrentToolKind = tool;
                 RequestTool?.Invoke(tool);
             }
         });
