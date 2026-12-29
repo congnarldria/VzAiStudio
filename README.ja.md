@@ -1,0 +1,43 @@
+# VzAiStudio
+
+言語： [繁體中文](README.md) · [English](README.en.md) · [日本語](README.ja.md)
+
+自動アノテーションの紹介： [HIGHLIGHTS.md](HIGHLIGHTS.md) · [English](HIGHLIGHTS.en.md) · [日本語](HIGHLIGHTS.ja.md)
+
+VzAiStudio は独自開発の Windows 産業用ビジョン作業端末です。ねじなどの部品について、欠陥検査、アノテーション、学習、推論を行います。構成は C# WPF（`net10.0-windows`）、C／C++ のネイティブ DLL、LibTorch C++ です。
+
+本プログラムは阿丘科技の公式ソフトではありません。公式のライセンスロックは含まず、`.vfmodel` の読み書きもしません。モデル形式とプロジェクト形式は VzAiStudio 独自です。
+
+## ライセンス
+
+Copyright (C) 2026 仁杰 盧 (congnarldria)
+
+本プロジェクトは **GNU Affero General Public License v3.0（AGPL-3.0）** で公開しています。全文は [`LICENSE`](LICENSE) を参照してください。
+
+AGPL-3.0 に従い、本プログラムを複製、改変、再配布できます。本プログラムを改変し、利用者がネットワーク経由で操作できるようにする場合、第13条に基づき、それらの利用者へ対応するソースコードを提供する必要があります。
+
+第三者コンポーネントとライセンスは [`THIRD_PARTY_NOTICES`](THIRD_PARTY_NOTICES) を参照してください。LibTorch などの実行時依存は本リポジトリに含めません。ビルド時に各自で導入してください。
+
+現場の部品画像、データセット、モデル重み、`.env` のキーは git に入れないでください。該当する拡張子とディレクトリは [`.gitignore`](.gitignore) に書いてあります。
+
+## 自動アノテーション
+
+セグメンテーションのアノテーションでは、現在の画像、番号範囲、または無作為抽出に対して画素単位のマスク下書きを作れます。人が「接受草稿」（下書きを採用）を押したあとでのみ、正式ラベルへ書き込みます。接続済みのローカル提供元は、このプロジェクトで学習済みのセグメンテーションモデルと、学習不要・CPU のみの特徴マスクです。ライン PC は画像を LAN の自動アノテーションゲートウェイへ送ることもできます。ホスト側は現状、特徴マスクだけを実行します。カタログにあるローカル Ollama、OpenRouter の無料／有料項目は未接続です。選んでもそれらのサービスは呼びません。VLM 検出は、ローカルまたは利用者が入力した OpenAI 互換エンドポイントで候補枠を出せます。候補枠はアノテーション枠へ自動では書き込みません。顧客画像は可能な限りローカル経路に留めてください。用途、設定、手順、制限の全文は [`docs/AUTO_LABELING.ja.md`](docs/AUTO_LABELING.ja.md) です。
+
+## 文書
+
+- ローカル説明ページ：[`docs/help/index.html`](docs/help/index.html)
+- 自動アノテーション：[`docs/AUTO_LABELING.ja.md`](docs/AUTO_LABELING.ja.md)
+- SAM による補助アノテーション：[`docs/SAM_ANNOTATION.md`](docs/SAM_ANNOTATION.md)
+- 外部アノテーションツール（X-AnyLabeling／ISAT）：[`docs/EXTERNAL_LABELING.md`](docs/EXTERNAL_LABELING.md)
+- プロジェクト形式：[`docs/project-format.md`](docs/project-format.md)
+- GPU なし／CPU のみの実行：[`docs/CPU_ONLY_GUIDE.md`](docs/CPU_ONLY_GUIDE.md)
+- 複数モデルの CPU スレッド：[`docs/CPU_ONLY_GUIDE.md`](docs/CPU_ONLY_GUIDE.md) と `samples/VzAiStudio.FlowCli`
+- C# 二次開発：[`docs/SECONDARY_DEVELOPMENT.md`](docs/SECONDARY_DEVELOPMENT.md)
+- ネイティブ DLL：[`src/VzAiStudio.Native/README.md`](src/VzAiStudio.Native/README.md)
+- YOLO11 検出とインスタンスセグメンテーション：[`docs/YOLO11.md`](docs/YOLO11.md)
+- RT-DETR／D-FINE 検出：[`docs/DETR_DETECTION.md`](docs/DETR_DETECTION.md)
+- PatchCore：[`docs/PATCHCORE.md`](docs/PATCHCORE.md)
+- EfficientAD：[`docs/EFFICIENTAD.md`](docs/EFFICIENTAD.md)
+- 推論レイテンシ：[`docs/LATENCY.md`](docs/LATENCY.md)
+- ライセンス制限付き資産の除去ガイド：[`docs/授權受限資源移除指南.md`](docs/授權受限資源移除指南.md)
