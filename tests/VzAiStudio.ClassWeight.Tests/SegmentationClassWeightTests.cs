@@ -202,6 +202,7 @@ public sealed class SegmentationClassWeightTests
         plain.LossMode = SegmentationLossMode.FocalDice;
         var r0 = svc.Train(project, nodeId, plain, samples);
         Assert.True(r0.Success, r0.Message);
+        Assert.Contains("\"resolvedDevice\":\"cpu\"", r0.Json);
         var plainMetrics = MeasureClassMetrics(svc, project, nodeId, samples, 2);
         double iouPlain = plainMetrics.IoU;
 
@@ -209,6 +210,7 @@ public sealed class SegmentationClassWeightTests
         var (project2, node2) = CreateProject(tmp2, "weighted");
         var r1 = svc.Train(project2, node2, weighted, samples);
         Assert.True(r1.Success, r1.Message);
+        Assert.Contains("\"resolvedDevice\":\"cpu\"", r1.Json);
         var weightedMetrics = MeasureClassMetrics(svc, project2, node2, samples, 2);
         double iouWeighted = weightedMetrics.IoU;
 
@@ -225,6 +227,7 @@ public sealed class SegmentationClassWeightTests
         Assert.Contains("classIoU", r1.Json);
     }
 
+    // 這組 32×32、16 epoch 的短訓練固定在 CPU、單執行緒、種子 7，用來驗證類別權重。
     private static SegmentationTrainConfig CpuConfig() => new()
     {
         Architecture = SegmentationArchitecture.SmallDefect,
