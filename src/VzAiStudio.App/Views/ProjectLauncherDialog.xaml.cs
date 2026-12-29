@@ -172,17 +172,14 @@ public partial class ProjectLauncherDialog : Window
             }
         }
 
-        var input = new TextInputDialog("新建專案", $"請輸入專案名稱（將建立在工作區「{_vm.Session.Workspace?.Name}」內）：", "", "備註（可空白）：", "")
-        {
-            Owner = this
-        };
-        if (input.ShowDialog() != true)
+        var input = NewProjectDialog.Prompt(this, $"請輸入專案名稱（將建立在工作區「{_vm.Session.Workspace?.Name}」內）：", _vm.Session.Templates.List());
+        if (input is null)
         {
             ShowMessage("已取消新建專案。", isError: false);
             return;
         }
 
-        CloseIfProjectOpened(_vm.TryCreateProject(input.Value, input.SecondValue), "新建專案");
+        CloseIfProjectOpened(_vm.TryCreateProject(input.Name, input.Notes, input.TemplateId), "新建專案");
     }
 
     private void OnOpenProjectFolderClick(object sender, RoutedEventArgs e)

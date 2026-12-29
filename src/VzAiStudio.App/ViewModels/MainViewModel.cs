@@ -84,6 +84,8 @@ public sealed partial class MainViewModel : ViewModelBase
     public event Action? ProjectRequired;
     public event Func<string, string, string?, bool>? RequestConfirm;
     public event Func<string, string, string, string?, string, (bool Ok, string Value, string Second)>? RequestTextInput;
+    /// <summary>新建專案時詢問名稱、備註與可選模板。取消時回傳 null。</summary>
+    public event Func<string, (string Name, string Notes, string? TemplateId)?>? RequestNewProject;
     public event Action<string, string>? RequestShowInfo;
     public event Action<string>? RequestRollbackNotice;
 
@@ -561,14 +563,25 @@ public sealed partial class MainViewModel : ViewModelBase
         });
     }
 
-    public string? TryCreateProject(string name, string? notes) => CaptureError(() =>
+    public string? TryCreateProject(string name, string? notes, string? templateId = null) => CaptureError(() =>
     {
-        _session.CreateProject(name, notes);
+        _session.CreateProject(name, notes, templateId);
         ReloadActiveProjectViews();
-        _session.Logs.Info("新建並開啟工程：" + _session.ActiveProject?.Document.Name + "（" + _session.ActiveProject?.RootPath + "）");
+        _session.Logs.Info("新建並開啟工程：" + _session.ActiveProject?.Document.Name + "（" + _session.ActiveProject?.RootPath + "）" +
+                           (string.IsNullOrWhiteSpace(templateId) ? "" : "，模板 " + templateId));
         StatusMessage = $"已新建並開啟專案：{_session.ActiveProject!.Document.Name}";
         EnterWorkspace();
     });
+
+    public void AfterFlowTemplateApplied()
+    {
+        if (_session.ActiveProject is null)
+            return;
+        _session.ActiveProject.Flow = _session.Flows.LoadOrCreate(_session.ActiveProject.RootPath);
+        ReloadFlowFromSession();
+        ReloadActiveProjectViews();
+        StatusMessage = "已套用流程模板。";
+    }
 
     public string? TryOpenAllProjects() => CaptureError(() =>
     {
@@ -765,11 +778,11 @@ public sealed partial class MainViewModel : ViewModelBase
             }
         }
 
-        var input = RequestTextInput?.Invoke("新建專案", $"請輸入專案名稱（將建立在 {_session.WorkspaceRoot}）：", "", "備註（可空白）：", "");
-        if (input is not { Ok: true }) return;
+        var created = RequestNewProject?.Invoke($"請輸入專案名稱（將建立在 {_session.WorkspaceRoot}）：");
+        if (created is null) return;
         RunStudio(() =>
         {
-            _session.CreateProject(input.Value.Value, input.Value.Second);
+            _session.CreateProject(created.Value.Name, created.Value.Notes, created.Value.TemplateId);
             ReloadActiveProjectViews();
             StatusMessage = $"已新建並開啟專案：{_session.ActiveProject!.Document.Name}";
             EnterWorkspace();

@@ -178,11 +178,11 @@ public partial class MainWindow
             return;
         }
 
-        var input = new TextInputDialog("新建專案", $"請輸入專案名稱（將建立在 {_vm.Session.WorkspaceRoot}）：", "", "備註（可空白）：", "") { Owner = this };
-        if (input.ShowDialog() != true)
+        var input = NewProjectDialog.Prompt(this, $"請輸入專案名稱（將建立在 {_vm.Session.WorkspaceRoot}）：", _vm.Session.Templates.List());
+        if (input is null)
             return;
 
-        var error = _vm.TryCreateProject(input.Value, input.SecondValue);
+        var error = _vm.TryCreateProject(input.Name, input.Notes, input.TemplateId);
         if (error is not null)
             new NoticeDialog("新建專案", error, isError: true) { Owner = this }.ShowDialog();
     }

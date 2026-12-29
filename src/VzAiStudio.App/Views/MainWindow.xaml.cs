@@ -340,6 +340,13 @@ public partial class MainWindow : Window
         FlowCanvas.RequestUndo += () => { FlushModuleAutoSave(); _vm.UndoFlow(); };
         FlowCanvas.RequestRedo += () => { FlushModuleAutoSave(); _vm.RedoFlow(); };
         FlowCanvas.RequestAutoLayout += () => _vm.AutoLayoutFlow();
+        FlowCanvas.RequestOpenTemplates += OpenFlowTemplatesWorkspace;
+        _vm.RequestOpenFlowTemplates += OpenFlowTemplatesWorkspace;
+        _vm.RequestNewProject += hint =>
+        {
+            var result = NewProjectDialog.Prompt(this, hint, _vm.Session.Templates.List());
+            return result is null ? null : (result.Name, result.Notes, result.TemplateId);
+        };
         FlowCanvas.DocumentEdited += () => _vm.HandleFlowEdited();
         FlowCanvas.StatusHint += hint => _vm.StatusMessage = hint;
 
@@ -1154,11 +1161,11 @@ public partial class MainWindow : Window
         };
         dlg.RequestCreateProject += () =>
         {
-            var input = new TextInputDialog("新建專案", $"請輸入專案名稱（將建立在 {_vm.Session.WorkspaceRoot}）：", "", "備註（可空白）：", "") { Owner = dlg };
-            if (input.ShowDialog() != true) return;
+            var input = NewProjectDialog.Prompt(dlg, $"請輸入專案名稱（將建立在 {_vm.Session.WorkspaceRoot}）：", _vm.Session.Templates.List());
+            if (input is null) return;
             try
             {
-                _vm.Session.CreateProject(input.Value, input.SecondValue);
+                _vm.Session.CreateProject(input.Name, input.Notes, input.TemplateId);
                 _vm.OpenProjectFrom(_vm.Session.ActiveProject!.RootPath);
                 Refresh();
             }
@@ -1668,6 +1675,18 @@ public partial class MainWindow : Window
         view.RequestClose += () => CloseEmbeddedWorkspace();
         CloseEmbeddedWorkspace();
         ShowEmbeddedModuleWorkspace(importMode ? "\u0001external-labeling-import" : "\u0001external-labeling-export", () => view);
+    }
+
+    /// <summary>在流程列下方內嵌開啟模板清單、預覽、套用與存檔。</summary>
+    internal void OpenFlowTemplatesWorkspace()
+    {
+        var view = new TemplateWorkspaceView(_vm.Session, () =>
+        {
+            _vm.AfterFlowTemplateApplied();
+            RefreshFlowCanvas();
+        });
+        ShowEmbeddedModuleWorkspace("\u0001flow-templates", () => view);
+        _vm.Session.Logs.Info("開啟流程模板工作區。");
     }
 
     /// <summary>

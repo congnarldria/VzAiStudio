@@ -22,7 +22,7 @@ public sealed class ClassificationTrainingViewModel : ViewModelBase
     private readonly ImageLoaderService _loader = new();
     private readonly ClassificationAnnotationDocument _labels;
     private DatasetSplitDocument _split;
-    private readonly ClassificationTrainConfig _train = new();
+    private ClassificationTrainConfig _train = new();
     private ClassificationInferConfig _infer = new();
     private EvaluationReport? _eval;
     private string _statusText = "就緒";
@@ -50,6 +50,7 @@ public sealed class ClassificationTrainingViewModel : ViewModelBase
         _labels = session.Classifications.LoadOrCreate(project, nodeId);
         _split = session.ClassificationTraining.LoadSplitOrDefault(project.RootPath, nodeId);
         _infer = session.ClassificationTraining.LoadInferOrDefault(project.RootPath, nodeId);
+        _train = session.ClassificationTraining.LoadTrainOrDefault(project.RootPath, nodeId);
         var node = FlowGraph.FindNode(project.Flow, nodeId);
         NodeTitle = (node?.DisplayName ?? "分類") + " — 訓練／測試／評估";
         BindCommands();
@@ -297,6 +298,8 @@ public sealed class ClassificationTrainingViewModel : ViewModelBase
         }
 
         _session.Logs.Info("開始訓練：分類節點 " + _nodeId);
+        _session.ClassificationTraining.SaveTrain(project.RootPath, _nodeId, _train);
+        _session.ClassificationTraining.SaveInfer(project.RootPath, _nodeId, _infer);
         var guard = ContrastiveLearningGuard.Evaluate(Contrastive, _labels.Images.Values);
         if (!guard.Allowed)
         {
