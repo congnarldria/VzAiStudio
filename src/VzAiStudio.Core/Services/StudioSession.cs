@@ -238,6 +238,8 @@ public sealed class StudioSession
         var state = _projects.Open(full);
         // 舊工程的分割預設紅色在開啟時遷移成綠色。
         _segmentations.MigrateLegacyColors(state, _logs);
+        // 載入工程即預熱已訓練模型，避免第一張真實圖承擔冷啟動。
+        Inference.WorkstationModelWarmup.WarmupProject(this, state);
         _opened[state.RootPath] = state;
         SetActiveProject(state);
         RememberRecent(state);

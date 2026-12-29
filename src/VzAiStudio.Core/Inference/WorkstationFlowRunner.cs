@@ -93,6 +93,7 @@ public sealed class WorkstationFlowRunner
 
         using (HardwareRuntime.ForceInfer(device, cpuThreads))
         {
+            WorkstationModelWarmup.WarmupProject(_session, project, device);
             var total = Stopwatch.StartNew();
             var timings = new List<WorkstationStageTiming>();
             var (ok, order, sortMsg) = FlowGraph.TopologicalSort(project.Flow);
