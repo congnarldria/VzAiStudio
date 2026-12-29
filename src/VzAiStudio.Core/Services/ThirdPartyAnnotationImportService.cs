@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Xml.Linq;
 using VzAiStudio.Core.Detection;
 using VzAiStudio.Core.Exceptions;
+using VzAiStudio.Core.ExternalLabeling;
 using VzAiStudio.Core.Flow;
 using VzAiStudio.Core.Models;
 using VzAiStudio.Core.Segmentation;
@@ -22,6 +23,10 @@ public sealed class ThirdPartyPolygon
 {
     public string Label { get; set; } = "";
     public List<(double X, double Y)> Points { get; set; } = new();
+    public bool IsHole { get; set; }
+    public int? GroupId { get; set; }
+    public string ShapeType { get; set; } = "polygon";
+    public LabelmeShapeRecord? SourceShape { get; set; }
 }
 
 /// <summary>匯入 Labelme JSON 與 LabelImg XML／JSON。</summary>
@@ -31,51 +36,66 @@ public static class ThirdPartyAnnotationImportService
     {
         if (!File.Exists(jsonPath))
             throw new StudioException($"找不到 Labelme 檔：{jsonPath}");
-        using var doc = JsonDocument.Parse(File.ReadAllText(jsonPath));
-        var root = doc.RootElement;
+        return FromLabelme(LabelmeJsonCodec.ReadFile(jsonPath));
+    }
+
+    /// <summary>把已解析的 LabelMe／X-AnyLabeling 文件轉成匯入結果。</summary>
+    public static ThirdPartyImportResult FromLabelme(LabelmeDocument document)
+    {
+        ArgumentNullException.ThrowIfNull(document);
         var result = new ThirdPartyImportResult
         {
-            ImageWidth = root.TryGetProperty("imageWidth", out var w) ? w.GetInt32() : 0,
-            ImageHeight = root.TryGetProperty("imageHeight", out var h) ? h.GetInt32() : 0,
-            ImageFileName = root.TryGetProperty("imagePath", out var p) ? p.GetString() ?? "" : ""
+            ImageWidth = document.ImageWidth,
+            ImageHeight = document.ImageHeight,
+            ImageFileName = document.ImagePath
         };
-
-        if (!root.TryGetProperty("shapes", out var shapes) || shapes.ValueKind != JsonValueKind.Array)
-            return result;
 
         byte classId = 1;
         var classMap = new Dictionary<string, byte>(StringComparer.OrdinalIgnoreCase);
-        foreach (var shape in shapes.EnumerateArray())
+        foreach (var shape in document.Shapes)
         {
-            var label = shape.TryGetProperty("label", out var lb) ? lb.GetString() ?? "object" : "object";
+            var label = StripHoleLabel(string.IsNullOrWhiteSpace(shape.Label) ? "object" : shape.Label);
             if (!classMap.TryGetValue(label, out var id))
             {
                 id = classId++;
                 classMap[label] = id;
             }
 
-            var type = shape.TryGetProperty("shape_type", out var st) ? st.GetString() ?? "polygon" : "polygon";
-            var points = ReadPoints(shape);
-            if (points.Count == 0)
+            var points = ShapeRasterizer.ToPolygonPoints(shape);
+            if (points.Count == 0 && shape.Points.Count == 0)
                 continue;
+            if (points.Count == 0)
+                points = [.. shape.Points];
 
-            if (string.Equals(type, "rectangle", StringComparison.OrdinalIgnoreCase) && points.Count >= 2)
+            result.Polygons.Add(new ThirdPartyPolygon
             {
-                result.Boxes.Add(RectToBox(points[0], points[1], id, result.ImageWidth, result.ImageHeight));
-            }
-            else
-            {
-                result.Polygons.Add(new ThirdPartyPolygon { Label = label, Points = points });
-                var minX = points.Min(pt => pt.X);
-                var minY = points.Min(pt => pt.Y);
-                var maxX = points.Max(pt => pt.X);
-                var maxY = points.Max(pt => pt.Y);
-                result.Boxes.Add(RectToBox((minX, minY), (maxX, maxY), id, result.ImageWidth, result.ImageHeight));
-            }
+                Label = label,
+                Points = points,
+                IsHole = shape.IsHole,
+                GroupId = shape.GroupId,
+                ShapeType = shape.ShapeType,
+                SourceShape = shape
+            });
+
+            if (!shape.IsHole)
+                result.Boxes.Add(ShapeRasterizer.ToBox(shape, id, result.ImageWidth, result.ImageHeight));
         }
 
         return result;
     }
+
+    /// <summary>讀取 ISAT JSON 並轉成與 LabelMe 相同的匯入結果。</summary>
+    public static ThirdPartyImportResult ImportIsat(string jsonPath)
+    {
+        if (!File.Exists(jsonPath))
+            throw new StudioException($"找不到 ISAT 檔：{jsonPath}");
+        return FromLabelme(IsatJsonCodec.ToLabelme(IsatJsonCodec.ReadFile(jsonPath)));
+    }
+
+    private static string StripHoleLabel(string label) =>
+        label.EndsWith(LabelmeJsonCodec.HoleLabelSuffix, StringComparison.Ordinal)
+            ? label[..^LabelmeJsonCodec.HoleLabelSuffix.Length]
+            : label;
 
     public static ThirdPartyImportResult ImportLabelImgXml(string xmlPath)
     {
@@ -225,11 +245,25 @@ public static class ThirdPartyAnnotationImportService
         int height = Math.Max(1, imported.ImageHeight);
         var canvas = new MaskCanvas(width, height);
         byte nextId = 1;
-        foreach (var poly in imported.Polygons)
+        var classIds = new Dictionary<string, byte>(StringComparer.OrdinalIgnoreCase);
+        byte Resolve(string name)
         {
-            var label = palette.Classes.FirstOrDefault(c => string.Equals(c.Name, poly.Label, StringComparison.OrdinalIgnoreCase));
+            if (classIds.TryGetValue(name, out var cached))
+                return cached;
+            var label = palette.Classes.FirstOrDefault(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase));
             byte id = label?.Id ?? nextId++;
-            FillPolygon(canvas, poly.Points, id);
+            classIds[name] = id;
+            return id;
+        }
+
+        // 依類別先填外輪廓再挖孔，避免其他類別填進孔洞後又被清掉。
+        foreach (var group in imported.Polygons.GroupBy(p => p.Label, StringComparer.OrdinalIgnoreCase))
+        {
+            byte id = Resolve(group.Key);
+            foreach (var poly in group.Where(p => !p.IsHole))
+                ShapeRasterizer.FillPolygon(canvas, poly.Points, id, clear: false);
+            foreach (var poly in group.Where(p => p.IsHole))
+                ShapeRasterizer.FillPolygon(canvas, poly.Points, id, clear: true);
         }
 
         if (imported.Polygons.Count == 0)
@@ -248,21 +282,6 @@ public static class ThirdPartyAnnotationImportService
         return canvas;
     }
 
-    private static List<(double X, double Y)> ReadPoints(JsonElement shape)
-    {
-        var points = new List<(double X, double Y)>();
-        if (!shape.TryGetProperty("points", out var arr) || arr.ValueKind != JsonValueKind.Array)
-            return points;
-        foreach (var pt in arr.EnumerateArray())
-        {
-            if (pt.ValueKind != JsonValueKind.Array || pt.GetArrayLength() < 2)
-                continue;
-            points.Add((pt[0].GetDouble(), pt[1].GetDouble()));
-        }
-
-        return points;
-    }
-
     private static DetectionBox RectToBox((double X, double Y) a, (double X, double Y) b, byte classId, int width, int height)
     {
         var box = new DetectionBox
@@ -276,36 +295,6 @@ public static class ThirdPartyAnnotationImportService
         if (width > 0 && height > 0)
             box.ClampTo(width, height);
         return box;
-    }
-
-    private static void FillPolygon(MaskCanvas canvas, List<(double X, double Y)> points, byte classId)
-    {
-        if (points.Count < 3)
-            return;
-        int minY = Math.Clamp((int)Math.Floor(points.Min(p => p.Y)), 0, canvas.Height - 1);
-        int maxY = Math.Clamp((int)Math.Ceiling(points.Max(p => p.Y)), 0, canvas.Height - 1);
-        for (int y = minY; y <= maxY; y++)
-        {
-            var xs = new List<double>();
-            for (int i = 0, j = points.Count - 1; i < points.Count; j = i++)
-            {
-                var pi = points[i];
-                var pj = points[j];
-                if ((pi.Y > y) == (pj.Y > y))
-                    continue;
-                double x = (pj.X - pi.X) * (y - pi.Y) / ((pj.Y - pi.Y) == 0 ? 1e-9 : (pj.Y - pi.Y)) + pi.X;
-                xs.Add(x);
-            }
-
-            xs.Sort();
-            for (int k = 0; k + 1 < xs.Count; k += 2)
-            {
-                int x0 = Math.Clamp((int)Math.Ceiling(xs[k]), 0, canvas.Width);
-                int x1 = Math.Clamp((int)Math.Floor(xs[k + 1]), 0, canvas.Width - 1);
-                for (int x = x0; x <= x1; x++)
-                    canvas.Defect[canvas.Index(x, y)] = classId;
-            }
-        }
     }
 
     private static int ParseInt(string? text) =>

@@ -624,7 +624,7 @@ public sealed class PreferencesDialog : Window
     {
         Title = "偏好設定";
         Width = 560;
-        Height = 640;
+        Height = 760;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = Phase14Ui.Bg;
         var pref = session.Preferences.LoadPreferences();
@@ -658,6 +658,11 @@ public sealed class PreferencesDialog : Window
             Margin = new Thickness(0, 0, 0, 6),
             ToolTip = "開啟後，訓練與批次推論會把節流後的 batch 進度寫入 studio.log。關閉後仍記錄每輪結束、停止、失敗與 CPU 回退。"
         };
+        var xanyPath = new TextBox { Text = pref.XAnyLabelingExecutablePath, Margin = new Thickness(0, 0, 0, 6) };
+        var isatPath = new TextBox { Text = pref.IsatExecutablePath, Margin = new Thickness(0, 0, 0, 6) };
+        var externalHint = Phase14Ui.Label("X-AnyLabeling 與 ISAT 為 GPL 外部程式，本軟體只以檔案交換，不會內嵌或散布它們。路徑空白時，匯出後只開啟交換資料夾。");
+        externalHint.TextWrapping = TextWrapping.Wrap;
+        externalHint.Foreground = Phase14Ui.Muted;
         var panel = new StackPanel { Margin = new Thickness(16) };
         panel.Children.Add(Phase14Ui.Label("主題資訊"));
         panel.Children.Add(theme);
@@ -673,6 +678,11 @@ public sealed class PreferencesDialog : Window
         panel.Children.Add(allowUnrecorded);
         panel.Children.Add(unrecordedHint);
         panel.Children.Add(batchLog);
+        panel.Children.Add(Phase14Ui.Label("X-AnyLabeling 執行檔路徑"));
+        panel.Children.Add(xanyPath);
+        panel.Children.Add(Phase14Ui.Label("ISAT 執行檔路徑"));
+        panel.Children.Add(isatPath);
+        panel.Children.Add(externalHint);
         panel.Children.Add(Phase14Ui.Btn("儲存", (_, _) =>
         {
             pref.ThemeName = theme.Text;
@@ -690,6 +700,8 @@ public sealed class PreferencesDialog : Window
             }
             pref.AllowUnrecordedWeightsForReleaseExport = allow;
             pref.LogDetailedBatchProgress = batchLog.IsChecked == true;
+            pref.XAnyLabelingExecutablePath = xanyPath.Text.Trim();
+            pref.IsatExecutablePath = isatPath.Text.Trim();
             session.Preferences.SavePreferences(pref);
             VzAiStudio.Core.Training.NativeProgressLog.DetailedBatchProgressOverride = pref.LogDetailedBatchProgress;
             var hw = session.Hardware.Load(session.WorkspaceRoot);

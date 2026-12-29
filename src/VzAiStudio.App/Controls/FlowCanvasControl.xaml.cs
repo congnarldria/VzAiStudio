@@ -58,6 +58,8 @@ public partial class FlowCanvasControl : UserControl
     public event Action<string>? RequestOpenTraining;
     public event Action<string>? RequestNodeProperties;
     public event Action<string>? RequestManageTrainingSet;
+    public event Action<string>? RequestExportExternalLabeling;
+    public event Action<string>? RequestImportExternalLabeling;
     public event Action<string, string>? RequestConnect;
     public event Action? RequestUndo;
     public event Action? RequestRedo;
@@ -630,6 +632,13 @@ public partial class FlowCanvasControl : UserControl
             string.Equals(node.TypeId, "classify", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(node.TypeId, "vlm-detection", StringComparison.OrdinalIgnoreCase))
             menu.Items.Add(CreateMenu("開啟訓練／測試／評估", () => RequestOpenTraining?.Invoke(node.Id)));
+        if (string.Equals(node.TypeId, "segment", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(node.TypeId, "detection", StringComparison.OrdinalIgnoreCase))
+        {
+            menu.Items.Add(new Separator());
+            menu.Items.Add(CreateMenu("匯出到外部標註工具（X-AnyLabeling／ISAT）", () => RequestExportExternalLabeling?.Invoke(node.Id)));
+            menu.Items.Add(CreateMenu("從外部標註工具匯入", () => RequestImportExternalLabeling?.Invoke(node.Id)));
+        }
         if (FlowNodeRoles.Supports(node.TypeId))
         {
             var roles = new MenuItem { Header = "節點角色" };
