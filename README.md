@@ -8,9 +8,24 @@ VzAiStudio 是獨立開發的 Windows 工業視覺工作站，用來做螺絲等
 
 Copyright (C) 2026 仁杰 盧 (congnarldria)
 
-本專案以 **GNU Affero General Public License v3.0（AGPL-3.0）** 釋出。完整條文見 [`LICENSE`](LICENSE)。
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as published
+by the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+本專案以 **GNU Affero General Public License v3.0（AGPL-3.0）** 釋出。完整條文見 [`LICENSE`](LICENSE)，著作權聲明見 [`NOTICE`](NOTICE)。
 
 您可以依 AGPL-3.0 重製、修改與散布本程式。若您修改本程式並讓使用者透過網路與其互動，必須依授權第 13 條向那些使用者提供對應原始碼。
+
+與 NVIDIA CUDA Toolkit 可再散布執行期元件、cuDNN、TensorRT（若使用）以及 LibTorch／PyTorch C++ 二進位（含 CUDA 建置）連結、合併與一起散布的額外許可，見 [`AGPL-LINKING-EXCEPTION.md`](AGPL-LINKING-EXCEPTION.md)。該例外只適用於著作權屬於 仁杰 盧 的程式碼。
 
 第三方元件與其授權見 [`THIRD_PARTY_NOTICES`](THIRD_PARTY_NOTICES)。LibTorch 等執行期相依不會放入本倉庫，建置時請自行安裝。
 

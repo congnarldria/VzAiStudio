@@ -17,6 +17,8 @@ VzAiStudio 本身以 AGPL-3.0 授權。下列第三方元件**沒有**以原始�
 | xunit.runner.visualstudio 3.1.4 | Apache-2.0 | 相容 | 僅測試 |
 | Microsoft.NET.Test.Sdk 17.14.1 | MIT | 相容 | 僅測試 |
 | NVIDIA CUDA 執行期（若使用 CUDA 版 LibTorch） | NVIDIA CUDA Toolkit EULA（專有） | **不是**開源授權；本倉庫未散布 CUDA 二進位 | 使用者自行安裝驅動／LibTorch CUDA 套件時適用 |
+| NVIDIA cuDNN（若 LibTorch CUDA 建置需要） | NVIDIA cuDNN SLA（專有） | **不是**開源授權；本倉庫未散布 cuDNN | 再散布時須遵守二進位與條款下傳要求 |
+| NVIDIA TensorRT（若使用） | NVIDIA TensorRT 授權（專有） | **不是**開源授權；本倉庫未散布 TensorRT | 僅在實際使用並再散布時適用 |
 
 未發現 CC BY-NC、僅限非商業、或禁止再散布的資料集與權重。未發現阿丘 AIDI 的 exe、dll、模型或說明書圖片。
 
@@ -28,7 +30,8 @@ VzAiStudio 本身以 AGPL-3.0 授權。下列第三方元件**沒有**以原始�
 - 倉庫狀態：`.gitignore` 已排除 `libtorch/`、`third_party/`、`*.dll`、`*.lib`。歷史中從未提交 LibTorch 檔案。
 - 授權：PyTorch / LibTorch 以 BSD-3-Clause 風格授權釋出。完整條文見 <https://github.com/pytorch/pytorch/blob/main/LICENSE>。
 - BSD-3-Clause 與 AGPL-3.0 相容。若日後把 LibTorch DLL 與本程式一起散布，須保留 PyTorch 的著作權與授權聲明，並遵守其 NOTICE（若該套件附帶）。
-- CUDA 版 LibTorch 會再依賴 NVIDIA 函式庫。NVIDIA CUDA Toolkit 受專有 EULA 拘束，與「把 CUDA DLL 放進本開源倉庫」不是同一件事。本倉庫目前不包含那些檔案。CPU-only 部署可不使用 CUDA。
+- CUDA 版 LibTorch 會再依賴 NVIDIA 函式庫。NVIDIA CUDA Toolkit 受專有 EULA 拘束。本倉庫目前不包含那些檔案。CPU-only 部署可不使用 CUDA。
+- 若要把 VzAiStudio 與 CUDA 版 LibTorch 或 NVIDIA 執行期一起散布，另見 [`AGPL-LINKING-EXCEPTION.md`](AGPL-LINKING-EXCEPTION.md) 與下方「NVIDIA」一節。AGPL 額外許可不能取代 NVIDIA 自己的再散布條件。
 
 PyTorch 授權摘要（BSD-3-Clause）：
 
@@ -108,11 +111,30 @@ MIT 授權允許與 AGPL-3.0 程式一併使用與散布，須保留著作權與
 
 提交說明記載為原創歡迎主視覺與吉祥物圖示。內容為插畫風格機械手臂與零件圖示，不是現場相機拍攝的客戶零件照片。這兩份檔案隨本專案以 AGPL-3.0 提供。
 
-## 8. 明確未納入的項目
+## 8. NVIDIA CUDA、cuDNN 與 TensorRT
+
+本倉庫**沒有**放入 NVIDIA 驅動、CUDA Toolkit、cuDNN 或 TensorRT 的任何檔案。下列條件只在有人把這些元件與 VzAiStudio 一起散布時適用。實際權利義務以 NVIDIA 當時有效的授權全文為準：
+
+- CUDA Toolkit EULA：<https://docs.nvidia.com/cuda/eula/index.html>
+- cuDNN SLA：<https://docs.nvidia.com/deeplearning/cudnn/latest/reference/eula.html>
+- TensorRT：以該版本隨附的 NVIDIA 授權為準
+
+再散布時至少須遵守：
+
+1. **只能以二進位／目的碼形式散布** CUDA Toolkit EULA Attachment A 所列的可再散布執行期元件，以及 cuDNN 的 runtime 檔（例如 `.dll`／`.so`）。不可把這些 SDK 當原始碼再散布，也不可移除著作權或其他專有聲明。
+2. **必須保留 NVIDIA 著作權聲明**與隨附的專有權利聲明。
+3. **僅限用於配備 NVIDIA GPU 的系統。** CUDA 與 cuDNN 的授權範圍是開發並使用於具有 NVIDIA GPU 的系統。
+4. 應用程式本身須具備超出這些 SDK 元件的實質附加功能；可再散布部分應只由該應用程式存取。
+5. **cuDNN 條款必須下傳給客戶。** 若散布含有 cuDNN runtime 的應用程式，須與客戶訂立可執行的約定，把 cuDNN 授權中關於授權授予、限制、保密與保護 NVIDIA 智慧財產權等條款，以不低於原授權的限制程度傳遞下去。客戶若再散布，也只能以二進位形式、並在同等限制下為之。
+6. 散布條件須與 NVIDIA 授權一致。若知悉或懷疑有不合規的散布或使用，應依 NVIDIA 授權要求處理。
+
+VzAiStudio 著作權人依 AGPLv3 第 7 條提供的連結例外，只處理 AGPL 對應原始碼是否必須包含這些函式庫原始碼的問題，**不會**放寬上述 NVIDIA 條件。詳見 [`AGPL-LINKING-EXCEPTION.md`](AGPL-LINKING-EXCEPTION.md)。
+
+## 9. 明確未納入的項目
 
 - 未 vendored OpenCV、nlohmann/json、stb、CUDA 原始碼或任何 `.cu`。原生 JSON 為自寫的 `vz_json`。
 - 未包含預先訓練的 ImageNet／偵測骨幹權重。訓練從本程式自己的網路結構開始，或由使用者指定本機 `.pt`／`.vzmodel`。
 - 未包含 MVTec Anomaly Detection（CC BY-NC-SA 4.0，非商業）或其他公開瑕疵資料集。
 - 讀取 Labelme、LabelImg、舊版 aqlabel 僅為格式互通的自行實作，未複製那些工具的原始碼。
 
-若之後新增 NuGet 套件、改為內嵌第三方原始碼，或開始散布 LibTorch／CUDA 二進位，請更新本檔。
+若之後新增 NuGet 套件、改為內嵌第三方原始碼，或開始散布 LibTorch／CUDA／cuDNN／TensorRT 二進位，請更新本檔。
