@@ -127,6 +127,20 @@ public sealed class SegmentationTrainConfig
 
     /// <summary>P1-1：損失函數模式（預設 FocalDice＝加權 Focal 交叉熵＋前景 Soft Dice，與舊版完全相同）。</summary>
     public SegmentationLossMode LossMode { get; set; } = SegmentationLossMode.FocalDice;
+    /// <summary>類別 loss 權重模式。舊工程缺此欄位時為 Legacy，行為與舊版相同。</summary>
+    public SegmentationClassWeightMode ClassWeightMode { get; set; } = SegmentationClassWeightMode.Legacy;
+    /// <summary>每個類別（含背景，索引 0）的手動 loss 權重。缺項或空清單時視為全部 1.0。</summary>
+    public List<double> ClassWeights { get; set; } = new();
+    /// <summary>Focal 每個類別的 alpha。空清單時沿用該類別的 loss 權重。</summary>
+    public List<double> FocalAlphas { get; set; } = new();
+    /// <summary>Focal gamma（0～8，預設 2.0，與舊版相同）。</summary>
+    public double FocalGamma { get; set; } = 2.0;
+    /// <summary>自動計算類別權重的上限（1～100，預設 10）。</summary>
+    public double ClassWeightCap { get; set; } = SegmentationClassWeightCalculator.DefaultCap;
+    /// <summary>CE+Dice 或 Focal+Dice 組合時 Dice 項比例（0～1，預設 0.5）。舊版 focal_dice 不使用此欄，仍為 Focal + 1.0×Dice。</summary>
+    public double DiceMix { get; set; } = 0.5;
+    /// <summary>類別顯示名稱（索引 0 為背景），只用於記錄，不影響訓練數值。</summary>
+    public List<string> ClassNames { get; set; } = new();
     /// <summary>P1-1：Tversky Alpha（誤報 FP 懲罰權重，0.05～0.95，預設 0.3）。</summary>
     public double TverskyAlpha { get; set; } = 0.3;
     /// <summary>P1-1：Tversky Beta（漏檢 FN 懲罰權重，0.05～0.95，預設 0.7；大於 Alpha 時偏向提高召回）。</summary>
@@ -181,7 +195,14 @@ public sealed class SegmentationTrainConfig
             TverskyAlpha = TverskyAlpha,
             TverskyBeta = TverskyBeta,
             UsePixelOhem = UsePixelOhem,
-            OhemTopKRatio = OhemTopKRatio
+            OhemTopKRatio = OhemTopKRatio,
+            ClassWeightMode = SegmentationClassWeightModeHelper.ToWireName(ClassWeightMode),
+            ClassWeights = ClassWeights is { Count: > 0 } ? new List<double>(ClassWeights) : new List<double>(),
+            FocalAlphas = FocalAlphas is { Count: > 0 } ? new List<double>(FocalAlphas) : new List<double>(),
+            FocalGamma = FocalGamma,
+            ClassWeightCap = ClassWeightCap,
+            DiceMix = DiceMix,
+            ClassNames = ClassNames is { Count: > 0 } ? new List<string>(ClassNames) : new List<string>()
         };
         s.Clamp();
         return s;
@@ -251,6 +272,13 @@ public sealed class SegmentationTrainConfig
         TverskyAlpha = loss.TverskyAlpha;
         TverskyBeta = loss.TverskyBeta;
         OhemTopKRatio = loss.OhemTopKRatio;
+        ClassWeightMode = loss.WeightMode;
+        ClassWeights = loss.ClassWeights;
+        FocalAlphas = loss.FocalAlphas;
+        FocalGamma = loss.FocalGamma;
+        ClassWeightCap = loss.ClassWeightCap;
+        DiceMix = loss.DiceMix;
+        ClassNames = loss.ClassNames;
         var replay = GetReplaySettings();
         ReplayOldSampleRatio = replay.ReplayOldSampleRatio;
         ReplayMinSamples = replay.ReplayMinSamples;
@@ -330,7 +358,17 @@ public enum SegmentationLossMode
     /// <summary>標準：加權 Focal 交叉熵＋前景 Soft Dice（預設，與舊版相同）。</summary>
     FocalDice = 0,
     /// <summary>高召回：加權 Focal 交叉熵＋前景 Soft Tversky。</summary>
-    FocalTversky = 1
+    FocalTversky = 1,
+    /// <summary>加權交叉熵（CE）。</summary>
+    CrossEntropy = 2,
+    /// <summary>加權 Focal（gamma 與每類 alpha）。</summary>
+    Focal = 3,
+    /// <summary>每類加權 Soft Dice。</summary>
+    Dice = 4,
+    /// <summary>CE + Dice，比例可調。</summary>
+    CrossEntropyDice = 5,
+    /// <summary>Focal + Dice，比例可調。</summary>
+    FocalDiceMix = 6
 }
 
 /// <summary>
@@ -343,13 +381,28 @@ public sealed class SegmentationLossSettings
     public const string ProjectSettingsFileName = "loss-config.json";
     public const string FocalDiceName = "focal_dice";
     public const string FocalTverskyName = "focal_tversky";
+    public const string CrossEntropyName = "ce";
+    public const string FocalName = "focal";
+    public const string DiceName = "dice";
+    public const string CrossEntropyDiceName = "ce_dice";
+    public const string FocalDiceMixName = "focal_dice_mix";
 
-    /// <summary>損失模式字串："focal_dice" 或 "focal_tversky"。</summary>
+    /// <summary>損失模式字串。舊工程缺欄位時為 focal_dice。</summary>
     public string LossMode { get; set; } = FocalDiceName;
     public double TverskyAlpha { get; set; } = 0.3;
     public double TverskyBeta { get; set; } = 0.7;
     public bool UsePixelOhem { get; set; }
     public double OhemTopKRatio { get; set; } = 0.25;
+    /// <summary>類別權重模式。舊檔缺欄位時為 legacy。</summary>
+    public string ClassWeightMode { get; set; } = SegmentationClassWeightModeHelper.LegacyName;
+    /// <summary>每個類別（含背景）的手動權重。空清單表示全部 1.0。</summary>
+    public List<double> ClassWeights { get; set; } = new();
+    /// <summary>Focal 每類 alpha。空清單表示沿用 ClassWeights。</summary>
+    public List<double> FocalAlphas { get; set; } = new();
+    public double FocalGamma { get; set; } = 2.0;
+    public double ClassWeightCap { get; set; } = SegmentationClassWeightCalculator.DefaultCap;
+    public double DiceMix { get; set; } = 0.5;
+    public List<string> ClassNames { get; set; } = new();
 
     // ===== P1-7 續訓舊樣本回放（Incremental Replay，預設關閉，對從頭訓練與舊專案無影響） =====
 
@@ -378,25 +431,83 @@ public sealed class SegmentationLossSettings
 
     /// <summary>正規化後的列舉模式。</summary>
     [System.Text.Json.Serialization.JsonIgnore]
-    public SegmentationLossMode Mode =>
-        string.Equals(LossMode?.Trim(), FocalTverskyName, StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(LossMode?.Trim(), nameof(SegmentationLossMode.FocalTversky), StringComparison.OrdinalIgnoreCase)
-            ? SegmentationLossMode.FocalTversky
-            : SegmentationLossMode.FocalDice;
+    public SegmentationLossMode Mode => ParseMode(LossMode);
 
-    public static string ToNativeName(SegmentationLossMode mode) =>
-        mode == SegmentationLossMode.FocalTversky ? FocalTverskyName : FocalDiceName;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public SegmentationClassWeightMode WeightMode => SegmentationClassWeightModeHelper.FromWireName(ClassWeightMode);
+
+    public static SegmentationLossMode ParseMode(string? wire)
+    {
+        if (string.IsNullOrWhiteSpace(wire))
+            return SegmentationLossMode.FocalDice;
+        string s = wire.Trim();
+        if (s.Equals(FocalTverskyName, StringComparison.OrdinalIgnoreCase) ||
+            s.Equals(nameof(SegmentationLossMode.FocalTversky), StringComparison.OrdinalIgnoreCase))
+            return SegmentationLossMode.FocalTversky;
+        if (s.Equals(CrossEntropyName, StringComparison.OrdinalIgnoreCase) ||
+            s.Equals("cross_entropy", StringComparison.OrdinalIgnoreCase) ||
+            s.Equals(nameof(SegmentationLossMode.CrossEntropy), StringComparison.OrdinalIgnoreCase))
+            return SegmentationLossMode.CrossEntropy;
+        if (s.Equals(FocalName, StringComparison.OrdinalIgnoreCase) ||
+            s.Equals(nameof(SegmentationLossMode.Focal), StringComparison.OrdinalIgnoreCase))
+            return SegmentationLossMode.Focal;
+        if (s.Equals(DiceName, StringComparison.OrdinalIgnoreCase) ||
+            s.Equals(nameof(SegmentationLossMode.Dice), StringComparison.OrdinalIgnoreCase))
+            return SegmentationLossMode.Dice;
+        if (s.Equals(CrossEntropyDiceName, StringComparison.OrdinalIgnoreCase) ||
+            s.Equals(nameof(SegmentationLossMode.CrossEntropyDice), StringComparison.OrdinalIgnoreCase))
+            return SegmentationLossMode.CrossEntropyDice;
+        if (s.Equals(FocalDiceMixName, StringComparison.OrdinalIgnoreCase) ||
+            s.Equals(nameof(SegmentationLossMode.FocalDiceMix), StringComparison.OrdinalIgnoreCase))
+            return SegmentationLossMode.FocalDiceMix;
+        return SegmentationLossMode.FocalDice;
+    }
+
+    public static string ToNativeName(SegmentationLossMode mode) => mode switch
+    {
+        SegmentationLossMode.FocalTversky => FocalTverskyName,
+        SegmentationLossMode.CrossEntropy => CrossEntropyName,
+        SegmentationLossMode.Focal => FocalName,
+        SegmentationLossMode.Dice => DiceName,
+        SegmentationLossMode.CrossEntropyDice => CrossEntropyDiceName,
+        SegmentationLossMode.FocalDiceMix => FocalDiceMixName,
+        _ => FocalDiceName
+    };
+
+    public static string DisplayName(SegmentationLossMode mode) => mode switch
+    {
+        SegmentationLossMode.FocalTversky => "高召回 Focal + Tversky",
+        SegmentationLossMode.CrossEntropy => "加權交叉熵（CE）",
+        SegmentationLossMode.Focal => "Focal（可調 gamma 與每類 alpha）",
+        SegmentationLossMode.Dice => "Dice（每類加權）",
+        SegmentationLossMode.CrossEntropyDice => "CE + Dice（比例可調）",
+        SegmentationLossMode.FocalDiceMix => "Focal + Dice（比例可調）",
+        _ => "舊版 Focal + Dice（預設）"
+    };
 
     /// <summary>未知模式回退 focal_dice；NaN／Inf 回退預設；其餘夾限到合法範圍。</summary>
     public void Clamp()
     {
         LossMode = ToNativeName(Mode);
+        ClassWeightMode = SegmentationClassWeightModeHelper.ToWireName(WeightMode);
         if (double.IsNaN(TverskyAlpha) || double.IsInfinity(TverskyAlpha)) TverskyAlpha = 0.3;
         if (double.IsNaN(TverskyBeta) || double.IsInfinity(TverskyBeta)) TverskyBeta = 0.7;
         if (double.IsNaN(OhemTopKRatio) || double.IsInfinity(OhemTopKRatio)) OhemTopKRatio = 0.25;
         TverskyAlpha = Math.Clamp(TverskyAlpha, 0.05, 0.95);
         TverskyBeta = Math.Clamp(TverskyBeta, 0.05, 0.95);
         OhemTopKRatio = Math.Clamp(OhemTopKRatio, 0.05, 1.0);
+        if (double.IsNaN(FocalGamma) || double.IsInfinity(FocalGamma)) FocalGamma = 2.0;
+        FocalGamma = Math.Clamp(FocalGamma, 0.0, 8.0);
+        ClassWeightCap = SegmentationClassWeightCalculator.ClampCap(ClassWeightCap);
+        if (double.IsNaN(DiceMix) || double.IsInfinity(DiceMix)) DiceMix = 0.5;
+        DiceMix = Math.Clamp(DiceMix, 0.0, 1.0);
+        ClassWeights ??= new List<double>();
+        FocalAlphas ??= new List<double>();
+        ClassNames ??= new List<string>();
+        for (int i = 0; i < ClassWeights.Count; i++)
+            ClassWeights[i] = SegmentationClassWeightCalculator.ClampWeight(ClassWeights[i]);
+        for (int i = 0; i < FocalAlphas.Count; i++)
+            FocalAlphas[i] = SegmentationClassWeightCalculator.ClampWeight(FocalAlphas[i]);
     }
 
     public SegmentationLossSettings Clone() => new()
@@ -405,7 +516,18 @@ public sealed class SegmentationLossSettings
         TverskyAlpha = TverskyAlpha,
         TverskyBeta = TverskyBeta,
         UsePixelOhem = UsePixelOhem,
-        OhemTopKRatio = OhemTopKRatio
+        OhemTopKRatio = OhemTopKRatio,
+        ClassWeightMode = ClassWeightMode,
+        ClassWeights = ClassWeights is { Count: > 0 } ? new List<double>(ClassWeights) : new List<double>(),
+        FocalAlphas = FocalAlphas is { Count: > 0 } ? new List<double>(FocalAlphas) : new List<double>(),
+        FocalGamma = FocalGamma,
+        ClassWeightCap = ClassWeightCap,
+        DiceMix = DiceMix,
+        ClassNames = ClassNames is { Count: > 0 } ? new List<string>(ClassNames) : new List<string>(),
+        EnableReplayOnResume = EnableReplayOnResume,
+        ReplayOldSampleRatio = ReplayOldSampleRatio,
+        ReplayMinSamples = ReplayMinSamples,
+        ReplaySeed = ReplaySeed
     };
 
     /// <summary>讀取節點專案設定檔；不存在或損毀時回傳 null。</summary>
@@ -529,6 +651,15 @@ public sealed class ModelMetaDocument
     public bool UsePixelOhem { get; set; }
     /// <summary>P1-1：困難背景保留比例。</summary>
     public double OhemTopKRatio { get; set; } = 0.25;
+    /// <summary>訓練時實際使用的類別權重模式。</summary>
+    public string ClassWeightMode { get; set; } = SegmentationClassWeightModeHelper.LegacyName;
+    /// <summary>訓練時實際使用的每類 loss 權重（含背景）。</summary>
+    public List<double> ClassWeights { get; set; } = new();
+    /// <summary>訓練時實際使用的 Focal 每類 alpha。</summary>
+    public List<double> FocalAlphas { get; set; } = new();
+    public double FocalGamma { get; set; } = 2.0;
+    public double ClassWeightCap { get; set; } = SegmentationClassWeightCalculator.DefaultCap;
+    public double DiceMix { get; set; } = 0.5;
 
     // ===== P1-7 續訓舊樣本回放（Incremental Replay，預設關閉，對從頭訓練與舊專案無影響） =====
 

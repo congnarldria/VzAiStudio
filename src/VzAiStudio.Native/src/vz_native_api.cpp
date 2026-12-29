@@ -442,6 +442,24 @@ int vz_infer_segmentation_fast(
 }
 
 
+int vz_eval_segmentation_loss(
+    const char* config_json,
+    const float* logits,
+    int batch,
+    int classes,
+    int height,
+    int width,
+    const int* labels,
+    char** out_json) {
+    if (!config_json || !logits || !labels) {
+        g_last_error = "分割損失評估參數不可為空。";
+        return 1;
+    }
+    return finish(
+        vz::eval_segmentation_loss(config_json, logits, batch, classes, height, width, labels),
+        out_json);
+}
+
 int vz_set_cpu_threads(int intra_op, int inter_op) {
     return vz::set_cpu_threads(intra_op, inter_op);
 }

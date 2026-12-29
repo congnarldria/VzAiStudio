@@ -175,6 +175,26 @@ public sealed class NativeSegmentationBridge
         }
     }
 
+    /// <summary>以給定 logits 計算分割損失，供類別權重與舊版一致性測試使用。</summary>
+    public NativeCallResult EvalSegmentationLoss(string configJson, float[] logits, int batch, int classes, int height, int width, int[] labels)
+    {
+        var ready = EnsureReadyForCompute();
+        if (!ready.Success)
+            return ready;
+        try
+        {
+            int rc = Native.vz_eval_segmentation_loss(configJson, logits, batch, classes, height, width, labels, out var ptr);
+            var json = PtrToStringAndFree(ptr);
+            if (rc != 0)
+                return new NativeCallResult { Success = false, Message = ReadLastError() ?? "分割損失評估失敗。", Json = json ?? "" };
+            return new NativeCallResult { Success = true, Message = "分割損失評估完成。", Json = json ?? "" };
+        }
+        catch (Exception ex)
+        {
+            return new NativeCallResult { Success = false, Message = "呼叫原生分割損失評估失敗：" + ex.Message };
+        }
+    }
+
     public NativeCallResult Infer(string configJson, byte[] image, int width, int height, int channels, float[] outProb)
     {
         var ready = EnsureReadyForCompute();
@@ -1125,6 +1145,17 @@ public sealed class NativeSegmentationBridge
             int channels,
             out IntPtr outJson);
 
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int vz_eval_segmentation_loss(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string configJson,
+            float[] logits,
+            int batch,
+            int classes,
+            int height,
+            int width,
+            int[] labels,
+            out IntPtr outJson);
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int vz_benchmark_inference_speed(

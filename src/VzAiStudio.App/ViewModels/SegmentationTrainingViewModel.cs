@@ -105,7 +105,13 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
                     TverskyAlpha = metaForLoss.TverskyAlpha,
                     TverskyBeta = metaForLoss.TverskyBeta,
                     UsePixelOhem = metaForLoss.UsePixelOhem,
-                    OhemTopKRatio = metaForLoss.OhemTopKRatio
+                    OhemTopKRatio = metaForLoss.OhemTopKRatio,
+                    ClassWeightMode = metaForLoss.ClassWeightMode,
+                    ClassWeights = metaForLoss.ClassWeights,
+                    FocalAlphas = metaForLoss.FocalAlphas,
+                    FocalGamma = metaForLoss.FocalGamma,
+                    ClassWeightCap = metaForLoss.ClassWeightCap,
+                    DiceMix = metaForLoss.DiceMix
                 };
                 savedLoss.Clamp();
             }
@@ -117,6 +123,14 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
             _train.TverskyBeta = savedLoss.TverskyBeta;
             _train.UsePixelOhem = savedLoss.UsePixelOhem;
             _train.OhemTopKRatio = savedLoss.OhemTopKRatio;
+            _train.ClassWeightMode = savedLoss.WeightMode;
+            _train.ClassWeights = savedLoss.ClassWeights;
+            _train.FocalAlphas = savedLoss.FocalAlphas;
+            _train.FocalGamma = savedLoss.FocalGamma;
+            _train.ClassWeightCap = savedLoss.ClassWeightCap;
+            _train.DiceMix = savedLoss.DiceMix;
+            if (savedLoss.ClassNames is { Count: > 0 })
+                _train.ClassNames = savedLoss.ClassNames;
         }
         var existingMeta = session.Training.TryLoadMeta(project.RootPath, nodeId);
         if (existingMeta is not null)
@@ -148,6 +162,7 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
         }
 
         BindCommands();
+        BindClassWeightCommands();
         RefreshDevice();
         RefreshSplitSummary();
         LoadCurves();
@@ -155,6 +170,7 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
         RecommendHint = BuildRecommendHint();
         InitializeModelVersionAndReplayState(project);
         LoadSavedUiParameters(project.RootPath);
+        RefreshClassWeightRows();
         RefreshProvenance();
         PropertyChanged += (_, _) => ParametersDirty = true;
     }
@@ -190,6 +206,7 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
         if (project is null)
             return;
         var path = Path.Combine(SegmentationTrainingService.NodeDir(project.RootPath, _nodeId), UiTrainConfigFileName);
+        CommitClassWeightSettings();
         JsonFileStore.Write(path, _train);
         _session.Training.SaveThresholds(project.RootPath, _nodeId, _infer);
         ParametersDirty = false;
@@ -426,15 +443,26 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
 
     // ===== P1-1 損失函數模式與像素級困難樣本挖掘（OHEM） =====
     /// <summary>「損失函數模式」下拉選單項目。</summary>
-    public IReadOnlyList<string> LossModeNames { get; } = new[] { "標準 Focal + Dice（預設）", "高召回 Focal + Tversky" };
+    public IReadOnlyList<string> LossModeNames { get; } = new[]
+    {
+        "舊版 Focal + Dice（預設）",
+        "高召回 Focal + Tversky",
+        "加權交叉熵（CE）",
+        "Focal（可調 gamma 與每類 alpha）",
+        "Dice（每類加權）",
+        "CE + Dice（比例可調）",
+        "Focal + Dice（比例可調）"
+    };
     public int LossModeIndex
     {
-        get => _train.LossMode == SegmentationLossMode.FocalTversky ? 1 : 0;
+        get => (int)_train.LossMode;
         set
         {
-            _train.LossMode = value == 1 ? SegmentationLossMode.FocalTversky : SegmentationLossMode.FocalDice;
+            _train.LossMode = (SegmentationLossMode)Math.Clamp(value, 0, 6);
             OnPropertyChanged();
             OnPropertyChanged(nameof(TverskyOptionsEnabled));
+            OnPropertyChanged(nameof(FocalOptionsEnabled));
+            OnPropertyChanged(nameof(DiceMixEnabled));
         }
     }
     /// <summary>只有選擇高召回 Focal + Tversky 時才啟用 Alpha／Beta 輸入。</summary>
@@ -731,6 +759,7 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
         string finalStatus = StatusText;
         try
         {
+            CommitClassWeightSettings();
             var samples = await Task.Run(() => BuildTrainSamples(project), token);
             var valSamples = await Task.Run(() => BuildValidationSamples(project), token);
             var replayPool = await Task.Run(() => BuildReplayPoolIfNeeded(project, samples), token);

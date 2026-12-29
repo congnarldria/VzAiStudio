@@ -89,6 +89,28 @@ public static class NativeProgressLogFormatter
         if (progress.LearningRate is double lr)
             parts.Add("學習率=" + FormatNumber(lr));
 
+        if (progress.ClassIoU is { Length: > 0 })
+        {
+            var iouParts = new List<string>();
+            for (int i = 0; i < progress.ClassIoU.Length; i++)
+                iouParts.Add(ClassLabel(context, i) + "=" + FormatNumber(progress.ClassIoU[i]));
+            parts.Add("各類IoU " + string.Join("／", iouParts));
+        }
+        if (progress.ClassLoss is { Length: > 0 })
+        {
+            var lossParts = new List<string>();
+            for (int i = 0; i < progress.ClassLoss.Length; i++)
+                lossParts.Add(ClassLabel(context, i) + "=" + FormatNumber(progress.ClassLoss[i]));
+            parts.Add("各類Loss " + string.Join("／", lossParts));
+        }
+        if (progress.ClassWeights is { Length: > 0 })
+        {
+            var weightParts = new List<string>();
+            for (int i = 0; i < progress.ClassWeights.Length; i++)
+                weightParts.Add(ClassLabel(context, i) + "=" + FormatNumber(progress.ClassWeights[i]));
+            parts.Add("各類權重 " + string.Join("／", weightParts));
+        }
+
         parts.Add("耗時 " + FormatDuration(progress.ElapsedMs is double ms ? TimeSpan.FromMilliseconds(ms) : elapsed));
         parts.Add("預估剩餘 " + (remaining is TimeSpan left ? FormatDuration(left) : "估算中"));
         parts.Add("裝置 " + context.DeviceText);
@@ -158,6 +180,13 @@ public static class NativeProgressLogFormatter
 
     private static string FormatNumber(double value) =>
         value.ToString("0.####", CultureInfo.InvariantCulture);
+
+    private static string ClassLabel(NativeProgressLogContext context, int index)
+    {
+        if (context.ClassNames is { Length: > 0 } names && index < names.Length && !string.IsNullOrWhiteSpace(names[index]))
+            return names[index];
+        return index == 0 ? "背景" : "類別" + index.ToString(CultureInfo.InvariantCulture);
+    }
 }
 
 /// <summary>一次訓練或批次推論的記錄內容。</summary>
@@ -167,6 +196,8 @@ public sealed class NativeProgressLogContext
     public string NodeId { get; init; } = "";
     public string NodeName { get; init; } = "";
     public string DeviceText { get; init; } = "CPU";
+    /// <summary>分割類別名稱（索引 0 為背景），用於每輪各類 IoU／Loss 記錄。</summary>
+    public string[] ClassNames { get; init; } = [];
 }
 
 /// <summary>
@@ -184,6 +215,14 @@ public static class NativeProgressLog
     public static Action<string, string>? TestWriter { get; set; }
 
     public static bool HasActiveSession => Current.Value is not null;
+
+    private static readonly AsyncLocal<string[]?> PendingClassNames = new();
+
+    /// <summary>下一次分割訓練開始時，把類別名稱帶進每輪記錄，方便看出重鏽有沒有在學。</summary>
+    public static void PrepareClassNames(IReadOnlyList<string>? names)
+    {
+        PendingClassNames.Value = names is { Count: > 0 } ? names.ToArray() : null;
+    }
 
     public static bool IsDetailedBatchProgressEnabled()
     {
@@ -250,8 +289,10 @@ public static class NativeProgressLog
             OperationName = operationName,
             NodeId = nodeId,
             NodeName = nodeName,
-            DeviceText = NativeProgressLogFormatter.DeviceText(device)
+            DeviceText = NativeProgressLogFormatter.DeviceText(device),
+            ClassNames = PendingClassNames.Value ?? []
         }, IsDetailedBatchProgressEnabled());
+        PendingClassNames.Value = null;
         Current.Value = session;
         session.Write("資訊", NativeProgressLogFormatter.FormatLifecycle(session.Context,
             $"開始，裝置 {session.Context.DeviceText}。"));
