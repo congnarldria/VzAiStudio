@@ -734,13 +734,13 @@ EngineResult train_detr(
                  << "\",\"numClasses\":" << num_classes
                  << ",\"inputWidth\":" << input_w << ",\"inputHeight\":" << input_h
                  << ",\"weightsFile\":\"model.vzdet.pt\",\"engine\":\"torchscript\"}";
-            { std::ofstream mf(utf8_to_path(output_dir) / "model-meta.json"); mf << meta.str(); }
+            { std::ofstream mf(utf8_to_path(output_dir) / "model-meta.json"); mf << json_finite(meta.str()); }
             std::ostringstream resume_js;
             resume_js << "{\"format\":\"vzresume\",\"completedEpochs\":" << finished
                       << ",\"targetEpochs\":" << target
                       << ",\"architecture\":\"" << json_escape(architecture)
                       << "\",\"weightsFile\":\"model.vzdet.pt\",\"optimizerFile\":\"optim.vzdet.pt\",\"curves\":" << curve.str() << "}";
-            { std::ofstream rf(utf8_to_path(output_dir) / "resume-meta.json"); rf << resume_js.str(); }
+            { std::ofstream rf(utf8_to_path(output_dir) / "resume-meta.json"); rf << json_finite(resume_js.str()); }
         }
         std::ostringstream os;
         os << "{\"ok\":true,\"stopped\":" << ((stop_flag && *stop_flag) ? "true" : "false")

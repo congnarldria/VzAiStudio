@@ -492,7 +492,7 @@ namespace VzAiStudio.Runtime
             string statusMsg,
             double totalWallMs)
         {
-            var root = string.IsNullOrWhiteSpace(rawJson) ? new JObject() : JObject.Parse(SanitizeNativeJson(rawJson));
+            var root = string.IsNullOrWhiteSpace(rawJson) ? new JObject() : JObject.Parse(Pipeline.VzJsonSafe.Sanitize(rawJson));
             double nativeMs = root.Value<double?>("elapsedMs") ?? root.Value<double?>("totalMs") ?? totalWallMs;
             bool cacheHit = root.Value<bool?>("modelCacheHit") ?? false;
             var batchItems = root["batchResults"] as JArray;
@@ -728,7 +728,7 @@ namespace VzAiStudio.Runtime
             double elapsedMs,
             bool keepRawNativeJson)
         {
-            var root = string.IsNullOrWhiteSpace(rawJson) ? new JObject() : JObject.Parse(SanitizeNativeJson(rawJson));
+            var root = string.IsNullOrWhiteSpace(rawJson) ? new JObject() : JObject.Parse(Pipeline.VzJsonSafe.Sanitize(rawJson));
             var defects = new List<VzDefectRegion>();
             bool isOk = true;
             if (stage.Kind == VzPipelineStageKind.Classification)
@@ -802,34 +802,6 @@ namespace VzAiStudio.Runtime
                 }
             }
             return bestC == classId;
-        }
-
-        /// <summary>把原生 JSON 中的 NaN／Infinity 換成 0，避免 Newtonsoft 解析失敗。</summary>
-        internal static string SanitizeNativeJson(string rawJson)
-        {
-            if (string.IsNullOrEmpty(rawJson))
-                return "{}";
-            rawJson = ReplaceIgnoreCase(rawJson, ": -nan", ": 0");
-            rawJson = ReplaceIgnoreCase(rawJson, ": nan", ": 0");
-            rawJson = ReplaceIgnoreCase(rawJson, ": -inf", ": 0");
-            rawJson = ReplaceIgnoreCase(rawJson, ": inf", ": 0");
-            rawJson = ReplaceIgnoreCase(rawJson, ":-nan", ":0");
-            rawJson = ReplaceIgnoreCase(rawJson, ":nan", ":0");
-            rawJson = ReplaceIgnoreCase(rawJson, ":-inf", ":0");
-            rawJson = ReplaceIgnoreCase(rawJson, ":inf", ":0");
-            return rawJson;
-        }
-
-        /// <summary>net472 沒有 StringComparison 版 Replace，改以不分大小寫搜尋取代。</summary>
-        private static string ReplaceIgnoreCase(string input, string oldValue, string newValue)
-        {
-            int idx = 0;
-            while ((idx = input.IndexOf(oldValue, idx, StringComparison.OrdinalIgnoreCase)) >= 0)
-            {
-                input = input.Substring(0, idx) + newValue + input.Substring(idx + oldValue.Length);
-                idx += newValue.Length;
-            }
-            return input;
         }
 
         private static void CollectModuleBoxes(JObject root, List<VzDefectRegion> defects)

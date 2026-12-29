@@ -147,6 +147,6 @@ public static class EfficientAdSupport
                 ["flipHorizontal"] = q.Geometry?.FlipHorizontal == true,
                 ["rotate180"] = q.Geometry?.Rotate180 == true
             }
-        });
+        }, JsonFinite.Compact);
     }
 }

@@ -1332,7 +1332,7 @@ EngineResult train_yolo_common(
                  << ",\"inputWidth\":" << input_w << ",\"inputHeight\":" << input_h
                  << ",\"weightsFile\":\"" << (segment ? "model.vzseg.pt" : "model.vzdet.pt")
                  << "\",\"engine\":\"torchscript\"}";
-            { std::ofstream mf(utf8_to_path(output_dir) / "model-meta.json"); mf << meta.str(); }
+            { std::ofstream mf(utf8_to_path(output_dir) / "model-meta.json"); mf << json_finite(meta.str()); }
             std::ostringstream resume_js;
             resume_js << "{\"format\":\"vzresume\",\"completedEpochs\":" << finished
                       << ",\"targetEpochs\":" << epochs
@@ -1340,7 +1340,7 @@ EngineResult train_yolo_common(
                       << "\",\"weightsFile\":\"" << (segment ? "model.vzseg.pt" : "model.vzdet.pt")
                       << "\",\"optimizerFile\":\"" << (segment ? "optim.vzseg.pt" : "optim.vzdet.pt")
                       << "\",\"curves\":" << curve.str() << "}";
-            { std::ofstream rf(utf8_to_path(output_dir) / "resume-meta.json"); rf << resume_js.str(); }
+            { std::ofstream rf(utf8_to_path(output_dir) / "resume-meta.json"); rf << json_finite(resume_js.str()); }
         }
         std::ostringstream os;
         os << "{\"ok\":true,\"stopped\":" << ((stop_flag && *stop_flag) ? "true" : "false")

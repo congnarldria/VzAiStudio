@@ -391,12 +391,12 @@ EngineResult train_unsuper_cls(
                    << ",\"seed\":" << cfg.seed << ",\"device\":\"" << json_escape(device_name(choice.device))
                    << "\",\"architecture\":\"" << json_escape(cfg.architecture)
                    << "\",\"weightsFile\":\"model.vzucls.pt\",\"optimizerFile\":\"optim.vzucls.pt\",\"curves\":" << curve.str() << "}";
-            { std::ofstream rf(utf8_to_path(output_dir) / "resume-meta.json"); rf << resume.str(); }
+            { std::ofstream rf(utf8_to_path(output_dir) / "resume-meta.json"); rf << json_finite(resume.str()); }
             std::ostringstream meta;
             meta << "{\"format\":\"vzmodel\",\"architecture\":\"" << json_escape(cfg.architecture)
                  << "\",\"inputWidth\":" << cfg.input_w << ",\"inputHeight\":" << cfg.input_h
                  << ",\"weightsFile\":\"model.vzucls.pt\",\"centerFile\":\"latent-center.json\"}";
-            { std::ofstream mf(utf8_to_path(output_dir) / "model-meta.json"); mf << meta.str(); }
+            { std::ofstream mf(utf8_to_path(output_dir) / "model-meta.json"); mf << json_finite(meta.str()); }
         }
         std::ostringstream os;
         os << "{\"ok\":true,\"stopped\":" << ((stop_flag && *stop_flag) ? "true" : "false")

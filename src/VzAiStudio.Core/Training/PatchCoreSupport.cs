@@ -176,7 +176,7 @@ public static class PatchCoreSupport
                 ["flipHorizontal"] = q.Geometry?.FlipHorizontal == true,
                 ["rotate180"] = q.Geometry?.Rotate180 == true
             }
-        });
+        }, JsonFinite.Compact);
     }
 
     /// <summary>把缺陷區域以綠色半透明疊在原圖上，區域邊界畫實線。</summary>

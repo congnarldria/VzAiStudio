@@ -6,6 +6,7 @@ using System.Threading;
 using VzAiStudio.Core.Deployment;
 using VzAiStudio.Core.Imaging;
 using VzAiStudio.Core.Inference;
+using VzAiStudio.Core.IO;
 using VzAiStudio.Core.Models;
 using VzAiStudio.Core.Services;
 using VzAiStudio.Core.Training;
@@ -710,11 +711,11 @@ internal static class Program
         return ExitRuntime;
     }
 
-    private static JsonSerializerOptions JsonOpts() => new()
+    private static JsonSerializerOptions JsonOpts() => new JsonSerializerOptions
     {
         WriteIndented = true,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase
-    };
+    }.WithFiniteNumbers();
 
     private static string Fmt(double v) =>
         double.IsInfinity(v) ? "inf" : v.ToString("0.###", CultureInfo.InvariantCulture);

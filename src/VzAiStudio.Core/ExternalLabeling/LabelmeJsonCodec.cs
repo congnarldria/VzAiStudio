@@ -1,3 +1,4 @@
+using VzAiStudio.Core.IO;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -207,8 +208,8 @@ public static class LabelmeJsonCodec
         foreach (var (x, y) in shape.Points)
         {
             writer.WriteStartArray();
-            writer.WriteNumberValue(Math.Round(x, 3));
-            writer.WriteNumberValue(Math.Round(y, 3));
+            writer.WriteNumberValue(JsonFinite.OrZero(Math.Round(x, 3)));
+            writer.WriteNumberValue(JsonFinite.OrZero(Math.Round(y, 3)));
             writer.WriteEndArray();
         }
 
@@ -237,7 +238,7 @@ public static class LabelmeJsonCodec
 
         writer.WriteEndObject();
         if (shape.Score is { } score)
-            writer.WriteNumber("score", score);
+            writer.WriteNumber("score", JsonFinite.OrZero(score));
         else
             writer.WriteNull("score");
         if (shape.Mask is { } mask)

@@ -1,3 +1,4 @@
+using VzAiStudio.Core.IO;
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
@@ -543,7 +544,7 @@ public static class ExternalLabelingExchangeService
             ["exportedUtc"] = DateTimeOffset.UtcNow.ToString("o"),
             ["imageCount"] = result.ImageCount
         };
-        File.WriteAllText(Path.Combine(dest, ManifestFileName), JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
+        File.WriteAllText(Path.Combine(dest, ManifestFileName), JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }.WithFiniteNumbers()), new UTF8Encoding(false));
     }
 
     private static List<string> FindLabelFiles(string root)

@@ -946,7 +946,7 @@ EngineResult train_detection(
                  << ",\"numClasses\":" << cfg.num_classes
                  << ",\"inputWidth\":" << cfg.input_w << ",\"inputHeight\":" << cfg.input_h
                  << ",\"weightsFile\":\"model.vzdet.pt\"}";
-            { std::ofstream mf(utf8_to_path(output_dir) / "model-meta.json"); mf << meta.str(); }
+            { std::ofstream mf(utf8_to_path(output_dir) / "model-meta.json"); mf << json_finite(meta.str()); }
 
             std::ostringstream resume;
             resume << "{\"format\":\"vzresume\",\"completedEpochs\":" << finished
@@ -957,7 +957,7 @@ EngineResult train_detection(
                    << "\",\"architecture\":\"" << json_escape(cfg.architecture)
                    << "\",\"speedPreset\":\"" << json_escape(cfg.speed_preset)
                    << "\",\"weightsFile\":\"model.vzdet.pt\",\"optimizerFile\":\"optim.vzdet.pt\",\"curves\":" << curve.str() << "}";
-            { std::ofstream rf(utf8_to_path(output_dir) / "resume-meta.json"); rf << resume.str(); }
+            { std::ofstream rf(utf8_to_path(output_dir) / "resume-meta.json"); rf << json_finite(resume.str()); }
         }
 
         std::ostringstream os;

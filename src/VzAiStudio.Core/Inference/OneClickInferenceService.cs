@@ -389,7 +389,7 @@ public sealed class OneClickInferenceService
         {
             Success = true,
             Message = judge.Summary,
-            Json = payload.ToJsonString()
+            Json = payload.ToFiniteJsonString()
         };
     }
 
@@ -465,7 +465,7 @@ public sealed class OneClickInferenceService
         {
             Success = true,
             Message = $"{last.Message}（已套用 {prepared.Views.Count} 個視圖並映回原圖）",
-            Json = combined.ToJsonString()
+            Json = combined.ToFiniteJsonString()
         };
     }
 
@@ -718,7 +718,7 @@ public sealed class OneClickInferenceService
         var msg = mergedHits.Count == 0
             ? "幾何匹配推理完成，未命中模板。"
             : $"幾何匹配推理完成，命中 {mergedHits.Count} 筆。";
-        return new NativeCallResult { Success = true, Message = msg, Json = payload.ToJsonString() };
+        return new NativeCallResult { Success = true, Message = msg, Json = payload.ToFiniteJsonString() };
     }
 
     private NativeCallResult InferElUnsuperSeg(OpenProjectState project, FlowNodeRecord node, string imageId, OneClickPreparedImage prepared)
@@ -801,7 +801,7 @@ public sealed class OneClickInferenceService
         {
             Success = true,
             Message = post.IsNg ? $"EL 非監督分割推理完成，檢出 {post.Regions.Count} 個缺陷區域。" : "EL 非監督分割推理完成，判定 OK。",
-            Json = payload.ToJsonString()
+            Json = payload.ToFiniteJsonString()
         };
     }
 
@@ -839,7 +839,7 @@ public sealed class OneClickInferenceService
             ["score"] = chosen.Score,
             ["accepted"] = chosen.Accepted
         };
-        var json = payload.ToJsonString();
+        var json = payload.ToFiniteJsonString();
         SavePredictionJson(project.RootPath, node.Id, imageId, ".elcls.json", json);
         return new NativeCallResult
         {
@@ -879,7 +879,7 @@ public sealed class OneClickInferenceService
             ["score"] = chosen.Score,
             ["judgment"] = chosen.Judgment
         };
-        var json = payload.ToJsonString();
+        var json = payload.ToFiniteJsonString();
         SavePredictionJson(project.RootPath, node.Id, imageId, ".elucls.json", json);
         return new NativeCallResult
         {
@@ -920,7 +920,7 @@ public sealed class OneClickInferenceService
             ["normalScore"] = chosen.NormalScore,
             ["judgment"] = chosen.Judgment
         };
-        var json = payload.ToJsonString();
+        var json = payload.ToFiniteJsonString();
         SavePredictionJson(project.RootPath, node.Id, imageId, ".elanom.json", json);
         return new NativeCallResult
         {
@@ -974,7 +974,7 @@ public sealed class OneClickInferenceService
             ["elapsedMs"] = sw.Elapsed.TotalMilliseconds,
             ["chars"] = arr
         };
-        var json = payload.ToJsonString();
+        var json = payload.ToFiniteJsonString();
         SavePredictionJson(project.RootPath, node.Id, imageId, ".elocr.json", json);
         return new NativeCallResult
         {
@@ -1036,7 +1036,7 @@ public sealed class OneClickInferenceService
             ["details"] = detailText,
             ["boxes"] = boxes
         };
-        var json = payload.ToJsonString();
+        var json = payload.ToFiniteJsonString();
         SavePredictionJson(project.RootPath, node.Id, imageId, ".elasm.json", json);
         return new NativeCallResult
         {
@@ -1062,7 +1062,7 @@ public sealed class OneClickInferenceService
             {
                 Success = true,
                 Message = string.IsNullOrWhiteSpace(executed.Message) ? $"{node.DisplayName} 推理完成。" : executed.Message,
-                Json = JsonSerializer.Serialize(executed)
+                Json = JsonSerializer.Serialize(executed, JsonFinite.Compact)
             };
         }
 
@@ -1181,7 +1181,7 @@ public sealed class OneClickInferenceService
         {
             Success = true,
             Message = merged.Message,
-            Json = JsonSerializer.Serialize(merged)
+            Json = JsonSerializer.Serialize(merged, JsonFinite.Compact)
         };
     }
 

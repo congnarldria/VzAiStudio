@@ -22,7 +22,7 @@ namespace VzAiStudio.Runtime.Pipeline
         private static JObject ParseNative(string raw, Stage st, Ctx ctx, bool track = true)
         {
             JObject root;
-            try { root = JObject.Parse(VzModelSession.SanitizeNativeJson(raw)); }
+            try { root = JObject.Parse(VzJsonSafe.Sanitize(raw)); }
             catch (JsonException ex) { throw new VzRuntimeException($"階段「{st.Spec.Name}」的推論結果無法解析：{ex.Message}", ex); }
             if (track) ctx.R.NativeElapsedMs += VzJ.Num(root, "elapsedMs", VzJ.Num(root, "totalMs"));
             if (ctx.KeepRaw)

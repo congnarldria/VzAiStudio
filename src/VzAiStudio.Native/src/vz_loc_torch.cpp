@@ -637,7 +637,7 @@ EngineResult train_location(
                  << ",\"numClasses\":" << cfg.num_classes
                  << ",\"inputWidth\":" << cfg.input_w << ",\"inputHeight\":" << cfg.input_h
                  << ",\"weightsFile\":\"model.vzloc.pt\"}";
-            { std::ofstream mf(utf8_to_path(output_dir) / "model-meta.json"); mf << meta.str(); }
+            { std::ofstream mf(utf8_to_path(output_dir) / "model-meta.json"); mf << json_finite(meta.str()); }
 
             std::ostringstream resume;
             resume << "{\"format\":\"vzresume\",\"completedEpochs\":" << finished
@@ -647,7 +647,7 @@ EngineResult train_location(
                    << "\",\"deviceMode\":\"" << json_escape(choice.requested)
                    << "\",\"architecture\":\"" << json_escape(cfg.architecture)
                    << "\",\"weightsFile\":\"model.vzloc.pt\",\"optimizerFile\":\"optim.vzloc.pt\",\"curves\":" << curve.str() << "}";
-            { std::ofstream rf(utf8_to_path(output_dir) / "resume-meta.json"); rf << resume.str(); }
+            { std::ofstream rf(utf8_to_path(output_dir) / "resume-meta.json"); rf << json_finite(resume.str()); }
         }
 
         std::ostringstream os;

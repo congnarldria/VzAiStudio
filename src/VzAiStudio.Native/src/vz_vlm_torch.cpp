@@ -533,7 +533,7 @@ EngineResult train_vlm_adapter(
                    << ",\"inheritWeightsPath\":\"" << json_escape(inherit_note)
                    << "\",\"inheritedTensors\":" << inherited
                    << ",\"curves\":" << curve.str() << "}";
-            { std::ofstream rf(utf8_to_path(output_dir) / "resume-meta.json"); rf << resume.str(); }
+            { std::ofstream rf(utf8_to_path(output_dir) / "resume-meta.json"); rf << json_finite(resume.str()); }
             std::ostringstream meta;
             meta << "{\"format\":\"vzmodel\",\"module\":\"vlm-adapter\",\"honesty\":\"本機輕量視覺提示微調模型（LibTorch，非大型 Qwen/VLM 權重）\""
                  << ",\"architecture\":\"" << json_escape(cfg.architecture)
@@ -541,7 +541,7 @@ EngineResult train_vlm_adapter(
                  << ",\"inputWidth\":" << cfg.input_w << ",\"inputHeight\":" << cfg.input_h
                  << ",\"weightsFile\":\"model.vzvlm.pt\",\"inheritWeightsPath\":\"" << json_escape(inherit_note)
                  << "\",\"inheritedTensors\":" << inherited << "}";
-            { std::ofstream mf(utf8_to_path(output_dir) / "model-meta.json"); mf << meta.str(); }
+            { std::ofstream mf(utf8_to_path(output_dir) / "model-meta.json"); mf << json_finite(meta.str()); }
         }
         std::ostringstream os;
         os << "{\"ok\":true,\"stopped\":" << ((stop_flag && *stop_flag) ? "true" : "false")
