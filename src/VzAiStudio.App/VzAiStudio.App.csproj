@@ -23,6 +23,8 @@
 
   <ItemGroup>
     <None Include="..\..\docs\SECONDARY_DEVELOPMENT.md" Link="docs\SECONDARY_DEVELOPMENT.md" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\LICENSE" Link="LICENSE" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\NOTICE" Link="NOTICE" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

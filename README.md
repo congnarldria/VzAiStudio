@@ -8,7 +8,7 @@ VzAiStudio 是獨立開發的 Windows 工業視覺工作站，用來做螺絲等
 
 Copyright (C) 2026 仁杰 盧 (congnarldria)
 
-本專案以 **GNU Affero General Public License v3.0（AGPL-3.0）** 釋出。完整條文見 [`LICENSE`](LICENSE)。
+本專案以 **GNU Affero General Public License v3.0（AGPL-3.0）** 釋出。完整條文見 [`LICENSE`](LICENSE)，著作權聲明見 [`NOTICE`](NOTICE)。
 
 您可以依 AGPL-3.0 重製、修改與散布本程式。若您修改本程式並讓使用者透過網路與其互動，必須依授權第 13 條向那些使用者提供對應原始碼。
 
