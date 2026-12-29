@@ -179,3 +179,49 @@ public sealed class FlowTemplateApplyResult
     public string? BackupPath { get; init; }
     public IReadOnlyList<string> ExternalWeightWarnings { get; init; } = Array.Empty<string>();
 }
+
+/// <summary>既有標註遇到模板類別變更時的處理方式。</summary>
+public enum FlowTemplateClassPolicy
+{
+    /// <summary>保留既有類別與遮罩索引，只新增模板有、工程還沒有的類別。</summary>
+    KeepExistingAndAddMissing,
+    /// <summary>依使用者確認的對應表改寫遮罩索引，再套用模板類別。</summary>
+    ApplyConfirmedMapping
+}
+
+/// <summary>單一舊類別要對到哪個新類別。NewId 為 0 表示這個舊類別的像素改成背景。</summary>
+public sealed class FlowTemplateClassMapEntry
+{
+    public byte OldId { get; set; }
+    public string OldName { get; set; } = "";
+    public byte NewId { get; set; }
+    public string NewName { get; set; } = "";
+}
+
+/// <summary>某個既有節點的類別衝突與建議對應表。</summary>
+public sealed class FlowTemplateClassConflict
+{
+    public string NodeId { get; set; } = "";
+    public string NodeDisplayName { get; set; } = "";
+    public string TypeId { get; set; } = "";
+    public List<string> ExistingClasses { get; set; } = new();
+    public List<string> TemplateClasses { get; set; } = new();
+    public List<FlowTemplateClassMapEntry> SuggestedMapping { get; set; } = new();
+}
+
+/// <summary>套用模板的額外選項。</summary>
+public sealed class FlowTemplateApplyOptions
+{
+    public bool BackupExisting { get; set; } = true;
+    public FlowTemplateClassPolicy ClassPolicy { get; set; } = FlowTemplateClassPolicy.KeepExistingAndAddMissing;
+    /// <summary>節點識別碼到已確認對應表。只有 ApplyConfirmedMapping 時使用。</summary>
+    public Dictionary<string, List<FlowTemplateClassMapEntry>> ConfirmedMappings { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+}
+
+/// <summary>還原套用前備份的結果。</summary>
+public sealed class FlowTemplateRestoreResult
+{
+    public bool Success { get; init; }
+    public string Message { get; init; } = "";
+    public string? BackupPath { get; init; }
+}
