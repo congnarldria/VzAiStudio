@@ -402,6 +402,12 @@ public partial class SegmentationWorkspaceView : UserControl
         // 焦點還在筆刷大小輸入區時，不觸發復原、A／D 調整等畫布快捷鍵。
         if (BrushSizePresetCombo.IsKeyboardFocusWithin)
             return false;
+        // 調色盤開著時，按鍵只給調色盤用。
+        if (_colorPopup is { IsOpen: true })
+        {
+            if (key == Key.Escape) { _colorPopup.IsOpen = false; e.Handled = true; return true; }
+            return false;
+        }
         if (Keyboard.Modifiers == ModifierKeys.Control && key == Key.Z)
         {
             _vm.UndoCommand.Execute(null);

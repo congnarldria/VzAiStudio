@@ -131,6 +131,25 @@
             <Setter Property="Fill" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
             <Setter Property="StrokeThickness" Value="0" />
         </Style>
+        <!-- 可點的色塊：背景就是類別顏色，滑鼠移上時外框加亮。 -->
+        <Style x:Key="SegSwatchButtonStyle" TargetType="Button">
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="SwatchBorder" Background="{TemplateBinding Background}" BorderBrush="#99FFFFFF" BorderThickness="1" CornerRadius="3" />
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="SwatchBorder" Property="BorderBrush" Value="White" />
+                                <Setter TargetName="SwatchBorder" Property="BorderThickness" Value="2" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </UserControl.Resources>
     <DockPanel>
         <!-- ==================== 頂部單行標題與動作列（42px） ==================== -->
@@ -160,6 +179,20 @@
                         <Grid Width="18" Height="18">
                             <Path Style="{StaticResource SegIconPath}" Data="M9,2.5 A6.5,6.5 0 1 1 8.99,2.5 Z" />
                             <Path Style="{StaticResource SegIconFillPath}" Data="M9,2.5 A6.5,6.5 0 0 1 9,15.5 Z" />
+                        </Grid>
+                    </Button>
+                    <Button x:Name="ClearCurrentIconButton" Style="{StaticResource SegTopIconButtonStyle}" Command="{Binding ClearCurrentCommand}"
+                            ToolTip="清空目前影像標注 — 清除目前影像、目前視圖、目前圖層的標注，可按 Ctrl+Z 復原">
+                        <Grid Width="18" Height="18">
+                            <Path Style="{StaticResource SegIconPath}" Data="M2.5,3.5 H15.5 V14.5 H2.5 Z" />
+                            <Path Style="{StaticResource SegIconPath}" Data="M6.5,6.5 L11.5,11.5 M11.5,6.5 L6.5,11.5" />
+                        </Grid>
+                    </Button>
+                    <Button x:Name="ClearAllIconButton" Style="{StaticResource SegTopIconButtonStyle}" Command="{Binding ClearAllCommand}"
+                            ToolTip="清空此節點全部標注 — 確認後先備份到工程的 backup 資料夾，再清空所有影像的標注">
+                        <Grid Width="18" Height="18">
+                            <Path Style="{StaticResource SegIconPath}" Stroke="{StaticResource StatusNgBrush}" Data="M2.5,5 H15.5 M6.5,5 V2.5 H11.5 V5 M4,5 L5,15.5 H13 L14,5" />
+                            <Path Style="{StaticResource SegIconPath}" Stroke="{StaticResource StatusNgBrush}" Data="M7.5,8 V12.5 M10.5,8 V12.5" />
                         </Grid>
                     </Button>
                     <Button x:Name="FitIconButton" Style="{StaticResource SegTopIconButtonStyle}" Command="{Binding FitCommand}"
@@ -212,7 +245,7 @@
                     <Button x:Name="OpenTrainingButton" Content="訓練／測試／評估" Style="{StaticResource PrimaryButtonStyle}"
                             Height="30" Padding="12,0" Margin="2,0" Command="{Binding OpenTrainingCommand}"
                             ToolTipService.InitialShowDelay="150" ToolTipService.ShowDuration="8000"
-                            ToolTip="訓練參數 — 切換到右側訓練參數與推理參數分頁" />
+                            ToolTip="訓練／測試／評估 — 先保存目前標注，再把右側切到「② 訓練」，可在「訓練參數」與「推理參數」分頁進行訓練、測試與評估。只切換畫面，不會自動開始。" />
                     <Button x:Name="HelpIconButton" Style="{StaticResource SegTopIconButtonStyle}" Click="OnHelpClick"
                             ToolTipService.InitialShowDelay="150" ToolTipService.ShowDuration="8000">
                         <Button.ToolTip>
@@ -264,7 +297,7 @@
                         </Style>
                     </TextBlock.Style>
                 </TextBlock>
-                <TextBlock Text="{Binding StatusText}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11.5" TextTrimming="CharacterEllipsis" />
+                <TextBlock Text="{Binding StatusText}" ToolTip="{Binding StatusText}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11.5" TextTrimming="CharacterEllipsis" />
             </DockPanel>
         </Border>
 
@@ -575,7 +608,7 @@
                         <TextBlock Text="圖層顯示：" VerticalAlignment="Center" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,0" />
                         <CheckBox x:Name="ShowDefectLayerCheck" Content="缺陷標註" IsChecked="{Binding ShowDefectLayer}" VerticalAlignment="Center" Margin="0,0,12,0" FontSize="12" ToolTip="顯示／隱藏人工缺陷標註（GT）遮罩" />
                         <CheckBox x:Name="ShowIgnoreLayerCheck" Content="不學習區域" IsChecked="{Binding ShowIgnoreLayer}" VerticalAlignment="Center" Margin="0,0,12,0" FontSize="12" ToolTip="顯示／隱藏不學習（Ignore）遮罩區域" />
-                        <CheckBox x:Name="ShowPredictionLayerCheck" Content="測試推論結果" IsChecked="{Binding ShowPredictionLayer}" VerticalAlignment="Center" Margin="0,0,12,0" FontSize="12" ToolTip="顯示／隱藏模型測試推論預測遮罩，可與缺陷標註疊加比對" />
+                        <CheckBox x:Name="ShowPredictionLayerCheck" Content="測試推論結果" IsChecked="{Binding ShowPredictionLayer}" VerticalAlignment="Center" Margin="0,0,12,0" FontSize="12" ToolTip="顯示／隱藏模型測試推論預測遮罩，以該類別的顏色搭配斜紋與虛線顯示，可與缺陷標註疊加比對" />
                         <CheckBox x:Name="ShowFocusLayerCheck" Content="重點學習區域" IsChecked="{Binding ShowFocusLayer}" VerticalAlignment="Center" Margin="0,0,12,0" FontSize="12" ToolTip="顯示／隱藏重點學習權重區域" />
                         <CheckBox x:Name="ShowLabelNamesCheck" Content="標籤名稱" IsChecked="{Binding ShowLabelNames}" VerticalAlignment="Center" Margin="0,0,12,0" FontSize="12" ToolTip="在缺陷區塊旁顯示類別標籤名稱" />
                         <CheckBox x:Name="ShowDefectScoresCheck" Content="缺陷得分" IsChecked="{Binding ShowDefectScores}" VerticalAlignment="Center" Margin="0,0,4,0" FontSize="12" ToolTip="在推論預測區塊旁顯示置信度分數" />
@@ -718,10 +751,27 @@
                         <StackPanel>
                             <CheckBox Content="使用預設標籤" IsChecked="{Binding UseDefaultLabel}" Margin="0,0,0,8" />
                             <DockPanel Margin="0,0,0,8">                                 <TextBlock DockPanel.Dock="Right" Text="{Binding LockedLabelText}" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11" Margin="8,0,0,0" />                                 <CheckBox Content="鎖定單一標籤" IsChecked="{Binding IsLabelLocked, Mode=TwoWay}" VerticalAlignment="Center" ToolTip="勾選後鎖定目前選取的類別：之後在清單點選其他類別，缺陷圖層的畫筆、填充、智能標注與腐蝕膨脹仍使用鎖定的類別。鎖定狀態會隨專案保存。" />                             </DockPanel>
-                            <TextBlock Text="勾選標籤可控制畫布是否顯示該類別遮罩。雙擊切換可見性。" Foreground="{StaticResource TextMutedBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,6" />
-                            <ListBox ItemsSource="{Binding Labels}" DisplayMemberPath="DisplayText" SelectedItem="{Binding SelectedLabel}" Height="180" MouseDoubleClick="OnLabelDoubleClick" />
+                            <TextBlock Text="勾選標籤可控制畫布是否顯示該類別遮罩。雙擊切換可見性，點色塊更換顏色。" Foreground="{StaticResource TextMutedBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,6" />
+                            <ListBox x:Name="LabelListBox" ItemsSource="{Binding Labels}" SelectedItem="{Binding SelectedLabel}" Height="180" MouseDoubleClick="OnLabelDoubleClick">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Orientation="Horizontal">
+                                            <!-- 類別色塊：點一下開啟內嵌調色盤 -->
+                                            <Button Style="{StaticResource SegSwatchButtonStyle}" Width="18" Height="18" Margin="0,0,8,0"
+                                                    Background="{Binding Swatch}" Click="OnLabelSwatchClick" Tag="{Binding}"
+                                                    ToolTip="點一下更換這個類別的顏色" />
+                                            <TextBlock Text="{Binding DisplayText}" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
                             <Label Content="名稱" /><TextBox Text="{Binding NewLabelName}" />
-                            <Label Content="唯一顏色（#RRGGBB）" /><TextBox Text="{Binding NewLabelColor}" />
+                            <Label Content="類別顏色（#RRGGBB）" />
+                            <DockPanel>
+                                <Button x:Name="LabelColorFieldSwatch" DockPanel.Dock="Right" Style="{StaticResource SegSwatchButtonStyle}" Width="30" Height="24" Margin="6,0,0,0"
+                                        Background="{Binding NewLabelColorBrush}" Click="OnLabelSwatchClick" ToolTip="開啟調色盤選擇顏色" />
+                                <TextBox Text="{Binding NewLabelColor, UpdateSourceTrigger=PropertyChanged}" ToolTip="直接輸入 #RRGGBB 色碼後按「修改顏色」。新增類別時若沒有改色碼，會自動分配顏色。" />
+                            </DockPanel>
                             <Button Content="新增類別" Style="{StaticResource SubtleButtonStyle}" Margin="0,8,0,4" Command="{Binding AddLabelCommand}" />
                             <Button Content="重新命名" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,0,4" Command="{Binding RenameLabelCommand}" />
                             <Button Content="修改顏色" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,0,4" Command="{Binding RecolorLabelCommand}" />
@@ -729,28 +779,6 @@
                             <Label Content="類別屬性（選取的類別）" />
                             <ComboBox IsEditable="True" ItemsSource="{Binding LabelAttributeChoices}" Text="{Binding SelectedLabelAttribute, UpdateSourceTrigger=PropertyChanged, Mode=TwoWay}" ToolTip="可選擇「NG 缺陷」、「OK／背景」，或直接輸入自訂屬性。" />
                             <Button Content="套用類別屬性" Style="{StaticResource SubtleButtonStyle}" Margin="0,4,0,8" Command="{Binding ApplyLabelAttributeCommand}" ToolTip="把上方的類別屬性套用到目前選取的類別，並保存到專案。" />
-                            <TextBlock Text="快捷色票（點一下立即套用到選取的類別）" Foreground="{StaticResource TextMutedBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,2,0,4" />
-                            <ItemsControl ItemsSource="{Binding QuickLabelColors}" Margin="0,0,0,8">
-                                <ItemsControl.ItemsPanel>
-                                    <ItemsPanelTemplate>
-                                        <WrapPanel />
-                                    </ItemsPanelTemplate>
-                                </ItemsControl.ItemsPanel>
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <Button Width="26" Height="22" Margin="0,0,4,4" Padding="0"
-                                                Command="{Binding DataContext.QuickRecolorCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                CommandParameter="{Binding}"
-                                                ToolTip="{Binding}">
-                                            <Border Width="18" Height="14" CornerRadius="2" BorderBrush="#FF000000" BorderThickness="1">
-                                                <Border.Background>
-                                                    <SolidColorBrush Color="{Binding}" />
-                                                </Border.Background>
-                                            </Border>
-                                        </Button>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
                             <Button Content="刪除類別" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,0,8" Command="{Binding DeleteLabelCommand}" />
                             <Label Content="繪製過程顏色" /><TextBox Text="{Binding DrawingColor}" />
                             <Button Content="套用繪製過程顏色" Style="{StaticResource SubtleButtonStyle}" Margin="0,8,0,0" Command="{Binding ApplyDrawingColorCommand}" />

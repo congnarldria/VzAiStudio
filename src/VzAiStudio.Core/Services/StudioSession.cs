@@ -232,6 +232,8 @@ public sealed class StudioSession
         }
 
         var state = _projects.Open(full);
+        // 舊工程的分割預設紅色在開啟時遷移成綠色。
+        _segmentations.MigrateLegacyColors(state, _logs);
         _opened[state.RootPath] = state;
         SetActiveProject(state);
         RememberRecent(state);

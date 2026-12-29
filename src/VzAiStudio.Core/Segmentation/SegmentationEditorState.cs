@@ -126,6 +126,38 @@ public sealed class SegmentationEditorState
         });
     }
 
+    /// <summary>清空目前畫布（單一影像、單一視圖）目前圖層的全部標注，可復原，並觸發自動儲存。</summary>
+    public SegmentationOperationResult ClearCurrentLayer()
+    {
+        string name = Layer switch
+        {
+            AnnotationLayerType.FocusLearning => "重點學習",
+            AnnotationLayerType.Ignore => "不學習",
+            _ => "缺陷"
+        };
+        bool any = Layer switch
+        {
+            AnnotationLayerType.FocusLearning => Canvas.HasAny(Canvas.Focus),
+            AnnotationLayerType.Ignore => Canvas.HasAny(Canvas.Ignore),
+            _ => Canvas.HasAnyDefect()
+        };
+        if (!any)
+            return SegmentationOperationResult.Fail($"目前影像的「{name}」圖層沒有標注可清空。");
+
+        Mutate(() =>
+        {
+            // 每個視圖有自己獨立的遮罩，所以直接清空這張遮罩的整個圖層。
+            switch (Layer)
+            {
+                case AnnotationLayerType.FocusLearning: Array.Clear(Canvas.Focus); break;
+                case AnnotationLayerType.Ignore: Array.Clear(Canvas.Ignore); break;
+                default: Array.Clear(Canvas.Defect); break;
+            }
+            return new MaskRect(0, 0, Canvas.Width, Canvas.Height);
+        });
+        return SegmentationOperationResult.Ok($"已清空目前影像的「{name}」標注，可按 Ctrl+Z 復原。");
+    }
+
     public SegmentationOperationResult Morphology(byte classId, int signedRadius, StructuringElementShape shape)
     {
         if (Layer == AnnotationLayerType.Defect)

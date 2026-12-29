@@ -88,11 +88,12 @@ public static class RgbImageBufferConverter
         double defectOpacity,
         byte[]? smartPreview,
         OverlayVisibilityOptions? visibility = null,
-        byte[]? predictionMask = null)
+        byte[]? predictionMask = null,
+        byte? previewClassId = null)
     {
         var bmp = new WriteableBitmap(canvas.Width, canvas.Height, 96, 96, PixelFormats.Bgra32, null);
         // 透明度、類別顏色、圖層開關、推論預測遮罩與 0% 純外框輪廓統一由 Core 的 AnnotationOverlayComposer 計算。
-        var pixels = AnnotationOverlayComposer.ComposeBgra(canvas, palette, defectOpacity, smartPreview, visibility, predictionMask);
+        var pixels = AnnotationOverlayComposer.ComposeBgra(canvas, palette, defectOpacity, smartPreview, visibility, predictionMask, previewClassId);
         bmp.WritePixels(new Int32Rect(0, 0, canvas.Width, canvas.Height), pixels, canvas.Width * 4, 0);
         bmp.Freeze();
         return bmp;

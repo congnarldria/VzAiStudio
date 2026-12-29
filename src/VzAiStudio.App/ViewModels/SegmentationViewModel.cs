@@ -47,7 +47,7 @@ public sealed partial class SegmentationViewModel : ViewModelBase
     private byte? _eraseOnlyClassId;
     private EraserShape _eraserShape = EraserShape.Circle;
     private string _newLabelName = "新類別";
-    private string _newLabelColor = "#3B9EFF";
+    private string _newLabelColor = LabelPaletteService.DefaultDefectColor;
     private string _drawingColor = "#FFFFFF";
     private string _filterClassId = "";
     private int _filterCollectionIndex;
@@ -323,6 +323,8 @@ public sealed partial class SegmentationViewModel : ViewModelBase
             if (!SetProperty(ref _selectedLabel, value) || value is null)
                 return;
             _document.Palette.SelectedLabelId = value.Id;
+            // 色碼欄位與旁邊的色塊跟著目前選取的類別。
+            NewLabelColor = value.Color;
             if (UseDefaultLabel)
                 _document.Palette.DefaultLabelId = value.Id;
             if (_document.Palette.LockedLabelId is byte lockedId && lockedId != value.Id)
@@ -512,16 +514,6 @@ public sealed partial class SegmentationViewModel : ViewModelBase
     /// <summary>透明度快捷按鈕：參數為百分比字串（0、25、45、75、100）。</summary>
     public ICommand SetOverlayOpacityCommand { get; private set; } = null!;
 
-    /// <summary>常用高對比類別顏色快捷色票。</summary>
-    public IReadOnlyList<string> QuickLabelColors { get; } =
-    [
-        "#E74C3C", "#FF8C00", "#F1C40F", "#00E676", "#00FFFF",
-        "#3B9EFF", "#FF00FF", "#FFFFFF", "#9B59B6", "#2ECC71"
-    ];
-
-    /// <summary>點選快捷色票：立即把目前選取的類別改成該顏色，並同步更新遮罩疊加與筆刷游標。</summary>
-    public ICommand QuickRecolorCommand { get; private set; } = null!;
-
     private void PersistOverlayOpacity()
     {
         try
@@ -534,21 +526,6 @@ public sealed partial class SegmentationViewModel : ViewModelBase
         {
             // 偏好設定寫入失敗不影響標注操作，下次開啟時回到預設值即可。
         }
-    }
-
-    private void ApplyQuickColor(object? parameter)
-    {
-        if (parameter is not string hex)
-            return;
-        NewLabelColor = hex;
-        if (SelectedLabel is null)
-        {
-            StatusText = $"已選顏色 {hex}，請先在清單選取要修改顏色的類別。";
-            return;
-        }
-
-        RecolorLabel();
-        StatusText = $"已將類別「{SelectedLabel?.Name}」顏色改為 {hex}，遮罩與筆刷游標已同步更新。";
     }
 
     public double MagicTolerance
@@ -737,7 +714,11 @@ public sealed partial class SegmentationViewModel : ViewModelBase
     public int MorphRadius { get => _morphRadius; set => SetProperty(ref _morphRadius, value); }
     public bool MorphSquare { get => _morphSquare; set => SetProperty(ref _morphSquare, value); }
     public string NewLabelName { get => _newLabelName; set => SetProperty(ref _newLabelName, value); }
-    public string NewLabelColor { get => _newLabelColor; set => SetProperty(ref _newLabelColor, value); }
+    public string NewLabelColor
+    {
+        get => _newLabelColor;
+        set { if (SetProperty(ref _newLabelColor, value)) OnPropertyChanged(nameof(NewLabelColorBrush)); }
+    }
     public string DrawingColor { get => _drawingColor; set => SetProperty(ref _drawingColor, value); }
     public string FilterClassId { get => _filterClassId; set => SetProperty(ref _filterClassId, value); }
     public string FilterMinX { get => _filterMinX; set => SetProperty(ref _filterMinX, value); }
@@ -863,7 +844,7 @@ public sealed partial class SegmentationViewModel : ViewModelBase
                     : $"標注透明度：{OverlayOpacityPercentText}。";
             }
         });
-        QuickRecolorCommand = new RelayCommand(ApplyQuickColor);
+        BindClearCommands();
         RefreshComponentsCommand = new RelayCommand(ReloadComponents);
         ResetAnnotationFilterCommand = new RelayCommand(ResetAnnotationFilter);
         SelectRoiCommand = new RelayCommand(() => RequestRoiSelect?.Invoke());
@@ -1105,8 +1086,8 @@ public sealed partial class SegmentationViewModel : ViewModelBase
                 var binary = new byte[expected];
                 for (int i = 0; i < expected; i++)
                 {
-                    if (applied.Mask[i] != 0)
-                        binary[i] = 1;
+                    // 保留類別 ID，畫布才能用調色盤中該類別的顏色繪製。
+                        binary[i] = (byte)Math.Min(255, (int)applied.Mask[i]);
                 }
                 _currentPredictionMask = binary;
             }
@@ -1511,9 +1492,12 @@ public sealed partial class SegmentationViewModel : ViewModelBase
     {
         try
         {
-            LabelPaletteService.Add(_document.Palette, NewLabelName, NewLabelColor);
+            // 欄位還是目前類別的顏色（使用者沒另外挑色）時，自動分配下一個可用顏色。
+            bool unchanged = string.Equals(NewLabelColor?.Trim(), SelectedLabel?.Color, StringComparison.OrdinalIgnoreCase);
+            var added = LabelPaletteService.Add(_document.Palette, NewLabelName, unchanged ? null : NewLabelColor);
             PersistPalette();
             ReloadLabels();
+            StatusText = $"已新增類別「{added.Name}」，顏色 {added.Color}。";
         }
         catch (Exception ex)
         {
@@ -1541,10 +1525,7 @@ public sealed partial class SegmentationViewModel : ViewModelBase
         if (SelectedLabel is null) return;
         try
         {
-            LabelPaletteService.ChangeColor(_document.Palette, SelectedLabel.Id, NewLabelColor);
-            PersistPalette();
-            ReloadLabels();
-            RequestRefresh?.Invoke();
+            SetLabelColor(SelectedLabel.Id, NewLabelColor);
         }
         catch (Exception ex)
         {
@@ -1612,6 +1593,8 @@ public sealed partial class SegmentationViewModel : ViewModelBase
         EraseTargetNames = targets;
         OnPropertyChanged(nameof(EraseTargetNames));
         SelectedLabel = Labels.FirstOrDefault(l => l.Id == _document.Palette.SelectedLabelId) ?? Labels.FirstOrDefault();
+        if (SelectedLabel is not null)
+            NewLabelColor = SelectedLabel.Color;
         RefreshAttributeChoices();
         SyncSelectedLabelAttribute();
         LabelPaletteService.Normalize(_document.Palette);
@@ -1893,6 +1876,7 @@ public sealed class LabelClassItem
     public string Color { get; set; } = "";
     public bool Visible { get; set; }
     public string DisplayText { get; set; } = "";
+    public System.Windows.Media.Brush Swatch => LabelColorBrushes.From(Color);
 }
 
 public sealed class AnnotationComponentItem
