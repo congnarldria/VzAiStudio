@@ -3516,6 +3516,8 @@ int set_cpu_threads(int intra_op, int inter_op) {
     cpu_share_ensure_init();
     cpu_share_set_mode(intra_op);
     cpu_share_pin_interop_once();
+    // 立刻套用到目前執行緒，讓 GetCpuThreads 讀到剛設定的數字，而不是載入時的一半核心預設。
+    cpu_share_apply_infer_threads();
     (void)inter_op;
     return 0;
 }

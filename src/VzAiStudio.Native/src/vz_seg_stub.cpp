@@ -266,6 +266,7 @@ EngineResult eval_segmentation_loss(
 
 int set_cpu_threads(int intra_op, int) {
     cpu_share_set_mode(intra_op);
+    cpu_share_apply_infer_threads();
     return 0;
 }
 

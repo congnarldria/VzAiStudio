@@ -373,7 +373,7 @@ torch::Tensor kcenter(const torch::Tensor& feats, int64_t k, std::mt19937& rng, 
             const float* cp = fp + c * d;
             float cs = csq[c];
             int64_t next = 0;
-            float far = -2.f;
+            float farDist = -2.f;
             for (int64_t i = 0; i < n; ++i) {
                 if (dist[i] < 0) continue;
                 const float* q = fp + i * d;
@@ -385,7 +385,7 @@ torch::Tensor kcenter(const torch::Tensor& feats, int64_t k, std::mt19937& rng, 
                 for (; j < d; ++j) dot += q[j] * cp[j];
                 float v = std::max(0.f, csq[i] + cs - 2 * dot);
                 if (v < dist[i]) dist[i] = v;
-                if (dist[i] > far) { far = dist[i]; next = i; }
+                if (dist[i] > farDist) { farDist = dist[i]; next = i; }
             }
             c = next;
             if ((it & 63) == 63) {
