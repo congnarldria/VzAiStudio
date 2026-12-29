@@ -24,6 +24,13 @@ struct DeviceChoice {
 
 std::string normalize_device_mode(std::string mode, bool prefer_cuda);
 bool cuda_available_safe();
+/// 推論期執行環境：預設關閉 TorchScript profiling／specialization，避免新尺寸觸發重新編譯。
+/// 同時套用統一的 cuDNN 設定（benchmark 預設關）。
+void configure_infer_runtime_once();
+/// 統一設定 cuDNN benchmark：預設關閉，需要舊行為時設 VZ_CUDNN_BENCHMARK=1。
+void configure_cudnn_runtime_once();
+/// YOLO BatchNorm 檢查專用：關閉 cuDNN benchmark／TF32，並要求決定性演算法。
+void prepare_yolo_bn_eval_cudnn();
 int default_cpu_threads();
 void apply_cpu_threads(int threads);
 DeviceChoice resolve_device(const std::string& mode_in, bool prefer_cuda, bool want_fp16, int cpu_threads);

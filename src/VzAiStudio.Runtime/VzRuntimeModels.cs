@@ -188,6 +188,14 @@ namespace VzAiStudio.Runtime
         public VzRoiRect Clone() => new VzRoiRect { X = X, Y = Y, Width = Width, Height = Height };
     }
 
+    /// <summary>預熱用的一個裁切尺寸。</summary>
+    public sealed class VzWarmupCropSize
+    {
+        public int Width { get; set; }
+        public int Height { get; set; }
+        public VzWarmupCropSize Clone() => new VzWarmupCropSize { Width = Width, Height = Height };
+    }
+
     /// <summary>.vzmodel 內的 runtime_config.json（產線可調參數）。</summary>
     public sealed class VzRuntimeConfig
     {
@@ -246,6 +254,27 @@ namespace VzAiStudio.Runtime
         /// <summary>版本 2：裁切來源階段找不到任何個體時判 NG（只在沒有綜合判定規則時生效）。</summary>
         public bool? NgWhenNoInstance { get; set; }
 
+        /// <summary>開啟模型時是否預熱。預設 true。CPU 與 GPU 都適用。</summary>
+        public bool EnableWarmup { get; set; } = true;
+
+        /// <summary>每一種代表性輸入至少預熱次數。預設 3。</summary>
+        public int WarmupMinRuns { get; set; } = 3;
+
+        /// <summary>每一種代表性輸入最多預熱次數。預設 5。</summary>
+        public int WarmupMaxRuns { get; set; } = 5;
+
+        /// <summary>連續兩次耗時相對差小於此比例即視為穩定。預設 0.15。</summary>
+        public double WarmupStableRatio { get; set; } = 0.15;
+
+        /// <summary>
+        /// 裁切後把長寬補到此倍數再推論，輸出再裁回原尺寸。0 表示不補。
+        /// 預設 0：原生推論本來就會把輸入縮放到訓練尺寸，補邊若發生在縮放前會改變內容比例。
+        /// </summary>
+        public int CropPadMultiple { get; set; }
+
+        /// <summary>額外要預熱的裁切尺寸。裁切尺寸每張都可能不同，無法窮舉。</summary>
+        public List<VzWarmupCropSize>? WarmupCropSizes { get; set; }
+
         /// <summary>取得指定階段的可調參數；可用階段識別碼或顯示名稱。</summary>
         public Pipeline.VzFlowStageConfig GetStageConfig(string stageIdOrName)
         {
@@ -290,6 +319,12 @@ namespace VzAiStudio.Runtime
             Normalization = Normalization?.Clone(),
             StageConfigs = StageConfigs?.Select(s => s.Clone()).ToList(),
             NgWhenNoInstance = NgWhenNoInstance,
+            EnableWarmup = EnableWarmup,
+            WarmupMinRuns = WarmupMinRuns,
+            WarmupMaxRuns = WarmupMaxRuns,
+            WarmupStableRatio = WarmupStableRatio,
+            CropPadMultiple = CropPadMultiple,
+            WarmupCropSizes = WarmupCropSizes?.Select(s => s.Clone()).ToList(),
             Extra = Extra == null ? null : new Dictionary<string, Newtonsoft.Json.Linq.JToken>(Extra)
         };
 
@@ -308,6 +343,11 @@ namespace VzAiStudio.Runtime
             CpuThreads = CpuThreads < 0 ? 0 : Math.Min(CpuThreads, 256);
             ScoreThreshold = Math.Max(0.01, Math.Min(0.99, ScoreThreshold));
             MinDefectArea = Math.Max(1, MinDefectArea);
+            WarmupMinRuns = Math.Max(1, Math.Min(32, WarmupMinRuns));
+            WarmupMaxRuns = Math.Max(WarmupMinRuns, Math.Min(64, WarmupMaxRuns));
+            if (WarmupStableRatio < 0.01) WarmupStableRatio = 0.01;
+            if (WarmupStableRatio > 1.0) WarmupStableRatio = 1.0;
+            CropPadMultiple = Math.Max(0, Math.Min(256, CropPadMultiple));
             if (Roi == null) Roi = new VzRoiRect();
             if (StageConfigs != null)
                 foreach (var s in StageConfigs) s?.Clamp();

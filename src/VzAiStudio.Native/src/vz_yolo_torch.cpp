@@ -1638,15 +1638,9 @@ EngineResult benchmark_yolo_speed(const std::string& config_json) {
 
 void prepare_yolo_bn_eval_device(const torch::Device& device) {
     // BN 檢查要比的是「推論是否仍用當批統計」，不是 cuDNN 為不同 batch 挑不同核心造成的浮點差。
-    // 關閉 benchmark／TF32，並要求決定性演算法，避免把核心差異誤判成 BN 沒凍結。
+    // 實際的 cuDNN／TF32／決定性旗標統一由 vz_torch_runtime 設定。
     if (!device.is_cuda()) return;
-#if VZ_LIBTORCH_HAS_CUDA
-    try { at::globalContext().setBenchmarkCuDNN(false); } catch (...) {}
-    try { at::globalContext().setDeterministicCuDNN(true); } catch (...) {}
-    try { at::globalContext().setAllowTF32CuBLAS(false); } catch (...) {}
-    try { at::globalContext().setAllowTF32CuDNN(false); } catch (...) {}
-    try { at::globalContext().setDeterministicAlgorithms(true, false); } catch (...) {}
-#endif
+    prepare_yolo_bn_eval_cudnn();
 }
 
 EngineResult run_yolo_bn_eval_test(const std::string& dir, const std::string& device) {

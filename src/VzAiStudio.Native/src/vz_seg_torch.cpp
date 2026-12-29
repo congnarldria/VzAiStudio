@@ -14,6 +14,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -27,6 +28,13 @@
 #include <thread>
 #include <stdexcept>
 #include <vector>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 #ifndef VZ_LIBTORCH_HAS_CUDA
 #define VZ_LIBTORCH_HAS_CUDA 0
@@ -46,6 +54,9 @@
 
 namespace vz {
 namespace fs = std::filesystem;
+
+// 分割引擎有自己的裝置解析；cuDNN 與 JIT 設定仍走 vz_torch_runtime，避免各檔各自開關。
+void configure_infer_runtime_once();
 
 namespace {
 
@@ -219,6 +230,7 @@ void apply_cpu_threads(int threads) {
 }
 
 DeviceChoice resolve_device(const std::string& mode_in, bool prefer_cuda, bool want_fp16, int cpu_threads) {
+    configure_infer_runtime_once();
     DeviceChoice c;
     c.requested = normalize_device_mode(mode_in, prefer_cuda);
     c.cpu_threads = cpu_threads <= 0 ? 0 : std::max(1, std::min(cpu_threads, 256));
@@ -422,15 +434,8 @@ std::string normalize_precision_mode(std::string s) {
 }
 
 void enable_cudnn_benchmark_once() {
-#if VZ_LIBTORCH_HAS_CUDA
-    static std::once_flag flag;
-    std::call_once(flag, []() {
-        try {
-            at::globalContext().setBenchmarkCuDNN(true);
-        } catch (...) {
-        }
-    });
-#endif
+    // 舊呼叫點保留，實際開關改由 vz_torch_runtime 統一處理。
+    configure_infer_runtime_once();
 }
 
 std::string read_backbone_from_meta(const fs::path& meta_path) {

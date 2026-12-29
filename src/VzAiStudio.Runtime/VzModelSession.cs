@@ -35,6 +35,8 @@ namespace VzAiStudio.Runtime
         private volatile Pipeline.VzFlowEngine? _engine;
         private Pipeline.IVzInferenceBackend? _backend;
         private int _engineThreads;
+        private VzWarmupOptions _warmupOptions = new VzWarmupOptions();
+        private VzWarmupResult _lastWarmup = new VzWarmupResult { Skipped = true, Message = "尚未預熱。" };
 
         private VzModelSession(
             string modelPath,
@@ -86,6 +88,9 @@ namespace VzAiStudio.Runtime
             set => _cpuIntraThreads = Math.Max(0, Math.Min(256, value));
         }
 
+        /// <summary>最近一次預熱結果。Open 預設會預熱，因此載入後即可讀取。</summary>
+        public VzWarmupResult LastWarmup => _lastWarmup;
+
         /// <summary>
         /// 開啟 .vzmodel 封裝並準備推論實例。
         /// cpuIntraThreads 預設 0（自動：實體核心÷同時開著的 CPU 模型數）。大於 0 表示固定 N。
@@ -95,7 +100,7 @@ namespace VzAiStudio.Runtime
             string vzModelPath,
             VzDeviceMode? overrideDevice = null,
             bool? overrideFp16 = null,
-            int cpuIntraThreads = 0) => OpenCore(vzModelPath, overrideDevice, overrideFp16, cpuIntraThreads, null);
+            int cpuIntraThreads = 0) => OpenCore(vzModelPath, overrideDevice, overrideFp16, cpuIntraThreads, null, null, true);
 
         /// <summary>
         /// 開啟 .vzmodel，並可指定 VzAiStudio.Native.dll 與 LibTorch DLL 目錄。
@@ -105,10 +110,10 @@ namespace VzAiStudio.Runtime
         {
             if (options == null) throw new ArgumentNullException(nameof(options));
             VzNativeBridge.ConfigureDllDirectories(options.NativeDllDirectory, options.LibTorchDirectory);
-            return Open(vzModelPath, options.DeviceMode, options.EnableFp16, options.CpuIntraThreads);
+            return OpenCore(vzModelPath, options.DeviceMode, options.EnableFp16, options.CpuIntraThreads, null, null, true, options);
         }
 
-        internal static VzModelSession OpenCore(string vzModelPath, VzDeviceMode? overrideDevice, bool? overrideFp16, int cpuIntraThreads, Pipeline.IVzInferenceBackend? backend)
+        internal static VzModelSession OpenCore(string vzModelPath, VzDeviceMode? overrideDevice, bool? overrideFp16, int cpuIntraThreads, Pipeline.IVzInferenceBackend? backend, VzWarmupOptions? warmup = null, bool autoWarmup = false, VzModelOpenOptions? openOptions = null)
         {
             if (string.IsNullOrWhiteSpace(vzModelPath) || !File.Exists(vzModelPath))
                 throw new VzRuntimeException($"找不到 .vzmodel 檔案：{vzModelPath}");
@@ -203,6 +208,24 @@ namespace VzAiStudio.Runtime
                     session._engine = session.CreateEngine(config, resolved, fp16);
                     session._engineThreads = session._cpuIntraThreads;
                 }
+                session._warmupOptions = ResolveWarmup(config, warmup, openOptions);
+                if (autoWarmup)
+                {
+                    try
+                    {
+                        session.Warmup();
+                    }
+                    catch (Exception ex)
+                    {
+                        // 開啟模型不能因為預熱失敗而中斷；第一張真實圖仍會走正常推論。
+                        session._lastWarmup = new VzWarmupResult
+                        {
+                            Ran = false,
+                            Message = "預熱失敗：" + ex.Message
+                        };
+                        System.Diagnostics.Trace.WriteLine("[VzAiStudio] " + session._lastWarmup.Message);
+                    }
+                }
                 return session;
             }
             catch
@@ -278,25 +301,106 @@ namespace VzAiStudio.Runtime
             }
         }
 
-        /// <summary>預熱模型：觸發原生 Conv+BN／RepVGG 權重融合快取與 cuDNN benchmark，消除首張冷啟動延遲。</summary>
-        public void Warmup(int iterations = 1)
+        /// <summary>預熱模型：逐段用黑圖跑到穩定，消除首張冷啟動延遲。iterations 若大於 0，會覆寫最少次數。</summary>
+        public void Warmup(int iterations = 0)
+        {
+            WarmupDetailed(iterations);
+        }
+
+        /// <summary>預熱並回傳次數、總耗時與最後一次耗時。</summary>
+        public VzWarmupResult WarmupDetailed(int iterations = 0)
         {
             ThrowIfDisposed();
-            int count = Math.Max(1, iterations);
+            var opt = _warmupOptions.Clone();
+            if (iterations > 0)
+            {
+                opt.MinRuns = iterations;
+                opt.MaxRuns = Math.Max(opt.MaxRuns, iterations);
+            }
+            opt.Clamp();
+            if (!opt.Enabled)
+            {
+                _lastWarmup = new VzWarmupResult { Skipped = true, Message = "已依設定略過預熱。" };
+                return _lastWarmup;
+            }
+
             var engine = GetEngine();
             if (engine != null)
             {
-                for (int i = 0; i < count; i++) engine.Warmup(_cpuIntraThreads);
-                return;
+                _lastWarmup = engine.Warmup(EffectiveCpuThreads(), opt);
+                System.Diagnostics.Trace.WriteLine("[VzAiStudio] " + _lastWarmup.Message);
+                return _lastWarmup;
             }
+
             VzRuntimeConfig cfg = RuntimeConfig;
             var stage = ResolvePrimaryStage();
             int channels = stage.InputChannels > 0 ? stage.InputChannels : Math.Max(1, _manifest.InputChannels);
             int w = cfg.InputWidth > 0 ? cfg.InputWidth : Math.Max(32, _manifest.TrainInputWidth);
             int h = cfg.InputHeight > 0 ? cfg.InputHeight : Math.Max(32, _manifest.TrainInputHeight);
             var dummy = new VzCameraImage(w, h, channels == 1 ? 1 : 3, new byte[w * h * (channels == 1 ? 1 : 3)]);
-            for (int i = 0; i < count; i++)
+            var times = new List<double>();
+            var swAll = Stopwatch.StartNew();
+            bool stable = false;
+            for (int i = 0; i < opt.MaxRuns; i++)
+            {
+                var sw = Stopwatch.StartNew();
                 Inspect(dummy);
+                sw.Stop();
+                times.Add(sw.Elapsed.TotalMilliseconds);
+                if (times.Count >= opt.MinRuns && times.Count >= 2)
+                {
+                    double a = times[times.Count - 2], b = times[times.Count - 1];
+                    double denom = Math.Max(0.001, Math.Max(a, b));
+                    if (Math.Abs(a - b) / denom <= opt.StableRatio) { stable = true; break; }
+                }
+            }
+            swAll.Stop();
+            _lastWarmup = new VzWarmupResult
+            {
+                Ran = true,
+                TotalRuns = times.Count,
+                ElapsedMs = swAll.Elapsed.TotalMilliseconds,
+                LastMs = times.Count == 0 ? 0 : times[times.Count - 1],
+                Message = "預熱完成：次數 " + times.Count + "，總耗時 " + swAll.Elapsed.TotalMilliseconds.ToString("F1") + " ms，最後一次 " + (times.Count == 0 ? 0 : times[times.Count - 1]).ToString("F1") + " ms。",
+                Stages =
+                {
+                    new VzWarmupStageResult
+                    {
+                        StageId = stage.Id, StageName = stage.Name, Width = w, Height = h, Batch = 1,
+                        Runs = times.Count, ElapsedMs = swAll.Elapsed.TotalMilliseconds,
+                        LastMs = times.Count == 0 ? 0 : times[times.Count - 1], Stable = stable
+                    }
+                }
+            };
+            System.Diagnostics.Trace.WriteLine("[VzAiStudio] " + _lastWarmup.Message);
+            return _lastWarmup;
+        }
+
+        private static VzWarmupOptions ResolveWarmup(VzRuntimeConfig config, VzWarmupOptions? overlay, VzModelOpenOptions? openOptions)
+        {
+            var opt = new VzWarmupOptions
+            {
+                Enabled = config.EnableWarmup,
+                MinRuns = config.WarmupMinRuns,
+                MaxRuns = config.WarmupMaxRuns,
+                StableRatio = config.WarmupStableRatio
+            };
+            if (overlay != null)
+            {
+                opt.Enabled = overlay.Enabled;
+                if (overlay.MinRuns > 0) opt.MinRuns = overlay.MinRuns;
+                if (overlay.MaxRuns > 0) opt.MaxRuns = overlay.MaxRuns;
+                if (overlay.StableRatio > 0) opt.StableRatio = overlay.StableRatio;
+            }
+            if (openOptions != null)
+            {
+                if (openOptions.EnableWarmup.HasValue) opt.Enabled = openOptions.EnableWarmup.Value;
+                if (openOptions.WarmupMinRuns.HasValue) opt.MinRuns = openOptions.WarmupMinRuns.Value;
+                if (openOptions.WarmupMaxRuns.HasValue) opt.MaxRuns = openOptions.WarmupMaxRuns.Value;
+                if (openOptions.WarmupStableRatio.HasValue) opt.StableRatio = openOptions.WarmupStableRatio.Value;
+            }
+            opt.Clamp();
+            return opt;
         }
 
         private Pipeline.VzFlowEngine CreateEngine(VzRuntimeConfig cfg, VzDeviceMode device, bool fp16)

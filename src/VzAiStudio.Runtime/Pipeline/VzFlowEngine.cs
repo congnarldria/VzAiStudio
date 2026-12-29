@@ -419,23 +419,6 @@ namespace VzAiStudio.Runtime.Pipeline
             return ctx.R;
         }
 
-        /// <summary>以空白影像逐一暖機每個模型，不受裁切是否找到個體影響。</summary>
-        public void Warmup(int cpuThreads)
-        {
-            foreach (var st in _stages)
-            {
-                if (!IsModel(st.Spec.Kind)) continue;
-                int w = st.Config.InputWidth ?? Math.Max(32, st.Flow.TrainInputWidth);
-                int h = st.Config.InputHeight ?? Math.Max(32, st.Flow.TrainInputHeight);
-                int ch = st.Spec.InputChannels == 1 ? 1 : 3;
-                var frame = new Frame(w, h, ch, new byte[w * h * ch]);
-                var ctx = new Ctx { Image = frame };
-                var o = new StageOut();
-                o.Views.Add(new View { T = VzViewTransform.Identity(w, h), F = frame });
-                RunModel(st, o, st.NativeJson.Replace("\"cpuThreads\":\"__vz_cpu__\"", "\"cpuThreads\":" + cpuThreads.ToString(System.Globalization.CultureInfo.InvariantCulture)), ctx);
-            }
-        }
-
         /// <summary>找出決定此階段個體歸屬的動態裁切階段。</summary>
         private Stage? CropOf(Stage st)
         {
