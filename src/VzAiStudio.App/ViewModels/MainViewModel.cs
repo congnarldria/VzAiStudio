@@ -20,7 +20,6 @@ namespace VzAiStudio.App.ViewModels;
 public sealed partial class MainViewModel : ViewModelBase
 {
     private readonly ImageLoaderService _imageLoader = new();
-    private readonly ThumbnailService _thumbnailService = new();
     private readonly WpfProjectThumbnailWriter _projectThumbnailWriter = new();
     private readonly HashSet<string> _loadedPaths = new(StringComparer.OrdinalIgnoreCase);
     private readonly StudioSession _session;
@@ -192,6 +191,7 @@ public sealed partial class MainViewModel : ViewModelBase
         CleanupProjectCommand = new RelayCommand(CleanupProject, () => HasOpenProject);
         ReopenProjectCommand = new RelayCommand(ReopenProject, () => HasOpenProject);
         InitializeGalleryCommands();
+        InitializeGalleryView();
         InitializeFlowCommands();
         InitializeJudgmentCommands();
         InitializePhase14();
@@ -252,11 +252,22 @@ public sealed partial class MainViewModel : ViewModelBase
         get => _selectedImage;
         set
         {
+            if (value is not null &&
+                !ReferenceEquals(value, _selectedImage) &&
+                !_isSwitchingProject &&
+                RequestPrepareGalleryNavigation is not null &&
+                !RequestPrepareGalleryNavigation())
+            {
+                RequestSyncGallerySelection?.Invoke();
+                return;
+            }
+
             if (SetProperty(ref _selectedImage, value))
             {
-                LoadSelectedImageToCanvas(value);
+                BeginLoadSelectedImageToCanvas(value);
                 OnPropertyChanged(nameof(HasSelectedImage));
                 OnPropertyChanged(nameof(ImageInfoSummary));
+                OnPropertyChanged(nameof(GalleryIndexText));
                 RelayCommand.RaiseCanExecuteChanged();
             }
         }
@@ -1030,8 +1041,6 @@ public sealed partial class MainViewModel : ViewModelBase
             _loadedPaths.Add(path);
             firstTarget ??= item;
             addedCount++;
-
-            _ = LoadThumbnailForItemAsync(item);
         }
 
         ApplyGalleryQuery(keepSelection: false);
@@ -1081,6 +1090,7 @@ public sealed partial class MainViewModel : ViewModelBase
     private void ReloadGalleryFromProject()
     {
         ClearGalleryInternal();
+        UseProjectThumbnailCache();
         if (_session.ActiveProject is null)
             return;
 
@@ -1116,92 +1126,13 @@ public sealed partial class MainViewModel : ViewModelBase
             RefreshItemTags(item);
             _sourceImages.Add(item);
             first ??= item;
-            if (!item.IsMissing)
-                _ = LoadThumbnailForItemAsync(item);
         }
 
+        RefreshGalleryBadges();
         ApplyGalleryQuery(keepSelection: false);
+        ReloadVisibleThumbnails();
         if (first is not null)
             SelectedImage = GalleryImages.FirstOrDefault() ?? first;
-    }
-
-    private async Task LoadThumbnailForItemAsync(ImageItem item)
-    {
-        try
-        {
-            var result = await _thumbnailService.GenerateAsync(item.FilePath);
-            Application.Current?.Dispatcher.Invoke(() =>
-            {
-                item.Thumbnail = result.Thumbnail;
-                item.PixelWidth = result.PixelWidth;
-                item.PixelHeight = result.PixelHeight;
-                item.PixelFormatName = result.PixelFormatName;
-                item.BitsPerPixel = result.BitsPerPixel;
-                item.DpiX = result.DpiX;
-                item.DpiY = result.DpiY;
-                item.IsThumbnailLoading = false;
-                PersistImageDimensions(item);
-                if (ReferenceEquals(item, SelectedImage))
-                    OnPropertyChanged(nameof(ImageInfoSummary));
-            });
-        }
-        catch (Exception ex)
-        {
-            Application.Current?.Dispatcher.Invoke(() =>
-            {
-                item.LoadError = ex.Message;
-                item.IsThumbnailLoading = false;
-            });
-        }
-    }
-
-    private void LoadSelectedImageToCanvas(ImageItem? item)
-    {
-        if (item is null)
-        {
-            CurrentBitmap = null;
-            RememberRawBitmap(null);
-            UpdateCursorPixel(null, null, "--");
-            StatusMessage = "已關閉目前影像。";
-            ApplyJudgmentBadge("", "#7D8798");
-            return;
-        }
-
-        if (item.IsMissing || !File.Exists(item.FilePath))
-        {
-            CurrentBitmap = null;
-            item.IsMissing = true;
-            item.LoadError = "缺檔";
-            StatusMessage = $"缺檔：{item.FileName}";
-            RequestShowError?.Invoke("影像缺檔", $"找不到專案影像：\n{item.FilePath}\n\n可使用「手動重新整理」重掃專案資料夾。");
-            return;
-        }
-
-        try
-        {
-            var bmp = _imageLoader.LoadFullImage(item.FilePath);
-            item.PixelWidth = bmp.PixelWidth;
-            item.PixelHeight = bmp.PixelHeight;
-            item.PixelFormatName = bmp.Format.ToString();
-            item.BitsPerPixel = bmp.Format.BitsPerPixel;
-            item.DpiX = bmp.DpiX;
-            item.DpiY = bmp.DpiY;
-            item.LoadError = null;
-            CurrentBitmap = bmp;
-            RememberRawBitmap(bmp);
-            StatusMessage = $"已載入：{item.FileName}（{bmp.PixelWidth} × {bmp.PixelHeight}，{bmp.Format}）";
-            if (HasOpenProject)
-                EvaluateActiveJudgment();
-        }
-        catch (Exception ex)
-        {
-            CurrentBitmap = null;
-            item.LoadError = ex.Message;
-            StatusMessage = $"載入失敗：{item.FileName}";
-            RequestShowError?.Invoke(
-                "無法載入影像",
-                $"開啟「{item.FileName}」時發生錯誤，檔案可能已損毀或格式不受支援。\n\n詳細資訊：{ex.Message}");
-        }
     }
 
     private void CloseCurrentImage()
@@ -1229,38 +1160,12 @@ public sealed partial class MainViewModel : ViewModelBase
         _selectedGalleryImages.Clear();
         _loadedPaths.Clear();
         _thumbnailService.ClearCache();
+        _fullImageCache.Clear();
         GalleryCountText = "顯示 0 / 共 0";
         OnPropertyChanged(nameof(GalleryCount));
         OnPropertyChanged(nameof(GalleryTotalCount));
+        OnPropertyChanged(nameof(GalleryIndexText));
         RelayCommand.RaiseCanExecuteChanged();
-    }
-
-    private bool CanSelectPreviousImage()
-    {
-        if (GalleryImages.Count <= 1 || SelectedImage is null) return false;
-        return GalleryImages.IndexOf(SelectedImage) > 0;
-    }
-
-    private void SelectPreviousImage()
-    {
-        if (SelectedImage is null) return;
-        int idx = GalleryImages.IndexOf(SelectedImage);
-        if (idx > 0) SelectedImage = GalleryImages[idx - 1];
-    }
-
-    private bool CanSelectNextImage()
-    {
-        if (GalleryImages.Count <= 1 || SelectedImage is null) return false;
-        int idx = GalleryImages.IndexOf(SelectedImage);
-        return idx >= 0 && idx < GalleryImages.Count - 1;
-    }
-
-    private void SelectNextImage()
-    {
-        if (SelectedImage is null) return;
-        int idx = GalleryImages.IndexOf(SelectedImage);
-        if (idx >= 0 && idx < GalleryImages.Count - 1)
-            SelectedImage = GalleryImages[idx + 1];
     }
 
     private void RefreshProjectUi()

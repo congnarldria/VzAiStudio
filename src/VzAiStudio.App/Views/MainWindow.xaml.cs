@@ -347,6 +347,9 @@ public partial class MainWindow : Window
         _vm.RequestOpenJudgmentWorkbench += () => OnOpenJudgmentWorkbench(null);
         _vm.RequestOpenJudgmentLibrary += OnOpenJudgmentLibrary;
         PreviewKeyDown += OnMainPreviewKeyDown;
+        _vm.RequestSyncGallerySelection += SyncGallerySelectionFromViewModel;
+        _vm.RequestPrepareGalleryNavigation += PrepareGalleryNavigation;
+        _vm.GalleryViewModeChanged += () => Dispatcher.BeginInvoke(UpdateGalleryVisibleRange);
         // 關閉主視窗時，若內嵌分割標注工作區仍開著，先把目前畫布標注寫回。
         _vm.RequestOpenAiGatewaySettings += () =>
         {
@@ -888,6 +891,9 @@ public partial class MainWindow : Window
 
     private void OnMainPreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (TryHandleGalleryNavigationKey(e))
+            return;
+
         // 內嵌分割標注工作區顯示中：先把快捷鍵轉交給工作區（Ctrl+Z／Ctrl+Y／A／D／Enter／Esc），
         // 並擋下主流程的 Delete（刪除選取影像），避免在標注時誤刪影像。
         if (_embeddedSegmentation is not null && SegmentationWorkspaceHost.Visibility == Visibility.Visible)
@@ -1251,9 +1257,174 @@ public partial class MainWindow : Window
         dlg.ShowDialog();
     }
 
+    private bool _syncingGallerySelection;
+
     private void OnGallerySelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
+        if (_syncingGallerySelection)
+            return;
         _vm.SetSelectedGalleryImages(GalleryListBox.SelectedItems.OfType<VzAiStudio.App.Models.ImageItem>());
+        if (GalleryListBox.SelectedItem is VzAiStudio.App.Models.ImageItem current &&
+            !ReferenceEquals(_vm.SelectedImage, current))
+        {
+            if (!PrepareGalleryNavigation())
+            {
+                _syncingGallerySelection = true;
+                try
+                {
+                    GalleryListBox.SelectedItem = _vm.SelectedImage;
+                }
+                finally
+                {
+                    _syncingGallerySelection = false;
+                }
+                return;
+            }
+
+            _vm.SelectedImage = current;
+            SyncEmbeddedWorkspaceToGallery();
+        }
+    }
+
+    private void OnGalleryListLoaded(object sender, RoutedEventArgs e) => UpdateGalleryVisibleRange();
+
+    private void OnGalleryScrollChanged(object sender, System.Windows.Controls.ScrollChangedEventArgs e) =>
+        UpdateGalleryVisibleRange();
+
+    private void UpdateGalleryVisibleRange()
+    {
+        if (GalleryListBox.Items.Count == 0)
+        {
+            _vm.NotifyVisibleGalleryRange(0, -1);
+            return;
+        }
+
+        int first = int.MaxValue;
+        int last = -1;
+        for (int i = 0; i < GalleryListBox.Items.Count; i++)
+        {
+            if (GalleryListBox.ItemContainerGenerator.ContainerFromIndex(i) is System.Windows.Controls.ListBoxItem)
+            {
+                if (i < first) first = i;
+                if (i > last) last = i;
+            }
+        }
+
+        if (last < 0)
+        {
+            first = 0;
+            last = Math.Min(GalleryListBox.Items.Count - 1, 11);
+        }
+
+        _vm.NotifyVisibleGalleryRange(first, last);
+    }
+
+    private void SyncGallerySelectionFromViewModel()
+    {
+        _syncingGallerySelection = true;
+        try
+        {
+            if (_vm.GallerySelectAll)
+            {
+                GalleryListBox.SelectedItems.Clear();
+                foreach (var item in _vm.GalleryImages)
+                    GalleryListBox.SelectedItems.Add(item);
+            }
+            else if (_vm.SelectedImage is not null)
+            {
+                GalleryListBox.SelectedItem = _vm.SelectedImage;
+                GalleryListBox.ScrollIntoView(_vm.SelectedImage);
+            }
+
+            _vm.SetSelectedGalleryImages(GalleryListBox.SelectedItems.OfType<VzAiStudio.App.Models.ImageItem>());
+        }
+        finally
+        {
+            _syncingGallerySelection = false;
+        }
+
+        SyncEmbeddedWorkspaceToGallery();
+        UpdateGalleryVisibleRange();
+    }
+
+    /// <summary>切換圖庫影像前，先把內嵌工作區尚未寫入的標注存檔。</summary>
+    private bool PrepareGalleryNavigation()
+    {
+        try
+        {
+            if (_embeddedSegmentation is not null && SegmentationWorkspaceHost.Visibility == Visibility.Visible)
+                _embeddedSegmentation.FlushPendingAnnotation();
+            var saver = EmbeddedModuleAutoSave;
+            if (saver is not null && EmbeddedModuleNodeAlive() && saver.HasUnsavedChanges)
+                saver.Flush();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _vm.Session.Logs.Error("圖庫切換", "切換影像前自動儲存標注失敗：" + ex.Message, ex);
+            new NoticeDialog("自動儲存", "切換影像前保存標注失敗，已取消切換。\n" + ex.Message, isError: true) { Owner = this }.ShowDialog();
+            return false;
+        }
+    }
+
+    private void SyncEmbeddedWorkspaceToGallery()
+    {
+        if (_vm.SelectedImage?.ProjectImageId is not string imageId)
+            return;
+        if (_embeddedSegmentation is not null && SegmentationWorkspaceHost.Visibility == Visibility.Visible)
+            _embeddedSegmentation.TrySelectImageByProjectId(imageId);
+    }
+
+    private bool TryHandleGalleryNavigationKey(KeyEventArgs e)
+    {
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        bool ctrl = Keyboard.Modifiers == ModifierKeys.Control;
+        if (ctrl && key == Key.A && Keyboard.FocusedElement is not System.Windows.Controls.TextBox)
+        {
+            _vm.SelectAllVisibleGallery();
+            e.Handled = true;
+            return true;
+        }
+
+        if (key is not (Key.Up or Key.Down or Key.PageUp or Key.PageDown or Key.Home or Key.End))
+            return false;
+        if (Keyboard.FocusedElement is System.Windows.Controls.TextBox or System.Windows.Controls.ComboBox)
+            return false;
+        if (Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase)
+            return false;
+        // 畫布正在畫筆劃時，上下鍵不切圖，避免標到一半跳走。
+        if (_embeddedSegmentation is not null &&
+            SegmentationWorkspaceHost.Visibility == Visibility.Visible &&
+            _embeddedSegmentation.IsCanvasStrokeInProgress)
+            return false;
+
+        int page = Math.Max(1, CountVisibleGalleryItems());
+        bool moved = key switch
+        {
+            Key.Up or Key.PageUp when key == Key.Up => _vm.TryNavigateGallery(-1),
+            Key.Down => _vm.TryNavigateGallery(1),
+            Key.PageUp => _vm.TryNavigateGallery(-page),
+            Key.PageDown => _vm.TryNavigateGallery(page),
+            Key.Home => _vm.TryNavigateGallery(0, absolute: true, absoluteIndex: 0),
+            Key.End => _vm.TryNavigateGallery(0, absolute: true, absoluteIndex: Math.Max(0, _vm.GalleryImages.Count - 1)),
+            _ => false
+        };
+        if (!moved)
+            return false;
+        e.Handled = true;
+        return true;
+    }
+
+    private int CountVisibleGalleryItems()
+    {
+        int count = 0;
+        for (int i = 0; i < GalleryListBox.Items.Count; i++)
+        {
+            if (GalleryListBox.ItemContainerGenerator.ContainerFromIndex(i) is not null)
+                count++;
+        }
+
+        return Math.Max(1, count);
     }
 
     private void OnOpenGalleryFilter()

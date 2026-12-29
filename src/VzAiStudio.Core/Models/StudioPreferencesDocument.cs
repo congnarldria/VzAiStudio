@@ -52,6 +52,11 @@ public sealed class StudioPreferencesDocument
 
     /// <summary>開啟未記錄權重正式匯出時寫入的說明。</summary>
     public string AllowUnrecordedWeightsNote { get; set; } = "";
+    /// <summary>圖庫檢視模式：「詳細」或「小圖」。舊設定檔沒有此欄位時維持詳細模式。</summary>
+    public string GalleryViewMode { get; set; } = VzAiStudio.Core.Gallery.GalleryViewSettings.CompactMode;
+
+    /// <summary>小圖模式縮圖解碼寬度。允許 96、128、160、192。</summary>
+    public int GalleryThumbnailDecodeWidth { get; set; } = 128;
 
     public void Clamp()
     {
@@ -76,6 +81,8 @@ public sealed class StudioPreferencesDocument
                 AllowUnrecordedWeightsNote = "使用者在偏好設定明確允許未記錄授權的外部權重用於正式匯出。";
         }
         LiveLogPanelHeight = StudioLogLiveLimits.ClampPanelHeight(LiveLogPanelHeight);
+        GalleryViewMode = VzAiStudio.Core.Gallery.GalleryViewSettings.NormalizeMode(GalleryViewMode);
+        GalleryThumbnailDecodeWidth = VzAiStudio.Core.Gallery.GalleryViewSettings.NormalizeDecodeWidth(GalleryThumbnailDecodeWidth);
     }
 }
 
