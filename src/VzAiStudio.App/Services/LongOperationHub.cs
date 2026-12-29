@@ -208,7 +208,8 @@ public sealed class LongOperationHub : INotifyPropertyChanged
             StatusText = finalStatus;
             ElapsedText = "已用 " + FormatDuration(elapsed);
             RemainingText = outcome == "完成" ? "預估剩餘 0 秒" : "";
-            IsVisible = true;
+            // 作業結束（完成、停止或失敗）後回到就緒：隱藏共用進度區塊，結果文字留在各工作區的狀態列。
+            IsVisible = false;
         }, force: true);
 
         cts.Dispose();

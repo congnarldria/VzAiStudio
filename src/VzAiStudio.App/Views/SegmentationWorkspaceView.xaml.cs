@@ -321,6 +321,8 @@ public partial class SegmentationWorkspaceView : UserControl
         _trainingVm = new SegmentationTrainingViewModel(_session, _nodeId);
         TrainingParamsTab.DataContext = _trainingVm;
         InferenceParamsTab.DataContext = _trainingVm;
+        // 「訓練」「推理」大按鈕與模型訓練助手面板也綁定同一個訓練 ViewModel。
+        TrainingStepHeader.DataContext = _trainingVm;
         _trainingVm.RequestNotice += (title, message) =>
         {
             new NoticeDialog(title, message, isError: false) { Owner = OwnerWindow() }.ShowDialog();
@@ -335,6 +337,7 @@ public partial class SegmentationWorkspaceView : UserControl
     {
         _vm.FlushPendingAnnotation();
         EnsureTrainingViewModel();
+        ShowTrainingStep();
         RightSideTabControl.SelectedItem = TrainingParamsTab;
     }
 
@@ -343,7 +346,72 @@ public partial class SegmentationWorkspaceView : UserControl
     {
         _vm.FlushPendingAnnotation();
         EnsureTrainingViewModel();
+        ShowTrainingStep();
         RightSideTabControl.SelectedItem = InferenceParamsTab;
+    }
+
+    /// <summary>切到最右緣步驟「② 訓練」。只切換顯示，不會開始訓練、推理或評估。</summary>
+    private void ShowTrainingStep()
+    {
+        EnsureTrainingViewModel();
+        StepTrainingRadio.IsChecked = true;
+        AnnotationStepTabControl.Visibility = Visibility.Collapsed;
+        TrainingStepPanel.Visibility = Visibility.Visible;
+    }
+
+    private void OnStepAnnotationChecked(object sender, RoutedEventArgs e)
+    {
+        if (AnnotationStepTabControl is null || TrainingStepPanel is null)
+            return;
+        AnnotationStepTabControl.Visibility = Visibility.Visible;
+        TrainingStepPanel.Visibility = Visibility.Collapsed;
+    }
+
+    private void OnStepTrainingChecked(object sender, RoutedEventArgs e)
+    {
+        if (AnnotationStepTabControl is null || TrainingStepPanel is null)
+            return;
+        // 延遲建立訓練 ViewModel；建構只讀取已保存的設定與評估摘要，不會啟動任何長時間作業。
+        EnsureTrainingViewModel();
+        AnnotationStepTabControl.Visibility = Visibility.Collapsed;
+        TrainingStepPanel.Visibility = Visibility.Visible;
+        DrawEmbeddedCurves();
+    }
+
+    /// <summary>模型訓練助手：展開或收合既有的自動參數搜尋面板。</summary>
+    private void OnTrainingAssistantClick(object sender, RoutedEventArgs e)
+    {
+        EnsureTrainingViewModel();
+        TrainingAssistantPanel.Visibility = TrainingAssistantPanel.Visibility == Visibility.Visible
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+    }
+
+    private ViewModels.MainViewModel? FindMainViewModel() =>
+        Window.GetWindow(this)?.DataContext as ViewModels.MainViewModel;
+
+    private void OnRightAddImagesClick(object sender, RoutedEventArgs e)
+    {
+        var main = FindMainViewModel();
+        if (main is null)
+        {
+            _vm.StatusText = "目前無法加入影像：找不到主視窗的圖庫匯入功能。";
+            return;
+        }
+        _vm.FlushPendingAnnotation();
+        main.ImportMultipleImagesCommand.Execute(null);
+    }
+
+    private void OnRightAddFolderClick(object sender, RoutedEventArgs e)
+    {
+        var main = FindMainViewModel();
+        if (main is null)
+        {
+            _vm.StatusText = "目前無法加入資料夾：找不到主視窗的圖庫匯入功能。";
+            return;
+        }
+        _vm.FlushPendingAnnotation();
+        main.ImportFolderCommand.Execute(null);
     }
 
     private void OnRightTabSelectionChanged(object sender, SelectionChangedEventArgs e)

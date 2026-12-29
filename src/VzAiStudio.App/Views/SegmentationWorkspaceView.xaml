@@ -83,6 +83,39 @@
         </Style>
 
         <!-- ===== 100% 原創自繪向量圖示（18×18 座標） ===== -->
+        <!-- 最右緣直排步驟分頁：文字直排，選取時以強調藍外框標示。 -->
+        <Style x:Key="SegStepTabStyle" TargetType="RadioButton">
+            <Setter Property="Margin" Value="0,0,0,4" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="ToolTipService.InitialShowDelay" Value="150" />
+            <Setter Property="ToolTipService.ShowDuration" Value="8000" />
+            <Setter Property="ToolTipService.Placement" Value="Left" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="StepBorder" Background="{StaticResource BgCanvasBrush}" BorderBrush="{StaticResource BorderSubtleBrush}"
+                                BorderThickness="1" CornerRadius="3" Padding="4,8" MinHeight="96">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <ContentPresenter.LayoutTransform>
+                                    <RotateTransform Angle="90" />
+                                </ContentPresenter.LayoutTransform>
+                            </ContentPresenter>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="StepBorder" Property="BorderBrush" Value="{StaticResource AccentBlueBrush}" />
+                                <Setter TargetName="StepBorder" Property="BorderThickness" Value="2" />
+                                <Setter TargetName="StepBorder" Property="Background" Value="{StaticResource BgPressedBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="StepBorder" Property="BorderBrush" Value="{StaticResource AccentBlueBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <Style x:Key="SegIconPath" TargetType="Path">
             <Setter Property="Stroke" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
             <Setter Property="StrokeThickness" Value="1.5" />
@@ -584,7 +617,41 @@
 
             <GridSplitter Grid.Column="4" Width="4" HorizontalAlignment="Stretch" />
 
-            <TabControl x:Name="RightSideTabControl" Grid.Column="5" Margin="8" SelectionChanged="OnRightTabSelectionChanged">
+            <!-- 右側面板：頂端 icon 列＋步驟內容＋最右緣直排步驟分頁（① 標注管理、② 訓練）。 -->
+            <Grid Grid.Column="5" Margin="4">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="34" />
+                </Grid.ColumnDefinitions>
+                <DockPanel Grid.Column="0">
+                    <!-- 面板頂端 icon 列：加入影像、加入資料夾、匯出（原創向量 icon，附繁中提示） -->
+                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="4,2,4,4">
+                        <Button x:Name="RightAddImagesIconButton" Style="{StaticResource SegTopIconButtonStyle}" Click="OnRightAddImagesClick"
+                                ToolTip="加入影像 — 選擇一張或多張影像匯入目前工程的圖庫">
+                            <Grid Width="18" Height="18">
+                                <Path Style="{StaticResource SegIconPath}" Data="M2.5,4 H15.5 V14.5 H2.5 Z" />
+                                <Path Style="{StaticResource SegIconPath}" Data="M4.5,12.5 L7.5,8.5 L10,11 L11.5,9.5 L13.5,12.5" />
+                                <Path Style="{StaticResource SegIconPath}" Data="M12,1.5 V6 M9.8,3.7 H14.2" />
+                            </Grid>
+                        </Button>
+                        <Button x:Name="RightAddFolderIconButton" Style="{StaticResource SegTopIconButtonStyle}" Click="OnRightAddFolderClick"
+                                ToolTip="加入資料夾 — 選擇資料夾，將其中的影像匯入目前工程的圖庫">
+                            <Grid Width="18" Height="18">
+                                <Path Style="{StaticResource SegIconPath}" Data="M2,5 H7 L8.5,6.5 H16 V14.5 H2 Z" />
+                                <Path Style="{StaticResource SegIconPath}" Data="M9,8.5 V12.5 M7,10.5 H11" />
+                            </Grid>
+                        </Button>
+                        <Button x:Name="RightExportIconButton" Style="{StaticResource SegTopIconButtonStyle}" Click="OnExportVzModelClick"
+                                ToolTip="匯出 — 將此分割節點的模型與推論設定匯出為產線 .vzmodel（背景執行，可隨時停止）">
+                            <Grid Width="18" Height="18">
+                                <Path Style="{StaticResource SegIconPath}" Data="M3,10 V15.5 H15 V10" />
+                                <Path Style="{StaticResource SegIconPath}" Data="M9,12 V2.5 M6,5.5 L9,2.5 L12,5.5" />
+                            </Grid>
+                        </Button>
+                    </StackPanel>
+
+                    <!-- ① 標注管理：原本的「標籤」「標注管理」「標注分佈」三個分頁 -->
+                    <TabControl x:Name="AnnotationStepTabControl" Margin="2">
                 <TabItem Header="標籤">
                     <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8">
                         <StackPanel>
@@ -817,6 +884,45 @@
                         </StackPanel>
                     </ScrollViewer>
                 </TabItem>
+                    </TabControl>
+
+                    <!-- ② 訓練：上方「訓練」「推理」大按鈕、模型訓練助手，下面「訓練參數｜推理參數」只切換顯示 -->
+                    <DockPanel x:Name="TrainingStepPanel" Margin="2" Visibility="Collapsed">
+                        <StackPanel DockPanel.Dock="Top" DataContext="{x:Null}" x:Name="TrainingStepHeader">
+                            <Grid Margin="0,0,0,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="6" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Button x:Name="EmbeddedStartTrainButton" Grid.Column="0" Content="訓練" Height="40" FontSize="15" FontWeight="SemiBold"
+                                        Style="{StaticResource PrimaryButtonStyle}" Command="{Binding StartTrainCommand}"
+                                        ToolTip="訓練 — 依下方訓練參數開始訓練此分割節點。進行中可用底部進度區塊旁的「停止」隨時停止。" />
+                                <Button x:Name="EmbeddedInferAllButton" Grid.Column="2" Content="推理" Height="40" FontSize="15" FontWeight="SemiBold"
+                                        Style="{StaticResource PrimaryButtonStyle}" Command="{Binding InferCommand}"
+                                        ToolTip="推理 — 對全資料夾影像執行推理並保存推理快取。只有按下這個按鈕才會開始推理；進行中可用底部「停止」隨時停止。" />
+                            </Grid>
+                            <Button x:Name="TrainingAssistantButton" Content="模型訓練助手" Style="{StaticResource SubtleButtonStyle}"
+                                    HorizontalAlignment="Stretch" Margin="0,0,0,4" Click="OnTrainingAssistantClick"
+                                    ToolTip="模型訓練助手 — 展開或收合自動參數搜尋：在暫存目錄實際訓練多組候選參數，並用驗證集挑出最佳組合，不會覆蓋目前正式模型。" />
+                            <Border x:Name="TrainingAssistantPanel" Visibility="Collapsed" Background="{StaticResource BgCanvasBrush}"
+                                    BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="4" Padding="6" Margin="0,0,0,4">
+                                <StackPanel>
+                                    <TextBlock Text="自動參數搜尋（學習率、輪數、像素閾值）" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                    <TextBlock Text="每組候選都會在暫存目錄真正訓練，並以驗證集閾值掃描挑出最佳像素閾值；不會變更目前專案的正式模型。" Foreground="{StaticResource TextMutedBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,4" />
+                                    <Label Content="總時間上限（秒，預設 180）" /><TextBox Text="{Binding SearchMaxSeconds}" />
+                                    <Label Content="最大嘗試組數（預設 6）" /><TextBox Text="{Binding SearchMaxTrials}" />
+                                    <WrapPanel Margin="0,6,0,4">
+                                        <Button Content="開始自動尋參" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding StartSearchCommand}" Margin="0,0,6,4" />
+                                        <Button Content="停止尋參" Style="{StaticResource SubtleButtonStyle}" Command="{Binding StopSearchCommand}" Margin="0,0,6,4" />
+                                        <Button Content="套用最佳參數" Style="{StaticResource SubtleButtonStyle}" Command="{Binding ApplyBestSearchCommand}" Margin="0,0,0,4" />
+                                    </WrapPanel>
+                                    <TextBlock Text="{Binding SearchProgressText}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11" TextWrapping="Wrap" />
+                                    <ListBox ItemsSource="{Binding SearchTrials}" DisplayMemberPath="DisplayText" MaxHeight="120" FontSize="11" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                        <TabControl x:Name="RightSideTabControl" SelectionChanged="OnRightTabSelectionChanged">
                             <TabItem x:Name="TrainingParamsTab" Header="訓練參數" DataContext="{x:Null}">
                     <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8">
                         <StackPanel>
@@ -925,8 +1031,6 @@
                             </Expander>
 
                             <WrapPanel Margin="0,4,0,6">
-                                <Button x:Name="EmbeddedStartTrainButton" Content="開始訓練" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding StartTrainCommand}" Margin="0,0,6,4" />
-                                <Button x:Name="EmbeddedStopTrainButton" Content="停止訓練" Style="{StaticResource SubtleButtonStyle}" Command="{Binding StopTrainCommand}" Margin="0,0,6,4" />
                                 <Button Content="預估速度" Style="{StaticResource SubtleButtonStyle}" Command="{Binding EstimateSpeedCommand}" Margin="0,0,0,4" />
                             </WrapPanel>
 
@@ -1009,7 +1113,6 @@
 
                             <WrapPanel Margin="0,6,0,6">
                                 <Button x:Name="EmbeddedTestSingleButton" Content="測試單張" Style="{StaticResource SubtleButtonStyle}" Command="{Binding RefreshPostResultCommand}" Margin="0,0,6,4" />
-                                <Button x:Name="EmbeddedInferAllButton" Content="全資料夾推論" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding InferCommand}" Margin="0,0,6,4" />
                                 <Button x:Name="EmbeddedEvaluateButton" Content="評估指標" Style="{StaticResource SubtleButtonStyle}" Command="{Binding EvaluateCommand}" Margin="0,0,6,4" />
                                 <Button Content="保存推論為標注" Style="{StaticResource SubtleButtonStyle}" Command="{Binding SaveAsLabelCommand}" Margin="0,0,6,4" />
                                 <Button x:Name="EmbeddedExportVzModelButton" Content="匯出 .vzmodel" Style="{StaticResource SubtleButtonStyle}" Click="OnExportVzModelClick" Margin="0,0,0,4" />
@@ -1033,7 +1136,22 @@
                         </StackPanel>
                     </ScrollViewer>
                 </TabItem>
-            </TabControl>
+                        </TabControl>
+                    </DockPanel>
+                </DockPanel>
+
+                <!-- 最右緣直排步驟分頁 -->
+                <StackPanel Grid.Column="1" Margin="2,32,0,0">
+                    <RadioButton x:Name="StepAnnotationRadio" GroupName="SegRightStep" Style="{StaticResource SegStepTabStyle}" IsChecked="True"
+                                 Checked="OnStepAnnotationChecked" ToolTip="① 標注管理 — 標籤、標注管理與標注分佈">
+                        <TextBlock Text="① 標注管理" />
+                    </RadioButton>
+                    <RadioButton x:Name="StepTrainingRadio" GroupName="SegRightStep" Style="{StaticResource SegStepTabStyle}"
+                                 Checked="OnStepTrainingChecked" ToolTip="② 訓練 — 訓練、推理與訓練參數／推理參數（切換分頁不會開始訓練或推理）">
+                        <TextBlock Text="② 訓練" />
+                    </RadioButton>
+                </StackPanel>
+            </Grid>
         </Grid>
         </DockPanel>
     </DockPanel>

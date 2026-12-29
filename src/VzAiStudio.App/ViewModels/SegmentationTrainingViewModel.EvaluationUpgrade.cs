@@ -52,11 +52,19 @@ public sealed partial class SegmentationTrainingViewModel
         AddSelectedToTrainCommand = new RelayCommand(AddSelectedCasesToTrainSet);
     }
 
-    private List<EvaluationImageSample> BuildDetailedSamples(Core.Models.OpenProjectState project)
+    private List<EvaluationImageSample> BuildDetailedSamples(
+        Core.Models.OpenProjectState project,
+        CancellationToken token = default,
+        VzAiStudio.App.Services.LongOperationHub? hub = null)
     {
         var samples = new List<EvaluationImageSample>();
-        foreach (var image in project.Catalog.Images)
+        var images = project.Catalog.Images;
+        int done = 0;
+        foreach (var image in images)
         {
+            token.ThrowIfCancellationRequested();
+            done++;
+            hub?.Report($"正在讀取詳細評估資料 影像 {done}/{images.Count}：{image.FileName}", done, Math.Max(1, images.Count), $"影像 {done}/{images.Count}");
             if (image.Width <= 0 || image.Height <= 0)
                 continue;
             var canvas = LoadTrainingCanvas(project, image.Id, image.Width, image.Height);

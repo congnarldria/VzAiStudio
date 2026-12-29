@@ -887,10 +887,18 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
                 hub.Report($"正在推理 影像 {done}/{total}：{image.FileName}", done, total, $"影像 {done}/{total}");
             }
 
-            var eval = _session.Training.TryLoadEval(project.RootPath, _nodeId) ?? new EvaluationReport { NodeId = _nodeId };
-            eval.Timing.ImageAvgMs = times.Count == 0 ? 0 : times.Average();
-            eval.Timing.ImageMaxMs = times.Count == 0 ? 0 : times.Max();
-            _session.Training.SaveEval(project.RootPath, eval);
+            // 最後一張推理完成後仍要整理並寫入耗時統計；如實顯示目前階段，避免停在「影像 N/N 100%」看起來像卡住。
+            hub.Report("正在整理推理結果…", total, Math.Max(1, total), $"影像 {total}/{total}", force: true);
+            StatusText = "正在整理推理結果…";
+            var timesSnapshot = times.ToList();
+            var eval = await Task.Run(() =>
+            {
+                var loadedEval = _session.Training.TryLoadEval(project.RootPath, _nodeId) ?? new EvaluationReport { NodeId = _nodeId };
+                loadedEval.Timing.ImageAvgMs = timesSnapshot.Count == 0 ? 0 : timesSnapshot.Average();
+                loadedEval.Timing.ImageMaxMs = timesSnapshot.Count == 0 ? 0 : timesSnapshot.Max();
+                _session.Training.SaveEval(project.RootPath, loadedEval);
+                return loadedEval;
+            });
             StatusText = fastMode
                 ? $"極速判定完成，共 {times.Count} 張（NG {fastNgCount}／OK {times.Count - fastNgCount}，平均 {eval.Timing.ImageAvgMs:0.0} ms）。此模式不輸出熱圖，需檢視熱圖或重調閾值請關閉極速判定。"
                 : $"推理完成，共 {times.Count} 張。變更閾值可立即重算，不必重跑 GPU。";
@@ -1018,13 +1026,17 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
                 }
 
                 token.ThrowIfCancellationRequested();
+                // 逐張讀取結束後仍有彙總、混淆矩陣與詳細指標要算；進度如實標示目前階段。
+                hub.Report("正在整理評估結果…", total, Math.Max(1, total), $"影像 {total}/{total}", force: true);
                 var names = _labels.Palette.Classes.ToDictionary(c => c.Id, c => c.Name);
                 var timing = _session.Training.TryLoadEval(project.RootPath, _nodeId)?.Timing ?? new ModelTimingStats();
                 var report = SegmentationEvaluationEngine.Evaluate(_nodeId, samples, names, timing);
                 token.ThrowIfCancellationRequested();
-                hub.Report("正在計算詳細評估指標…", total, total, $"影像 {total}/{total}", force: true);
-                var detailedSamples = BuildDetailedSamples(project);
+                hub.Report("正在計算詳細評估指標與閾值曲線…", total, Math.Max(1, total), $"影像 {total}/{total}", force: true);
+                var detailedSamples = BuildDetailedSamples(project, token, hub);
+                token.ThrowIfCancellationRequested();
                 var detailed = SegmentationEvaluationEngine.EvaluateDetailed(detailedSamples, infer);
+                token.ThrowIfCancellationRequested();
                 return (report, detailed);
             }, token);
 
@@ -1261,14 +1273,49 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
         }
     }
 
+    /// <summary>
+    /// 建構時只讀回上次已保存的評估報告並顯示摘要。
+    /// 不可在這裡呼叫 Evaluate()：右側「訓練參數／推理參數」分頁是延遲建立本 ViewModel 的，
+    /// 若建構時重新評估，使用者只是點分頁就會啟動長時間作業（回歸：點推理參數分頁自動開始評估）。
+    /// 重新評估只能由使用者按「評估指標」等按鈕觸發。
+    /// </summary>
     private void LoadEval()
     {
         var project = _session.ActiveProject;
         if (project is null)
             return;
         _eval = _session.Training.TryLoadEval(project.RootPath, _nodeId);
-        if (_eval is not null)
-            Evaluate();
+        if (_eval is null)
+            return;
+
+        EvalSummary =
+            $"上次保存的評估：訓練精確率 {_eval.Aggregate.TrainPrecision:P1}／召回率 {_eval.Aggregate.TrainRecall:P1}\n" +
+            $"測試精確率 {_eval.Aggregate.TestPrecision:P1}／召回率 {_eval.Aggregate.TestRecall:P1}\n" +
+            $"圖像正確 {_eval.Aggregate.ImageCorrect}（{_eval.Aggregate.ImageCorrectRatio:P1}）／錯誤 {_eval.Aggregate.ImageWrong}（{_eval.Aggregate.ImageWrongRatio:P1}）\n" +
+            $"區域漏檢 {_eval.Aggregate.RegionMiss}／過檢 {_eval.Aggregate.RegionOver}（要更新請按「評估指標」）";
+        ClassRows.Clear();
+        foreach (var row in _eval.ClassOverview)
+            ClassRows.Add(row);
+        MoreTableText = string.Join("\n", _eval.MoreTable.Select(r =>
+            $"{r.SplitName}：像素召回 {r.PixelRecall:P1} 精確率 {r.PixelPrecision:P1} 標注數 {r.LabeledCount} 召回數 {r.RecalledCount} 區域精確率 {r.RegionPrecision:P1} 區域召回率 {r.RegionRecall:P1}"));
+        TimingText = $"總耗時 {_eval.Timing.TotalMs:0} ms；單圖平均 {_eval.Timing.ImageAvgMs:0}／最大 {_eval.Timing.ImageMaxMs:0} ms；單輪平均 {_eval.Timing.EpochAvgMs:0}／最大 {_eval.Timing.EpochMaxMs:0} ms";
+
+        // 混淆矩陣直接使用上次保存的結果，不重新讀取全部標注與推理快取。
+        if (_eval.LastMatrix is not null)
+        {
+            _matrix = _eval.LastMatrix;
+            MatrixCells.Clear();
+            foreach (var cell in _matrix.Cells.Where(c => c.Count > 0).OrderBy(c => c.GroundTruth).ThenBy(c => c.Prediction))
+            {
+                MatrixCells.Add(new ConfusionCellItem
+                {
+                    GroundTruth = cell.GroundTruth,
+                    Prediction = cell.Prediction,
+                    ImageIds = cell.ImageIds,
+                    Display = cell.Count.ToString()
+                });
+            }
+        }
     }
 
     private void RefreshSplitSummary()
