@@ -252,6 +252,17 @@ EngineResult infer_segmentation_fast(
 }
 
 
+EngineResult eval_segmentation_loss(
+    const std::string&,
+    const float*,
+    int,
+    int,
+    int,
+    int,
+    const int*) {
+    return no_torch("計算分割損失");
+}
+
 int set_cpu_threads(int, int) {
     return 0;
 }

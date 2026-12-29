@@ -278,6 +278,18 @@ VZ_NATIVE_API int vz_infer_segmentation_fast(
     char** out_json);
 
 
+/// 以給定 logits／標籤計算分割損失（CPU float32）。config_json 使用與訓練相同的損失與類別權重欄位。
+/// computeGradients=true 時回傳 logits 梯度，供測試確認加權方向。成功時 *out_json 須以 vz_free_string 釋放。
+VZ_NATIVE_API int vz_eval_segmentation_loss(
+    const char* config_json,
+    const float* logits,
+    int batch,
+    int classes,
+    int height,
+    int width,
+    const int* labels,
+    char** out_json);
+
 /// 設定 LibTorch CPU 內部執行緒數（intra_op 與 inter_op）。
 /// 多模型／多 ROI 平行推論時可設為 (1, 1) 以關閉內部 OpenMP 互搶與同步開銷，
 /// 改由上層無鎖 Worker 執行緒池依實體核心數排程。

@@ -1133,6 +1133,54 @@
                                     </StackPanel>
                                     <Label Content="損失函數模式" />
                                     <ComboBox ItemsSource="{Binding LossModeNames}" SelectedIndex="{Binding LossModeIndex}" Margin="0,0,0,4" />
+                                    <StackPanel IsEnabled="{Binding FocalOptionsEnabled}" Margin="0,0,0,4">
+                                        <Label Content="Focal gamma（0～8，預設 2）" />
+                                        <TextBox Text="{Binding FocalGamma}" />
+                                    </StackPanel>
+                                    <StackPanel IsEnabled="{Binding DiceMixEnabled}" Margin="0,0,0,4">
+                                        <Label Content="Dice 比例（0～1，預設 0.5）" />
+                                        <TextBox Text="{Binding DiceMix}" />
+                                    </StackPanel>
+                                    <TextBlock Text="類別損失權重（含背景）" FontWeight="SemiBold" Margin="0,6,0,4" />
+                                    <Label Content="類別權重模式" />
+                                    <ComboBox ItemsSource="{Binding ClassWeightModeNames}" SelectedIndex="{Binding ClassWeightModeIndex}" Margin="0,0,0,4" />
+                                    <TextBlock Text="{Binding ClassWeightFormulaText}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,4" />
+                                    <Label Content="自動計算上限（1～100，預設 10）" />
+                                    <TextBox Text="{Binding ClassWeightCap}" Margin="0,0,0,4" />
+                                    <DockPanel Margin="0,0,0,4">
+                                        <Button DockPanel.Dock="Right" Content="依像素頻率自動計算" Style="{StaticResource SubtleButtonStyle}" Command="{Binding AutoComputeClassWeightsCommand}" Padding="6,2" Margin="4,0,0,0" />
+                                        <ComboBox ItemsSource="{Binding AutoWeightFormulaNames}" SelectedIndex="{Binding AutoWeightFormulaIndex}" />
+                                    </DockPanel>
+                                    <Grid Margin="0,0,0,2">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="70" />
+                                            <ColumnDefinition Width="70" />
+                                            <ColumnDefinition Width="70" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="類別名稱" FontWeight="SemiBold" />
+                                        <TextBlock Grid.Column="1" Text="權重" FontWeight="SemiBold" />
+                                        <TextBlock Grid.Column="2" Text="Focal α" FontWeight="SemiBold" />
+                                        <TextBlock Grid.Column="3" Text="像素佔比" FontWeight="SemiBold" />
+                                    </Grid>
+                                    <ItemsControl ItemsSource="{Binding ClassWeightRows}" Margin="0,0,0,6">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Grid Margin="0,0,0,2">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="70" />
+                                                        <ColumnDefinition Width="70" />
+                                                        <ColumnDefinition Width="70" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Text="{Binding ClassName}" VerticalAlignment="Center" />
+                                                    <TextBox Grid.Column="1" Text="{Binding Weight, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding DataContext.ManualClassWeightsEnabled, RelativeSource={RelativeSource AncestorType=UserControl}}" />
+                                                    <TextBox Grid.Column="2" Text="{Binding FocalAlpha, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding DataContext.FocalOptionsEnabled, RelativeSource={RelativeSource AncestorType=UserControl}}" />
+                                                    <TextBlock Grid.Column="3" Text="{Binding PixelRatioText}" VerticalAlignment="Center" />
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
                                     <CheckBox Content="啟用像素級 OHEM" IsChecked="{Binding UsePixelOhem}" Margin="0,0,0,4" />
                                     <Label Content="輸入色彩前處理" />
                                     <ComboBox ItemsSource="{Binding ColorPreprocessModeNames}" SelectedIndex="{Binding ColorPreprocessModeIndex}" Margin="0,0,0,4" />

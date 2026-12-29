@@ -443,6 +443,8 @@ public sealed class SegmentationTrainingService
         // P1-1：損失設定寫入節點專案設定檔，重新開啟專案時可還原訓練參數頁的損失選項。
         var lossSettings = config.GetLossSettings();
         SegmentationLossSettings.SaveProjectSettings(nodeDir, lossSettings);
+        LogLossAndClassWeights(config, lossSettings, effectiveSamples, validationSamples);
+        NativeProgressLog.PrepareClassNames(lossSettings.ClassNames);
 
         // P0-4：先在原圖上做瑕疵貼紙增強（只用訓練集，絕不碰驗證集）。
         IReadOnlyList<SegmentationTrainSample> trainOriginal = effectiveSamples;
@@ -635,6 +637,12 @@ public sealed class SegmentationTrainingService
             TverskyBeta = lossSettings.TverskyBeta,
             UsePixelOhem = lossSettings.UsePixelOhem,
             OhemTopKRatio = lossSettings.OhemTopKRatio,
+            ClassWeightMode = lossSettings.ClassWeightMode,
+            ClassWeights = ResolveLoggedClassWeights(lossSettings, trainForNative, numClasses),
+            FocalAlphas = lossSettings.FocalAlphas,
+            FocalGamma = lossSettings.FocalGamma,
+            ClassWeightCap = lossSettings.ClassWeightCap,
+            DiceMix = lossSettings.DiceMix,
             LearningRate = config.LearningRate,
             LrScheduleMode = LrScheduleHelper.ToWireName(config.LrScheduleMode),
             WarmupEpochs = config.WarmupEpochs,
@@ -673,6 +681,10 @@ public sealed class SegmentationTrainingService
             TverskyBeta = lossSettings.TverskyBeta,
             UsePixelOhem = lossSettings.UsePixelOhem,
             OhemTopKRatio = lossSettings.OhemTopKRatio,
+            ClassWeightMode = lossSettings.ClassWeightMode,
+            ClassWeights = ResolveLoggedClassWeights(lossSettings, trainForNative, numClasses),
+            FocalGamma = lossSettings.FocalGamma,
+            DiceMix = lossSettings.DiceMix,
             LearningRate = config.LearningRate,
             LrScheduleMode = LrScheduleHelper.ToWireName(config.LrScheduleMode),
             WarmupEpochs = config.WarmupEpochs,
@@ -1352,6 +1364,12 @@ public sealed class SegmentationTrainingService
               "tverskyBeta": {{lossJson.TverskyBeta.ToString(System.Globalization.CultureInfo.InvariantCulture)}},
               "usePixelOhem": {{(lossJson.UsePixelOhem ? "true" : "false")}},
               "ohemTopKRatio": {{lossJson.OhemTopKRatio.ToString(System.Globalization.CultureInfo.InvariantCulture)}},
+              "classWeightMode": "{{lossJson.ClassWeightMode}}",
+              "classWeights": {{FormatJsonNumberArray(ResolveManualOrDefaultWeights(lossJson, numClasses))}},
+              "focalAlphas": {{FormatJsonNumberArray(ResolveFocalAlphasForNative(lossJson, numClasses))}},
+              "focalGamma": {{lossJson.FocalGamma.ToString("R", System.Globalization.CultureInfo.InvariantCulture)}},
+              "classWeightCap": {{lossJson.ClassWeightCap.ToString("R", System.Globalization.CultureInfo.InvariantCulture)}},
+              "diceMix": {{lossJson.DiceMix.ToString("R", System.Globalization.CultureInfo.InvariantCulture)}},
               "preferCuda": {{(device.UseCuda ? "true" : "false")}},
               "deviceMode": "{{DeviceModeName(config.DeviceMode)}}",
               "cpuThreads": {{device.CpuThreads}},
@@ -1457,6 +1475,96 @@ public sealed class SegmentationTrainingService
     }
 
     private static string Escape(string s) => s.Replace("\\", "\\\\").Replace("\"", "\\\"");
+
+    /// <summary>把訓練實際會用的損失與類別權重寫進 studio.log，方便對照重鏽是否被加重。</summary>
+    private static void LogLossAndClassWeights(
+        SegmentationTrainConfig config,
+        SegmentationLossSettings loss,
+        IReadOnlyList<SegmentationTrainSample> samples,
+        IReadOnlyList<SegmentationTrainSample>? validationSamples)
+    {
+        int maxCls = samples.SelectMany(s => s.Label).DefaultIfEmpty((ushort)0).Max();
+        if (validationSamples is { Count: > 0 })
+            maxCls = Math.Max(maxCls, validationSamples.SelectMany(s => s.Label).DefaultIfEmpty((ushort)0).Max());
+        int numClasses = Math.Max(2, maxCls + 1);
+        var counts = SegmentationClassWeightCalculator.CountPixels(samples, numClasses);
+        var ratios = SegmentationClassWeightCalculator.PixelRatios(counts);
+        var weights = SegmentationClassWeightCalculator.Compute(loss.WeightMode, counts, loss.ClassWeights, loss.ClassWeightCap);
+        var names = loss.ClassNames;
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        StudioLogService.Default.Info(
+            "分割訓練損失設定：模式=" + SegmentationLossSettings.DisplayName(loss.Mode) +
+            "（" + loss.LossMode + "），類別權重模式=" + SegmentationClassWeightModeHelper.DisplayName(loss.WeightMode) +
+            "，Focal gamma=" + loss.FocalGamma.ToString("0.###", inv) +
+            "，Dice 比例=" + loss.DiceMix.ToString("0.###", inv) +
+            "，權重上限=" + loss.ClassWeightCap.ToString("0.###", inv) + "。");
+        StudioLogService.Default.Info("分割訓練實際類別權重：" + SegmentationClassWeightCalculator.FormatWeights(weights, names) + "。");
+        var ratioParts = new List<string>();
+        for (int i = 0; i < ratios.Length; i++)
+        {
+            string name = names is { Count: > 0 } && i < names.Count && !string.IsNullOrWhiteSpace(names[i])
+                ? names[i]
+                : (i == 0 ? "背景" : "類別" + i.ToString(inv));
+            ratioParts.Add(name + "=" + (ratios[i] * 100.0).ToString("0.##", inv) + "%");
+        }
+        StudioLogService.Default.Info("分割訓練像素佔比：" + string.Join("，", ratioParts) + "。");
+        if (loss.WeightMode == SegmentationClassWeightMode.MedianFrequency)
+            StudioLogService.Default.Info(SegmentationClassWeightModeHelper.MedianFrequencyFormula);
+        else if (loss.WeightMode == SegmentationClassWeightMode.InverseSqrt)
+            StudioLogService.Default.Info(SegmentationClassWeightModeHelper.InverseSqrtFormula);
+        else if (loss.WeightMode == SegmentationClassWeightMode.Legacy)
+            StudioLogService.Default.Info(SegmentationClassWeightModeHelper.LegacyFormula);
+        _ = config;
+    }
+
+    private static List<double> ResolveLoggedClassWeights(SegmentationLossSettings loss, IReadOnlyList<SegmentationTrainSample> samples, int numClasses)
+    {
+        var counts = SegmentationClassWeightCalculator.CountPixels(samples, numClasses);
+        return SegmentationClassWeightCalculator.Compute(loss.WeightMode, counts, loss.ClassWeights, loss.ClassWeightCap).ToList();
+    }
+
+    private static double[] ResolveManualOrDefaultWeights(SegmentationLossSettings loss, int numClasses) =>
+        SegmentationClassWeightCalculator.NormalizeManual(loss.ClassWeights, numClasses);
+
+    /// <summary>
+    /// 空的 Focal alpha 必須寫成 []，讓原生沿用該次訓練解析出的類別權重。
+    /// 若改寫成全 1，舊工程的 Focal 加權會被蓋掉，行為就不再與舊版相同。
+    /// </summary>
+    private static double[] ResolveFocalAlphasForNative(SegmentationLossSettings loss, int numClasses)
+    {
+        if (loss.FocalAlphas is { Count: > 0 })
+            return SegmentationClassWeightCalculator.NormalizeManual(loss.FocalAlphas, numClasses);
+        return [];
+    }
+
+    internal static string FormatJsonNumberArray(IReadOnlyList<double> values)
+    {
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        var sb = new StringBuilder();
+        sb.Append('[');
+        for (int i = 0; i < values.Count; i++)
+        {
+            if (i > 0)
+                sb.Append(',');
+            sb.Append(values[i].ToString("R", inv));
+        }
+        sb.Append(']');
+        return sb.ToString();
+    }
+
+    /// <summary>測試用：組出與正式訓練相同的原生組態 JSON。</summary>
+    internal static string BuildTrainJsonForTests(SegmentationTrainConfig config, int numClasses, int w, int h)
+    {
+        config.Clamp();
+        var device = new ComputeDeviceDecision
+        {
+            Success = true,
+            Requested = ComputeDeviceMode.Cpu,
+            Resolved = ComputeDeviceMode.Cpu,
+            CpuThreads = 1
+        };
+        return BuildTrainJson(config, "test", numClasses, w, h, "w.pt", "o.pt", device);
+    }
 
     private static void RequireSegmentNode(OpenProjectState project, string nodeId)
     {

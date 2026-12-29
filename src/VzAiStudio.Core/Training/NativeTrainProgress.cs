@@ -29,6 +29,12 @@ public sealed class NativeTrainProgress
     public double? ElapsedMs { get; init; }
     /// <summary>PatchCore 等階段名稱。</summary>
     public string Stage { get; init; } = "";
+    /// <summary>本輪各類別 IoU（含背景）；沒有回報時為空。</summary>
+    public double[] ClassIoU { get; init; } = [];
+    /// <summary>本輪各類別平均交叉熵；沒有回報時為空。</summary>
+    public double[] ClassLoss { get; init; } = [];
+    /// <summary>本輪實際使用的類別權重；沒有回報時為空。</summary>
+    public double[] ClassWeights { get; init; } = [];
 
     /// <summary>本輪內完成比例（0～1）。</summary>
     public double EpochFraction => IsBatch && Batches > 0 ? Math.Clamp((double)Batch / Batches, 0, 1) : 1;
@@ -39,6 +45,9 @@ public sealed class NativeTrainProgress
         int batch = 0, batches = 0;
         double? learningRate = null, valDice = null, accuracy = null, elapsedMs = null;
         string stage = "";
+        double[] classIoU = [];
+        double[] classLoss = [];
+        double[] classWeights = [];
         if (!string.IsNullOrWhiteSpace(json))
         {
             try
@@ -59,6 +68,9 @@ public sealed class NativeTrainProgress
                 elapsedMs = ReadNumber(root, "elapsedMs");
                 if (root.TryGetProperty("stage", out var stageEl) && stageEl.ValueKind == JsonValueKind.String)
                     stage = stageEl.GetString() ?? "";
+                classIoU = ReadNumberArray(root, "classIoU");
+                classLoss = ReadNumberArray(root, "classLoss");
+                classWeights = ReadNumberArray(root, "classWeights");
             }
             catch (JsonException)
             {
@@ -80,10 +92,26 @@ public sealed class NativeTrainProgress
             ValDice = valDice,
             Accuracy = accuracy,
             ElapsedMs = elapsedMs,
-            Stage = stage
+            Stage = stage,
+            ClassIoU = classIoU,
+            ClassLoss = classLoss,
+            ClassWeights = classWeights
         };
     }
 
     private static double? ReadNumber(JsonElement root, string name) =>
         root.TryGetProperty(name, out var el) && el.ValueKind == JsonValueKind.Number ? el.GetDouble() : null;
+
+    private static double[] ReadNumberArray(JsonElement root, string name)
+    {
+        if (!root.TryGetProperty(name, out var el) || el.ValueKind != JsonValueKind.Array)
+            return [];
+        var list = new List<double>();
+        foreach (var item in el.EnumerateArray())
+        {
+            if (item.ValueKind == JsonValueKind.Number)
+                list.Add(item.GetDouble());
+        }
+        return list.ToArray();
+    }
 }

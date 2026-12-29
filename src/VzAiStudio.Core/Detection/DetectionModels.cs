@@ -261,6 +261,12 @@ public sealed class ResumeMetaDocument
     public bool UsePixelOhem { get; set; }
     /// <summary>P1-1：困難背景保留比例。</summary>
     public double OhemTopKRatio { get; set; } = 0.25;
+    /// <summary>訓練使用的類別權重模式。</summary>
+    public string ClassWeightMode { get; set; } = "legacy";
+    /// <summary>訓練實際使用的每類 loss 權重（含背景）。</summary>
+    public List<double> ClassWeights { get; set; } = new();
+    public double FocalGamma { get; set; } = 2.0;
+    public double DiceMix { get; set; } = 0.5;
     /// <summary>訓練使用的基礎學習率。</summary>
     public double LearningRate { get; set; } = 0.001;
     /// <summary>學習率排程模式（"cosine_annealing" 或 "constant"），續訓時沿用。</summary>
