@@ -35,15 +35,15 @@ Combo text is `[category] display name（不規則遮罩）` or `[category] disp
 | 本機特徵貼邊預標（免訓練草稿） | Local | No | Segmentation pre-label (color / grayscale anomaly draft) | CPU only | No | No | Yes |
 | 本機 Ollama 視覺模型 | Local (Ollama installed separately) | No (you supply the model) | Catalog text: classify / OCR / coarse screening | Catalog text: VRAM / RAM must meet a threshold | No (default `127.0.0.1:11434`) | Would go to local Ollama if wired | **Not provided yet.** Choosing it and clicking 「開始產生不規則草稿」 fails; Ollama is not called |
 | 遠端我的主機（內網 AI 標註閘道） | LAN remote | No | Segmentation pre-label (the host currently runs only the feature-mask path) | Client needs almost no GPU; Server does not require a GPU by default; free RAM default ≥ 1536 MB | LAN, not the public internet | Yes, into host memory; the host does not write the disk | Yes. The host actually runs only the feature-mask path, not the segmentation model, and does not relay the cloud |
-| OpenRouter（免費視覺／輔助模型） | Cloud | Free quota (still needs an OpenRouter account and API key) | Catalog text: classify / text notes | No special local GPU requirement | Yes | Would send the image to OpenRouter if wired | **Not provided yet.** Choosing it fails; the repo has no OpenRouter client |
-| OpenRouter（付費進階模型） | Cloud | Yes | Catalog text: harder screening, classify, parameter suggestions | No special local GPU requirement | Yes | Same as above | **Not provided yet.** Same as above |
+| OpenRouter（免費視覺／輔助模型） | Cloud | Free quota (still needs an API key) | Segmentation pre-label: the model returns defect boxes, then a mask draft is built | No special local GPU requirement | Yes | Yes, to the configured Base URL (OpenRouter by default) | **Provided.** If no key is set, the UI shows 「尚未設定 API 金鑰」 |
+| OpenRouter（付費進階模型） | Cloud | Yes | Same path; calls may incur cost | No special local GPU requirement | Yes | Same as above | **Provided.** Free and paid differ only in the suggested model list; you type the actual model name |
 
 SAM, VLM endpoints, and the local VLM fine-tune model are not in that catalog. See later sections.
 
 The “boxes / classify / OCR” column:
 
 - **Segmentation pre-label:** the first two rows and the LAN gateway can produce mask drafts.
-- **Boxes:** VLM detection can propose candidate boxes. OpenRouter / Ollama are **not** wired to segmentation pre-label, and the VLM workspace has no dedicated provider switch for them. VLM only uses a user-filled OpenAI-compatible Base URL.
+- **Boxes:** VLM detection can propose candidate boxes, and those boxes are not written into annotation boxes automatically. Cloud pre-label boxes are only an intermediate step toward a mask draft. Ollama segmentation pre-label is not provided yet.
 - **Classify:** the auto-label catalog has no path that writes classify results back into classify-module labels.
 - **OCR:** the auto-label catalog has no OCR pre-label. The OCR module still trains a local model after characters are labeled by hand. The Ollama purpose text mentions OCR, but that provider is not wired.
 
@@ -257,41 +257,50 @@ The client checkbox text says the host can relay cloud APIs, but the Server has 
 ## OpenRouter (free vision / helper model)
 
 **Id:** `openrouter-free`  
-**Combo text:** `[上網免付費] OpenRouter（免費視覺／輔助模型）（輔助／分類）`  
-**Status: not provided yet**
+**Combo text:** `[上網免付費] OpenRouter（免費視覺／輔助模型）（不規則遮罩）`  
+**Status: provided**
 
-### Purpose (catalog text)
+### Purpose
 
-Catalog text: free cloud model for remote multimodal help, image classify, and text notes; supports an API key and relay through the LAN host; does not output a fine irregular mask. Default endpoint `https://openrouter.ai/api/v1`, default model name `google/gemma-3-27b-it:free`.
+The app calls an OpenAI-compatible `chat/completions` endpoint with the image and asks the vision model to return defect boxes for the segmentation class names. The default endpoint is OpenRouter `https://openrouter.ai/api/v1`. You may set another Base URL, such as xAI, OpenAI, or a self-hosted service. Free and paid differ only in the suggested model list. Type the actual model name on the settings page.
 
-### Actual behavior
+The model returns boxes only. If SAM weights are present, each box is used as a SAM box prompt. Otherwise the existing edge-feature mask runs inside the box. The result is a green draft. It is written into labels only after 「接受草稿」.
 
-Same as Ollama: the combo can select it, draft generation fails. The repo has no code that calls `openrouter.ai`. The LAN Server does not relay either.
+### Setup
 
-The settings dialog has a plain text box 「OpenRouter API Key：」 (not a password box). After 「儲存並套用」, the key is written in **plain text** to `%LOCALAPPDATA%\VzAiStudio\ai-gateway-settings.json`. Do not commit that file or the key, and do not put them in manual screenshots. Even if a key is filled, segmentation pre-label does not use it.
+1. Open settings from the status-bar 「AI 標註」 badge.
+2. Enter the API key. It is encrypted with Windows DPAPI (CurrentUser) and stored at `%LOCALAPPDATA%\VzAiStudio\cloud-vision-api-key.dpapi`. It is not written to the project, `ai-gateway-settings.json`, or `studio.log`.
+3. Confirm the Base URL. The default is OpenRouter.
+4. Fill in the free model name. The suggested list is only a hint.
+5. Click 「測試連線」. If no key is set, both the settings page and the pre-label dialog show 「尚未設定 API 金鑰」 and can open the settings page.
+6. Click 「儲存並套用」.
 
-### When to use / not use
+### UI steps
 
-Do not rely on this provider for auto labeling today. If cloud is wired later, customer images would leave the PC and need a separate security review.
+1. Open the segmentation labeling workspace and click 「AI 不規則預標」.
+2. Choose this provider. If the key is missing, the dialog shows 「尚未設定 API 金鑰」 and 「開啟設定頁」.
+3. Choose the current image, a numbered range, or a random sample, then click 「開始產生不規則草稿」.
+4. Before the first image of a project is sent, a consent dialog names the endpoint and says the request may be limited by the provider quota. Consent is stored in `project.vzproj.json`. Changing the endpoint asks again.
+5. A batch can be stopped and shows progress and ETA. Timeouts are retried. HTTP 401 and 429 show Traditional Chinese errors. If the response includes token usage, the result message lists it.
+6. Review each image and click 「接受草稿」 or 「放棄草稿」.
 
-### FAQ
+### Limits
 
-- **Key filled in but it still fails:** pre-label is not connected to OpenRouter.
-- **Is the free model safer:** it is not wired, so nothing is sent yet. Once wired, free and paid both send the request to the cloud.
+- The vision model does not output a pixel mask.
+- Boxes that fail to parse or fall outside the original image are ignored and logged.
+- Widths that are not a multiple of 4 are encoded at the real width, without BMP stride. Grayscale images are encoded as 1-channel PNG. Larger images are thumbnailed, and boxes are mapped back to the original size.
+- Missing network or a missing key shows a message and does not crash the app.
+- The LAN gateway does not relay this cloud request.
 
 ---
 
 ## OpenRouter (paid advanced model)
 
 **Id:** `openrouter-paid`  
-**Combo text:** `[上網付費] OpenRouter（付費進階模型）（輔助／分類）`  
-**Status: not provided yet**
+**Combo text:** `[上網付費] OpenRouter（付費進階模型）（不規則遮罩）`  
+**Status: provided**
 
-Catalog text: can call higher-end multimodal and reasoning models; default model name `anthropic/claude-sonnet-4`; needs an API key; claims LAN host relay.
-
-Actual behavior matches the free item: selectable, pre-label fails, no HTTP call, no relay. Paid or free does not change segmentation pre-label today, because no request is sent.
-
-Cost: this path does not create a cloud bill yet. If it is wired later, charges follow OpenRouter and the chosen model. The app has no usage cap or budget switch.
+The flow matches the free item. Fill in the paid model name on the settings page. The consent dialog also says the call may incur cost, following the provider and the chosen model. The app has no usage cap or budget switch.
 
 ---
 
@@ -412,7 +421,7 @@ X-AnyLabeling / ISAT are folder round trips, not built-in model auto labeling. S
 - **Local segmentation model, feature mask, SAM:** images stay on the PC.
 - **LAN gateway:** the image is sent as Base64 into host memory. The host does not write the disk, but HTTP content can be seen if the LAN is sniffed. The gateway has no authentication. Use it only on a trusted line network.
 - **VLM `OpenAiCompatible`:** if the URL is a cloud endpoint, customer images leave the PC. Do not use cloud by default for shop-floor parts, unpublished defects, or images that show customer names.
-- **OpenRouter providers:** they do not send images today because they are not wired. The settings file may still store an API key in plain text.
+- **OpenRouter free / paid:** after consent, images are sent to the configured endpoint. The API key is encrypted with DPAPI and is not stored in the project or in git.
 - **Advice:** prefer local feature mask, a locally trained segmentation model, SAM, or local VLM / Ollama for customer images. Use cloud only when contract and security rules allow it.
 - Do not commit keys, shop-floor images, or weights. `.gitignore` already excludes common image extensions and `.env`.
 - Manual screenshots use synthetic images and contain no keys.
@@ -434,7 +443,7 @@ X-AnyLabeling / ISAT are folder round trips, not built-in model auto labeling. S
 
 - Local segmentation, feature mask, SAM, LAN feature mask: no cloud API fee. Power and labor still cost.
 - VLM pointed at a paid cloud: each 「推理」 may be billed. The app has no budget cap.
-- OpenRouter free / paid providers: not called today, so segmentation pre-label does not create an OpenRouter bill.
+- OpenRouter paid pre-label: each call may be billed. The free item is still subject to the provider quota. If the response includes token usage, the result message lists it.
 - Cheap batch pre-label does not mean the labels are correct. Human review time is the main cost.
 
 ---
@@ -455,19 +464,24 @@ Review bar (accept or discard):
 
 Host / connection settings (key field empty):
 
-![AI labeling host and connection settings, OpenRouter key field empty](images/autolabel/gateway_settings.png)
+![Cloud pre-label settings, API key not set](images/autolabel/gateway_settings.png)
+
+Connection test with no key:
+
+![Test connection reports that the API key is not set](images/autolabel/cloud_test_no_key.png)
+
+Pre-label dialog with a cloud provider and no key:
+
+![Pre-label dialog shows that the API key is not set and offers the settings page](images/autolabel/cloud_missing_key.png)
 
 ---
 
 ## Document / code mismatches (recorded only; this document does not change code)
 
-1. Catalog and settings UI describe Ollama, OpenRouter free/paid, and “host relays cloud APIs”; segmentation pre-label fails those three providers and has no matching HTTP client.
-2. LAN client pre-label always asks the host to run the feature-mask path; the host also ignores other `ProviderId` values and does not run the local segmentation model.
+1. Local Ollama segmentation pre-label is still not provided. Choosing it does not call Ollama.
+2. LAN client pre-label always asks the host to run the feature-mask path; the host also ignores other `ProviderId` values, does not run the local segmentation model, and does not relay cloud requests.
 3. `GET /api/providers` exists, but the app pre-label flow never calls `GetProvidersAsync`.
-4. The OpenRouter API key is stored in local JSON as plain text, and the input is not a password box. VLM keys store only the environment variable name.
-5. Welcome 「使用手冊」 opens `docs/CPU_ONLY_GUIDE.md` first, and `docs/help/index.html` only if that file is missing.
-6. 「幫助 → 操作手冊」 opens the AIDI 3.1.0 `_sources` path first if it exists; otherwise it opens the local help page.
-7. If the help page is missing next to the executable, `FindLocalHelpPage` walks up four levels for `docs/help/index.html`. From `bin\Debug\net10.0-windows` that lands in `src\`, not the repo root. The help page is also not listed in the app `CopyToOutputDirectory` items.
-8. Auto-label settings comments write the path as `AppDataLocalVzAiStudioai-gateway-settings.json`; the real path is `%LOCALAPPDATA%\VzAiStudio\ai-gateway-settings.json`.
-9. VLM inference only shows candidate boxes; there is no accept flow that writes them into annotation boxes.
-10. Judgment LLM text says the key can be read from “local settings”; `TryLlmAsync` actually reads only the environment variable.
+4. VLM keys store only the environment variable name. The cloud pre-label key uses DPAPI and is separate from VLM.
+5. VLM inference only shows candidate boxes; there is no accept flow that writes them into annotation boxes.
+6. Judgment LLM text says the key can be read from “local settings”; `TryLlmAsync` actually reads only the environment variable.
+7. The settings dialog still contains older wording that the host can relay cloud APIs. Cloud pre-label currently calls the configured Base URL from this PC.

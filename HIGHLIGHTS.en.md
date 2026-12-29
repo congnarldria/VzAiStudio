@@ -15,9 +15,9 @@ A draft is not a training label. Review it, click 「接受草稿」 (Accept dra
 | Cost | Free. Uses on-machine algorithms or weights already trained in this project. | You supply the API key. Charges follow the cloud vendor and the chosen model. |
 | Images | Stay on this computer. | If the endpoint is on the public internet, images leave the machine. Check contracts and security rules before sending customer parts. |
 | Hardware | CPU is enough. When CUDA is unavailable, Auto falls back to CPU. | The PC does not need a large GPU for the cloud model, but it does need network access. |
-| What works today | **Wired:** local edge-feature pre-label (no training, CPU only), pre-label from a segmentation model already trained in this project, and the LAN gateway (the host currently runs only the feature-mask path). SAM can draft a mask from points or a box. | **OpenRouter paid auto-label for segmentation masks is not provided yet.** The item appears in the list, but the app does not call the cloud. VLM detection can use a user-filled OpenAI-compatible endpoint, including a paid cloud URL with your key, to propose **candidate boxes**. Those boxes are not written into annotation boxes automatically. |
+| What works today | **Provided:** local edge-feature pre-label (no training, CPU only), pre-label from a segmentation model already trained in this project, and the LAN gateway (the host currently runs only the feature-mask path). SAM can draft a mask from points or a box. | **Provided:** OpenRouter free and paid pre-label. The default endpoint is OpenRouter; you may set another Base URL and model name. The vision model returns defect boxes only. The mask comes from SAM or from the edge-feature mask inside each box. If no key is set, the UI shows 「尚未設定 API 金鑰」. |
 
-Use the local path when customer images must stay on the line. Cloud vision models often cover a wider range of scenes, but this repository does not yet connect paid cloud models to segmentation-mask pre-label. Details: [`docs/AUTO_LABELING.en.md`](docs/AUTO_LABELING.en.md).
+Use the local path when customer images must stay on the line. Cloud pre-label sends images to the configured endpoint, and each project asks for consent before the first send. Details: [`docs/AUTO_LABELING.en.md`](docs/AUTO_LABELING.en.md).
 
 ## From gallery to the line
 
