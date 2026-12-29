@@ -25,6 +25,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\VzAiStudio.App\VzAiStudio.App.csproj" />
     <ProjectReference Include="..\..\src\VzAiStudio.Core\VzAiStudio.Core.csproj" />
+    <ProjectReference Include="..\..\src\VzAiStudio.Sam\VzAiStudio.Sam.csproj" />
     <ProjectReference Include="..\..\src\VzAiStudio.Sdk\VzAiStudio.Sdk.csproj" />
     <ProjectReference Include="..\..\samples\VzAiStudio.SdkSample\VzAiStudio.SdkSample.csproj" />
     <ProjectReference Include="..\..\src\VzAiStudio.Runtime\VzAiStudio.Runtime.csproj" />

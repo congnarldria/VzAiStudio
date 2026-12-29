@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>VzAiStudio.Sam</RootNamespace>
+    <AssemblyName>VzAiStudio.Sam</AssemblyName>
+    <Product>VzAiStudio</Product>
+    <Description>VzAiStudio SAM 智能標注（ONNX Runtime 推論）</Description>
+    <Version>0.15.0</Version>
+  </PropertyGroup>
+
+  <!-- 獨立成受控組件，只有工作站參考；產線 SDK 與 Runtime 不會帶入 ONNX Runtime。 -->
+  <ItemGroup>
+    <ProjectReference Include="..\VzAiStudio.Core\VzAiStudio.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- CPU 版。若要改用 GPU 版，換成 Microsoft.ML.OnnxRuntime.Gpu（兩者不能同時參考），見 docs/SAM_ANNOTATION.md。 -->
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.32.0" />
+  </ItemGroup>
+</Project>

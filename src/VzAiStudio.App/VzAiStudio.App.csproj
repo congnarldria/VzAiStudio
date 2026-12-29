@@ -19,6 +19,7 @@
   <ItemGroup>
     <ProjectReference Include="..\VzAiStudio.Core\VzAiStudio.Core.csproj" />
     <ProjectReference Include="..\VzAiStudio.Sdk\VzAiStudio.Sdk.csproj" />
+    <ProjectReference Include="..\VzAiStudio.Sam\VzAiStudio.Sam.csproj" />
   </ItemGroup>
 
   <ItemGroup>

@@ -5,7 +5,7 @@ namespace VzAiStudio.Core.Segmentation;
 /// <summary>
 /// 不依賴 WPF 的分割標注編輯狀態。繪圖、智能標注預覽、Undo／Redo 與保存規則都經過這裡。
 /// </summary>
-public sealed class SegmentationEditorState
+public sealed partial class SegmentationEditorState
 {
     private readonly MaskUndoStack _undo = new();
     private MaskCanvas? _strokeBefore;
@@ -51,6 +51,7 @@ public sealed class SegmentationEditorState
         SmartStrokes.Clear();
         _edgeSnapPreview = null;
         _edgeSnapLastResult = null;
+        ClearSam();
     }
 
     public void BeginStroke()
@@ -332,7 +333,7 @@ public sealed class SegmentationEditorState
     public bool HasEdgeSnapPreview => _edgeSnapPreview is not null;
 
     /// <summary>畫布疊加層要顯示的預覽：智能標注預覽優先，其次為貼邊預覽。</summary>
-    public byte[]? CombinedPreviewMask => _smartPreview ?? _edgeSnapPreview;
+    public byte[]? CombinedPreviewMask => _samPreview ?? _smartPreview ?? _edgeSnapPreview;
 
     /// <summary>貼邊框選：只產生預覽，不修改正式標注。</summary>
     public EdgeSnapResult PreviewEdgeSnapBox(MaskRect box)
