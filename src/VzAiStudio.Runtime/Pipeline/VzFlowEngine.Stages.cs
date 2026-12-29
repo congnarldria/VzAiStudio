@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using VzAiStudio.Runtime.Shared.Anomaly;
@@ -47,10 +48,15 @@ namespace VzAiStudio.Runtime.Pipeline
                 {
                     ctx.Token.ThrowIfCancellationRequested();
                     var v = o.Views[i];
+                    var preSw = Stopwatch.StartNew();
                     var pixels = ModelInput(st, v.F!, out int ch);
                     bool needMap = kind == VzPipelineStageKind.Classification || kind == VzPipelineStageKind.UnsupervisedSegmentation || kind == VzPipelineStageKind.UnsupervisedAnomaly;
                     float[]? map = needMap ? new float[checked(v.T.Width * v.T.Height)] : null;
+                    ctx.PreprocessMs += preSw.Elapsed.TotalMilliseconds;
+                    var inferSw = Stopwatch.StartNew();
                     var root = ParseNative(_backend.Run(kind, json, pixels, v.T.Width, v.T.Height, ch, map), st, ctx);
+                    ctx.InferMs += inferSw.Elapsed.TotalMilliseconds;
+                    var postSw = Stopwatch.StartNew();
                     var found = o.Found[i];
                     switch (kind)
                     {
@@ -116,8 +122,11 @@ namespace VzAiStudio.Runtime.Pipeline
                             }
                             break;
                     }
+                    ctx.PostprocessMs += postSw.Elapsed.TotalMilliseconds;
                 }
+                var finishSw = Stopwatch.StartNew();
                 FinishModule(st, o, node, classes, points, pointIds, ctx);
+                ctx.PostprocessMs += finishSw.Elapsed.TotalMilliseconds;
             }
             node.IsLocateTarget = st.Flow.Role == VzStageRole.Instance;
             var cropSt = CropOf(st);
@@ -178,24 +187,31 @@ namespace VzAiStudio.Runtime.Pipeline
             for (int i = 0; i < o.Views.Count; i++)
             {
                 ctx.Token.ThrowIfCancellationRequested();
+                var preSw = Stopwatch.StartNew();
                 var px = ModelInput(st, o.Views[i].F!, out int ch);
                 int w = o.Views[i].T.Width, h = o.Views[i].T.Height;
                 px = SegmentationColorPreprocess.Apply(px, w, h, ch, st.Preprocess);
                 if (st.Preprocess != SegmentationColorPreprocessMode.StandardRgb && px.Length == checked(w * h * 3)) ch = 3;
                 inputs[i] = new Frame(w, h, ch, px);
+                ctx.PreprocessMs += preSw.Elapsed.TotalMilliseconds;
+                var tileSw = Stopwatch.StartNew();
                 maps[i] = SegmentTiled(st, inputs[i], json, ctx);
+                if (maps[i] != null) ctx.InferMs += tileSw.Elapsed.TotalMilliseconds;
                 if (maps[i] == null) plain.Add(i);
             }
             // 同尺寸的裁切圖合併成批次一次推論。
             foreach (var g in plain.GroupBy(i => (inputs[i].Width, inputs[i].Height, inputs[i].Channels)))
             {
                 var idx = g.ToList();
+                var inferSw = Stopwatch.StartNew();
                 var res = SegmentBatch(st, json, idx.Select(i => inputs[i].Data).ToList(), g.Key.Item1, g.Key.Item2, g.Key.Item3, ctx);
+                ctx.InferMs += inferSw.Elapsed.TotalMilliseconds;
                 for (int k = 0; k < idx.Count; k++) maps[idx[k]] = res[k];
             }
             for (int i = 0; i < o.Views.Count; i++)
             {
                 ctx.Token.ThrowIfCancellationRequested();
+                var postSw = Stopwatch.StartNew();
                 var map = maps[i]!;
                 byte[]? gray = cfg.MinBackgroundGrayDiff > 0 || st.NeedJudgment ? o.Views[i].F!.Gray() : null;
                                 foreach (var r in SegmentationThresholdEngine.Apply(map, cfg, gray).Regions)
@@ -206,6 +222,7 @@ namespace VzAiStudio.Runtime.Pipeline
                     for (int k = 0; k < ids.Count; k++) { float s = map.Scores[baseIdx + ids[k]]; if (s > max) max = s; }
                     o.Found[i].Add(FromRegion(r.ClassId, st.Name(r.ClassId), r.MinX, r.MinY, r.MaxX, r.MaxY, r.Area, r.LongSide, r.ShortSide, r.Score, max, ids));
                 }
+                ctx.PostprocessMs += postSw.Elapsed.TotalMilliseconds;
             }
         }
 
