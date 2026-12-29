@@ -111,7 +111,7 @@ namespace VzAiStudio.Runtime.Pipeline
                                 f.Angle = VzJ.Num(b, "angleDeg", VzJ.Num(b, "angle"));
                                 found.Add(f);
                                 v.T.ToOriginal(x, y, out double ox, out double oy);
-                                points.Add(new JudgmentLocation { NodeId = st.Spec.Id, ClassName = f.Name, X = ox, Y = oy, AngleDeg = f.Angle + v.T.AngleDeg, Score = f.Score, Width = w, Height = h });
+                                points.Add(new JudgmentLocation { NodeId = st.Spec.Id, ClassName = f.Name, X = ox, Y = oy, AngleDeg = f.Angle + v.T.AngleDeg, Score = f.Score, Width = w, Height = h, InstanceIndex = v.Instance });
                                 pointIds.Add(id);
                             }
                             break;
@@ -120,6 +120,12 @@ namespace VzAiStudio.Runtime.Pipeline
                 FinishModule(st, o, node, classes, points, pointIds, ctx);
             }
             node.IsLocateTarget = st.Flow.Role == VzStageRole.Instance;
+            var cropSt = CropOf(st);
+            if (cropSt != null && _judging)
+            {
+                node.PerInstance = true;
+                ctx.Scoped[node.NodeId] = ctx.Out.TryGetValue(cropSt.Spec.Id, out var co) ? co.Views.Select(v => v.Instance).Where(k => k >= 0).ToList() : new List<int>();
+            }
             for (int i = 0; i < o.Views.Count; i++)
                 foreach (var f in o.Found[i]) Emit(st, o.Views[i], f, node, ctx);
             // 定位目標階段後面沒有動態裁切時，也要回報找不到個體。
@@ -141,6 +147,9 @@ namespace VzAiStudio.Runtime.Pipeline
             if (kind == VzPipelineStageKind.Classification || kind == VzPipelineStageKind.UnsupervisedAnomaly)
             {
                 var pick = classes.Where(c => c.IsNg).OrderByDescending(c => c.Score).FirstOrDefault() ?? classes.OrderByDescending(c => c.Score).FirstOrDefault();
+                foreach (var c in classes)
+                    if (c.InstanceIndex >= 0)
+                        node.InstanceClasses.Add(new JudgmentClassResult { NodeId = st.Spec.Id, ClassName = c.ClassName, Judgment = c.ClassName, Score = c.Score, InstanceIndex = c.InstanceIndex });
                 node.ClassResult = new JudgmentClassResult { NodeId = st.Spec.Id, ClassName = pick?.ClassName ?? "", Judgment = pick?.ClassName ?? "", Score = pick?.Score ?? 0 };
                 return;
             }
@@ -349,13 +358,13 @@ namespace VzAiStudio.Runtime.Pipeline
             double jw = aligned ? f.W : rect.Width, jh = aligned ? f.H : rect.Height;
             if (kind == VzPipelineStageKind.Ocr)
             {
-                node.OcrChars.Add(new JudgmentOcrChar { NodeId = st.Spec.Id, Text = f.Name, ClassName = f.Name, X = jx, Y = jy, Width = jw, Height = jh, Score = f.Score });
+                node.OcrChars.Add(new JudgmentOcrChar { InstanceIndex = v.Instance, NodeId = st.Spec.Id, Text = f.Name, ClassName = f.Name, X = jx, Y = jy, Width = jw, Height = jh, Score = f.Score });
                 return;
             }
             bool isMask = px != null;
             node.Regions.Add(new JudgmentRegion
             {
-                NodeId = st.Spec.Id, ClassName = f.Name, X = jx, Y = jy, Width = jw, Height = jh,
+                InstanceIndex = v.Instance, NodeId = st.Spec.Id, ClassName = f.Name, X = jx, Y = jy, Width = jw, Height = jh,
                 Area = isMask ? f.C.Area : Math.Max(0, jw) * Math.Max(0, jh),
                 LongSide = isMask ? f.Long : Math.Max(jw, jh), ShortSide = isMask ? f.Short : Math.Min(jw, jh),
                 CenterX = jx + (isMask ? (jw - 1) : jw) * 0.5, CenterY = jy + (isMask ? (jh - 1) : jh) * 0.5,

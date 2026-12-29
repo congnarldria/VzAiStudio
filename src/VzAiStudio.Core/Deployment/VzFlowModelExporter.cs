@@ -445,7 +445,18 @@ public static class VzFlowModelExporter
         if (doc.Mode == JudgmentMode.CSharpScript)
             throw new VzModelException($"綜合判定「{node.DisplayName}」使用 C# 腳本模式，產線 .vzmodel 不支援，請改用條件規則。");
         var conditions = doc.Classes.Where(c => !c.IsFallback).SelectMany(c => c.Conditions).ToList();
-        if (conditions.Count == 0)
+        var aggregation = JudgmentEvaluator.ResolveAggregation(doc);
+        bool perInstance = aggregation != JudgmentAggregation.WholeImage && stages.Values.Any(s => s.Flow?.Crop?.Mode == VzCropMode.Components
+            && stages.TryGetValue(s.Flow.InputStageId, out var src) && src.Flow?.Role == VzStageRole.Instance);
+        if (perInstance && aggregation == JudgmentAggregation.AnyInstanceDefect)
+        {
+            // 此模式不看條件，移除後避免引用不到的舊條件擋住匯出。
+            if (conditions.Count > 0) plan.Warnings.Add($"綜合判定「{node.DisplayName}」採「任一個體有缺陷即 NG」，已設定的條件不會生效。");
+            foreach (var c in doc.Classes) c.Conditions.Clear();
+            conditions.Clear();
+            doc.Aggregation = JudgmentAggregation.AnyInstanceDefect;
+        }
+        else if (conditions.Count == 0 && !perInstance)
         {
             plan.Warnings.Add($"綜合判定「{node.DisplayName}」沒有任何條件，改用「有任何缺陷即 NG」。");
             return;
@@ -464,6 +475,8 @@ public static class VzFlowModelExporter
         plan.Manifest.Stages.Add(st);
         plan.Config.StageConfigs!.Add(new VzFlowStageConfig { StageId = node.Id, StageName = node.DisplayName, JudgmentRules = Block(doc) });
         plan.Manifest.Flow!.DecisionMode = VzDecisionMode.Judgment;
-        plan.Steps.Add($"{node.DisplayName}：{doc.Classes.Count} 個類別、{conditions.Count} 個條件");
+        plan.Steps.Add(perInstance
+            ? (aggregation == JudgmentAggregation.AnyInstanceDefect ? $"{node.DisplayName}：任一個體有缺陷即 NG（找不到個體也判 NG）" : $"{node.DisplayName}：每個個體各自套用 {conditions.Count} 個條件，任一個體不合格即 NG")
+            : $"{node.DisplayName}：{doc.Classes.Count} 個類別、{conditions.Count} 個條件");
     }
 }

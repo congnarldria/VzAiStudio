@@ -61,6 +61,10 @@
 
             <!-- 左側：圖庫影像清單 -->
             <DockPanel Grid.Column="0" Margin="6">
+                <StackPanel x:Name="InstancePanel" DockPanel.Dock="Bottom" Visibility="Collapsed" Margin="0,6,0,0">
+                    <TextBlock x:Name="InstanceTitleText" Text="個體判定" FontWeight="SemiBold" Margin="0,0,0,4" />
+                    <ListBox x:Name="InstanceList" MaxHeight="220" />
+                </StackPanel>
                 <TextBlock DockPanel.Dock="Top" Text="圖庫影像" FontWeight="SemiBold" Margin="0,0,0,6" />
                 <ListBox x:Name="ImageGalleryList"
                          DisplayMemberPath="Name"
@@ -104,6 +108,16 @@
                     <DockPanel Margin="6">
                         <!-- 上方：最終判定類別清單 -->
                         <StackPanel DockPanel.Dock="Top">
+                            <StackPanel x:Name="AggregationPanel" Visibility="Collapsed" Margin="0,0,0,8">
+                                <TextBlock Text="多個個體的合成方式" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                <ComboBox x:Name="AggregationCombo" SelectionChanged="OnAggregationChanged"
+                                          ToolTip="僅在接上動態裁切下游的模組時生效；C# 腳本模式不使用此設定">
+                                    <ComboBoxItem Content="自動（無條件時任一個體有缺陷即 NG）" />
+                                    <ComboBoxItem Content="整張圖一起套用條件" />
+                                    <ComboBoxItem Content="任一個體有缺陷即 NG（不看條件）" />
+                                    <ComboBoxItem Content="每個個體各自套用條件" />
+                                </ComboBox>
+                            </StackPanel>
                             <TextBlock Text="最終判定類別（依優先順序判定）" FontWeight="SemiBold" Margin="0,0,0,4" />
                             <WrapPanel Margin="0,0,0,4">
                                 <Button Content="新增" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Click="OnAddClass" />

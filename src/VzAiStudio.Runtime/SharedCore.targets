@@ -21,6 +21,7 @@
     <VzSharedCoreSource Include="$(MSBuildThisFileDirectory)..\VzAiStudio.Core\Judgment\JudgmentEnums.cs" />
     <VzSharedCoreSource Include="$(MSBuildThisFileDirectory)..\VzAiStudio.Core\Judgment\JudgmentModels.cs" />
     <VzSharedCoreSource Include="$(MSBuildThisFileDirectory)..\VzAiStudio.Core\Judgment\JudgmentEvaluator.cs" />
+    <VzSharedCoreSource Include="$(MSBuildThisFileDirectory)..\VzAiStudio.Core\Judgment\JudgmentInstanceEvaluator.cs" />
     <VzSharedCoreSource Include="$(MSBuildThisFileDirectory)..\VzAiStudio.Core\Judgment\JudgmentGeometry.cs" />
     <VzSharedCoreSource Include="$(MSBuildThisFileDirectory)..\VzAiStudio.Core\Judgment\JudgmentImageMath.cs" />
     <VzSharedCoreSource Include="$(MSBuildThisFileDirectory)..\VzAiStudio.Core\Training\SegmentationThresholdEngine.cs" />

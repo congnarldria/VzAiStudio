@@ -6,7 +6,7 @@ namespace VzAiStudio.Core.Judgment;
 /// 14 欄位條件評估器。條件內屬性預設且，條件之間預設且，支援非／取反與多類別優先順序。
 /// 輸入節點固定參與。
 /// </summary>
-public static class JudgmentEvaluator
+public static partial class JudgmentEvaluator
 {
     public static JudgmentEvaluationResult Evaluate(JudgmentDocument document, JudgmentSample sample)
     {
@@ -28,6 +28,13 @@ public static class JudgmentEvaluator
             };
         }
 
+        if (!sample.HasInstanceFlow)
+            return EvaluateRules(document, sample);
+        return EvaluateInstances(document, sample);
+    }
+
+    private static JudgmentEvaluationResult EvaluateRules(JudgmentDocument document, JudgmentSample sample)
+    {
         var ordered = document.Classes
             .OrderBy(c => c.Priority)
             .ThenBy(c => c.IsFallback ? 1 : 0)

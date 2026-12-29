@@ -144,6 +144,8 @@ public sealed class JudgmentDocument
     public int FormatVersion { get; set; } = 1;
     public string NodeId { get; set; } = "";
     public JudgmentMode Mode { get; set; } = JudgmentMode.UiConditions;
+    /// <summary>多個個體結果的合成方式。</summary>
+    public JudgmentAggregation Aggregation { get; set; } = JudgmentAggregation.Auto;
     public List<JudgmentClassRule> Classes { get; set; } = new();
     public List<JudgmentParticipant> Participants { get; set; } = new();
     public string ScriptSource { get; set; } = JudgmentDocument.DefaultScript;
@@ -181,6 +183,7 @@ public sealed class JudgmentDocument
         FormatVersion = FormatVersion,
         NodeId = NodeId,
         Mode = Mode,
+        Aggregation = Aggregation,
         Classes = Classes.Select(c => c.Clone()).ToList(),
         Participants = Participants.Select(p => new JudgmentParticipant
         {
@@ -219,6 +222,8 @@ public sealed class JudgmentRegion
     public double Perimeter { get; set; }
     public List<JudgmentPoint> Contour { get; set; } = new();
     public List<int> PixelIndices { get; set; } = new();
+    /// <summary>所屬個體索引；-1 表示不屬於特定個體。</summary>
+    public int InstanceIndex { get; set; } = -1;
 }
 
 /// <summary>定位／幾何匹配／裝配檢查結果。</summary>
@@ -230,6 +235,7 @@ public sealed class JudgmentLocation
     public double Y { get; set; }
     public double AngleDeg { get; set; }
     public double Scale { get; set; } = 1;
+    public int InstanceIndex { get; set; } = -1;
     public double Score { get; set; } = 1;
     public double Width { get; set; }
     public double Height { get; set; }
@@ -240,6 +246,7 @@ public sealed class JudgmentOcrChar
 {
     public string NodeId { get; set; } = "";
     public string Text { get; set; } = "";
+    public int InstanceIndex { get; set; } = -1;
     public string ClassName { get; set; } = "";
     public double X { get; set; }
     public double Y { get; set; }
@@ -256,6 +263,7 @@ public sealed class JudgmentClassResult
     public string ClassName { get; set; } = "";
     public double Score { get; set; }
     public string Judgment { get; set; } = "";
+    public int InstanceIndex { get; set; } = -1;
 }
 
 /// <summary>單一節點在一張圖上的綜合結果。</summary>
@@ -273,6 +281,10 @@ public sealed class JudgmentNodeResult
     public string SourceNote { get; set; } = "";
     /// <summary>此節點的角色是「定位目標」，區域代表找到的個體而不是缺陷。明確引用它的條件仍可讀取這些區域。</summary>
     public bool IsLocateTarget { get; set; }
+    /// <summary>此節點是否在各個體的裁切圖內執行。</summary>
+    public bool PerInstance { get; set; }
+    /// <summary>各個體的分類結果。</summary>
+    public List<JudgmentClassResult> InstanceClasses { get; set; } = new();
 }
 
 /// <summary>腳本可讀的影像尺寸與灰階。</summary>
@@ -328,6 +340,12 @@ public sealed class JudgmentSample
 
     public string ImageId { get; }
     public JudgmentImage Image { get; }
+    /// <summary>此影像是否走「找出個體再逐一檢查」的流程。</summary>
+    public bool HasInstanceFlow { get; set; }
+    /// <summary>找不到任何個體時是否在個體合成模式下判 NG。</summary>
+    public bool NgWhenNoInstance { get; set; } = true;
+    /// <summary>此影像的各個體。</summary>
+    public List<JudgmentInstance> Instances { get; } = new();
     public IReadOnlyDictionary<string, JudgmentNodeResult> Nodes => _nodes;
 
     public IReadOnlyList<JudgmentRegion> GetRegions(string nodeId) =>
@@ -367,6 +385,36 @@ public sealed class JudgmentEvaluationResult
     public string Message { get; set; } = "";
     public string ModeUsed { get; set; } = "";
     public List<string> MatchedConditionIds { get; set; } = new();
+    /// <summary>每個個體的判定與框。</summary>
+    public List<JudgmentInstance> Instances { get; set; } = new();
+}
+
+/// <summary>綜合判定中的一個個體，矩形為原圖座標。</summary>
+public sealed class JudgmentInstance
+{
+    public int Index { get; set; }
+    public string SourceNodeId { get; set; } = "";
+    public string ViewId { get; set; } = "";
+    public double X { get; set; }
+    public double Y { get; set; }
+    public double Width { get; set; }
+    public double Height { get; set; }
+    public double CropX { get; set; }
+    public double CropY { get; set; }
+    public double CropWidth { get; set; }
+    public double CropHeight { get; set; }
+    public double Score { get; set; }
+    public int DefectCount { get; set; }
+    public bool IsOk { get; set; } = true;
+    public string FinalClass { get; set; } = "OK";
+    public List<JudgmentRegion> Defects { get; set; } = new();
+
+    public JudgmentInstance Clone()
+    {
+        var c = (JudgmentInstance)MemberwiseClone();
+        c.Defects = new List<JudgmentRegion>(Defects);
+        return c;
+    }
 }
 
 /// <summary>腳本編譯或執行結果。</summary>

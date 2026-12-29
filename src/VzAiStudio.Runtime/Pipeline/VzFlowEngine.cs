@@ -64,6 +64,8 @@ namespace VzAiStudio.Runtime.Pipeline
             public VzInspectionResult R = new VzInspectionResult();
             public Dictionary<string, StageOut> Out = new Dictionary<string, StageOut>(StringComparer.OrdinalIgnoreCase);
             public List<JudgmentNodeResult> Nodes = new List<JudgmentNodeResult>();
+            /// <summary>各下游階段負責檢查的個體。</summary>
+            public Dictionary<string, List<int>> Scoped = new Dictionary<string, List<int>>(StringComparer.OrdinalIgnoreCase);
             public List<string> Reasons = new List<string>();
             public CancellationToken Token;
             public bool Masks;
@@ -307,7 +309,27 @@ namespace VzAiStudio.Runtime.Pipeline
                             nodes = ctx.Nodes.Where(n => allow.Contains(n.NodeId));
                         }
                         var sample = new JudgmentSample("run", new JudgmentImage { Width = W, Height = H, GrayPixels = ctx.Image.Gray() }, nodes);
+                        sample.NgWhenNoInstance = _config.NgWhenNoInstance != false;
+                        var used = new SortedSet<int>();
+                        foreach (var n in nodes)
+                            if (ctx.Scoped.TryGetValue(n.NodeId, out var mine)) { sample.HasInstanceFlow = true; used.UnionWith(mine); }
+                        foreach (int k in used)
+                        {
+                            var inst = ctx.R.Instances[k];
+                            sample.Instances.Add(new JudgmentInstance
+                            {
+                                Index = k, SourceNodeId = inst.StageId, Score = inst.Score,
+                                X = inst.Rect.X, Y = inst.Rect.Y, Width = inst.Rect.Width, Height = inst.Rect.Height,
+                                CropX = inst.CropRect.X, CropY = inst.CropRect.Y, CropWidth = inst.CropRect.Width, CropHeight = inst.CropRect.Height
+                            });
+                        }
                         var v = JudgmentEvaluator.Evaluate(st.Rules, sample);
+                        foreach (var one in v.Instances)
+                        {
+                            var inst = ctx.R.Instances[one.Index];
+                            // 多個綜合判定時，不合格優先。
+                            if (!inst.Judged || (inst.IsOk && !one.IsOk)) { inst.IsOk = one.IsOk; inst.DecisionClass = one.FinalClass; inst.Judged = true; }
+                        }
                         // 多個綜合判定時，任何一個 NG 即為 NG。
                         if (verdict == null || (IsOkClass(verdict.FinalClass ?? "") && !IsOkClass(v.FinalClass ?? ""))) verdict = v;
                     }
@@ -338,6 +360,21 @@ namespace VzAiStudio.Runtime.Pipeline
                 });
             }
             ctx.Token.ThrowIfCancellationRequested();
+
+            foreach (var one in ctx.R.Instances)
+            {
+                if (one.Judged) continue;
+                var ngClass = ctx.R.Classifications.FirstOrDefault(c => c.IsNg && c.InstanceIndex == one.Index);
+                one.IsOk = one.DefectCount == 0 && ngClass == null;
+                one.DecisionClass = one.IsOk ? "OK" : "NG";
+            }
+            for (int k = ctx.R.Instances.Count - 1; k >= 0; k--)
+            {
+                var one = ctx.R.Instances[k];
+                if (one.IsOk || one.ParentIndex < 0) continue;
+                var parent = ctx.R.Instances[one.ParentIndex];
+                if (parent.IsOk) { parent.IsOk = false; parent.DecisionClass = one.DecisionClass; }
+            }
 
             if (verdict != null)
             {
@@ -371,6 +408,24 @@ namespace VzAiStudio.Runtime.Pipeline
                 o.Views.Add(new View { T = VzViewTransform.Identity(w, h), F = frame });
                 RunModel(st, o, st.NativeJson.Replace("\"cpuThreads\":\"__vz_cpu__\"", "\"cpuThreads\":" + cpuThreads.ToString(System.Globalization.CultureInfo.InvariantCulture)), ctx);
             }
+        }
+
+        /// <summary>找出決定此階段個體歸屬的動態裁切階段。</summary>
+        private Stage? CropOf(Stage st)
+        {
+            string? id = st.Flow.InputStageId;
+            while (!string.IsNullOrEmpty(id))
+            {
+                var up = _stages.FirstOrDefault(s => string.Equals(s.Spec.Id, id, StringComparison.OrdinalIgnoreCase));
+                if (up == null) return null;
+                if (up.Spec.Kind == VzPipelineStageKind.Crop && up.Flow.Crop?.Mode == VzCropMode.Components)
+                {
+                    var src = _stages.FirstOrDefault(s => string.Equals(s.Spec.Id, up.Flow.InputStageId, StringComparison.OrdinalIgnoreCase));
+                    if (src != null && src.Flow.Role == VzStageRole.Instance) return up;
+                }
+                id = up.Flow.InputStageId;
+            }
+            return null;
         }
 
         private static bool IsOkClass(string name) =>

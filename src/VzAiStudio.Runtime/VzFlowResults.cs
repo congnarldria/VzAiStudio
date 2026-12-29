@@ -59,7 +59,12 @@ namespace VzAiStudio.Runtime
         public double AngleDeg { get; set; }
         /// <summary>此個體底下的缺陷數量。</summary>
         public int DefectCount { get; set; }
+        /// <summary>此個體是否合格。預設看有沒有缺陷；綜合判定採逐一個體條件時依條件判定。</summary>
+        public bool IsOk { get; set; } = true;
+        /// <summary>此個體的判定類別，預設為 OK 或 NG。</summary>
+        public string DecisionClass { get; set; } = "OK";
         [JsonIgnore] public VzMask? Mask { get; set; }
+        internal bool Judged;
     }
 
     /// <summary>分類或非監督分類的結果。</summary>
