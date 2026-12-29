@@ -518,7 +518,8 @@ public sealed class SegmentationTrainingService
             bool savedCkpt = false;
             try
             {
-                result = _native.Train(configJson, sampleJson, nodeDir, shouldStop, progress, detailedProgress);
+                result = NativeProgressLog.RunTrain(project, nodeId, "分割訓練", device, shouldStop,
+                    () => _native.Train(configJson, sampleJson, nodeDir, shouldStop, progress, detailedProgress));
                 savedCkpt = result.Success && NativeSegmentationBridge.DidSaveCheckpoint(result.Json);
             }
             finally { scope.Complete(savedCkpt); }

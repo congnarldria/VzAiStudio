@@ -58,7 +58,8 @@ public sealed class LocationTrainingService
             var samplesJson = WriteSamples(work, samples);
             int maxSide = config.AutoMaxSide ? 256 : config.MaxSide;
             var json = BuildTrainJson(config!, samples, maxSide, dir, device, pretrained.UsedPretrained);
-            var result = _native.TrainLocation(json, samplesJson, dir, shouldStop, progress);
+            var result = NativeProgressLog.RunTrain(project, nodeId, "定位訓練", device, shouldStop,
+                () => _native.TrainLocation(json, samplesJson, dir, shouldStop, progress));
             if (result.Success && NativeSegmentationBridge.DidSaveCheckpoint(result.Json))
             {
                 BestCheckpointStore.RetainAfterTrain(dir, StudioFormat.LocationWeightsFileName);

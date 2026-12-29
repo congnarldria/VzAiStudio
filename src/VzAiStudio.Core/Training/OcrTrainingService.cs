@@ -55,7 +55,8 @@ public sealed class OcrTrainingService
         NativeCallResult result;
         try
         {
-            result = _native.TrainOcr(BuildTrainJson(config!, samples, dir, device, pretrained.UsedPretrained), WriteSamples(work, samples), dir, shouldStop, progress);
+            result = NativeProgressLog.RunTrain(project, nodeId, "OCR 訓練", device, shouldStop,
+                () => _native.TrainOcr(BuildTrainJson(config!, samples, dir, device, pretrained.UsedPretrained), WriteSamples(work, samples), dir, shouldStop, progress));
         }
         finally
         {

@@ -19,6 +19,16 @@ public sealed class NativeTrainProgress
     public int Batch { get; init; }
     /// <summary>本輪總批次數。</summary>
     public int Batches { get; init; }
+    /// <summary>學習率；原生 JSON 沒有此欄時為 null。</summary>
+    public double? LearningRate { get; init; }
+    /// <summary>驗證 Dice；沒有驗證集時為 null。</summary>
+    public double? ValDice { get; init; }
+    /// <summary>分類準確率；非分類任務時為 null。</summary>
+    public double? Accuracy { get; init; }
+    /// <summary>本輪耗時（毫秒）；原生沒回報時為 null。</summary>
+    public double? ElapsedMs { get; init; }
+    /// <summary>PatchCore 等階段名稱。</summary>
+    public string Stage { get; init; } = "";
 
     /// <summary>本輪內完成比例（0～1）。</summary>
     public double EpochFraction => IsBatch && Batches > 0 ? Math.Clamp((double)Batch / Batches, 0, 1) : 1;
@@ -27,6 +37,8 @@ public sealed class NativeTrainProgress
     {
         bool isBatch = false;
         int batch = 0, batches = 0;
+        double? learningRate = null, valDice = null, accuracy = null, elapsedMs = null;
+        string stage = "";
         if (!string.IsNullOrWhiteSpace(json))
         {
             try
@@ -40,6 +52,13 @@ public sealed class NativeTrainProgress
                     if (root.TryGetProperty("batch", out var b) && b.ValueKind == JsonValueKind.Number) batch = b.GetInt32();
                     if (root.TryGetProperty("batches", out var n) && n.ValueKind == JsonValueKind.Number) batches = n.GetInt32();
                 }
+
+                learningRate = ReadNumber(root, "learningRate");
+                valDice = ReadNumber(root, "valDice") ?? ReadNumber(root, "dice");
+                accuracy = ReadNumber(root, "accuracy");
+                elapsedMs = ReadNumber(root, "elapsedMs");
+                if (root.TryGetProperty("stage", out var stageEl) && stageEl.ValueKind == JsonValueKind.String)
+                    stage = stageEl.GetString() ?? "";
             }
             catch (JsonException)
             {
@@ -56,7 +75,15 @@ public sealed class NativeTrainProgress
             Precision = precision,
             IsBatch = isBatch,
             Batch = batch,
-            Batches = batches
+            Batches = batches,
+            LearningRate = learningRate,
+            ValDice = valDice,
+            Accuracy = accuracy,
+            ElapsedMs = elapsedMs,
+            Stage = stage
         };
     }
+
+    private static double? ReadNumber(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var el) && el.ValueKind == JsonValueKind.Number ? el.GetDouble() : null;
 }

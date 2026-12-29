@@ -35,6 +35,7 @@
     <SolidColorBrush x:Key="StatusOkBrush" Color="{StaticResource StatusOkColor}" />
     <SolidColorBrush x:Key="StatusNgBrush" Color="{StaticResource StatusNgColor}" />
     <SolidColorBrush x:Key="StatusNeutralBrush" Color="{StaticResource StatusNeutralColor}" />
+    <SolidColorBrush x:Key="StatusWarnBrush" Color="#E6B84D" />
 
     <FontFamily x:Key="AppFontFamily">Microsoft JhengHei UI, Segoe UI</FontFamily>
 

@@ -149,7 +149,8 @@ public sealed class DetectionTrainingService
             var size = ResolveInput(config!, first.Width, first.Height);
             int numClasses = Math.Max(1, samples.SelectMany(s => s.Boxes).Select(b => (int)b.ClassId).DefaultIfEmpty(1).Max());
             var json = BuildTrainJson(config!, numClasses, size.w, size.h, dir, device, pretrained.UsedPretrained);
-            var result = _native.TrainDetection(json, sampleJson, dir, shouldStop, progress);
+            var result = NativeProgressLog.RunTrain(project, nodeId, "檢測訓練", device, shouldStop,
+                () => _native.TrainDetection(json, sampleJson, dir, shouldStop, progress));
             if (!result.Success || !NativeSegmentationBridge.DidSaveCheckpoint(result.Json))
                 return result;
 

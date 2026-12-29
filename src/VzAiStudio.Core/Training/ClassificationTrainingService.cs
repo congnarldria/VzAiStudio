@@ -160,7 +160,8 @@ public sealed class ClassificationTrainingService
                     StudioLogService.Default.Info("分類微調：" + hint);
             }
             var json = BuildTrainJson(config!, numClasses, dir, device, pretrained.UsedPretrained, source);
-            var result = _native.TrainClassification(json, sampleJson, dir, shouldStop, progress);
+            var result = NativeProgressLog.RunTrain(project, nodeId, "分類訓練", device, shouldStop,
+                () => _native.TrainClassification(json, sampleJson, dir, shouldStop, progress));
             if (!result.Success || !NativeSegmentationBridge.DidSaveCheckpoint(result.Json))
                 return result;
             result = PartialWeightLoad.AttachToResult(result, "分類");
