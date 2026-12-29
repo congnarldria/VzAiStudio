@@ -66,6 +66,8 @@ Projects/
 *.jpeg
 *.gif
 *.webp
+!docs/images/
+!docs/images/**
 *.vzrle
 *.vzmsk
 !src/VzAiStudio.App/Assets/
