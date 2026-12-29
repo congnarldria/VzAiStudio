@@ -194,7 +194,8 @@ public static class VzFlowModelExporter
             else
             {
                 BuildModel(project, node, ++index, stage, cfg, plan);
-                plan.Steps.Add($"{stage.Name}（{node.TypeId}，{stage.Flow.TrainInputWidth}×{stage.Flow.TrainInputHeight}）");
+                if (FlowNodeRoles.Supports(node.TypeId) && node.Role == FlowNodeRole.LocateTarget) stage.Flow.Role = VzStageRole.Instance;
+                plan.Steps.Add($"{stage.Name}（{node.TypeId}，{stage.Flow.TrainInputWidth}×{stage.Flow.TrainInputHeight}）" + (node.Role == FlowNodeRole.LocateTarget ? "：定位目標" : ""));
             }
             stages[node.Id] = stage;
             outputOf[node.Id] = node.Id;
@@ -244,7 +245,7 @@ public static class VzFlowModelExporter
     {
         var doc = new ViewConverterService().PeekOrDefault(project.RootPath, node.Id);
         var crop = stage.Flow!.Crop = new VzCropSpec();
-        if (DynamicCropResolver.IsActive(project.Flow, node.Id, doc))
+        if (DynamicCropResolver.IsActive(project.RootPath, project.Flow, node.Id, doc))
         {
             var s = doc.DynamicCrop.Clone();
             s.Clamp();
@@ -259,7 +260,10 @@ public static class VzFlowModelExporter
                 plan.Warnings.Add($"「{node.DisplayName}」的上游只輸出方框，旋轉轉正不會生效。");
             stage.Flow.Crop = DynamicCropResolver.ToSpec(s);
             DynamicCropResolver.FillConfig(s, cfg);
-            src.Flow!.Role = VzStageRole.Instance;
+            if (FlowGraph.FindNode(project.Flow, parentId)?.Role == FlowNodeRole.Defect)
+                plan.Warnings.Add($"「{src.Name}」的角色設為「找缺陷」，它裁切用的區塊也會計入缺陷。若用途是找個體，請把角色改成「定位目標」。");
+            else
+                src.Flow!.Role = VzStageRole.Instance;
             return $"依「{src.Name}」的每個區塊動態裁切，餘量 {s.Padding} px，旋轉轉正{(s.EnableRotation ? "開" : "關")}";
         }
         if (doc.LocationAlign is { Enabled: true })
@@ -294,7 +298,7 @@ public static class VzFlowModelExporter
         }
         if (plainPass && parent is not null && DynamicCropResolver.IsSupportedSource(parent.TypeId))
             plan.Warnings.Add($"「{node.DisplayName}」接在「{parent.DisplayName}」之後但沒有啟用動態裁切，下游會直接處理同一張影像" +
-                (parent.TypeId == "location" ? "。" : $"，「{parent.DisplayName}」的結果也會被當成缺陷。請到視圖轉換勾選「依上游結果動態裁切」。"));
+                (parent.TypeId == "location" || parent.Role == FlowNodeRole.LocateTarget ? "。" : $"，「{parent.DisplayName}」的結果也會被當成缺陷。請到視圖轉換勾選「依上游結果動態裁切」。"));
         return desc;
     }
 

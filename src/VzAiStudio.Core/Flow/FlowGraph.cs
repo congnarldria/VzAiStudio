@@ -193,7 +193,8 @@ public static class FlowGraph
                 Notes = n.Notes ?? "",
                 Enabled = n.Enabled,
                 X = n.X,
-                Y = n.Y
+                Y = n.Y,
+                Role = n.Role
             }).ToList(),
             Edges = source.Edges.Select(e => new FlowEdgeRecord
             {

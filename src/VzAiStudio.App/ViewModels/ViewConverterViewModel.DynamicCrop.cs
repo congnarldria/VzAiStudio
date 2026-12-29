@@ -25,7 +25,7 @@ public sealed partial class ViewConverterViewModel
 
     public bool DynamicCropEnabled
     {
-        get => _session.ActiveProject is { } p && DynamicCropResolver.IsActive(p.Flow, _nodeId, _editor.Document);
+        get => _session.ActiveProject is { } p && DynamicCropResolver.IsActive(p.RootPath, p.Flow, _nodeId, _editor.Document);
         set
         {
             if (value && _session.ActiveProject is { } p && DynamicCropResolver.FindSource(p.Flow, _nodeId) is null)
@@ -50,6 +50,11 @@ public sealed partial class ViewConverterViewModel
         DynamicCropHint = src is null
             ? "上游沒有分割、非監督分割、檢測或定位模組。把本模組接在這些模組之後才能使用動態裁切。"
             : $"裁切來源：「{src.DisplayName}」。每個連通區塊會各自裁成一個視圖送給下游。";
+        if (src is { TypeId: "segment" } && _session.ActiveProject is { } proj)
+        {
+            var doc = _session.Segmentations.LoadOrCreate(proj, src.Id);
+            DynamicCropHint += "\n上游類別：" + string.Join("、", doc.Palette.Classes.Where(c => c.Id > 0).Select(c => $"{c.Id}＝{c.Name}"));
+        }
         GenerateDynamicViewsCommand = new RelayCommand(GenerateDynamicViews);
     }
 

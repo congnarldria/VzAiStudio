@@ -884,6 +884,7 @@ public sealed partial class SegmentationViewModel : ViewModelBase
         var project = _session.ActiveProject;
         if (project is null) return;
         var keepId = keepSelection ? SelectedImage?.ImageId : null;
+        _isLocateTarget = FlowNodeRoles.IsLocateTarget(project, _nodeId);
         Images.Clear();
         ImageTags.Clear();
         ImageTags.Add(new TagChoiceLite { Id = "", Name = "（全部 Tag）" });
@@ -1065,6 +1066,8 @@ public sealed partial class SegmentationViewModel : ViewModelBase
 
     private void RefreshPredictionOverlayForCurrentImage(string projectRoot, string imageId, int width, int height)
     {
+        _isLocateTarget = _session.ActiveProject is { } p0 && FlowNodeRoles.IsLocateTarget(p0, _nodeId);
+        IsJudgmentTarget = false;
         _currentPredictionMask = null;
         _currentPredictionRegions = Array.Empty<PredictedRegion>();
 
@@ -1092,6 +1095,15 @@ public sealed partial class SegmentationViewModel : ViewModelBase
                 _currentPredictionMask = binary;
             }
             _currentPredictionRegions = applied.Regions;
+            if (_isLocateTarget && _session.ActiveProject is { } roleProject)
+            {
+                int found = FlowNodeRoles.CountTargets(roleProject, _nodeId, applied.Regions.Select(r => ((int)r.ClassId, (int)r.Area)));
+                JudgmentBadgeText = FlowNodeRoles.DescribeTargets(found);
+                IsJudgmentTarget = found > 0;
+                IsJudgmentOk = false;
+                IsJudgmentNg = found == 0;
+                return;
+            }
             bool isNg = applied.Regions.Count > 0;
             JudgmentBadgeText = isNg ? "NG" : "OK";
             IsJudgmentOk = !isNg;
@@ -1819,7 +1831,7 @@ public sealed partial class SegmentationViewModel : ViewModelBase
         return null;
     }
 
-    private static string FormatStatus(SegmentationImageRecord? record)
+    private string FormatStatus(SegmentationImageRecord? record)
     {
         if (record is null)
             return "未標注";
@@ -1827,7 +1839,7 @@ public sealed partial class SegmentationViewModel : ViewModelBase
         parts.Add(record.Status switch
         {
             SegmentationImageStatus.Ok => "OK",
-            SegmentationImageStatus.Ng => "NG",
+            SegmentationImageStatus.Ng => _isLocateTarget ? "已標目標" : "NG",
             _ => "未標注"
         });
         if (record.HasFocusLearning) parts.Add("重點學習");

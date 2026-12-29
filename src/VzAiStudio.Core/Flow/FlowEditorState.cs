@@ -283,6 +283,21 @@ public sealed class FlowEditorState
         });
     }
 
+    /// <summary>設定節點角色；null 表示自動。</summary>
+    public FlowOperationResult SetNodeRole(string nodeId, FlowNodeRole? role)
+    {
+        var node = FlowGraph.FindNode(_document, nodeId);
+        if (node is null)
+            return FlowOperationResult.Fail("找不到要設定角色的節點。");
+        if (!FlowNodeRoles.Supports(node.TypeId))
+            return FlowOperationResult.Fail("只有分割、非監督分割與檢測節點可以設定角色。");
+        return Mutate(() =>
+        {
+            node.Role = role;
+            return FlowOperationResult.Ok($"已將「{node.DisplayName}」的角色設為「{FlowNodeRoles.DisplayName(role)}」。", node.Id);
+        });
+    }
+
     public FlowOperationResult SetNodeNotes(string nodeId, string? notes)
     {
         var node = FlowGraph.FindNode(_document, nodeId);

@@ -40,6 +40,7 @@ public partial class FlowCanvasControl : UserControl
     }
 
     public event Action<string>? NodeSelected;
+    public event Action<string, FlowNodeRole?>? RequestSetRole;
     /// <summary>使用者以左鍵點選節點（不含右鍵選單）。</summary>
     public event Action<string>? NodeLeftClicked;
     public event Action? RequestAddNode;
@@ -326,7 +327,9 @@ public partial class FlowCanvasControl : UserControl
         };
         var typeLine = new TextBlock
         {
-            Text = descriptor is null ? node.TypeId : $"{descriptor.DisplayName} · {descriptor.VersionSourceDisplayName}",
+            Text = descriptor is null ? node.TypeId
+                : node.Role == FlowNodeRole.LocateTarget ? $"{descriptor.DisplayName} · 定位目標"
+                : $"{descriptor.DisplayName} · {descriptor.VersionSourceDisplayName}",
             FontSize = 10.5,
             Foreground = (Brush)FindResource("TextSecondaryBrush"),
             Margin = new Thickness(0, 2, 0, 0),
@@ -625,6 +628,22 @@ public partial class FlowCanvasControl : UserControl
             string.Equals(node.TypeId, "classify", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(node.TypeId, "vlm-detection", StringComparison.OrdinalIgnoreCase))
             menu.Items.Add(CreateMenu("開啟訓練／測試／評估", () => RequestOpenTraining?.Invoke(node.Id)));
+        if (FlowNodeRoles.Supports(node.TypeId))
+        {
+            var roles = new MenuItem { Header = "節點角色" };
+            foreach (var (role, text) in new (FlowNodeRole?, string)[]
+            {
+                (null, "自動（下游依它動態裁切時為定位目標）"),
+                (FlowNodeRole.Defect, "找缺陷"),
+                (FlowNodeRole.LocateTarget, "定位目標（找個體，不算缺陷）")
+            })
+            {
+                var item = CreateMenu(text, () => RequestSetRole?.Invoke(node.Id, role));
+                item.IsChecked = node.Role == role;
+                roles.Items.Add(item);
+            }
+            menu.Items.Add(roles);
+        }
         menu.IsOpen = true;
         e.Handled = true;
     }

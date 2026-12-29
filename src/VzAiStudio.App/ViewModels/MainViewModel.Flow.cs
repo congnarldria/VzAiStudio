@@ -143,6 +143,8 @@ public sealed partial class MainViewModel
 
     public void RenameFlowNode(string nodeId, string name) => ApplyFlowResult(_flowEditor.RenameNode(nodeId, name));
 
+    public void SetFlowNodeRole(string nodeId, FlowNodeRole? role) => ApplyFlowResult(_flowEditor.SetNodeRole(nodeId, role));
+
     public void SetFlowNodeNotes(string nodeId, string notes) => ApplyFlowResult(_flowEditor.SetNodeNotes(nodeId, notes));
 
     public void ToggleFlowNodeEnabled(string nodeId)

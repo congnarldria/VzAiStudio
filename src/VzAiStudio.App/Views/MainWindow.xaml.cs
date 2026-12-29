@@ -304,6 +304,11 @@ public partial class MainWindow : Window
     {
         FlowCanvas.NodeSelected += OnFlowNodeSelected;
         FlowCanvas.NodeLeftClicked += OnFlowNodeLeftClicked;
+        FlowCanvas.RequestSetRole += (id, role) =>
+        {
+            _vm.SetFlowNodeRole(id, role);
+            _embeddedSegmentation?.RefreshNodeRole();
+        };
         _vm.ConfirmLeaveWorkspace = reason => ConfirmSaveBeforeLeave(reason);
         _vm.BeforeActiveProjectChanged += CloseEmbeddedWorkspace;
         _vm.ActiveProjectChanged += CloseEmbeddedWorkspace;

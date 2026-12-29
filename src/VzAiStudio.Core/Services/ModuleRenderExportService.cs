@@ -259,12 +259,19 @@ public sealed class ModuleRenderExportService
             if (map.Width == canvas.Width && map.Height == canvas.Height)
             {
                 var applied = SegmentationThresholdEngine.Apply(map, _segTrain.LoadThresholdsOrDefault(project.RootPath, nodeId));
+                bool locate = VzAiStudio.Core.Flow.FlowNodeRoles.IsLocateTarget(project, nodeId);
+                if (locate)
+                {
+                    int found = VzAiStudio.Core.Flow.FlowNodeRoles.CountTargets(project, nodeId, applied.Regions.Select(r => ((int)r.ClassId, (int)r.Area)));
+                    state.Notes.Add("定位目標：" + VzAiStudio.Core.Flow.FlowNodeRoles.DescribeTargets(found) + "。");
+                    state.HasPrediction = true;
+                }
                 if (applied.Mask.Length >= canvas.Width * canvas.Height && applied.Mask.Any(v => v != 0))
                 {
                     canvas.OverlayMask(i => applied.Mask[i], id => colors.TryGetValue(id, out var c) ? c : fallbackColor, 90, outline: null, predictionStyle: true);
                     state.HasPrediction = true;
                 }
-                else
+                else if (!locate)
                 {
                     // 推理已完成但沒有檢出缺陷：以綠色外框表示推理結果為 OK。
                     canvas.DrawBorder(OkColor, 3);

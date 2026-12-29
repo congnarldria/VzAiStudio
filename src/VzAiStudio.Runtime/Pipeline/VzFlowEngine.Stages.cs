@@ -119,8 +119,14 @@ namespace VzAiStudio.Runtime.Pipeline
                 }
                 FinishModule(st, o, node, classes, points, pointIds, ctx);
             }
+            node.IsLocateTarget = st.Flow.Role == VzStageRole.Instance;
             for (int i = 0; i < o.Views.Count; i++)
                 foreach (var f in o.Found[i]) Emit(st, o.Views[i], f, node, ctx);
+            // 定位目標階段後面沒有動態裁切時，也要回報找不到個體。
+            if (st.Flow.Role == VzStageRole.Instance && kind != VzPipelineStageKind.Location && kind != VzPipelineStageKind.AssemblyCheck && kind != VzPipelineStageKind.Ocr
+                && _config.NgWhenNoInstance != false && o.Views.Count > 0 && o.Found.All(f => f.Count == 0)
+                && !_stages.Any(s => s.Flow.Crop != null && s.Flow.Crop.Mode == VzCropMode.Components && string.Equals(s.Flow.InputStageId, st.Spec.Id, StringComparison.OrdinalIgnoreCase)))
+                ctx.Reasons.Add($"「{st.Spec.Name}」找不到個體。");
             if (kind == VzPipelineStageKind.Ocr && node.OcrChars.Count > 0)
                 node.OcrStrings.Add(string.Concat(node.OcrChars.Select(c => c.Text)));
             if (_judging)

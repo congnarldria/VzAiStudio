@@ -17,7 +17,7 @@ using Kind = VzAiStudio.Runtime.VzPipelineStageKind;
 namespace VzAiStudio.Tests;
 
 /// <summary>整條流程 .vzmodel：匯出、座標換算、矩形、相容性、版本與取消。</summary>
-public sealed class FlowModelPipelineTests : IDisposable
+public sealed partial class FlowModelPipelineTests : IDisposable
 {
     private const int W = 123, H = 90; // 寬度不是 4 的倍數
     private readonly TempWorkspace _tmp = new();

@@ -83,7 +83,7 @@ public sealed class OneClickInferenceService
         if (upstreamVcId is not null)
         {
             var vcDoc = _session.ViewConverters.PeekOrDefault(project.RootPath, upstreamVcId);
-            if (DynamicCropResolver.IsActive(project.Flow, upstreamVcId, vcDoc))
+            if (DynamicCropResolver.IsActive(project.RootPath, project.Flow, upstreamVcId, vcDoc))
             {
                 // 依上游結果即時裁切；與產線 SDK 共用同一個裁切規劃器。
                 var dyn = DynamicCropResolver.Resolve(project, upstreamVcId, vcDoc, imageId, decoded,

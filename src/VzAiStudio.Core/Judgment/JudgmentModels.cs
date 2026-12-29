@@ -271,6 +271,8 @@ public sealed class JudgmentNodeResult
     public List<string> OcrStrings { get; set; } = new();
     public JudgmentClassResult? ClassResult { get; set; }
     public string SourceNote { get; set; } = "";
+    /// <summary>此節點的角色是「定位目標」，區域代表找到的個體而不是缺陷。明確引用它的條件仍可讀取這些區域。</summary>
+    public bool IsLocateTarget { get; set; }
 }
 
 /// <summary>腳本可讀的影像尺寸與灰階。</summary>

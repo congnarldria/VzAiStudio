@@ -683,6 +683,10 @@
                                         <Setter Property="Background" Value="#D916A34A" />
                                         <Setter Property="BorderBrush" Value="#FF4ADE80" />
                                     </DataTrigger>
+                                    <DataTrigger Binding="{Binding IsJudgmentTarget}" Value="True">
+                                        <Setter Property="Background" Value="#D92563EB" />
+                                        <Setter Property="BorderBrush" Value="#FF60A5FA" />
+                                    </DataTrigger>
                                     <DataTrigger Binding="{Binding IsJudgmentNg}" Value="True">
                                         <Setter Property="Background" Value="#D9DC2626" />
                                         <Setter Property="BorderBrush" Value="#FFF87171" />

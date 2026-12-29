@@ -43,12 +43,33 @@ public sealed class ViewDynamicCropSettings
     public ViewDynamicCropSettings Clone() => (ViewDynamicCropSettings)MemberwiseClone();
 }
 
+/// <summary>動態裁切找到的一個個體，矩形皆為原圖座標。</summary>
+public sealed class DynamicCropInstance
+{
+    public string ViewId { get; set; } = "";
+    public string SourceNodeId { get; set; } = "";
+    public int ClassId { get; set; }
+    public int X { get; set; }
+    public int Y { get; set; }
+    public int Width { get; set; }
+    public int Height { get; set; }
+    public int Area { get; set; }
+    public double Score { get; set; }
+    public int CropX { get; set; }
+    public int CropY { get; set; }
+    public int CropWidth { get; set; }
+    public int CropHeight { get; set; }
+    public ViewItem View { get; set; } = new();
+}
+
 /// <summary>一張影像的動態裁切結果。</summary>
 public sealed class DynamicCropResolution
 {
     /// <summary>上游是否已有推理結果。false 時 Views 必為空。</summary>
     public bool HasUpstreamResult { get; init; }
     public List<ViewItem> Views { get; init; } = [];
+    /// <summary>與 Views 一一對應的個體資訊。</summary>
+    public List<DynamicCropInstance> Instances { get; init; } = [];
     public string StatusNote { get; init; } = "";
 }
 
@@ -64,16 +85,63 @@ public static class DynamicCropResolver
         FlowGraph.Incoming(flow, viewConverterId).Select(e => FlowGraph.FindNode(flow, e.FromNodeId))
             .FirstOrDefault(n => n is not null && IsSupportedSource(n.TypeId));
 
-    /// <summary>此視圖轉換實際是否使用動態裁切。所有呼叫端都應經過這裡判斷。</summary>
+    /// <summary>此視圖轉換實際是否使用動態裁切（只看流程與視圖檔）。有工程路徑時請用另一個多載。</summary>
     public static bool IsActive(FlowDocument flow, string viewConverterId, ViewConverterDocument doc)
     {
         var s = doc.DynamicCrop;
         if (s?.Enabled is bool chosen) return chosen;
         if (doc.LocationAlign is { Enabled: true }) return false;
-        if (FindSource(flow, viewConverterId)?.TypeId != "segment") return false;
-        var down = FlowGraph.Outgoing(flow, viewConverterId).Select(e => FlowGraph.FindNode(flow, e.ToNodeId)).Where(n => n is not null).ToList();
-        if (down.Count == 0 || down.Any(n => n!.TypeId != "segment")) return false;
-        return !(doc.Applied && (doc.LastApplied ?? []).Any(a => a.Views.Any(v => v.Source is not (ViewSourceKind.Default or ViewSourceKind.DynamicCrop))));
+        var src = FindSource(flow, viewConverterId);
+        if (src is null || src.Role == FlowNodeRole.Defect) return false;
+        var down = Downstream(flow, viewConverterId);
+        if (down.Count == 0) return false;
+        bool byRole = src.Role == FlowNodeRole.LocateTarget;
+        if (!byRole && (src.TypeId != "segment" || down.Any(n => n.TypeId != "segment"))) return false;
+        return !HasCustomViews(doc);
+    }
+
+    /// <summary>此視圖轉換實際是否使用動態裁切。所有呼叫端都應經過這裡判斷。</summary>
+    public static bool IsActive(string projectRoot, FlowDocument flow, string viewConverterId, ViewConverterDocument doc)
+    {
+        if (!IsActive(flow, viewConverterId, doc)) return false;
+        if (doc.DynamicCrop?.Enabled is not null) return true;
+        var src = FindSource(flow, viewConverterId)!;
+        if (src.Role == FlowNodeRole.LocateTarget) return true;
+        // 舊工程把裁好的圖另外匯入、前後段各用不同影像時，維持原本的整張圖行為。
+        return !UsesDisjointImages(projectRoot, flow, viewConverterId);
+    }
+
+    private static List<FlowNodeRecord> Downstream(FlowDocument flow, string id) =>
+        FlowGraph.Outgoing(flow, id).Select(e => FlowGraph.FindNode(flow, e.ToNodeId)).Where(n => n is not null).Select(n => n!).ToList();
+
+    /// <summary>是否已有手動或其他方式建立的靜態視圖（含尚未套用的）。</summary>
+    public static bool HasCustomViews(ViewConverterDocument doc)
+    {
+        static bool Custom(ViewItem v) => v.Source is not (ViewSourceKind.Default or ViewSourceKind.DynamicCrop);
+        var applied = doc.Applied ? (doc.LastApplied ?? []).SelectMany(a => a.Views ?? []).ToList() : [];
+        if (applied.Any(Custom)) return true;
+        return (doc.Images?.Values ?? Enumerable.Empty<ImageViewState>()).Any(i => (i.Views ?? []).Any(Custom));
+    }
+
+    /// <summary>前後兩段分割的資料劃分完全不相交。</summary>
+    public static bool UsesDisjointImages(string projectRoot, FlowDocument flow, string viewConverterId)
+    {
+        var src = FindSource(flow, viewConverterId);
+        if (src?.TypeId != "segment") return false;
+        var svc = new SegmentationTrainingService();
+        HashSet<string> Ids(string id)
+        {
+            var split = svc.LoadSplitOrDefault(projectRoot, id);
+            return split.TrainImageIds.Concat(split.TestImageIds).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        }
+        var up = Ids(src.Id);
+        if (up.Count == 0) return false;
+        foreach (var d in Downstream(flow, viewConverterId).Where(n => n.TypeId == "segment"))
+        {
+            var down = Ids(d.Id);
+            if (down.Count > 0 && !down.Overlaps(up)) return true;
+        }
+        return false;
     }
 
     /// <summary>找出 nodeId 上游已啟用動態裁切的視圖轉換；沒有則回傳 null。</summary>
@@ -82,11 +150,20 @@ public static class DynamicCropResolver
         var id = UpstreamViewResolver.FindUpstreamViewConverter(project.Flow, nodeId);
         if (id is null) return null;
         var doc = new ViewConverterService().PeekOrDefault(project.RootPath, id);
-        return IsActive(project.Flow, id, doc) ? (id, doc) : null;
+        return IsActive(project.RootPath, project.Flow, id, doc) ? (id, doc) : null;
     }
 
     internal static VzCropSpec ToSpec(ViewDynamicCropSettings s) =>
         new() { Mode = VzCropMode.Components, ClassIds = s.ClassId > 0 ? [s.ClassId] : [] };
+
+    internal static int CountAccepted(ViewConverterDocument doc, List<(int ClassId, int Area)> regions)
+    {
+        var s = (doc.DynamicCrop ?? new()).Clone();
+        s.Clamp();
+        var cfg = new VzFlowStageConfig();
+        FillConfig(s, cfg);
+        return VzCropPlanner.Plan(VzViewTransform.Identity(1, 1), regions.Select(r => new VzComponent { ClassId = r.ClassId, Area = r.Area }).ToList(), ToSpec(s), cfg).Count;
+    }
 
     internal static void FillConfig(ViewDynamicCropSettings s, VzFlowStageConfig c)
     {
@@ -113,7 +190,35 @@ public static class DynamicCropResolver
     /// 沒有區塊時回傳空清單，不會退回整張圖。
     /// </summary>
     public static DynamicCropResolution Resolve(OpenProjectState project, string viewConverterId, ViewConverterDocument doc,
-        string imageId, RgbImageBuffer image, Func<FlowNodeRecord, NativeCallResult>? inferUpstream = null)
+        string imageId, RgbImageBuffer image, Func<FlowNodeRecord, NativeCallResult>? inferUpstream = null) =>
+        ResolveCore(project, viewConverterId, doc, imageId, image.Width, image.Height,
+            () => JudgmentImage.FromRgb(image).GrayPixels, inferUpstream);
+
+    /// <summary>不需要影像像素的版本，供畫面列出視圖與綜合判定使用。</summary>
+    public static DynamicCropResolution ResolveCached(OpenProjectState project, string viewConverterId, ViewConverterDocument doc,
+        string imageId, int width, int height, byte[]? gray = null)
+    {
+        // 尺寸未知時以上游推理快取為準。
+        if (width <= 0 || height <= 0)
+        {
+            var src = FindSource(project.Flow, viewConverterId);
+            var rec = project.Catalog?.Images?.FirstOrDefault(i => i.Id == imageId);
+            width = rec?.Width ?? 0; height = rec?.Height ?? 0;
+            if (src?.TypeId == "segment" && new SegmentationTrainingService().TryLoadPrediction(project.RootPath, src.Id, imageId) is { } m)
+                (width, height) = (m.Width, m.Height);
+            if ((width <= 0 || height <= 0) && rec is not null)
+            {
+                var path = ProjectService.ResolveImagePath(project.RootPath, rec);
+                if (File.Exists(path)) { var b = Inference.OneClickInferenceService.DecodeImageFile(path); (width, height) = (b.Width, b.Height); }
+            }
+            if (width <= 0 || height <= 0) return new DynamicCropResolution { StatusNote = "不知道此影像的尺寸，無法計算動態裁切。" };
+        }
+        return ResolveCore(project, viewConverterId, doc, imageId, width, height,
+            () => gray is not null && gray.Length == width * height ? gray : SegmentationPostProcessor.TryLoadGray(project.RootPath, imageId, width, height), null);
+    }
+
+    private static DynamicCropResolution ResolveCore(OpenProjectState project, string viewConverterId, ViewConverterDocument doc,
+        string imageId, int width, int height, Func<byte[]?> loadGray, Func<FlowNodeRecord, NativeCallResult>? inferUpstream)
     {
         var src = FindSource(project.Flow, viewConverterId)
             ?? throw new StudioException("動態裁切需要在視圖轉換前直接接上分割、非監督分割、檢測或定位模組。");
@@ -141,8 +246,10 @@ public static class DynamicCropResolver
         var spec = ToSpec(settings);
         var cfg = new VzFlowStageConfig();
         FillConfig(settings, cfg);
-        var whole = VzViewTransform.Identity(image.Width, image.Height);
-        var plans = new List<VzPlannedCrop>();
+        var whole = VzViewTransform.Identity(width, height);
+        List<VzPlannedCrop> plans;
+        List<VzComponent> comps;
+        List<double> scores;
 
         switch (src.TypeId)
         {
@@ -150,12 +257,14 @@ public static class DynamicCropResolver
             {
                 var svc = new SegmentationTrainingService();
                 var map = svc.TryLoadPrediction(root, src.Id, imageId)!;
-                if (map.Width != image.Width || map.Height != image.Height)
+                if (map.Width != width || map.Height != height)
                     throw new StudioException($"上游「{src.DisplayName}」的推理快取尺寸與影像不符，請重新推理。");
                 var infer = svc.LoadThresholdsOrDefault(root, src.Id);
                 infer.ShowFilteredRegions = false;
-                var gray = infer.MinBackgroundGrayDiff > 0 ? JudgmentImage.FromRgb(image).GrayPixels : null;
-                var comps = SegmentationThresholdEngine.Apply(map, infer, gray).Regions.Select(r => new VzComponent
+                var gray = infer.MinBackgroundGrayDiff > 0 ? loadGray() : null;
+                var regions = SegmentationThresholdEngine.Apply(map, infer, gray).Regions;
+                scores = regions.Select(r => (double)r.Score).ToList();
+                comps = regions.Select(r => new VzComponent
                     { ClassId = r.ClassId, MinX = r.MinX, MinY = r.MinY, MaxX = r.MaxX, MaxY = r.MaxY, Area = r.Area, Pixels = r.PixelIndices }).ToList();
                 plans = VzCropPlanner.Plan(whole, comps, spec, cfg);
                 break;
@@ -164,28 +273,30 @@ public static class DynamicCropResolver
             {
                 var svc = new UnsupervisedSegTrainingService();
                 var cache = svc.TryLoadScoreCache(root, src.Id, imageId)!;
-                if (cache.Width != image.Width || cache.Height != image.Height)
+                if (cache.Width != width || cache.Height != height)
                     throw new StudioException($"上游「{src.DisplayName}」的推理快取尺寸與影像不符，請重新推理。");
-                var comps = UnsupervisedSegPostProcess.Apply(cache.Scores, cache.Width, cache.Height, svc.LoadInferOrDefault(root, src.Id)).Regions.Select(r => new VzComponent
+                var regions = UnsupervisedSegPostProcess.Apply(cache.Scores, cache.Width, cache.Height, svc.LoadInferOrDefault(root, src.Id)).Regions;
+                scores = regions.Select(r => (double)r.Score).ToList();
+                comps = regions.Select(r => new VzComponent
                     { ClassId = 1, MinX = r.MinX, MinY = r.MinY, MaxX = r.MaxX, MaxY = r.MaxY, Area = r.Area, Pixels = r.PixelIndices }).ToList();
                 plans = VzCropPlanner.Plan(whole, comps, spec, cfg);
                 break;
             }
             default:
             {
-                var comps = new List<VzComponent>();
+                comps = []; scores = [];
                 if (src.TypeId == "detection")
                 {
                     var svc = new DetectionTrainingService();
                     var cache = svc.TryLoadPrediction(root, src.Id, imageId) ?? throw new StudioException("檢測動態裁切的上游須使用整張圖。");
                     foreach (var b in DetectionNmsEngine.Apply(cache.RawBoxes, svc.LoadThresholdsOrDefault(root, src.Id)).OrderBy(b => b.Y).ThenBy(b => b.X))
-                        comps.Add(Box(b.ClassId, b.X, b.Y, b.Width, b.Height));
+                        { scores.Add(b.Score); comps.Add(Box(b.ClassId, b.X, b.Y, b.Width, b.Height)); }
                 }
                 else
                 {
                     var cache = new LocationTrainingService().TryLoadPrediction(root, src.Id, imageId) ?? throw new StudioException("定位動態裁切的上游須使用整張圖。");
                     foreach (var p in cache.RawPoints)
-                        comps.Add(Box(p.ClassId, p.X - p.Width / 2, p.Y - p.Height / 2, p.Width, p.Height));
+                        { scores.Add(p.Score); comps.Add(Box(p.ClassId, p.X - p.Width / 2, p.Y - p.Height / 2, p.Width, p.Height)); }
                 }
                 plans = VzCropPlanner.Plan(whole, comps, spec, cfg);
                 break;
@@ -203,6 +314,17 @@ public static class DynamicCropResolver
         return new DynamicCropResolution
         {
             HasUpstreamResult = true, Views = views,
+            Instances = plans.Select((p, i) =>
+            {
+                var c = comps[p.ComponentIndex];
+                var r = p.Transform.MapRect(0, 0, p.Width, p.Height, width, height);
+                return new DynamicCropInstance
+                {
+                    ViewId = views[i].ViewId, SourceNodeId = src.Id, ClassId = c.ClassId,
+                    X = c.MinX, Y = c.MinY, Width = c.MaxX - c.MinX + 1, Height = c.MaxY - c.MinY + 1, Area = c.Area, Score = scores[p.ComponentIndex],
+                    CropX = r.X, CropY = r.Y, CropWidth = r.Width, CropHeight = r.Height, View = views[i]
+                };
+            }).ToList(),
             StatusNote = views.Count == 0 ? $"上游「{src.DisplayName}」在此影像沒有可裁切的區塊。" : $"依上游「{src.DisplayName}」裁出 {views.Count} 個視圖。"
         };
     }

@@ -49,7 +49,8 @@ public static class JudgmentSampleBuilder
         {
             NodeId = node.Id,
             DisplayName = node.DisplayName,
-            TypeId = node.TypeId
+            TypeId = node.TypeId,
+            IsLocateTarget = FlowNodeRoles.IsLocateTarget(project.RootPath, project.Flow, node)
         };
 
         try

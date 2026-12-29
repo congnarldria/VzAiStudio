@@ -85,6 +85,9 @@ internal sealed class SdkFlowPipeline
             try
             {
                 result = ExecuteNode(project, node, imageId, current, rgb, image.Channels, deviceMode, cpuThreads, cancellationToken);
+                // 定位目標節點：找到個體才通過。
+                if (result.Status == VzNodeStatus.Completed && FlowNodeRoles.IsLocateTarget(project.RootPath, project.Flow, node))
+                    result.NodeJudgment = result.Regions.Count + result.Boxes.Count > 0 ? "OK" : "NG";
                 if (node.TypeId is ToolRegistry.ImagePreprocessTypeId or ToolRegistry.CameraCalibrationTypeId)
                 {
                     var cached = _vision.TryLoadCache(project.RootPath, node.Id, imageId);

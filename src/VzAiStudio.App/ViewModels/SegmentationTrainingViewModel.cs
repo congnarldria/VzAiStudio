@@ -858,7 +858,10 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
             // 上游啟用動態裁切時逐一個體推理；極速判定只支援整張圖，此時改走一般推理。
             var dynamicCore = VzAiStudio.Core.Viewing.DynamicCropResolver.FindActive(project, _nodeId) is null
                 ? null : new VzAiStudio.Core.Inference.OneClickInferenceService(_session);
-            bool fastMode = _infer.FastDecisionMode && dynamicCore is null;
+            // 定位目標需要區域數量，也不走只回報 OK／NG 的極速判定。
+            bool locateTarget = FlowNodeRoles.IsLocateTarget(project, _nodeId);
+            bool fastMode = _infer.FastDecisionMode && dynamicCore is null && !locateTarget;
+            int targetTotal = 0, missingTargets = 0;
             var images = project.Catalog.Images.ToList();
             int total = images.Count;
             int done = 0;
@@ -928,6 +931,13 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
                     var cached = _session.Training.TryLoadPrediction(project.RootPath, _nodeId, image.Id);
                     if (cached is not null)
                         times.Add(cached.ElapsedMs);
+                    if (locateTarget && cached is not null)
+                    {
+                        int found = await Task.Run(() => FlowNodeRoles.CountTargets(project, _nodeId,
+                            _session.Training.RecalcFromCache(project.RootPath, _nodeId, image.Id, _infer).Regions.Select(r => ((int)r.ClassId, (int)r.Area))));
+                        targetTotal += found;
+                        if (found == 0) missingTargets++;
+                    }
                 }
                 hub.Report($"正在推理 影像 {done}/{total}：{image.FileName}", done, total, $"影像 {done}/{total}");
             }
@@ -946,6 +956,8 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
             });
             StatusText = fastMode
                 ? $"極速判定完成，共 {times.Count} 張（NG {fastNgCount}／OK {times.Count - fastNgCount}，平均 {eval.Timing.ImageAvgMs:0.0} ms）。此模式不輸出熱圖，需檢視熱圖或重調閾值請關閉極速判定。"
+                : locateTarget
+                ? $"定位目標推理完成，共 {times.Count} 張，找到 {targetTotal} 個個體" + (missingTargets > 0 ? $"，其中 {missingTargets} 張找不到個體。" : "。")
                 : $"推理完成，共 {times.Count} 張。變更閾值可立即重算，不必重跑 GPU。";
             finalStatus = StatusText;
         }
@@ -1470,14 +1482,18 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
                 $"面積 {r.Area}／平均信心 {r.Score:0.###}／長寬比 {r.AspectRatio:0.##}" +
                 (r.BackgroundGrayDiff >= 0 ? $"／背景灰階差 {r.BackgroundGrayDiff:0.##}" : "");
 
+            bool locate = FlowNodeRoles.IsLocateTarget(project, _nodeId);
             foreach (var r in applied.Regions)
-                PostRegionRows.Add($"有效缺陷｜{Name(r.ClassId)}｜位置 ({r.MinX},{r.MinY})｜{Metrics(r)}");
+                PostRegionRows.Add($"{(locate ? "個體" : "有效缺陷")}｜{Name(r.ClassId)}｜位置 ({r.MinX},{r.MinY})｜{Metrics(r)}");
             if (_infer.ShowFilteredRegions)
                 foreach (var r in applied.FilteredRegions)
                     PostRegionRows.Add($"已過濾｜{Name(r.ClassId)}｜位置 ({r.MinX},{r.MinY})｜{Metrics(r)}｜原因：{r.FilterReason}");
 
             string judge = applied.Regions.Count == 0 ? "OK" : "NG";
-            PostResultSummary = $"{image.FileName}：有效缺陷 {applied.Regions.Count} 個，已過濾 {applied.FilteredRegions.Count} 個，判定 {judge}（依有效缺陷計算）。" +
+            string locateText = locate
+                ? FlowNodeRoles.DescribeTargets(FlowNodeRoles.CountTargets(project, _nodeId, applied.Regions.Select(r => ((int)r.ClassId, (int)r.Area))))
+                : "";
+            PostResultSummary = (locate ? $"{image.FileName}：{locateText}，已過濾 {applied.FilteredRegions.Count} 個（定位目標，不算缺陷）。" : $"{image.FileName}：有效缺陷 {applied.Regions.Count} 個，已過濾 {applied.FilteredRegions.Count} 個，判定 {judge}（依有效缺陷計算）。") +
                 (!_infer.ShowFilteredRegions && applied.FilteredRegions.Count > 0 ? "（已關閉「已過濾」顯示）" : "") +
                 (applied.BackgroundGrayDiffSkipped ? "背景灰階差：讀不到同尺寸原圖灰階，已略過此條件。" : "");
 

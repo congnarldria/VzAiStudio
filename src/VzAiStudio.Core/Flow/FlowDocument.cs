@@ -23,6 +23,18 @@ public sealed class FlowNodeRecord
     public bool Enabled { get; set; } = true;
     public double X { get; set; }
     public double Y { get; set; }
+
+    /// <summary>節點輸出的用途。null 表示自動（舊工程沒有此欄位）。</summary>
+    public FlowNodeRole? Role { get; set; }
+}
+
+/// <summary>分割類節點輸出的用途。</summary>
+public enum FlowNodeRole
+{
+    /// <summary>找缺陷：有區域即為 NG。</summary>
+    Defect = 0,
+    /// <summary>定位目標：找出要檢查的個體，有區域代表找到目標，不算缺陷。</summary>
+    LocateTarget = 1
 }
 
 /// <summary>

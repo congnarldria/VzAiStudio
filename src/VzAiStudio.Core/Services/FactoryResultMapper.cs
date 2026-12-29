@@ -70,6 +70,12 @@ public static class FactoryResultMapper
             return result;
         }
 
+        if (node.TypeId != "segment" && FlowNodeRoles.IsLocateTarget(project, node.Id))
+        {
+            result.PredictedOk = FlowNodeRoles.IsPass(true, result.Items.Count);
+            result.PredictedClass = FlowNodeRoles.DescribeTargets(result.Items.Count);
+        }
+
         if (string.IsNullOrWhiteSpace(result.PredictedClass))
             result.PredictedClass = result.Items.Count > 0 ? result.Items[0].ClassName : (result.PredictedOk ? "OK" : "NG");
         return result;
@@ -187,6 +193,13 @@ public static class FactoryResultMapper
             });
         }
 
+        if (FlowNodeRoles.IsLocateTarget(project, nodeId))
+        {
+            int found = FlowNodeRoles.CountTargets(project, nodeId, applied.Regions.Select(r => ((int)r.ClassId, (int)r.Area)));
+            result.PredictedOk = FlowNodeRoles.IsPass(true, found);
+            result.PredictedClass = FlowNodeRoles.DescribeTargets(found);
+            return;
+        }
         result.PredictedOk = result.Items.Count == 0;
         result.PredictedClass = result.PredictedOk ? "OK" : result.Items[0].ClassName;
     }
