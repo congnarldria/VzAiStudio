@@ -23,5 +23,17 @@ namespace VzAiStudio.Runtime
         /// null 或空白表示沿用 VZ_LIBTORCH_DIR 與舊搜尋順序。
         /// </summary>
         public string? LibTorchDirectory { get; set; }
+
+        /// <summary>覆寫是否預熱。null 表示沿用 runtime_config.json（預設開啟）。</summary>
+        public bool? EnableWarmup { get; set; }
+
+        /// <summary>覆寫預熱最少次數。null 表示沿用 runtime_config。</summary>
+        public int? WarmupMinRuns { get; set; }
+
+        /// <summary>覆寫預熱最多次數。null 表示沿用 runtime_config。</summary>
+        public int? WarmupMaxRuns { get; set; }
+
+        /// <summary>覆寫連續兩次耗時的穩定比例。null 表示沿用 runtime_config。</summary>
+        public double? WarmupStableRatio { get; set; }
     }
 }

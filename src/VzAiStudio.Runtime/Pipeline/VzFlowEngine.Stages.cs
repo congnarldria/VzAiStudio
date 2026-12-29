@@ -203,6 +203,16 @@ namespace VzAiStudio.Runtime.Pipeline
                 int w = o.Views[i].T.Width, h = o.Views[i].T.Height;
                 px = SegmentationColorPreprocess.Apply(px, w, h, ch, st.Preprocess);
                 if (st.Preprocess != SegmentationColorPreprocessMode.StandardRgb && px.Length == checked(w * h * 3)) ch = 3;
+                // 分桶補邊預設關閉。若開啟，只在右下補 0，不改變原像素，推論後再裁回。
+                if (_config.CropPadMultiple > 1)
+                {
+                    VzCropBucket.PadSize(w, h, _config.CropPadMultiple, out int pw, out int ph);
+                    if (pw != w || ph != h)
+                    {
+                        px = VzCropBucket.Pad(px, w, h, ch, pw, ph);
+                        w = pw; h = ph;
+                    }
+                }
                 inputs[i] = new Frame(w, h, ch, px);
                 ctx.PreprocessMs += preSw.Elapsed.TotalMilliseconds;
                 var tileSw = Stopwatch.StartNew();
@@ -224,6 +234,17 @@ namespace VzAiStudio.Runtime.Pipeline
                 ctx.Token.ThrowIfCancellationRequested();
                 var postSw = Stopwatch.StartNew();
                 var map = maps[i]!;
+                int origW = o.Views[i].T.Width, origH = o.Views[i].T.Height;
+                if (map.Width != origW || map.Height != origH)
+                {
+                    map = new ProbabilityMap
+                    {
+                        Width = origW,
+                        Height = origH,
+                        NumClasses = map.NumClasses,
+                        Scores = VzCropBucket.CropScores(map.Scores, map.NumClasses, map.Width, map.Height, origW, origH)
+                    };
+                }
                 byte[]? gray = cfg.MinBackgroundGrayDiff > 0 || st.NeedJudgment ? o.Views[i].F!.Gray() : null;
                                 foreach (var r in SegmentationThresholdEngine.Apply(map, cfg, gray).Regions)
                 {
