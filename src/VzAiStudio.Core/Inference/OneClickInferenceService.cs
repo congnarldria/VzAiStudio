@@ -83,6 +83,28 @@ public sealed class OneClickInferenceService
         if (upstreamVcId is not null)
         {
             var vcDoc = _session.ViewConverters.PeekOrDefault(project.RootPath, upstreamVcId);
+            if (DynamicCropResolver.IsActive(project.Flow, upstreamVcId, vcDoc))
+            {
+                // 依上游結果即時裁切；與產線 SDK 共用同一個裁切規劃器。
+                var dyn = DynamicCropResolver.Resolve(project, upstreamVcId, vcDoc, imageId, decoded,
+                    src => InferDecoded(project, src, imageId, lookupId, lookupId, decoded, writeProbCache: true));
+                return new OneClickPreparedImage
+                {
+                    Original = decoded,
+                    Views = dyn.Views.Select(v => new OneClickViewInput
+                    {
+                        ViewId = v.ViewId,
+                        View = v,
+                        CacheId = dyn.Views.Count == 1 ? imageId : UpstreamViewResolver.MakeSampleId(imageId, v.ViewId),
+                        Image = ViewImageCropper.Crop(decoded, v)
+                    }).ToList(),
+                    UsedUpstreamViews = dyn.Views.Count > 0,
+                    AlignmentActive = true,
+                    MatchedTargetCount = dyn.Views.Count,
+                    AlignmentNote = dyn.StatusNote
+                };
+            }
+
             if (vcDoc.LocationAlign is { Enabled: true })
             {
                 var aligned = LocationAlignmentResolver.Resolve(
@@ -210,6 +232,21 @@ public sealed class OneClickInferenceService
         }
 
         return InferPrepared(project, node, cacheImageId, annotationImageId, prepared, writeProbCache);
+    }
+
+    /// <summary>分割訓練畫面用：依動態裁切視圖逐一推理並映回原圖，沿用畫面上的推理參數。</summary>
+    public NativeCallResult InferSegmentationInDynamicViews(OpenProjectState project, string nodeId, string imageId, RgbImageBuffer decoded, SegmentationInferConfig infer)
+    {
+        var node = FlowGraph.FindNode(project.Flow, nodeId) ?? throw new InvalidOperationException("找不到指定的分割節點。");
+        try
+        {
+            var prepared = Prepare(project, nodeId, imageId, decoded);
+            return InferSegmentation(project, node, imageId, prepared, writeProbCache: true, inferOverride: infer);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return new NativeCallResult { Success = false, Message = "動態裁切推理失敗：" + ex.Message };
+        }
     }
 
     internal NativeCallResult InferPrepared(OpenProjectState project, FlowNodeRecord node, string cacheImageId, string annotationImageId, OneClickPreparedImage prepared, bool writeProbCache = true)
@@ -447,9 +484,9 @@ public sealed class OneClickInferenceService
         return new NativeCallResult { Success = last?.Success ?? false, Message = last?.Message ?? "沒有可推理的視圖。" };
     }
 
-    private NativeCallResult InferSegmentation(OpenProjectState project, FlowNodeRecord node, string imageId, OneClickPreparedImage prepared, bool writeProbCache)
+    private NativeCallResult InferSegmentation(OpenProjectState project, FlowNodeRecord node, string imageId, OneClickPreparedImage prepared, bool writeProbCache, SegmentationInferConfig? inferOverride = null)
     {
-        var infer = _session.Training.LoadThresholdsOrDefault(project.RootPath, node.Id);
+        var infer = inferOverride ?? _session.Training.LoadThresholdsOrDefault(project.RootPath, node.Id);
         if (prepared.AlignmentActive && prepared.Views.Count == 0)
         {
             int numClasses = Math.Max(2, _session.Segmentations.LoadOrCreate(project, node.Id).Palette.Classes.Count + 1);

@@ -33,7 +33,9 @@ namespace VzAiStudio.Runtime
         Ocr = 5,
         AssemblyCheck = 6,
         UnsupervisedAnomaly = 7,
-        UnsupervisedSegmentation = 8
+        UnsupervisedSegmentation = 8,
+        /// <summary>綜合判定（格式版本 2）。</summary>
+        Judgment = 9
     }
 
     /// <summary>推論執行期一般錯誤。</summary>
@@ -83,6 +85,9 @@ namespace VzAiStudio.Runtime
         public int? CropClassId { get; set; }
         public string SourceStageId { get; set; } = "";
 
+        /// <summary>格式版本 2 的流程階段細節（唯讀）；舊版封裝為 null。</summary>
+        public Pipeline.VzFlowStageSpec? Flow { get; set; }
+
         public VzPipelineStageSpec Clone() => new VzPipelineStageSpec
         {
             Id = Id,
@@ -94,7 +99,8 @@ namespace VzAiStudio.Runtime
             Classes = Classes.Select(c => new VzModelClassSpec { Id = c.Id, Name = c.Name }).ToList(),
             CropClassName = CropClassName,
             CropClassId = CropClassId,
-            SourceStageId = SourceStageId
+            SourceStageId = SourceStageId,
+            Flow = Flow?.Clone()
         };
     }
 
@@ -102,7 +108,12 @@ namespace VzAiStudio.Runtime
     public sealed class VzModelManifest
     {
         public const string FormatId = "vzmodel-pack";
+        /// <summary>舊版（單模組）格式版本。</summary>
         public const int CurrentFormatVersion = 1;
+        /// <summary>整條流程格式版本。</summary>
+        public const int FlowFormatVersion = 2;
+        /// <summary>此 SDK 能讀取的最高格式版本。</summary>
+        public const int MaxSupportedFormatVersion = FlowFormatVersion;
 
         public string Format { get; set; } = FormatId;
         public int FormatVersion { get; set; } = CurrentFormatVersion;
@@ -118,6 +129,13 @@ namespace VzAiStudio.Runtime
         public int TrainInputHeight { get; set; } = 256;
         public List<VzPipelineStageSpec> Stages { get; set; } = new List<VzPipelineStageSpec>();
 
+        /// <summary>整條流程的摘要資訊（格式版本 2）。</summary>
+        public Pipeline.VzFlowSpec? Flow { get; set; }
+
+        /// <summary>是否為整條流程封裝。</summary>
+        [JsonIgnore]
+        public bool IsFlowPackage => FormatVersion >= FlowFormatVersion;
+
         public VzModelManifest Clone() => new VzModelManifest
         {
             Format = Format,
@@ -132,7 +150,8 @@ namespace VzAiStudio.Runtime
             Normalization = (Normalization ?? new VzNormalizationConstants()).Clone(),
             TrainInputWidth = TrainInputWidth,
             TrainInputHeight = TrainInputHeight,
-            Stages = Stages.Select(s => s.Clone()).ToList()
+            Stages = Stages.Select(s => s.Clone()).ToList(),
+            Flow = Flow?.Clone()
         };
     }
 
@@ -183,6 +202,27 @@ namespace VzAiStudio.Runtime
         public int? ClassCount { get; set; }
         public VzNormalizationConstants? Normalization { get; set; }
 
+        /// <summary>
+        /// 整條流程（格式版本 2）各階段的可調參數。裝置、FP16、ROI 以外的全域參數不作用於版本 2，請改這裡。
+        /// </summary>
+        public List<Pipeline.VzFlowStageConfig>? StageConfigs { get; set; }
+
+        /// <summary>版本 2：裁切來源階段找不到任何個體時判 NG（只在沒有綜合判定規則時生效）。</summary>
+        public bool? NgWhenNoInstance { get; set; }
+
+        /// <summary>取得指定階段的可調參數；可用階段識別碼或顯示名稱。</summary>
+        public Pipeline.VzFlowStageConfig GetStageConfig(string stageIdOrName)
+        {
+            var found = (StageConfigs ?? new List<Pipeline.VzFlowStageConfig>()).FirstOrDefault(s =>
+                string.Equals(s.StageId, stageIdOrName, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(s.StageName, stageIdOrName, StringComparison.OrdinalIgnoreCase));
+            return found ?? throw new VzRuntimeException($"找不到階段「{stageIdOrName}」的可調參數。");
+        }
+
+        /// <summary>保留本 SDK 不認得的欄位，回存時不遺失。</summary>
+        [JsonExtensionData]
+        private IDictionary<string, Newtonsoft.Json.Linq.JToken>? Extra { get; set; }
+
         public VzRuntimeConfig Clone() => new VzRuntimeConfig
         {
             DeviceMode = DeviceMode,
@@ -207,7 +247,10 @@ namespace VzAiStudio.Runtime
             Backbone = Backbone,
             InputChannels = InputChannels,
             ClassCount = ClassCount,
-            Normalization = Normalization?.Clone()
+            Normalization = Normalization?.Clone(),
+            StageConfigs = StageConfigs?.Select(s => s.Clone()).ToList(),
+            NgWhenNoInstance = NgWhenNoInstance,
+            Extra = Extra == null ? null : new Dictionary<string, Newtonsoft.Json.Linq.JToken>(Extra)
         };
 
         public void Clamp()
@@ -224,6 +267,8 @@ namespace VzAiStudio.Runtime
             ScoreThreshold = Math.Max(0.01, Math.Min(0.99, ScoreThreshold));
             MinDefectArea = Math.Max(1, MinDefectArea);
             if (Roi == null) Roi = new VzRoiRect();
+            if (StageConfigs != null)
+                foreach (var s in StageConfigs) s?.Clamp();
         }
     }
 
@@ -239,6 +284,25 @@ namespace VzAiStudio.Runtime
         public int Y { get; set; }
         public int Width { get; set; }
         public int Height { get; set; }
+
+        /// <summary>所屬個體索引（<see cref="VzInstanceResult.Index"/>）；不屬於任何個體時為 -1。</summary>
+        public int InstanceIndex { get; set; } = -1;
+
+        /// <summary>產生此缺陷的階段識別碼。</summary>
+        public string StageId { get; set; } = "";
+
+        /// <summary>分數（0～1；分割為區域平均機率）。</summary>
+        public double Score { get; set; }
+
+        /// <summary>面積（原圖像素數），同 <see cref="AreaPixels"/>。</summary>
+        public int Area => AreaPixels;
+
+        /// <summary>原圖座標的軸對齊外框。</summary>
+        public VzRect Rect => new VzRect(X, Y, Width, Height);
+
+        /// <summary>缺陷遮罩；只有 <see cref="VzRunOptions.ReturnMasks"/> 為 true 時才有值。</summary>
+        [JsonIgnore]
+        public VzMask? Mask { get; set; }
     }
 
     /// <summary>單一階段耗時。</summary>
@@ -247,6 +311,10 @@ namespace VzAiStudio.Runtime
         public string StageId { get; set; } = "";
         public string StageName { get; set; } = "";
         public double ElapsedMs { get; set; }
+        /// <summary>階段種類（格式版本 2）。</summary>
+        public string StageKind { get; set; } = "";
+        /// <summary>此階段處理的視圖數量（格式版本 2）。</summary>
+        public int ViewCount { get; set; }
     }
 
     /// <summary>單張影像推論結果。</summary>
@@ -263,6 +331,23 @@ namespace VzAiStudio.Runtime
         public List<VzDefectRegion> Defects { get; set; } = new List<VzDefectRegion>();
         public List<VzStageTiming> StageTimings { get; set; } = new List<VzStageTiming>();
         public string RawNativeJson { get; set; } = "";
+
+        /// <summary>綜合判定輸出的類別名稱（可為自訂名稱）；沒有規則時同 <see cref="Decision"/>。</summary>
+        public string DecisionClass
+        {
+            get => string.IsNullOrEmpty(_decisionClass) ? Decision : _decisionClass;
+            set => _decisionClass = value;
+        }
+        private string _decisionClass = "";
+
+        /// <summary>判定依據的繁中說明。</summary>
+        public string DecisionMessage { get; set; } = "";
+
+        /// <summary>第一段分割找出的個體清單。</summary>
+        public List<VzInstanceResult> Instances { get; set; } = new List<VzInstanceResult>();
+
+        /// <summary>流程中分類模組的結果。</summary>
+        public List<VzClassResult> Classifications { get; set; } = new List<VzClassResult>();
     }
 
     /// <summary>原生裝置探測結果。</summary>
@@ -288,9 +373,44 @@ namespace VzAiStudio.Runtime
         internal static readonly JsonSerializerSettings Settings = new JsonSerializerSettings
         {
             ContractResolver = new CamelCasePropertyNamesContractResolver(),
+            Converters = { new VzJsonBlockConverter(), new StringEnumConverter() },
             Formatting = Formatting.Indented,
             NullValueHandling = NullValueHandling.Ignore,
             MissingMemberHandling = MissingMemberHandling.Ignore
+        };
+
+        private sealed class VzJsonBlockConverter : JsonConverter<Pipeline.VzJsonBlock>
+        {
+            public override void WriteJson(JsonWriter writer, Pipeline.VzJsonBlock? value, JsonSerializer serializer)
+            {
+                if (value == null) { writer.WriteNull(); return; }
+                ParseBlock(value.Json).WriteTo(writer);
+            }
+
+            public override Pipeline.VzJsonBlock? ReadJson(JsonReader reader, Type objectType, Pipeline.VzJsonBlock? existingValue, bool hasExistingValue, JsonSerializer serializer)
+            {
+                if (reader.TokenType == JsonToken.Null) return null;
+                var previous = reader.DateParseHandling;
+                reader.DateParseHandling = DateParseHandling.None;
+                try { return new Pipeline.VzJsonBlock(Newtonsoft.Json.Linq.JToken.ReadFrom(reader).ToString(Formatting.None)); }
+                finally { reader.DateParseHandling = previous; }
+            }
+        }
+
+        private static Newtonsoft.Json.Linq.JToken ParseBlock(string json)
+        {
+            using (var r = new JsonTextReader(new System.IO.StringReader(json)) { DateParseHandling = DateParseHandling.None })
+                return Newtonsoft.Json.Linq.JToken.ReadFrom(r);
+        }
+
+        /// <summary>讀寫與 Core 共用的後處理／判定物件。</summary>
+        internal static readonly JsonSerializerSettings SharedSettings = new JsonSerializerSettings
+        {
+            ContractResolver = new CamelCasePropertyNamesContractResolver(),
+            Converters = { new StringEnumConverter() },
+            NullValueHandling = NullValueHandling.Ignore,
+            MissingMemberHandling = MissingMemberHandling.Ignore,
+            ObjectCreationHandling = ObjectCreationHandling.Replace
         };
 
         internal static string Serialize<T>(T value) => JsonConvert.SerializeObject(value, Settings);

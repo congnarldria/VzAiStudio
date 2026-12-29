@@ -294,6 +294,7 @@ public sealed class DetectionOperationResult
 }
 
 /// <summary>把分割 LabelClass 對應到檢測類別顯示。</summary>
+#if !VZ_SHARED_RUNTIME // 以下只在工作站使用，產線 SDK 不編入
 public static class DetectionPaletteConvert
 {
     public static LabelPalette ToSegmentationPalette(DetectionPalette palette)
@@ -319,3 +320,4 @@ public static class DetectionPaletteConvert
         return dest;
     }
 }
+#endif

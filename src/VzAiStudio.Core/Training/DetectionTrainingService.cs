@@ -153,31 +153,10 @@ public sealed class DetectionTrainingService
         }
     }
 
-    public NativeCallResult InferImage(
-        OpenProjectState project,
-        string nodeId,
-        string imageId,
-        byte[] image,
-        int width,
-        int height,
-        int channels,
-        DetectionInferConfig infer,
-        DetectionTrainConfig? hint = null)
+    /// <summary>組出送給原生引擎的推理設定；工作站推理與流程匯出共用。</summary>
+    internal static string BuildInferConfigJson(string projectRoot, string nodeId, string weights, DetectionInferConfig infer, DetectionTrainConfig? hint, ComputeDeviceDecision device)
     {
-        RequireNode(project, nodeId);
-        infer.Clamp();
-        var weights = BestCheckpointStore.ResolveInferWeights(NodeDir(project.RootPath, nodeId), StudioFormat.DetectionWeightsFileName);
-        if (!File.Exists(weights))
-            return new NativeCallResult { Success = false, Message = "尚未訓練檢測模型，無法推理。" };
-        var ready = _native.EnsureReadyForCompute();
-        if (!ready.Success)
-            return ready;
-        var probe = _native.Probe();
-        var device = HardwareRuntime.ResolveInfer(infer.DeviceMode, probe.CudaAvailable, infer.UseFp16, infer.CpuThreads);
-        if (!device.Success)
-            return new NativeCallResult { Success = false, Message = device.Message };
-
-        var metaPath = Path.Combine(NodeDir(project.RootPath, nodeId), StudioFormat.ModelMetaFileName);
+        var metaPath = Path.Combine(NodeDir(projectRoot, nodeId), StudioFormat.ModelMetaFileName);
         int numClasses = 1, iw = 256, ih = 256;
         string arch = "Simple";
         string speedPreset = "balanced";
@@ -221,6 +200,34 @@ public sealed class DetectionTrainingService
               "scoreFloor": 0.05
             }
             """;
+        return cfg;
+    }
+
+    public NativeCallResult InferImage(
+        OpenProjectState project,
+        string nodeId,
+        string imageId,
+        byte[] image,
+        int width,
+        int height,
+        int channels,
+        DetectionInferConfig infer,
+        DetectionTrainConfig? hint = null)
+    {
+        RequireNode(project, nodeId);
+        infer.Clamp();
+        var weights = BestCheckpointStore.ResolveInferWeights(NodeDir(project.RootPath, nodeId), StudioFormat.DetectionWeightsFileName);
+        if (!File.Exists(weights))
+            return new NativeCallResult { Success = false, Message = "尚未訓練檢測模型，無法推理。" };
+        var ready = _native.EnsureReadyForCompute();
+        if (!ready.Success)
+            return ready;
+        var probe = _native.Probe();
+        var device = HardwareRuntime.ResolveInfer(infer.DeviceMode, probe.CudaAvailable, infer.UseFp16, infer.CpuThreads);
+        if (!device.Success)
+            return new NativeCallResult { Success = false, Message = device.Message };
+
+        var cfg = BuildInferConfigJson(project.RootPath, nodeId, weights, infer, hint, device);
         var call = _native.InferDetection(cfg, image, width, height, channels);
         if (!call.Success)
             return call;

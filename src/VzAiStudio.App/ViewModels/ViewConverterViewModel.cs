@@ -119,6 +119,7 @@ public sealed partial class ViewConverterViewModel : ViewModelBase
             SelectedImage = Images[0];
         LoadPanelFromDocument();
         LoadAlignSettingsFromDocument();
+        BindDynamicCrop();
         BindRoiTemplateCommands();
     }
 

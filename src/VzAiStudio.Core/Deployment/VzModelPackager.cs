@@ -233,7 +233,12 @@ public static class VzModelPackager
 
     internal static VzModelManifest ReadManifest(ZipArchive zip)
     {
-        var manifest = VzModelJson.Deserialize<VzModelManifest>(ReadEntryText(zip, ManifestFileName), "manifest.json");
+    string manifestText = ReadEntryText(zip, ManifestFileName);
+        // 整條流程封裝的階段結構不同，舊版單模組載入器明確拒絕，避免誤跑或回存時遺失欄位。
+        int version = VzFlowModelExporter.PeekFormatVersion(manifestText);
+        if (version > FormatVersion)
+            throw new VzModelException($"此 .vzmodel 為整條流程格式（版本 {version}），請改用 VzAiStudio.Runtime 的 VzModelSession.Open 載入並以 Run 執行。");
+        var manifest = VzModelJson.Deserialize<VzModelManifest>(manifestText, "manifest.json");
         if (!string.Equals(manifest.Format, FormatId, StringComparison.OrdinalIgnoreCase))
             throw new VzModelException($"manifest.json 格式識別不正確，預期 {FormatId}。");
         if (manifest.FormatVersion <= 0)

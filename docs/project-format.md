@@ -230,6 +230,8 @@ ProjectA/
 
 各視圖欄位：`viewId`、`transformGroupId`、中心 `cx`／`cy`、`width`、`height`、`angleDeg`、`erodeDilate`、來源 `Default / Manual / Split / AutoTile / Merged`、`viewTagIds`。
 
+- `dynamicCrop`：依上游結果動態裁切。欄位 `enabled`（省略＝自動）、`padding`、`enableRotation`、`minComponentArea`、`maxComponents`、`fixedWidth`、`fixedHeight`、`classId`。產生的視圖來源為 `DynamicCrop`。
+
 舊專案若沒有 `views/` 目錄，開啟時不報錯；第一次載入該視圖轉換器時，會為每張影像自動產生覆蓋整張圖的預設視圖。
 
 刪除流程中的視圖轉換器節點時，對應檔會移到 `temp/deleted-views/`。若復原刪除，檔案會還原。

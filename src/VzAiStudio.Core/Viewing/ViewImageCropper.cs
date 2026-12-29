@@ -46,6 +46,10 @@ public static class ViewImageCropper
         var (effW, effH) = ViewGeometry.EffectiveSize(view);
         int outW = Math.Clamp((int)Math.Round(effW), 1, MaxOutputSide);
         int outH = Math.Clamp((int)Math.Round(effH), 1, MaxOutputSide);
+        // 動態裁切視圖直接使用與產線 SDK 相同的取樣。
+        if (view.Source == ViewSourceKind.DynamicCrop && channels is 1 or 3)
+            return (DynamicCropResolver.Extract(source, srcWidth, srcHeight, channels, view), outW, outH);
+
         var dst = new byte[outW * outH * channels];
 
         double rad = ViewGeometry.DegToRad(view.AngleDeg);

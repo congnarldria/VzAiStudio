@@ -736,7 +736,7 @@
                             </Grid>
                         </Button>
                         <Button x:Name="RightExportIconButton" Style="{StaticResource SegTopIconButtonStyle}" Click="OnExportVzModelClick"
-                                ToolTip="匯出 — 將此分割節點的模型與推論設定匯出為產線 .vzmodel（背景執行，可隨時停止）">
+                                ToolTip="匯出 — 將整條流程的模型、視圖轉換與判定規則匯出為單一 .vzmodel（背景執行，可隨時停止）">
                             <Grid Width="18" Height="18">
                                 <Path Style="{StaticResource SegIconPath}" Data="M3,10 V15.5 H15 V10" />
                                 <Path Style="{StaticResource SegIconPath}" Data="M9,12 V2.5 M6,5.5 L9,2.5 L12,5.5" />
@@ -1204,7 +1204,7 @@
                                 <Button x:Name="EmbeddedTestSingleButton" Content="測試單張" Style="{StaticResource SubtleButtonStyle}" Command="{Binding RefreshPostResultCommand}" Margin="0,0,6,4" />
                                 <Button x:Name="EmbeddedEvaluateButton" Content="評估指標" Style="{StaticResource SubtleButtonStyle}" Command="{Binding EvaluateCommand}" Margin="0,0,6,4" />
                                 <Button Content="保存推論為標注" Style="{StaticResource SubtleButtonStyle}" Command="{Binding SaveAsLabelCommand}" Margin="0,0,6,4" />
-                                <Button x:Name="EmbeddedExportVzModelButton" Content="匯出 .vzmodel" Style="{StaticResource SubtleButtonStyle}" Click="OnExportVzModelClick" Margin="0,0,0,4" />
+                                <Button x:Name="EmbeddedExportVzModelButton" Content="匯出 .vzmodel" ToolTip="將整條流程匯出為單一 .vzmodel" Style="{StaticResource SubtleButtonStyle}" Click="OnExportVzModelClick" Margin="0,0,0,4" />
                             </WrapPanel>
 
                             <Border Background="{StaticResource BgCanvasBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="4" Padding="6" Margin="0,0,0,8">

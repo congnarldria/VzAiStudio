@@ -8,6 +8,89 @@ CPU 是一等公民：沒有 NVIDIA 顯卡、也沒有 `nvcuda.dll` 的電腦，
 
 本階段不提供 LabVIEW 介面。
 
+## 0. 整條流程一次呼叫（VzAiStudio.Runtime，.NET Framework 4.7.2／.NET 10）
+
+在 VzAiStudio 按「模型匯出 → 匯出整條流程 .vzmodel」，所有 AI 模組的權重、視圖轉換設定與綜合判定規則會打包成一個檔案。產線端引用 `VzAiStudio.Runtime.dll` 與 `Newtonsoft.Json.dll`，並把 `VzAiStudio.Native.dll` 和 LibTorch 相依檔放在 exe 旁。
+
+### 呼叫方式
+
+```csharp
+using VzAiStudio.Runtime;
+
+// VzInspectionResult Run(VzCameraImage image, VzRunOptions? options = null)
+using (var session = VzModelSession.Open(@"D:\models\screw.vzmodel")) // Auto：沒有 GPU 或 nvcuda.dll 時自動改用 CPU FP32
+{
+    session.Warmup();
+    var image = new VzCameraImage(width, height, channels, pixels, stride); // 1ch 灰階或 3ch RGB；stride 含 BMP 補位
+    VzInspectionResult r = session.Run(image);
+
+    Console.WriteLine($"{r.Decision} {r.DecisionMessage} {r.TotalElapsedMs:F1} ms");
+    foreach (VzInstanceResult part in r.Instances)
+        Console.WriteLine($"個體 {part.Index}: ({part.Rect.X},{part.Rect.Y},{part.Rect.Width},{part.Rect.Height}) 面積 {part.Area} 分數 {part.Score:F2}");
+    foreach (VzDefectRegion d in r.Defects)
+        Console.WriteLine($"個體 {d.InstanceIndex} 的缺陷 {d.ClassName}: {d.Rect} 面積 {d.Area} 分數 {d.Score:F2}");
+    foreach (VzStageTiming t in r.StageTimings)
+        Console.WriteLine($"{t.StageName}: {t.ElapsedMs:F1} ms");
+
+    // 需要遮罩或可取消時：
+    // session.Run(image, new VzRunOptions { ReturnMasks = true, CancellationToken = cts.Token });
+}
+```
+
+- 所有矩形都是**原圖座標**的軸對齊矩形 `(X, Y, Width, Height)`，X、Y 是左上角。
+- `Instances`：被下游動態裁切的上游結果（以及定位、OCR、裝配檢查的結果）。`Rect` 不含餘量，`CropRect` 是實際裁切範圍。
+- `Defects`：其餘分割、檢測結果。`InstanceIndex` 指向所屬個體，沒有時為 -1。分類結果在 `Classifications`。
+- 有綜合判定規則時照規則判定；`DecisionClass` 是規則輸出的類別名，名稱以 OK 開頭或為「良品」「合格」時 `IsOk = true`。沒有規則時，有任何缺陷即 NG；動態裁切找不到個體也是 NG（可設 `NgWhenNoInstance = false` 關閉）。
+
+### 修改參數
+
+```csharp
+session.UpdateRuntimeConfig(cfg =>
+{
+    cfg.GetStageConfig("分割 2").MinArea = 30;          // 用階段名稱或 Id
+    cfg.GetStageConfig("視圖轉換 2").CropPadding = 16;
+    cfg.GetStageConfig("視圖轉換 2").EnableRotationDeskew = true;
+});
+session.SaveRuntimeConfig();
+```
+
+可調欄位在 `runtime_config.json` 的 `stageConfigs`：`inputWidth/inputHeight`、`batchSize`、`pixelThreshold`、`regionThreshold`、`minArea`、`confidenceThreshold`、`advanced`（其餘後處理）、`cropPadding`、`enableRotationDeskew`、`minComponentArea`、`largestComponentOnly`、`maxComponents`、`fixedCropWidth/fixedCropHeight`、`judgmentRules`。全域只有 `deviceMode`、`enableFp16`、`roi`、`ngWhenNoInstance` 有效，舊的全域 `scoreThreshold` 等不作用。manifest 中的結構唯讀。
+
+### 封裝格式（版本 2）
+
+```
+screw.vzmodel (zip)
+├─ manifest.json          唯讀結構
+├─ runtime_config.json    可調參數
+└─ weights/stage1_model.vzseg.pt、stage2_model.vzseg.pt …
+```
+
+```json
+{
+  "format": "vzmodel-pack", "formatVersion": 2,
+  "flow": { "projectName": "螺絲檢測", "endpoints": ["judge"], "decisionMode": "Judgment" },
+  "stages": [
+    { "id": "seg1", "kind": "Segmentation", "name": "分割", "weightsFile": "stage1_model.vzseg.pt",
+      "classes": [{ "id": 1, "name": "螺絲" }],
+      "flow": { "typeId": "segment", "inputStageId": "", "role": "Instance", "architecture": "SmallDefect", "classCount": 2 } },
+    { "id": "vc2", "kind": "CropView", "name": "視圖轉換 2",
+      "flow": { "typeId": "view-converter", "inputStageId": "seg1", "crop": { "mode": "Components", "classIds": [] } } },
+    { "id": "seg2", "kind": "Segmentation", "name": "分割 2", "weightsFile": "stage2_model.vzseg.pt",
+      "flow": { "typeId": "segment", "inputStageId": "vc2", "role": "Defect" } },
+    { "id": "judge", "kind": "Judgment", "name": "綜合判定", "flow": { "typeId": "integration" } }
+  ]
+}
+```
+（節錄）`crop.mode` 為 `PassThrough`、`Fixed` 或 `Components`。舊的版本 1 封裝仍可用同一個 `Open` 載入，`Run` 會轉給原本的 `Inspect`。本章之後的 `VzAiStudio.Core.Deployment.VzModelRuntime` 只讀版本 1。
+
+### 動態裁切與限制
+
+在視圖轉換的「動態裁切」分頁設定。分割後面接另一個分割、且沒有套用自訂視圖時會自動啟用；其他組合需手動勾選。工作站與 SDK 共用 `VzCropPlanner` 與同一份後處理、判定原始碼。工作站顯示時會先把各裁切的機率圖合併回原圖，裁切範圍重疊時結果可能與 SDK 逐一裁切計算略有差異。
+
+不支援匯出：EL、VLM、幾何匹配、傳統視覺工具、定位對齊、C# 腳本判定。
+
+完整範例：`samples/VzAiStudio.FlowSample`。量測速度：`VzAiStudio.FlowSample.exe model.vzmodel img.bmp cuda 100`，或 `VzAiStudio.RuntimeBench.exe --flow`。
+
 ## 1. 引用 SDK
 
 建議直接參考獨立類別庫 `src/VzAiStudio.Sdk/VzAiStudio.Sdk.csproj`（`net10.0`，只依賴 `VzAiStudio.Core`，不依賴 WPF）。產線控制台、Windows 服務或測試專案都可以引用。

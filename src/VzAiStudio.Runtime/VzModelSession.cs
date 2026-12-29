@@ -29,6 +29,10 @@ namespace VzAiStudio.Runtime
         private string _deviceStatusMessage;
         private int _cpuIntraThreads;
         private bool _disposed;
+        private string _manifestText = "";
+        private volatile Pipeline.VzFlowEngine? _engine;
+        private Pipeline.IVzInferenceBackend? _backend;
+        private int _engineThreads;
 
         private VzModelSession(
             string modelPath,
@@ -88,7 +92,9 @@ namespace VzAiStudio.Runtime
             string vzModelPath,
             VzDeviceMode? overrideDevice = null,
             bool? overrideFp16 = null,
-            int cpuIntraThreads = 1)
+            int cpuIntraThreads = 1) => OpenCore(vzModelPath, overrideDevice, overrideFp16, cpuIntraThreads, null);
+
+        internal static VzModelSession OpenCore(string vzModelPath, VzDeviceMode? overrideDevice, bool? overrideFp16, int cpuIntraThreads, Pipeline.IVzInferenceBackend? backend)
         {
             if (string.IsNullOrWhiteSpace(vzModelPath) || !File.Exists(vzModelPath))
                 throw new VzRuntimeException($"找不到 .vzmodel 檔案：{vzModelPath}");
@@ -99,6 +105,7 @@ namespace VzAiStudio.Runtime
                 VzModelManifest manifest;
                 VzRuntimeConfig config;
                 var weightPaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                string manifestText;
 
                 using (var fs = File.OpenRead(vzModelPath))
                 using (var zip = new ZipArchive(fs, ZipArchiveMode.Read))
@@ -108,7 +115,15 @@ namespace VzAiStudio.Runtime
                     var configEntry = FindEntry(zip, RuntimeConfigFileName)
                         ?? throw new VzRuntimeException(".vzmodel 缺少 runtime_config.json，檔案不完整。");
 
-                    manifest = VzRuntimeJson.Deserialize<VzModelManifest>(ReadEntryText(manifestEntry), ManifestFileName);
+                    manifestText = ReadEntryText(manifestEntry);
+                    // 先檢查版本，較新的格式才不會變成難以理解的反序列化錯誤。
+                    int version;
+                    try { version = JObject.Parse(manifestText).GetValue("formatVersion", StringComparison.OrdinalIgnoreCase)?.Value<int>() ?? 1; }
+                    catch (Exception ex) when (ex is Newtonsoft.Json.JsonException || ex is FormatException || ex is InvalidCastException || ex is ArgumentException)
+                    { throw new VzRuntimeException("manifest.json 格式錯誤：" + ex.Message, ex); }
+                    if (version < 1 || version > VzModelManifest.MaxSupportedFormatVersion)
+                        throw new VzRuntimeException($".vzmodel 格式版本 {version} 不受支援（最高支援 {VzModelManifest.MaxSupportedFormatVersion}），請更新 VzAiStudio.Runtime。");
+                    manifest = VzRuntimeJson.Deserialize<VzModelManifest>(manifestText, ManifestFileName);
                     config = VzRuntimeJson.Deserialize<VzRuntimeConfig>(ReadEntryText(configEntry), RuntimeConfigFileName);
 
                     if (!string.Equals(manifest.Format, VzModelManifest.FormatId, StringComparison.OrdinalIgnoreCase))
@@ -142,8 +157,8 @@ namespace VzAiStudio.Runtime
                 if (overrideFp16.HasValue)
                     config.EnableFp16 = overrideFp16.Value;
 
-                var (resolved, fp16, statusMsg) = ResolveDevice(config);
-                return new VzModelSession(
+                var (resolved, fp16, statusMsg) = backend != null ? (VzDeviceMode.Cpu, false, "測試後端（CPU）。") : ResolveDevice(config);
+                var session = new VzModelSession(
                     Path.GetFullPath(vzModelPath),
                     extractDir,
                     weightPaths,
@@ -153,6 +168,14 @@ namespace VzAiStudio.Runtime
                     fp16,
                     statusMsg,
                     Math.Max(0, Math.Min(256, cpuIntraThreads)));
+                session._manifestText = manifestText;
+                session._backend = backend;
+                if (manifest.IsFlowPackage)
+                {
+                    session._engine = session.CreateEngine(config, resolved, fp16);
+                    session._engineThreads = session._cpuIntraThreads;
+                }
+                return session;
             }
             catch
             {
@@ -173,7 +196,9 @@ namespace VzAiStudio.Runtime
                 edit(draft);
                 ValidateReadOnlyFields(_manifest, draft);
                 draft.Clamp();
-                var (resolved, fp16, statusMsg) = ResolveDevice(draft);
+                var (resolved, fp16, statusMsg) = _backend != null ? (VzDeviceMode.Cpu, false, _deviceStatusMessage) : ResolveDevice(draft);
+                // 先驗證並建好新計畫，失敗時保留原設定。
+                if (_manifest.IsFlowPackage) { _engine = CreateEngine(draft, resolved, fp16); _engineThreads = _cpuIntraThreads; }
                 _runtimeConfig = draft;
                 _resolvedDevice = resolved;
                 _usedFp16 = fp16;
@@ -204,7 +229,7 @@ namespace VzAiStudio.Runtime
                 using (var fs = File.Create(tempZip))
                 using (var zip = new ZipArchive(fs, ZipArchiveMode.Create))
                 {
-                    WriteTextEntry(zip, ManifestFileName, VzRuntimeJson.Serialize(_manifest));
+                    WriteTextEntry(zip, ManifestFileName, _manifest.IsFlowPackage ? _manifestText : VzRuntimeJson.Serialize(_manifest));
                     WriteTextEntry(zip, RuntimeConfigFileName, VzRuntimeJson.Serialize(snapshot));
                     foreach (var kv in weightsBytes.OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase))
                     {
@@ -230,6 +255,12 @@ namespace VzAiStudio.Runtime
         {
             ThrowIfDisposed();
             int count = Math.Max(1, iterations);
+            var engine = GetEngine();
+            if (engine != null)
+            {
+                for (int i = 0; i < count; i++) engine.Warmup(_cpuIntraThreads);
+                return;
+            }
             VzRuntimeConfig cfg = RuntimeConfig;
             var stage = ResolvePrimaryStage();
             int channels = stage.InputChannels > 0 ? stage.InputChannels : Math.Max(1, _manifest.InputChannels);
@@ -240,11 +271,53 @@ namespace VzAiStudio.Runtime
                 Inspect(dummy);
         }
 
+        private Pipeline.VzFlowEngine CreateEngine(VzRuntimeConfig cfg, VzDeviceMode device, bool fp16)
+        {
+            foreach (var s in _manifest.Stages ?? new List<VzPipelineStageSpec>())
+                if (s != null && string.IsNullOrWhiteSpace(s.Name)) s.Name = s.Id;
+            return new Pipeline.VzFlowEngine(_manifest, cfg, _weightPaths, device, fp16, _cpuIntraThreads, _backend ?? Pipeline.VzNativeBackend.Instance);
+        }
+
+        private Pipeline.VzFlowEngine? GetEngine()
+        {
+            var e = _engine;
+            if (e == null || _engineThreads == _cpuIntraThreads) return e;
+            lock (_configGate)
+            {
+                _engineThreads = _cpuIntraThreads;
+                return _engine = CreateEngine(_runtimeConfig, _resolvedDevice, _usedFp16);
+            }
+        }
+
+        /// <summary>是否為整條流程封裝（格式版本 2）。</summary>
+        public bool IsFlowPackage => _manifest.IsFlowPackage;
+
+        /// <summary>
+        /// 呼叫一次即執行完整條流程（例如 分割找個體 → 逐一裁切 → 分割找缺陷 → 判定）。
+        /// 所有矩形皆為原圖座標。舊版單模組封裝會沿用 <see cref="Inspect"/>。
+        /// </summary>
+        /// <param name="image">相機影像。</param>
+        /// <param name="options">可選擇回傳遮罩或提供取消權杖；可為 null。</param>
+        public VzInspectionResult Run(VzCameraImage image, VzRunOptions? options = null)
+        {
+            ThrowIfDisposed();
+            if (image == null) throw new ArgumentNullException(nameof(image));
+            options?.CancellationToken.ThrowIfCancellationRequested();
+            var engine = GetEngine();
+            if (engine == null) return Inspect(image);
+            VzDeviceMode device; bool fp16; string status;
+            lock (_configGate) { engine = _engine!; device = _resolvedDevice; fp16 = _usedFp16; status = _deviceStatusMessage; }
+            var r = engine.Run(image, options, _cpuIntraThreads);
+            r.ResolvedDevice = device; r.UsedFp16 = fp16; r.DeviceStatusMessage = status;
+            return r;
+        }
+
         /// <summary>單張影像無鎖推論。</summary>
         public VzInspectionResult Inspect(VzCameraImage image)
         {
             ThrowIfDisposed();
             if (image == null) throw new ArgumentNullException(nameof(image));
+            if (_engine != null) return Run(image);
             var results = InspectBatch(new[] { image });
             return results[0];
         }
@@ -259,6 +332,13 @@ namespace VzAiStudio.Runtime
             ThrowIfDisposed();
             if (images == null) throw new ArgumentNullException(nameof(images));
             if (images.Count == 0) return Array.Empty<VzInspectionResult>();
+            if (_engine != null)
+            {
+                var flowResults = new VzInspectionResult[images.Count];
+                for (int i = 0; i < flowResults.Length; i++)
+                    flowResults[i] = Run(images[i] ?? throw new VzRuntimeException($"批次中第 {i} 張影像為 null。"));
+                return flowResults;
+            }
 
             VzRuntimeConfig cfg;
             VzDeviceMode resolvedDevice;
@@ -640,7 +720,7 @@ namespace VzAiStudio.Runtime
         }
 
         /// <summary>把原生 JSON 中的 NaN／Infinity 換成 0，避免 Newtonsoft 解析失敗。</summary>
-        private static string SanitizeNativeJson(string rawJson)
+        internal static string SanitizeNativeJson(string rawJson)
         {
             if (string.IsNullOrEmpty(rawJson))
                 return "{}";

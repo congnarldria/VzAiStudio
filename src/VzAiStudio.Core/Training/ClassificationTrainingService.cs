@@ -151,36 +151,15 @@ public sealed class ClassificationTrainingService
         }
     }
 
-    public NativeCallResult InferImage(
-        OpenProjectState project,
-        string nodeId,
-        string imageId,
-        byte[] image,
-        int width,
-        int height,
-        int channels,
-        ClassificationInferConfig infer,
-        ClassificationTrainConfig? hint = null)
+    /// <summary>組出送給原生引擎的推理設定；工作站推理與流程匯出共用。</summary>
+    internal static string BuildInferConfigJson(string projectRoot, string nodeId, string weights, ClassificationInferConfig infer, ClassificationTrainConfig? hint, ComputeDeviceDecision device)
     {
-        RequireNode(project, nodeId);
-        infer.Clamp();
-        var weights = BestCheckpointStore.ResolveInferWeights(NodeDir(project.RootPath, nodeId), StudioFormat.ClassificationWeightsFileName);
-        if (!File.Exists(weights))
-            return new NativeCallResult { Success = false, Message = "尚未訓練分類模型，無法推理。" };
-        var ready = _native.EnsureReadyForCompute();
-        if (!ready.Success)
-            return ready;
-        var probe = _native.Probe();
-        var device = HardwareRuntime.ResolveInfer(infer.DeviceMode, probe.CudaAvailable, infer.UseFp16, infer.CpuThreads);
-        if (!device.Success)
-            return new NativeCallResult { Success = false, Message = device.Message };
-
         int numClasses = 2, iw = 128, ih = 128;
         string arch = "Fast";
         // 通道模式與小目標偵測以訓練寫入的 model-meta.json 為準；一鍵推理、工廠模式與 SDK 不會傳入訓練設定 hint。
         bool gray = hint?.ChannelMode == ChannelMode.Grayscale;
         bool detectSmall = hint?.DetectSmallObjects == true;
-        var metaPath = Path.Combine(NodeDir(project.RootPath, nodeId), StudioFormat.ModelMetaFileName);
+        var metaPath = Path.Combine(NodeDir(projectRoot, nodeId), StudioFormat.ModelMetaFileName);
         if (File.Exists(metaPath))
         {
             using var doc = JsonDocument.Parse(File.ReadAllText(metaPath));
@@ -211,6 +190,34 @@ public sealed class ClassificationTrainingService
               "detectSmallObjects": {{(detectSmall ? "true" : "false")}}
             }
             """;
+        return cfg;
+    }
+
+    public NativeCallResult InferImage(
+        OpenProjectState project,
+        string nodeId,
+        string imageId,
+        byte[] image,
+        int width,
+        int height,
+        int channels,
+        ClassificationInferConfig infer,
+        ClassificationTrainConfig? hint = null)
+    {
+        RequireNode(project, nodeId);
+        infer.Clamp();
+        var weights = BestCheckpointStore.ResolveInferWeights(NodeDir(project.RootPath, nodeId), StudioFormat.ClassificationWeightsFileName);
+        if (!File.Exists(weights))
+            return new NativeCallResult { Success = false, Message = "尚未訓練分類模型，無法推理。" };
+        var ready = _native.EnsureReadyForCompute();
+        if (!ready.Success)
+            return ready;
+        var probe = _native.Probe();
+        var device = HardwareRuntime.ResolveInfer(infer.DeviceMode, probe.CudaAvailable, infer.UseFp16, infer.CpuThreads);
+        if (!device.Success)
+            return new NativeCallResult { Success = false, Message = device.Message };
+
+        var cfg = BuildInferConfigJson(project.RootPath, nodeId, weights, infer, hint, device);
         var cam = new float[width * height];
         var call = _native.InferClassification(cfg, image, width, height, channels, cam);
         if (!call.Success)

@@ -1265,7 +1265,7 @@ public sealed class SegmentationTrainingService
         _ => ""
     };
 
-    private static string BuildInferJson(
+    internal static string BuildInferJson(
         ModelMetaDocument meta,
         string weights,
         SegmentationInferConfig infer,

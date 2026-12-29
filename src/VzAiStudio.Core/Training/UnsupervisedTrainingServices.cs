@@ -156,26 +156,15 @@ public sealed class UnsupervisedSegTrainingService
         }
     }
 
-    public NativeCallResult InferImage(OpenProjectState project, string nodeId, string imageId, byte[] image, int width, int height, int channels, UnsupervisedSegInferConfig infer, UnsupervisedSegTrainConfig? hint = null)
+    /// <summary>組出送給原生引擎的推理設定；工作站推理與流程匯出共用。</summary>
+    internal static string BuildInferConfigJson(string projectRoot, string nodeId, string weights, UnsupervisedSegInferConfig infer, UnsupervisedSegTrainConfig? hint, ComputeDeviceDecision device)
     {
-        RequireNode(project, nodeId, TypeId, "非監督分割");
-        infer.Clamp();
-        var weights = BestCheckpointStore.ResolveInferWeights(NodeDir(project.RootPath, nodeId), StudioFormat.UnsuperSegWeightsFileName);
-        if (!File.Exists(weights))
-            return new NativeCallResult { Success = false, Message = "尚未訓練非監督分割模型，無法推理。" };
-        var ready = _native.EnsureReadyForCompute();
-        if (!ready.Success) return ready;
-        var probe = _native.Probe();
-        var device = HardwareRuntime.ResolveInfer(infer.DeviceMode, probe.CudaAvailable, false, infer.CpuThreads);
-        if (!device.Success)
-            return new NativeCallResult { Success = false, Message = device.Message };
-
         int iw = hint?.InputWidth ?? 128, ih = hint?.InputHeight ?? 128;
         string arch = hint?.ResolveNativeArchitecture() ?? "Simple";
         string chMode = hint?.ChannelMode == ChannelMode.Grayscale ? "Gray" : "Color";
         bool logic = infer.LogicDefect || hint?.LogicDefect == true;
         int precision = hint?.MaxPrecision ?? 1;
-        var metaPath = Path.Combine(NodeDir(project.RootPath, nodeId), StudioFormat.ModelMetaFileName);
+        var metaPath = Path.Combine(NodeDir(projectRoot, nodeId), StudioFormat.ModelMetaFileName);
         if (File.Exists(metaPath))
         {
             using var doc = JsonDocument.Parse(File.ReadAllText(metaPath));
@@ -201,6 +190,24 @@ public sealed class UnsupervisedSegTrainingService
               "cpuThreads": {{device.CpuThreads}}
             }
             """;
+        return cfg;
+    }
+
+    public NativeCallResult InferImage(OpenProjectState project, string nodeId, string imageId, byte[] image, int width, int height, int channels, UnsupervisedSegInferConfig infer, UnsupervisedSegTrainConfig? hint = null)
+    {
+        RequireNode(project, nodeId, TypeId, "非監督分割");
+        infer.Clamp();
+        var weights = BestCheckpointStore.ResolveInferWeights(NodeDir(project.RootPath, nodeId), StudioFormat.UnsuperSegWeightsFileName);
+        if (!File.Exists(weights))
+            return new NativeCallResult { Success = false, Message = "尚未訓練非監督分割模型，無法推理。" };
+        var ready = _native.EnsureReadyForCompute();
+        if (!ready.Success) return ready;
+        var probe = _native.Probe();
+        var device = HardwareRuntime.ResolveInfer(infer.DeviceMode, probe.CudaAvailable, false, infer.CpuThreads);
+        if (!device.Success)
+            return new NativeCallResult { Success = false, Message = device.Message };
+
+        var cfg = BuildInferConfigJson(project.RootPath, nodeId, weights, infer, hint, device);
         var scores = new float[width * height];
         var call = _native.InferUnsuperSeg(cfg, image, width, height, channels, scores);
         if (!call.Success) return call;
@@ -520,23 +527,13 @@ public sealed class UnsupervisedClsTrainingService
         }
     }
 
-    public NativeCallResult InferImage(OpenProjectState project, string nodeId, string imageId, byte[] image, int width, int height, int channels, UnsupervisedClsInferConfig infer, UnsupervisedClsTrainConfig? hint = null)
+    /// <summary>組出送給原生引擎的推理設定；工作站推理與流程匯出共用。</summary>
+    internal static string BuildInferConfigJson(string projectRoot, string nodeId, string weights, UnsupervisedClsInferConfig infer, UnsupervisedClsTrainConfig? hint, ComputeDeviceDecision device)
     {
-        UnsupervisedSegTrainingService.RequireNode(project, nodeId, TypeId, "非監督分類");
-        infer.Clamp();
-        var weights = BestCheckpointStore.ResolveInferWeights(NodeDir(project.RootPath, nodeId), StudioFormat.UnsuperClsWeightsFileName);
-        if (!File.Exists(weights))
-            return new NativeCallResult { Success = false, Message = "尚未訓練非監督分類模型，無法推理。" };
-        var ready = _native.EnsureReadyForCompute();
-        if (!ready.Success) return ready;
-        var probe = _native.Probe();
-        var device = HardwareRuntime.ResolveInfer(infer.DeviceMode, probe.CudaAvailable, false, infer.CpuThreads);
-        if (!device.Success)
-            return new NativeCallResult { Success = false, Message = device.Message };
         int iw = hint?.InputWidth ?? 128, ih = hint?.InputHeight ?? 128;
         string arch = hint?.Architecture.ToString() ?? "Simple";
         // 架構與輸入尺寸以訓練寫入的 model-meta.json 為準；Complex 架構的通道數與 Simple 不同，錯配會導致載入權重失敗。
-        var metaPath = Path.Combine(NodeDir(project.RootPath, nodeId), StudioFormat.ModelMetaFileName);
+        var metaPath = Path.Combine(NodeDir(projectRoot, nodeId), StudioFormat.ModelMetaFileName);
         if (File.Exists(metaPath))
         {
             using var metaDoc = JsonDocument.Parse(File.ReadAllText(metaPath));
@@ -557,9 +554,26 @@ public sealed class UnsupervisedClsTrainingService
               "defectRadius": {{infer.DefectRadius.ToString(System.Globalization.CultureInfo.InvariantCulture)}},
               "deviceMode": "{{UnsupervisedSegTrainingService.DeviceModeName(infer.DeviceMode)}}",
               "cpuThreads": {{device.CpuThreads}},
-              "centerPath": "{{UnsupervisedSegTrainingService.Escape(Path.Combine(NodeDir(project.RootPath, nodeId), "latent-center.json"))}}"
+              "centerPath": "{{UnsupervisedSegTrainingService.Escape(Path.Combine(NodeDir(projectRoot, nodeId), "latent-center.json"))}}"
             }
             """;
+        return cfg;
+    }
+
+    public NativeCallResult InferImage(OpenProjectState project, string nodeId, string imageId, byte[] image, int width, int height, int channels, UnsupervisedClsInferConfig infer, UnsupervisedClsTrainConfig? hint = null)
+    {
+        UnsupervisedSegTrainingService.RequireNode(project, nodeId, TypeId, "非監督分類");
+        infer.Clamp();
+        var weights = BestCheckpointStore.ResolveInferWeights(NodeDir(project.RootPath, nodeId), StudioFormat.UnsuperClsWeightsFileName);
+        if (!File.Exists(weights))
+            return new NativeCallResult { Success = false, Message = "尚未訓練非監督分類模型，無法推理。" };
+        var ready = _native.EnsureReadyForCompute();
+        if (!ready.Success) return ready;
+        var probe = _native.Probe();
+        var device = HardwareRuntime.ResolveInfer(infer.DeviceMode, probe.CudaAvailable, false, infer.CpuThreads);
+        if (!device.Success)
+            return new NativeCallResult { Success = false, Message = device.Message };
+        var cfg = BuildInferConfigJson(project.RootPath, nodeId, weights, infer, hint, device);
         var heat = new float[width * height];
         var call = _native.InferUnsuperCls(cfg, image, width, height, channels, heat);
         if (!call.Success) return call;

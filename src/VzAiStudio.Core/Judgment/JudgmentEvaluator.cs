@@ -192,7 +192,14 @@ public static class JudgmentEvaluator
 
     private static bool ItemMatchesProperties(JudgmentCondition condition, JudgmentRegion item, JudgmentSample sample)
     {
+#if VZ_SHARED_RUNTIME
+        // 產線端只在條件真的用到影像統計或缺基本幾何時才逐像素計算，結果不變。
+        if (condition.Gray.Enabled || condition.Contrast.Enabled || condition.RelativeGray.Enabled || condition.Roundness.Enabled
+            || condition.PositionEnabled || item.Area <= 0 || item.LongSide <= 0 || item.ShortSide <= 0)
+            JudgmentImageMath.FillRegionStats(sample.Image, item);
+#else
         JudgmentImageMath.FillRegionStats(sample.Image, item);
+#endif
         var checks = new List<bool>();
         if (condition.Area.Enabled) checks.Add(JudgmentGeometry.Compare(item.Area, condition.Area));
         if (condition.LongSide.Enabled) checks.Add(JudgmentGeometry.Compare(item.LongSide, condition.LongSide));

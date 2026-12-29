@@ -1,0 +1,91 @@
+<Project>
+  <!--
+    共用 VzAiStudio.Core 的推論後處理與綜合判定原始碼，讓產線 SDK（含 .NET Framework 4.7.2）與工作站執行完全相同的演算法。
+    建置時把這些檔案轉寫到 obj：改用內部命名空間、頂層型別改為 internal，並把 .NET 10 才有的 API 換成相容實作。
+    原始檔只有 VzAiStudio.Core 裡的一份，不要手動複製。
+  -->
+  <PropertyGroup>
+    <DefineConstants>$(DefineConstants);VZ_SHARED_RUNTIME</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Using Include="System" />
+    <Using Include="System.Collections.Generic" />
+    <Using Include="System.IO" />
+    <Using Include="System.Linq" />
+    <Using Include="System.Threading" />
+    <Using Include="System.Threading.Tasks" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <VzSharedCoreSource Include="$(MSBuildThisFileDirectory)..\VzAiStudio.Core\Judgment\JudgmentEnums.cs" />
+    <VzSharedCoreSource Include="$(MSBuildThisFileDirectory)..\VzAiStudio.Core\Judgment\JudgmentModels.cs" />
+    <VzSharedCoreSource Include="$(MSBuildThisFileDirectory)..\VzAiStudio.Core\Judgment\JudgmentEvaluator.cs" />
+    <VzSharedCoreSource Include="$(MSBuildThisFileDirectory)..\VzAiStudio.Core\Judgment\JudgmentGeometry.cs" />
+    <VzSharedCoreSource Include="$(MSBuildThisFileDirectory)..\VzAiStudio.Core\Judgment\JudgmentImageMath.cs" />
+    <VzSharedCoreSource Include="$(MSBuildThisFileDirectory)..\VzAiStudio.Core\Training\SegmentationThresholdEngine.cs" />
+    <VzSharedCoreSource Include="$(MSBuildThisFileDirectory)..\VzAiStudio.Core\Training\SegmentationPostProcessor.cs" />
+    <VzSharedCoreSource Include="$(MSBuildThisFileDirectory)..\VzAiStudio.Core\Segmentation\SegmentationColorPreprocess.cs" />
+    <VzSharedCoreSource Include="$(MSBuildThisFileDirectory)..\VzAiStudio.Core\Segmentation\SegmentationTileEngine.cs" />
+    <VzSharedCoreSource Include="$(MSBuildThisFileDirectory)..\VzAiStudio.Core\Detection\DetectionNmsEngine.cs" />
+    <VzSharedCoreSource Include="$(MSBuildThisFileDirectory)..\VzAiStudio.Core\Detection\DetectionBoxGeometry.cs" />
+    <VzSharedCoreSource Include="$(MSBuildThisFileDirectory)..\VzAiStudio.Core\Detection\DetectionModels.cs" />
+    <VzSharedCoreSource Include="$(MSBuildThisFileDirectory)..\VzAiStudio.Core\Detection\DetectionEnums.cs" />
+    <VzSharedCoreSource Include="$(MSBuildThisFileDirectory)..\VzAiStudio.Core\Anomaly\UnsupervisedSegPostProcess.cs" />
+    <VzSharedCoreSource Include="$(MSBuildThisFileDirectory)..\VzAiStudio.Core\Anomaly\UnsupervisedModels.cs" />
+    <VzSharedCoreSource Include="$(MSBuildThisFileDirectory)..\VzAiStudio.Core\Anomaly\ScoreDistributionEngine.cs" />
+    <VzSharedCoreSource Include="$(MSBuildThisFileDirectory)..\VzAiStudio.Core\Training\SegmentationInferModels.cs" />
+    <VzSharedCoreSource Include="$(MSBuildThisFileDirectory)..\VzAiStudio.Core\Training\SegmentationTrainingEnums.cs" />
+    <VzSharedCoreSource Include="$(MSBuildThisFileDirectory)..\VzAiStudio.Core\Viewing\AutoSplitModels.cs" />
+    <VzSharedCoreSource Include="$(MSBuildThisFileDirectory)..\VzAiStudio.Core\Viewing\AutoTilingEngine.cs" />
+    <VzSharedCoreSource Include="$(MSBuildThisFileDirectory)..\VzAiStudio.Core\Training\TileProbabilityStitcher.cs" />
+    <VzSharedCoreSource Include="$(MSBuildThisFileDirectory)..\VzAiStudio.Core\Viewing\ViewConverterEnums.cs" />
+    <VzSharedCoreSource Include="$(MSBuildThisFileDirectory)..\VzAiStudio.Core\Pipeline\CropMaskGeometry.cs" />
+    <VzSharedCoreSource Include="$(MSBuildThisFileDirectory)..\VzAiStudio.Core\Pipeline\CropMaskModels.cs" />
+  </ItemGroup>
+
+  <UsingTask TaskName="VzRewriteSharedCore" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Sources ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+      <OutputDir ParameterType="System.String" Required="true" />
+      <Outputs ParameterType="Microsoft.Build.Framework.ITaskItem[]" Output="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System.Text.RegularExpressions" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        Directory.CreateDirectory(OutputDir);
+        var outs = new List<ITaskItem>();
+        foreach (var item in Sources)
+        {
+            string src = item.GetMetadata("FullPath");
+            string text = File.ReadAllText(src);
+            text = text.Replace("VzAiStudio.Core", "VzAiStudio.Runtime.Shared");
+            text = Regex.Replace(text, @"(?m)^public ", "internal ");
+            text = Regex.Replace(text, @"(?<![\w.])Math\.(Clamp|Cbrt)\(", "VzCompat.$1(");
+            text = text.Replace("ArgumentNullException.ThrowIfNull(", "VzCompat.ThrowIfNull(");
+            text = Regex.Replace(text, @"(?<![\w.])(double|float)\.IsFinite\(", "VzCompat.IsFinite(");
+            text = Regex.Replace(text, @"Enum\.IsDefined\((?!typeof)", "VzCompat.IsDefined(");
+            text = text.Replace("System.Buffers.ArrayPool<", "VzCompatPool<");
+            text = Regex.Replace(text, @"\[MethodImpl\(MethodImplOptions\.AggressiveOptimization\)\]", "");
+            text = Regex.Replace(text, @"(?<![\w.])MathF\.", "VzCompatF.");
+            text = "using VzAiStudio.Runtime.Shared;\n" + "#pragma warning disable\n#line 1 \"" + src + "\"\n" + text;
+            string dst = Path.GetFullPath(Path.Combine(OutputDir, Path.GetFileNameWithoutExtension(src) + ".shared.g.cs"));
+            if (!File.Exists(dst) || File.ReadAllText(dst) != text)
+                File.WriteAllText(dst, text, new System.Text.UTF8Encoding(false));
+            outs.Add(new TaskItem(dst));
+        }
+        Outputs = outs.ToArray();
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <Target Name="VzGenerateSharedCore" BeforeTargets="CoreCompile" Condition="'$(TargetFramework)' != ''">
+    <VzRewriteSharedCore Sources="@(VzSharedCoreSource)" OutputDir="$(IntermediateOutputPath)SharedCore">
+      <Output TaskParameter="Outputs" ItemName="_VzSharedGenerated" />
+    </VzRewriteSharedCore>
+    <ItemGroup>
+      <Compile Include="@(_VzSharedGenerated)" />
+      <FileWrites Include="@(_VzSharedGenerated)" />
+    </ItemGroup>
+  </Target>
+</Project>

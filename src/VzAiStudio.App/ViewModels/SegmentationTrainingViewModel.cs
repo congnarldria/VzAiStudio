@@ -855,7 +855,10 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
             _session.Training.SaveThresholds(project.RootPath, _nodeId, _infer);
             var times = new List<double>();
             int fastNgCount = 0;
-            bool fastMode = _infer.FastDecisionMode;
+            // 上游啟用動態裁切時逐一個體推理；極速判定只支援整張圖，此時改走一般推理。
+            var dynamicCore = VzAiStudio.Core.Viewing.DynamicCropResolver.FindActive(project, _nodeId) is null
+                ? null : new VzAiStudio.Core.Inference.OneClickInferenceService(_session);
+            bool fastMode = _infer.FastDecisionMode && dynamicCore is null;
             var images = project.Catalog.Images.ToList();
             int total = images.Count;
             int done = 0;
@@ -909,7 +912,9 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
                 }
                 else
                 {
-                    var result = await Task.Run(() => _session.Training.InferImage(
+                    var result = dynamicCore is not null
+                        ? await Task.Run(() => dynamicCore.InferSegmentationInDynamicViews(project, _nodeId, image.Id, rgb, _infer))
+                        : await Task.Run(() => _session.Training.InferImage(
                         project, _nodeId, image.Id, rgb.Rgb, rgb.Width, rgb.Height, 3, _infer, _train));
                     if (!result.Success)
                     {
@@ -1232,6 +1237,8 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
     private List<SegmentationTrainSample> BuildSamplesForIds(OpenProjectState project, IReadOnlyList<string> ids)
     {
         var list = new List<SegmentationTrainSample>();
+        var dynamicCrop = VzAiStudio.Core.Viewing.DynamicCropResolver.FindActive(project, _nodeId);
+        var dynamicCore = dynamicCrop is null ? null : new VzAiStudio.Core.Inference.OneClickInferenceService(_session);
         foreach (var id in ids)
         {
             var image = project.Catalog.Images.FirstOrDefault(i => i.Id == id);
@@ -1245,7 +1252,7 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
             catch { continue; }
             var rgb = RgbImageBufferConverter.FromBitmap(bmp);
             var canvas = LoadTrainingCanvas(project, image.Id, rgb.Width, rgb.Height);
-            list.Add(new SegmentationTrainSample
+            var sample = new SegmentationTrainSample
             {
                 ImageId = image.Id,
                 Width = rgb.Width,
@@ -1255,7 +1262,16 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
                 Label = canvas.Defect,
                 Focus = canvas.Focus,
                 Ignore = canvas.Ignore
-            });
+            };
+            if (dynamicCrop is { } dc && dynamicCore is not null)
+            {
+                // 第二段分割只用上游裁出的個體訓練，和推論時的輸入一致。
+                var crop = VzAiStudio.Core.Viewing.DynamicCropResolver.Resolve(project, dc.Id, dc.Doc, image.Id, rgb,
+                    src => dynamicCore.InferDecoded(project, src, image.Id, image.Id, image.Id, rgb));
+                list.AddRange(VzAiStudio.Core.Viewing.DynamicCropResolver.CropSamples(sample, crop.Views));
+            }
+            else
+                list.Add(sample);
         }
 
         return list;

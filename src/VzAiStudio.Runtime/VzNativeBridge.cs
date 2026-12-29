@@ -465,7 +465,7 @@ namespace VzAiStudio.Runtime
             if (!IsPureAscii(baseTemp))
             {
                 string publicDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "VzAiRt");
-                baseTemp = IsPureAscii(publicDir) ? publicDir : @"C:VzAiRt";
+                baseTemp = IsPureAscii(publicDir) ? publicDir : @"C:\VzAiRt";
             }
             string root = Path.Combine(baseTemp, "VzAiRt");
             string dir = Path.Combine(root, prefix + "_" + Guid.NewGuid().ToString("N"));

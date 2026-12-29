@@ -584,75 +584,8 @@ public partial class SegmentationWorkspaceView : UserControl
         }
     }
 
-    private async void OnExportVzModelClick(object sender, RoutedEventArgs e)
-    {
-        var hub = VzAiStudio.App.Services.LongOperationHub.Shared;
-        try
-        {
-            var project = _session.ActiveProject ?? throw new InvalidOperationException("請先開啟專案。");
-            var node = VzAiStudio.Core.Flow.FlowGraph.FindNode(project.Flow, _nodeId)
-                       ?? throw new InvalidOperationException("找不到對應的分割節點。");
-            var dlg = new SaveFileDialog
-            {
-                Title = "匯出產線 .vzmodel",
-                Filter = "VzAiStudio 產線模型 (*.vzmodel)|*.vzmodel",
-                FileName = node.DisplayName + ".vzmodel"
-            };
-            if (dlg.ShowDialog(OwnerWindow()) != true)
-                return;
-            if (!hub.TryBegin("匯出模型", "正在匯出模型…", out var token))
-            {
-                new NoticeDialog("模型匯出", "已有長時間作業執行中，請等待完成或先按「停止」。", isError: false) { Owner = OwnerWindow() }.ShowDialog();
-                return;
-            }
-
-            string outcome = "完成";
-            string finalStatus = "";
-            try
-            {
-                hub.Report("正在匯出模型：" + System.IO.Path.GetFileName(dlg.FileName), 0, 0, "", force: true);
-                string dest = dlg.FileName;
-                // 匯出本身無法細分進度，使用不定進度並如實標示；匯出採暫存檔再替換，停止不會留下半成品。
-                await Task.Run(() =>
-                {
-                    token.ThrowIfCancellationRequested();
-                    VzAiStudio.Core.Deployment.VzModuleModelExporter.ExportNode(project, _nodeId, dest, token);
-                });
-                if (token.IsCancellationRequested)
-                {
-                    outcome = "已停止";
-                    finalStatus = "已要求停止，但匯出已完成並寫入：" + dest;
-                }
-                else
-                {
-                    finalStatus = "已匯出產線模型：" + dest;
-                }
-                _session.Logs.Info("已匯出分割產線模型：" + dest);
-                new NoticeDialog("模型匯出", finalStatus, isError: false) { Owner = OwnerWindow() }.ShowDialog();
-            }
-            catch (OperationCanceledException)
-            {
-                outcome = "已停止";
-                finalStatus = "模型匯出已停止，未寫入檔案。";
-            }
-            catch (Exception ex)
-            {
-                outcome = "失敗";
-                finalStatus = "匯出 .vzmodel 失敗：" + ex.Message;
-                _session.Logs.Error("模型匯出", finalStatus, ex);
-                new NoticeDialog("模型匯出", ex.Message, isError: true) { Owner = OwnerWindow() }.ShowDialog();
-            }
-            finally
-            {
-                hub.Finish(outcome, finalStatus);
-            }
-        }
-        catch (Exception ex)
-        {
-            _session.Logs.Error("模型匯出", "匯出 .vzmodel 失敗：" + ex.Message, ex);
-            new NoticeDialog("模型匯出", ex.Message, isError: true) { Owner = OwnerWindow() }.ShowDialog();
-        }
-    }
+    private async void OnExportVzModelClick(object sender, RoutedEventArgs e) =>
+        await FlowExportRunner.RunAsync(_session, OwnerWindow());
 
     private void DrawEmbeddedCurves()
     {
