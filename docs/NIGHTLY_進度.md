@@ -2,7 +2,30 @@
 
 寫於 2026-12-29（Windows 雲端機，無 GPU）。分支 `stage5-nightly` 以一般 push 推上 `origin/stage5-nightly`。沒有開 PR，沒有 force push，沒有動 `main`。
 
-## 本輪合併 compare-fix 與 latency
+## 本輪合併 cudafix 與 testfix
+
+起點是 `fdcd157`。依序用 `git merge --no-ff` 併入：
+
+| 順序 | 分支 | 合併時的遠端 SHA | 合併 commit |
+|---|---|---|---|
+| 12 | `stage5-cudafix` | `fd80f68` | `b351cfd` |
+| 13 | `stage5-testfix` | `73ec06b` | `993facd` |
+
+兩個分支都從 `fdcd157` 開出。這次只做併入與驗證，沒有加新功能。
+
+兩邊修正都保留：
+
+- cudafix：`VZ_STUDIO_HOME`／`StudioAppPaths`、DLL 搜尋釘選、`CUBLAS_WORKSPACE_CONFIG=:4096:8`、DETR 快取生命期。測試改走獨立暫存目錄，不再刪除真實 `%LOCALAPPDATA%\VzAiStudio\models`。同一個行程只保留一份 LibTorch cu126 的 `cudart64_12.dll`；LibTorch 已載入 12.6 之後，SAM 不得再換 12.8。
+- testfix：EfficientAD 缺少或不是 teacher 權重時明確失敗、ClassWeight 短訓練只用 CPU 且 ClassWeight.Tests 不平行、圖庫快取改驗證解碼次數與磁碟命中、FlowCli bench 未指定 `--threads` 時與 SDK 相同使用 auto。
+
+沒有衝突。重疊檔自動合併後兩邊都在：
+
+- `src/VzAiStudio.Core/Training/EfficientAdSupport.cs`：保留 `StudioAppPaths.ModelsRoot()`，並納入 teacher 檔案驗證。
+- `tests/VzAiStudio.ClassWeight.Tests/VzAiStudio.ClassWeight.Tests.csproj`：保留 Runtime 參考與 `StudioTestIsolation.cs`，並納入原生 DLL 複製目標。
+
+GPU 行為只能在 2080 Ti 複驗，步驟見下方「2080 Ti 複驗」。
+
+## 先前合併 compare-fix 與 latency
 
 起點是 `7909458`。依序用 `git merge --no-ff` 併入：
 
@@ -54,6 +77,8 @@ GPU 行為只能在 2080 Ti 複驗，步驟見下方「2080 Ti 複驗」。
 | 9 | `stage5-sdkfix` | `10b4a23` | `c7e6dd0` |
 | 10 | `stage5-compare-fix` | `5c7f0bc` | `f8ff961` |
 | 11 | `stage5-latency` | `804b607` | `2488663` |
+| 12 | `stage5-cudafix` | `fd80f68` | `b351cfd` |
+| 13 | `stage5-testfix` | `73ec06b` | `993facd` |
 
 合併之後另有這些修正 commit：
 
@@ -137,14 +162,38 @@ GPU 行為只能在 2080 Ti 複驗，步驟見下方「2080 Ti 複驗」。
 - `src/VzAiStudio.Native/src/vz_torch_runtime.cpp`：同時保留 nightly 的 `#include <string>` 與 SAM CUDA 12.8 預載，以及 latency 的 `#include <mutex>`、Windows 標頭、TorchScript profiling 預設關閉與 `configure_infer_runtime_once`。
 - cuDNN 不再由 `vz_seg_torch.cpp` 與 `vz_yolo_torch.cpp` 各自呼叫 `setBenchmarkCuDNN`。推論預設關閉 benchmark，YOLO BN 檢查的 TF32／決定性旗標也改由 `vz_torch_runtime` 設定。
 
+### stage5-cudafix（`b351cfd`）
+
+沒有衝突。
+
+### stage5-testfix（`993facd`）
+
+沒有衝突。`EfficientAdSupport.cs` 與 `VzAiStudio.ClassWeight.Tests.csproj` 自動合併，cudafix 與 testfix 的修改都保留。
+
 ## 建置結果
 
-- 本輪合併後，原生 Debug 與 Release 都以 CPU LibTorch 重編，0 錯誤，不編譯 `.cu`。`build\native-cpu\Release\VzAiStudio.Native.dll` 約 1.77 MB。
-- C# 方案與方案外的 ClassWeight.Tests、CpuShare.Probe、SdkFixVerify，Debug 與 Release 都是 0 錯誤。目標框架維持 `net10.0-windows`。
+- 本輪 cudafix 與 testfix 合併後，原生 Release 以 CPU LibTorch 重編，0 錯誤，不編譯 `.cu`。`build\native-cpu\Release\VzAiStudio.Native.dll` 為 1,773,056 bytes。
+- C# 方案與方案外的 ClassWeight.Tests、CpuShare.Probe、SdkFixVerify，Release 都是 0 錯誤、0 警告。目標框架維持 `net10.0-windows`。
+- 先前 compare-fix 與 latency 合併後，原生 Debug 與 Release 都以 CPU LibTorch 重編，0 錯誤。C# Debug 與 Release 也都是 0 錯誤。
 - 第一次原生建置失敗，原因是 `vz_patchcore_torch.cpp` 的變數名 `far` 被 Windows `far` 巨集吃掉。已改名 `farDist`。
 - 測試輸出目錄不要放 `torch_cpu.dll`／`c10.dll` 副本。若同時把 LibTorch 放進 PATH，行程會因「Key already registered with the same priority: C10」崩潰。只靠 `VZ_LIBTORCH_DIR` 與 PATH 載入。
 
 ## 測試結果
+
+本輪 cudafix 與 testfix 合併後（Release）：
+
+- `VzAiStudio.Tests`：失敗 0、通過 921、略過 0、合計 921，耗時 42 分 6 秒。
+- 隔離測試 `StudioUserDataIsolationTests`：通過 5、失敗 0。
+- `VzAiStudio.YoloTests`：通過 4
+- `VzAiStudio.HeadlessTests`：通過 20
+- `VzAiStudio.CoreHostTests`：通過 7
+- `VzAiStudio.CpuShare.Tests`：通過 8
+- `VzAiStudio.ClassWeight.Tests`：通過 8
+- CpuShare.Probe net472：`physical=4`、`locked=0`、`models=1`、`applied=4`、`omp=2`、結束碼 0。
+- `VzAiStudio.SdkFixVerify` net472：`SDKFIX_VERIFY_OK`，結束碼 0。CPU 訓練 6 epoch，`lastLoss=0.820939`。
+- 測試前真實 `%LOCALAPPDATA%\VzAiStudio` 不存在。全部測試套件跑完後仍不存在，models 沒有被建立或刪除。其後 `SdkFixVerify` 與 CpuShare.Probe 以一般行程寫入 `logs\studio.log`，這是產品記錄，不是測試刪除使用者資料。
+
+先前完整測試數字如下，保留備查。
 
 本輪 compare-fix 與 latency 合併後：
 
@@ -265,24 +314,25 @@ Windows 上以 CPU、合成資料執行 `vz_detr_self_test.exe`，權重目錄 `
 
 ## 2080 Ti 複驗
 
-雲端這台沒有 GPU。下面在 DESKTOP-VBD690S、RTX 2080 Ti、`D:\third_party\libtorch`（cu126）一次跑完。不要改 PATH，不要裝完整 CUDA Toolkit。複驗預設不要設 `VZ_CUDNN_BENCHMARK` 或 `VZ_JIT_PROFILING`。
+雲端這台沒有 GPU。下面以目前 `stage5-nightly` HEAD 為準，在 DESKTOP-VBD690S、RTX 2080 Ti、`D:\third_party\libtorch`（cu126）一次跑完。不要改系統 PATH，不要把 `sam-cuda` 加到 PATH 前面，不要裝完整 CUDA Toolkit。不要手動設 `CUBLAS_WORKSPACE_CONFIG`，行程會在初始化 cuBLAS 之前自己設成 `:4096:8`。複驗預設不要設 `VZ_CUDNN_BENCHMARK` 或 `VZ_JIT_PROFILING`。結束碼必須是 0，不可再出現 `0xC0000409`。
+
+LibTorch 只從 `D:\third_party\libtorch\lib` 載入 CUDA 12.6。同一個行程只能有一份 `cudart64_12.dll`。LibTorch 已載入 12.6 之後，SAM 不得再換 12.8，應安全回退 CPU，且不得出現 Error 127 或混用 12.8／12.6。SAM 要走 CUDA 時，必須用尚未載入 LibTorch 的獨立行程。
 
 準備：
 
 - 兩個真實專案：`D:\VzAiStudio\Projects\ThreadDamage_2Stage_20261229`、`D:\VzAiStudio\Projects\RedRust_2Stage_20261229`
 - 每個專案一份「每張寬或高都不同」的影像資料夾，不要只用同一張圖重複跑
-- YOLO／DETR TorchScript 已放到 `%LOCALAPPDATA%\VzAiStudio\models\`
+- YOLO／DETR／SAM／EfficientAD 權重已放到 `%LOCALAPPDATA%\VzAiStudio\models\`
 
 依序執行，前一步失敗就停：
 
-1. 取 `stage5-nightly`，用 CUDA LibTorch 重編原生 DLL，建置 Release，安裝 SAM 執行期。
-2. 確認 SAM CUDA 版本是 12.8，不是 6.14。
-3. 同一工作站行程內，LibTorch CUDA 推論與 SAM 智能標注交錯 100 次。
-4. YOLO11 CUDA BatchNorm 檢查。
-5. RT-DETR CUDA 自我測試，確認 `pos_embed` 已在模型裝置。
+1. 取目前 `stage5-nightly` HEAD，用 CUDA LibTorch 重編原生 DLL，建置 Release，安裝 SAM 執行期，跑完整測試。
+2. YOLO11 CUDA BatchNorm 檢查。
+3. RT-DETR CUDA 自我測試，確認 `pos_embed` 已在模型裝置。
+4. 同一工作站行程內，LibTorch CUDA 推論與 SAM 智能標注交錯 100 次。預期 SAM 安全回退 CPU、無 Error 127、結束碼 0。
+5. SAM 獨立行程 CUDA。
 6. 兩個真實專案各自 `export-flow` 後，用 `--device cuda` 做 compare。
-7. 兩個真實專案各自做逐次 bench，門檻 1000 ms；再跑雙模型 concurrent。
-8. 類別權重測試。
+7. 兩個真實專案各自做逐次 bench，門檻 1000 ms；CPU 用預設 auto 執行緒。
 
 ### 0. 取分支、建置、安裝執行期
 
@@ -291,6 +341,8 @@ cd D:\VzAiStudio
 git fetch origin stage5-nightly
 git checkout stage5-nightly
 git pull origin stage5-nightly
+git rev-parse HEAD
+git log -1 --oneline
 $env:VZ_LIBTORCH_DIR = "D:\third_party\libtorch"
 $env:PATH = "D:\third_party\libtorch\lib;" + $env:PATH
 cmake -S src\VzAiStudio.Native -B D:\third_party\vz-native-build -G "Visual Studio 17 2022" -A x64 -DVZ_LIBTORCH_DIR=D:\third_party\libtorch
@@ -301,23 +353,45 @@ dotnet build VzAiStudio.sln -c Release
 powershell -ExecutionPolicy Bypass -File .\tools\acceptance\accept_2080ti.ps1 -ContinueAfterReview -WeightsDir D:\VzAiStudio_weights -InstallSamGpuRuntime
 ```
 
-第一次若尚未做過備份審查，先跑不加 `-ContinueAfterReview` 的腳本。建置必須 0 錯誤。
+第一次若尚未做過備份審查，先跑不加 `-ContinueAfterReview` 的腳本。建置必須 0 錯誤。`git rev-parse HEAD` 必須是這次推上 `origin/stage5-nightly` 的最新 commit。
 
-### 1. SAM CUDA 版本
+先確認真實權重還在：
 
-確認 `%LOCALAPPDATA%\VzAiStudio\runtime\sam-cuda\cudart64_12.dll` 存在。在工作站把推理設成 CUDA 或 Auto，開 SAM。狀態列應顯示 CUDA 12.8，不可把版本讀成 6.14 後改走 CPU。
+```powershell
+Test-Path "$env:LOCALAPPDATA\VzAiStudio\models\sam"
+Test-Path "$env:LOCALAPPDATA\VzAiStudio\models\yolo"
+Test-Path "$env:LOCALAPPDATA\VzAiStudio\models\detr"
+Test-Path "$env:LOCALAPPDATA\VzAiStudio\models\efficientad"
+```
 
-### 2. SAM CUDA 與 LibTorch 同行程交錯 100 次
+四條都應為 True。接著跑完整測試：
 
-同一個工作站行程內：先用任一 LibTorch CUDA 模型推論一張圖，再做一次 SAM 智能標注。重複 100 次。每次 SAM encoder 都必須實際走 CUDA，不可在 LibTorch 已載入 cuDNN 9.10.2 之後退回 CPU，也不可出現 `0x8007007F`。
+```powershell
+dotnet build tests\VzAiStudio.ClassWeight.Tests\VzAiStudio.ClassWeight.Tests.csproj -c Release
+dotnet test tests\VzAiStudio.Tests\VzAiStudio.Tests.csproj -c Release --nologo
+dotnet test tests\VzAiStudio.ClassWeight.Tests\VzAiStudio.ClassWeight.Tests.csproj -c Release --nologo
+dotnet test tests\VzAiStudio.YoloTests\VzAiStudio.YoloTests.csproj -c Release --nologo
+dotnet test tests\VzAiStudio.HeadlessTests\VzAiStudio.HeadlessTests.csproj -c Release --nologo
+dotnet test tests\VzAiStudio.CoreHostTests\VzAiStudio.CoreHostTests.csproj -c Release --nologo
+dotnet test tests\VzAiStudio.CpuShare.Tests\VzAiStudio.CpuShare.Tests.csproj -c Release --nologo
+dotnet test tests\VzAiStudio.Tests\VzAiStudio.Tests.csproj -c Release --nologo --filter "FullyQualifiedName~StudioUserDataIsolationTests"
+```
 
-### 3. YOLO11 CUDA
+測試跑完後再確認一次上面四個 `Test-Path`，真實 `%LOCALAPPDATA%\VzAiStudio\models` 必須還在，不可被測試刪除。
 
-權重需已轉成 TorchScript。對原生 API `RunYoloBnEvalTest(workDir, "cuda")` 跑一次。通過條件：`runningMeanDelta` 為 0，`batch1vsBatch2LogitDiff` 與 `mixedBatchLogitDiff` 都小於 JSON 裡的 `logitTolerance`（CUDA 為 0.005）。`running_mean` 被改寫就是 BN 仍在 training，不可當成通過。
+### 1. YOLO11 CUDA BatchNorm
+
+```powershell
+$env:VZ_LIBTORCH_DIR = "D:\third_party\libtorch"
+$env:PATH = "D:\third_party\libtorch\lib;D:\third_party\vz-native-build\Release;" + $env:PATH
+$env:VZ_YOLO_MODELS_DIR = "$env:LOCALAPPDATA\VzAiStudio\models\yolo"
+```
+
+權重需已轉成 TorchScript。對原生 API `RunYoloBnEvalTest(workDir, "cuda")` 跑一次。通過條件：`runningMeanDelta` 為 0，`batch1vsBatch2LogitDiff` 與 `mixedBatchLogitDiff` 都小於 JSON 裡的 `logitTolerance`（CUDA 為 0.005）。`running_mean` 被改寫就是 BN 仍在 training，不可當成通過。不可再出現 `nvrtc-builtins64_128.dll`。結束碼必須是 0。
 
 `VzAiStudio.YoloTests` 目前固定跑 CPU，只能當 CPU 對照，不能代替這一步。
 
-### 4. RT-DETR CUDA
+### 2. RT-DETR CUDA 自我測試
 
 ```powershell
 $env:VZ_LIBTORCH_DIR = "D:\third_party\libtorch"
@@ -325,9 +399,30 @@ $env:PATH = "D:\third_party\libtorch\lib;D:\third_party\vz-native-build\Release;
 $env:VZ_DETR_MODELS_DIR = "$env:LOCALAPPDATA\VzAiStudio\models\detr"
 New-Item -ItemType Directory -Force -Path D:\VzAiStudio_runs\detr-cuda | Out-Null
 D:\third_party\vz-native-build\Release\vz_detr_self_test.exe '{"workDir":"D:\\VzAiStudio_runs\\detr-cuda","modelsDir":"C:\\Users\\vz\\AppData\\Local\\VzAiStudio\\models\\detr","device":"cuda"}'
+echo $LASTEXITCODE
 ```
 
-結束碼必須是 0。CUDA 推論不可再出現 `pos_embed` 或其它張量留在 CPU 的裝置不一致。`modelsDir` 請改成這台實際的 DETR TorchScript 目錄。位置參數呼叫只會跑 CPU，不能代替這一步。
+獨立執行 `vz_detr_self_test.exe` 時必須設好 `VZ_LIBTORCH_DIR` 與 PATH，並用 JSON 指定 `"device":"cuda"`。位置參數預設仍是 CPU。結束碼必須是 0。CUDA 推論不可再出現 `pos_embed` 或其它張量留在 CPU 的裝置不一致。不可再回報「未偵測到可用 CUDA 顯卡」。`modelsDir` 請改成這台實際的 DETR TorchScript 目錄。位置參數呼叫只會跑 CPU，不能代替這一步。
+
+### 3. SAM 與 LibTorch 同行程交錯 100 次
+
+同一個工作站行程內：先用任一 LibTorch CUDA 模型推論一張圖，再做一次 SAM 智能標注。重複 100 次。
+
+通過條件：
+
+- 每次 LibTorch 推論都維持 CUDA，不可再出現 nvrtc 12.8／`nvrtc-builtins64_128.dll`
+- 已載入模組裡 cudart、cublas、cublasLt 只能有一套，而且必須來自 `D:\third_party\libtorch\lib` 的 12.6
+- SAM 因 cu126 與 ORT CUDA 12.8 無法共用同一份 cudart，應安全回退 CPU
+- 不可出現 Error 127，也不可把 `sam-cuda` 插到 PATH 前面
+- 100 次結束後行程結束碼必須是 0
+
+可用工作站實際操作，或在同一行程內交替呼叫 LibTorch CUDA 推論與 SAM。不要為了讓 SAM 走到 CUDA 而把 `sam-cuda` 加到 PATH。這一步的預期就是 SAM 回退 CPU，不是 encoder 走 CUDA。
+
+### 4. SAM 獨立行程 CUDA
+
+另開一個尚未載入 LibTorch 的行程。確認 `%LOCALAPPDATA%\VzAiStudio\runtime\sam-cuda\cudart64_12.dll` 存在。把推理設成 CUDA 或 Auto，只做 SAM 智能標注，不要先跑任何 LibTorch 模型。
+
+通過條件：狀態列顯示 CUDA 12.8，不可把版本讀成 6.14 後改走 CPU；SAM encoder 實際走 CUDA；結束碼 0；沒有 Error 127。這個行程結束後再回到工作站做後續步驟。
 
 ### 5. 兩個真實專案 compare
 
@@ -347,9 +442,11 @@ New-Item -ItemType Directory -Force -Path $out | Out-Null
 
 工作站端必須列出所有階段的檢出。影像資料夾請改成這台實際路徑。
 
-### 6. 兩個真實專案逐次 bench（門檻 1000 ms）
+### 6. 兩個真實專案逐次 bench（門檻 1000 ms，CPU 用預設 auto）
 
 影像資料夾裡每一張的寬或高都要不同。`--duration 1800` 是同一行程連跑 30 分鐘。通過條件：預熱後最大值遠低於 1 秒，超過 1000 ms 的次數為 0。每次推論會寫入 `bench.csv` 或 `bench-concurrent.csv`。請核對 CSV 裡的 `image_w`／`image_h` 與 `crop_sizes` 確實在變。
+
+CPU 不要加 `--threads`。未指定時與 SDK 相同，使用 auto。跑完後核對 `bench.json` 的 `cpuThreadMode` 為 `auto`，`cpuIntraOp` 是實際套用的 intra-op 執行緒數。
 
 ```powershell
 $flow = "D:\VzAiStudio\samples\VzAiStudio.FlowCli\bin\Release\net10.0\VzAiStudio.FlowCli.exe"
@@ -364,100 +461,14 @@ $rustImg = "D:\VzAiStudio\Projects\RedRust_2Stage_20261229\複驗影像_尺寸�
 & $flow bench --model $thread --images $threadImg --out $out\thread-cpu --device cpu --duration 1800 --threshold-ms 1000
 & $flow bench --model $rust --images $rustImg --out $out\rust-cpu --device cpu --duration 1800 --threshold-ms 1000
 & $flow bench --concurrent $thread $rust --images $threadImg --out $out\concurrent-gpu --device cuda --duration 1800 --threshold-ms 1000 --threads 1
-& $flow bench --concurrent $thread $rust --images $threadImg --out $out\concurrent-cpu --device cpu --duration 1800 --threshold-ms 1000 --threads auto
+& $flow bench --concurrent $thread $rust --images $threadImg --out $out\concurrent-cpu --device cpu --duration 1800 --threshold-ms 1000
 ```
 
 參考目標仍是 GPU 整條流程 ≤ 50 ms、純 CPU ≤ 150 ms；產線硬性門檻是預熱後單張不得超過 1000 ms。
 
-### 7. 類別權重測試
-
-```powershell
-dotnet test tests\VzAiStudio.Tests\VzAiStudio.Tests.csproj -c Release --nologo --filter "FullyQualifiedName~ShortCpuTrain_WeightedMinorityClass_HasHigherIoUThanUnweighted"
-dotnet test tests\VzAiStudio.ClassWeight.Tests\VzAiStudio.ClassWeight.Tests.csproj -c Release --nologo --filter "FullyQualifiedName~ShortCpuTrain_WeightedMinorityClass_HasHigherIoUThanUnweighted"
-```
-
-兩條都應通過。
-
-## stage5-cudafix：2080 Ti 一次跑完
-
-雲端這台沒有 GPU。下面在 DESKTOP-VBD690S、RTX 2080 Ti、`D:\third_party\libtorch`（cu126）一次跑完。不要把 `sam-cuda` 加到 PATH 前面。不要手動設 `CUBLAS_WORKSPACE_CONFIG`，行程會在初始化 cuBLAS 之前自己設成 `:4096:8`。結束碼必須是 0，不可再出現 `0xC0000409`。
-
-LibTorch 只從 `D:\third_party\libtorch\lib` 載入 CUDA 12.6。SAM 的 ONNX Runtime CUDA EP 不可再預載 `sam-cuda` 的 12.8 去污染 LibTorch。同一個行程只能有一份 `cudart64_12.dll`；LibTorch 已載入 12.6 之後，SAM 不得再換 12.8，應安全回退 CPU，且不得出現 Error 127 或混用 12.8／12.6。
-
-先確認真實權重還在：
-
-```powershell
-Test-Path "$env:LOCALAPPDATA\VzAiStudio\models\sam"
-Test-Path "$env:LOCALAPPDATA\VzAiStudio\models\yolo"
-Test-Path "$env:LOCALAPPDATA\VzAiStudio\models\detr"
-Test-Path "$env:LOCALAPPDATA\VzAiStudio\models\efficientad"
-```
-
-四條都應為 True。接著取分支、重編、跑完整測試：
-
-```powershell
-cd D:\VzAiStudio
-git fetch origin stage5-cudafix
-git checkout stage5-cudafix
-git pull origin stage5-cudafix
-$env:VZ_LIBTORCH_DIR = "D:\third_party\libtorch"
-$env:PATH = "D:\third_party\libtorch\lib;" + $env:PATH
-cmake -S src\VzAiStudio.Native -B D:\third_party\vz-native-build -G "Visual Studio 17 2022" -A x64 -DVZ_LIBTORCH_DIR=D:\third_party\libtorch
-cmake --build D:\third_party\vz-native-build --config Release
-Copy-Item D:\third_party\vz-native-build\Release\VzAiStudio.Native.dll src\VzAiStudio.App\bin\Release\net10.0-windows\ -Force
-Copy-Item D:\third_party\vz-native-build\Release\VzAiStudio.Native.dll samples\VzAiStudio.FlowCli\bin\Release\net10.0\ -Force
-dotnet build VzAiStudio.sln -c Release
-dotnet test tests\VzAiStudio.Tests\VzAiStudio.Tests.csproj -c Release --nologo
-dotnet test tests\VzAiStudio.ClassWeight.Tests\VzAiStudio.ClassWeight.Tests.csproj -c Release --nologo
-dotnet test tests\VzAiStudio.YoloTests\VzAiStudio.YoloTests.csproj -c Release --nologo
-dotnet test tests\VzAiStudio.HeadlessTests\VzAiStudio.HeadlessTests.csproj -c Release --nologo
-dotnet test tests\VzAiStudio.CoreHostTests\VzAiStudio.CoreHostTests.csproj -c Release --nologo
-dotnet test tests\VzAiStudio.CpuShare.Tests\VzAiStudio.CpuShare.Tests.csproj -c Release --nologo
-```
-
-測試跑完後再確認一次上面四個 `Test-Path`，models 目錄必須還在。
-
-### YOLO11 CUDA BatchNorm
-
-```powershell
-$env:VZ_LIBTORCH_DIR = "D:\third_party\libtorch"
-$env:PATH = "D:\third_party\libtorch\lib;D:\third_party\vz-native-build\Release;" + $env:PATH
-$env:VZ_YOLO_MODELS_DIR = "$env:LOCALAPPDATA\VzAiStudio\models\yolo"
-```
-
-對原生 API `RunYoloBnEvalTest(workDir, "cuda")` 跑一次。通過條件：`runningMeanDelta` 為 0，`batch1vsBatch2LogitDiff` 與 `mixedBatchLogitDiff` 都小於 JSON 裡的 `logitTolerance`（CUDA 為 0.005）。不可再出現 `nvrtc-builtins64_128.dll`。結束碼必須是 0。
-
-### RT-DETR CUDA
-
-獨立執行 `vz_detr_self_test.exe` 時必須設好 `VZ_LIBTORCH_DIR` 與 PATH，並用 JSON 指定 `"device":"cuda"`。位置參數預設仍是 CPU。
-
-```powershell
-$env:VZ_LIBTORCH_DIR = "D:\third_party\libtorch"
-$env:PATH = "D:\third_party\libtorch\lib;D:\third_party\vz-native-build\Release;" + $env:PATH
-$env:VZ_DETR_MODELS_DIR = "$env:LOCALAPPDATA\VzAiStudio\models\detr"
-New-Item -ItemType Directory -Force -Path D:\VzAiStudio_runs\detr-cuda | Out-Null
-D:\third_party\vz-native-build\Release\vz_detr_self_test.exe '{"workDir":"D:\\VzAiStudio_runs\\detr-cuda","modelsDir":"C:\\Users\\vz\\AppData\\Local\\VzAiStudio\\models\\detr","device":"cuda"}'
-echo $LASTEXITCODE
-```
-
-結束碼必須是 0。不可再回報「未偵測到可用 CUDA 顯卡」。`modelsDir` 請改成這台實際目錄。
-
-### SAM 與 LibTorch 同行程交錯 100 次
-
-同一個工作站行程內：先用任一 LibTorch CUDA 模型推論一張圖，再做一次 SAM 智能標注。重複 100 次。
-
-通過條件：
-
-- 每次 LibTorch 推論都維持 CUDA，不可再出現 nvrtc 12.8／`nvrtc-builtins64_128.dll`
-- 已載入模組裡 cudart、cublas、cublasLt 只能有一套，而且必須來自 `D:\third_party\libtorch\lib` 的 12.6
-- SAM 若因 cu126 與 ORT CUDA 12.8 無法共用同一份 cudart，應安全回退 CPU，不可出現 Error 127，也不可把 `sam-cuda` 插到 PATH 前面
-- 100 次結束後行程結束碼必須是 0
-
-可用工作站實際操作，或在同一行程內交替呼叫 LibTorch CUDA 推論與 SAM。不要為了讓 SAM 走到 CUDA 而把 `sam-cuda` 加到 PATH。
-
 ## 還沒做的步驟
 
-1. 依上方「stage5-cudafix：2080 Ti 一次跑完」在實機複驗：YOLO BN CUDA、DETR CUDA、SAM 與 LibTorch 交錯 100 次，結束碼必須為 0，且真實 `%LOCALAPPDATA%\VzAiStudio\models` 不可被測試刪除。
+1. 依上方「2080 Ti 複驗」以目前 `stage5-nightly` HEAD 在實機一次跑完：完整測試、YOLO BN CUDA、DETR CUDA 自我測試、SAM 與 LibTorch 同行程交錯 100 次（預期 SAM 安全回退 CPU、無 Error 127、結束碼 0）、SAM 獨立行程 CUDA、兩個專案 compare，以及逐次 bench（門檻 1000 ms，CPU 用預設 auto 執行緒）。真實 `%LOCALAPPDATA%\VzAiStudio\models` 不可被測試刪除。
 2. GPU 整條流程耗時（目標 ≤ 50 ms）與 2080 Ti 上的純 CPU 耗時（目標 ≤ 150 ms）。
 
 不要開 PR，不要 force push，不要動 `main`。
