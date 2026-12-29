@@ -30,6 +30,14 @@ public sealed class VzFlowExportPlan
     public string? Error { get; internal set; }
     public bool HasMultipleEndpoints => Endpoints.Count > 1;
     public bool CanExport => Error is null;
+    /// <summary>各階段的訓練資料來源與授權。</summary>
+    public Rt.VzTrainingProvenance? TrainingData => Manifest.TrainingData;
+    /// <summary>含受限資料，只能以評估用途匯出。</summary>
+    public bool EvaluationOnly => Manifest.TrainingData?.EvaluationOnly == true;
+    /// <summary>正式匯出被授權規則阻擋（受限資料，或未記錄授權的外部權重且尚未在設定中開啟）。</summary>
+    public bool BlocksReleaseExport => EvaluationOnly || ExternalData.TrainingProvenanceStore.BlocksUnrecordedRelease(Manifest.TrainingData);
+    /// <summary>實際寫入的路徑（評估用匯出會加上「_僅評估」）。</summary>
+    public string OutputPath { get; internal set; } = "";
 
     /// <summary>多末端提示文字；只有一個末端時為空字串。</summary>
     public string EndpointWarning => HasMultipleEndpoints
@@ -65,7 +73,7 @@ public static class VzFlowModelExporter
 
     /// <summary>匯出整條流程。先寫暫存檔再取代目標，取消或失敗都不會破壞既有檔案。</summary>
     /// <param name="progress">回報（說明、已完成、總數）。</param>
-    public static VzFlowExportPlan Export(OpenProjectState project, string destinationPath, Action<string, int, int>? progress = null, CancellationToken cancellationToken = default)
+    public static VzFlowExportPlan Export(OpenProjectState project, string destinationPath, Action<string, int, int>? progress = null, CancellationToken cancellationToken = default, bool allowEvaluationOnly = false)
     {
         ArgumentNullException.ThrowIfNull(project);
         if (string.IsNullOrWhiteSpace(destinationPath)) throw new VzModelException("匯出路徑不可空白。");
@@ -74,7 +82,10 @@ public static class VzFlowModelExporter
         try { Build(project, plan); }
         catch (Exception ex) when (ex is not VzModelException and not OperationCanceledException) { throw new VzModelException(ex.Message, ex); }
 
-        string full = Path.GetFullPath(destinationPath);
+        if (!ExternalData.TrainingProvenanceStore.AuthorizeExport(plan.Manifest.TrainingData, allowEvaluationOnly))
+            throw new VzModelException(ExternalData.TrainingProvenanceStore.BlockMessage(plan.Manifest.TrainingData!));
+        string full = Path.GetFullPath(plan.BlocksReleaseExport ? ExternalData.DataLicense.MarkFileName(destinationPath) : destinationPath);
+        plan.OutputPath = full;
         Directory.CreateDirectory(Path.GetDirectoryName(full)!);
         string temp = full + "." + Guid.NewGuid().ToString("N") + ".tmp";
         int total = plan.Files.Count + 1, done = 0;
@@ -223,6 +234,23 @@ public static class VzFlowModelExporter
         if (spec.DecisionMode == VzDecisionMode.AnyDefect)
             plan.Steps.Add("判定：有任何缺陷即為 NG");
 
+        // 彙整各階段的訓練資料來源。
+        var sources = plan.Files.Values.Select(f => Path.GetDirectoryName(f)!).Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select(d => ExternalData.TrainingProvenanceStore.ForExport(project, d, Path.GetFileName(d))).ToList();
+        if (sources.Count > 0)
+        {
+            var all = ExternalData.TrainingProvenanceStore.Merge(sources);
+            string? Join(Func<Rt.VzTrainingProvenance, string?> g)
+            {
+                if (sources.Count == 1) return g(sources[0]);
+                var j = string.Join("；", sources.Where(s => !string.IsNullOrEmpty(g(s))).Select(s => $"{s.Sources.FirstOrDefault()?.StageId}：{g(s)}"));
+                return j.Length == 0 ? null : j;
+            }
+            all.MixSummary = Join(s => s.MixSummary);
+            all.PretrainedFrom = Join(s => s.PretrainedFrom);
+            plan.Manifest.TrainingData = all;
+        }
+
         // 用 SDK 實際的解析器驗證一次，確保匯出的檔案載得進去。
         plan.Config.Clamp();
         _ = new VzFlowEngine(Rt.VzRuntimeJson.Deserialize<Rt.VzModelManifest>(Rt.VzRuntimeJson.Serialize(m), "manifest.json"),
@@ -313,7 +341,7 @@ public static class VzFlowModelExporter
         if (!File.Exists(weights) || new FileInfo(weights).Length <= 0)
             throw new VzModelException($"「{node.DisplayName}」尚未訓練或找不到權重檔 {Path.GetFileName(weights)}，已拒絕匯出假模型。");
         // 各模組權重同名，加上序號避免互相覆蓋，並維持純 ASCII。
-        stage.WeightsFile = $"stage{index}_{Path.GetFileName(weights)}";
+        stage.WeightsFile = $"stage{index}_{Path.GetFileName(weights).Replace(ExternalData.DataLicense.EvaluationOnlyLabel, ExternalData.DataLicense.EvaluationOnlyAscii)}";
         plan.Files[stage.WeightsFile] = weights;
 
         string json;

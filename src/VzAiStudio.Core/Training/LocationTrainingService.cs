@@ -19,7 +19,11 @@ public sealed class LocationTrainingService
     public static string NodeDir(string projectRoot, string nodeId) =>
         PathGuard.ResolveInside(ProjectLayout.ModelsDir(projectRoot), SegmentationService.ValidateId(nodeId, "定位節點識別碼"), "定位節點識別碼");
 
-    public NativeCallResult Train(OpenProjectState project, string nodeId, LocationTrainConfig config, IReadOnlyList<LocationTrainSample> samples, Func<bool>? shouldStop = null, Action<int, int, double, double, double>? progress = null)
+    public NativeCallResult Train(OpenProjectState project, string nodeId, LocationTrainConfig config, IReadOnlyList<LocationTrainSample> samples, Func<bool>? shouldStop = null, Action<int, int, double, double, double>? progress = null) =>
+        config is null ? TrainCore(project, nodeId, config!, samples!, shouldStop, progress) : ExternalData.TrainingProvenanceStore.Guard(project, () => NodeDir(project.RootPath, nodeId), config.TrainMode, config.PretrainedModelPath,
+            (samples ?? []).Select(s => s.ImageId), () => TrainCore(project, nodeId, config!, samples!, shouldStop, progress));
+
+    private NativeCallResult TrainCore(OpenProjectState project, string nodeId, LocationTrainConfig config, IReadOnlyList<LocationTrainSample> samples, Func<bool>? shouldStop = null, Action<int, int, double, double, double>? progress = null)
     {
         config.Clamp();
         var ready = _native.EnsureReadyForCompute();
@@ -53,7 +57,7 @@ public sealed class LocationTrainingService
         {
             var samplesJson = WriteSamples(work, samples);
             int maxSide = config.AutoMaxSide ? 256 : config.MaxSide;
-            var json = BuildTrainJson(config, samples, maxSide, dir, device, pretrained.UsedPretrained);
+            var json = BuildTrainJson(config!, samples, maxSide, dir, device, pretrained.UsedPretrained);
             var result = _native.TrainLocation(json, samplesJson, dir, shouldStop, progress);
             if (result.Success && NativeSegmentationBridge.DidSaveCheckpoint(result.Json))
             {

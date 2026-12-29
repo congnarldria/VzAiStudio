@@ -173,14 +173,25 @@ public sealed class ClassificationTrainingViewModel : ViewModelBase
     {
         var dlg = new Microsoft.Win32.OpenFileDialog
         {
-            Title = "選擇既有已訓練模型或權重作為微調起跑權重",
+            Title = "選擇既有模型作為微調起點（.vzmodel／.pt）",
             Filter = "預訓練模型 (*.vzmodel;*.pt)|*.vzmodel;*.pt|封裝產線模型 (*.vzmodel)|*.vzmodel|LibTorch 權重檔 (*.pt)|*.pt|所有檔案 (*.*)|*.*",
             CheckFileExists = true
         };
         if (dlg.ShowDialog() == true)
         {
             PretrainedModelPath = dlg.FileName;
-            StatusText = $"已選取微調起跑權重：{Path.GetFileName(dlg.FileName)}。";
+            var hint = VzAiStudio.Core.Training.PartialWeightLoad.DescribeMismatch(
+                VzAiStudio.Core.Training.PartialWeightLoad.TryRead(dlg.FileName),
+                ChannelGray ? "Gray" : "Color",
+                Math.Max(2, _labels.Palette.Classes.Count),
+                _train.Architecture.ToString());
+            StatusText = $"已選取母模型：{Path.GetFileName(dlg.FileName)}。實際起跑學習率將乘上微調倍率。";
+            if (!string.IsNullOrWhiteSpace(hint) && hint.Contains("不同", StringComparison.Ordinal))
+            {
+                StatusText += " " + hint.Replace(Environment.NewLine, " ");
+                _session.Logs.Info("分類微調：" + hint);
+                RequestNotice?.Invoke("母模型結構不完全相同", hint);
+            }
         }
     }
 

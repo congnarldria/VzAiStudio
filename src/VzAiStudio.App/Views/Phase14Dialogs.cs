@@ -6,6 +6,7 @@ using System.Windows.Media;
 using System.Windows.Shapes;
 using Microsoft.Win32;
 using VzAiStudio.Core.Flow;
+using VzAiStudio.Core.Format;
 using VzAiStudio.Core.Models;
 using VzAiStudio.Core.Services;
 using VzAiStudio.Core.Training;
@@ -376,6 +377,12 @@ public sealed class ModelExportDialog : Window
             var plan = await Task.Run(() => VzAiStudio.Core.Deployment.VzFlowModelExporter.Inspect(project));
             summary.Text = plan.Describe();
             warn.Text = plan.CanExport ? plan.ConfirmationText : "";
+            if (plan.CanExport && plan.BlocksReleaseExport)
+            {
+                warn.Text = VzAiStudio.Core.ExternalData.TrainingProvenanceStore.BlockMessage(plan.TrainingData!) + (warn.Text.Length > 0 ? "\n" + warn.Text : "");
+                warn.Foreground = Brushes.Tomato;
+                export.Content = "評估用匯出（僅評估）…";
+            }
             warn.Visibility = warn.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             export.IsEnabled = plan.CanExport;
         };
@@ -424,6 +431,12 @@ public sealed class ModelInsightDialog : Window
                 ? $"耗時：總計 {snap.TotalMs:0.##} ms，平均 {snap.MeanMs:0.##} ms，最大 {snap.MaxMs:0.##} ms{Environment.NewLine}"
                 : "尚無模型耗時資料。" + Environment.NewLine;
             text.Text += snap.HasInfo ? snap.InfoText : "尚無模型資訊。";
+            try
+            {
+                if (VzAiStudio.Core.ExternalData.TrainingProvenanceStore.TryLoad(System.IO.Path.Combine(project.RootPath, StudioFormat.ModelsFolderName, node.Id)) is { } prov)
+                    text.Text += Environment.NewLine + Environment.NewLine + VzAiStudio.Core.ExternalData.TrainingProvenanceStore.Describe(prov);
+            }
+            catch (VzAiStudio.Core.Exceptions.StudioException ex) { text.Text += Environment.NewLine + ex.Message; }
         };
     }
 
@@ -611,7 +624,7 @@ public sealed class PreferencesDialog : Window
     {
         Title = "偏好設定";
         Width = 560;
-        Height = 460;
+        Height = 560;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = Phase14Ui.Bg;
         var pref = session.Preferences.LoadPreferences();
@@ -627,6 +640,16 @@ public sealed class PreferencesDialog : Window
         var log = new ComboBox { Margin = new Thickness(0, 0, 0, 6) };
         foreach (var level in new[] { "除錯", "資訊", "警告", "錯誤" }) log.Items.Add(level);
         log.SelectedItem = pref.LogLevel;
+        var allowUnrecorded = new CheckBox
+        {
+            Content = "允許未記錄授權的外部權重用於正式匯出（預設關閉）",
+            IsChecked = pref.AllowUnrecordedWeightsForReleaseExport,
+            Foreground = Phase14Ui.Text,
+            Margin = new Thickness(0, 8, 0, 6)
+        };
+        var unrecordedHint = Phase14Ui.Label("沒有授權紀錄的外部權重預設不可正式匯出。開啟後會記錄時間，出貨前仍須自行確認授權。受限（NC／僅研究）資料訓練出的模型仍一律只能評估用匯出。");
+        unrecordedHint.TextWrapping = TextWrapping.Wrap;
+        unrecordedHint.Foreground = Phase14Ui.Muted;
         var panel = new StackPanel { Margin = new Thickness(16) };
         panel.Children.Add(Phase14Ui.Label("主題資訊"));
         panel.Children.Add(theme);
@@ -639,6 +662,8 @@ public sealed class PreferencesDialog : Window
         panel.Children.Add(project);
         panel.Children.Add(Phase14Ui.Label("日誌層級"));
         panel.Children.Add(log);
+        panel.Children.Add(allowUnrecorded);
+        panel.Children.Add(unrecordedHint);
         panel.Children.Add(Phase14Ui.Btn("儲存", (_, _) =>
         {
             pref.ThemeName = theme.Text;
@@ -647,6 +672,14 @@ public sealed class PreferencesDialog : Window
             pref.DefaultWorkspaceFolder = workspace.Text;
             pref.DefaultProjectFolder = project.Text;
             pref.LogLevel = log.SelectedItem as string ?? "資訊";
+            bool allow = allowUnrecorded.IsChecked == true;
+            if (allow && !pref.AllowUnrecordedWeightsForReleaseExport)
+            {
+                pref.AllowUnrecordedWeightsEnabledUtc = DateTimeOffset.UtcNow;
+                pref.AllowUnrecordedWeightsNote = "使用者在偏好設定明確允許未記錄授權的外部權重用於正式匯出。";
+                session.Logs.Warn("授權：" + pref.AllowUnrecordedWeightsNote + " 時間：" + pref.AllowUnrecordedWeightsEnabledUtc.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"));
+            }
+            pref.AllowUnrecordedWeightsForReleaseExport = allow;
             session.Preferences.SavePreferences(pref);
             var hw = session.Hardware.Load(session.WorkspaceRoot);
             hw.Train.DeviceMode = pref.DefaultDeviceMode;

@@ -147,6 +147,17 @@ public sealed partial class MainViewModel
 
     public void SetFlowNodeImageScope(string nodeId, VzAiStudio.Core.Flow.FlowNodeImageScope? scope) => ApplyFlowResult(_flowEditor.SetNodeImageScope(nodeId, scope));
 
+    /// <summary>公開資料匯入後同步流程範圍與圖庫。</summary>
+    public void SyncFlowForExternalImport() { if (_session.ActiveProject is { } p) p.Flow = FlowGraph.Clone(_flowEditor.Document); }
+    public void AfterExternalImport(string nodeId, VzAiStudio.Core.Flow.FlowNodeImageScope? scope)
+    {
+        if (scope is not null) SetFlowNodeImageScope(nodeId, scope);
+        ReloadGalleryFromProject();
+        RefreshProjectUi();
+        RefreshFlowSummary();
+        RequestRefreshFlowCanvas?.Invoke();
+    }
+
     /// <summary>把舊式兩段工程轉為動態裁切。流程復原紀錄會清掉，避免只復原一半。</summary>
     public string ConvertLegacyTwoStage(string viewConverterId)
     {

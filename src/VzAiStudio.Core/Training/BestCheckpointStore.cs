@@ -36,6 +36,6 @@ public static class BestCheckpointStore
         string best = Path.Combine(nodeDir, BestFileName(weightsFileName));
         if (File.Exists(best) && new FileInfo(best).Length > 0)
             return best;
-        return Path.Combine(nodeDir, weightsFileName);
+        return weightsFileName == Format.StudioFormat.ModelWeightsFileName ? ExternalData.TrainingProvenanceStore.SegmentWeightsIn(nodeDir) : Path.Combine(nodeDir, weightsFileName);
     }
 }

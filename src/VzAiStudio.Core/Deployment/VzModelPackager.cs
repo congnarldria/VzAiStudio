@@ -44,6 +44,10 @@ public static class VzModelPackager
             throw new VzModelException("匯出路徑不可空白。");
 
         var manifest = request.Manifest.Clone();
+        if (!ExternalData.TrainingProvenanceStore.AuthorizeExport(manifest.TrainingData, request.AllowEvaluationOnly))
+            throw new VzModelException(ExternalData.TrainingProvenanceStore.BlockMessage(manifest.TrainingData!));
+        if (manifest.TrainingData is { EvaluationOnly: true } || ExternalData.TrainingProvenanceStore.BlocksUnrecordedRelease(manifest.TrainingData))
+            destinationPath = ExternalData.DataLicense.MarkFileName(destinationPath);
         NormalizeManifest(manifest);
         var runtime = request.RuntimeConfig.Clone();
         runtime.Clamp();

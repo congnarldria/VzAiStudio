@@ -3,6 +3,7 @@
 #include "vz_utf8_path.h"
 #include "vz_conv_bn_fusion.h"
 #include "vz_reparam_conv.h"
+#include "vz_partial_load.h"
 
 #include <torch/torch.h>
 
@@ -108,6 +109,11 @@ struct TrainConfig {
     std::string backbone = "unet";
     bool backbone_specified = false;
     double width_multiplier = 1.0;
+    // 母模型微調：允許通道數／類別數不一致時部分載入
+    bool partial_load = false;
+    std::string pretrained_channel_mode;
+    int pretrained_num_classes = 0;
+    std::string pretrained_architecture;
 };
 
 struct InferConfig {
@@ -514,6 +520,10 @@ TrainConfig parse_train(const Json& js) {
     c.weights_in = js.get_string("weightsIn");
     c.weights_out = js.get_string("weightsOut");
     c.optimizer_out = js.get_string("optimizerOut");
+    c.partial_load = js.get_bool("partialLoad", false);
+    c.pretrained_channel_mode = js.get_string("pretrainedChannelMode");
+    c.pretrained_num_classes = js.get_int("pretrainedNumClasses", 0);
+    c.pretrained_architecture = js.get_string("pretrainedArchitecture");
     const Json& g = js.get("geometry");
     c.flip_v = g.get_bool("flipVertical");
     c.flip_h = g.get_bool("flipHorizontal");
@@ -856,6 +866,62 @@ void load_module(UNet& model, const std::string& path, const torch::Device& devi
     { std::ifstream in(utf8_to_path(path), std::ios::binary); if (!in) throw std::runtime_error("無法讀取模型檔：" + path); archive.load_from(in, device); }
     model->load(archive);
     model->to(device);
+}
+
+bool try_load_unet(UNet& model, const std::string& path, const torch::Device& device) {
+    try {
+        load_module(model, path, device);
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
+/// 微調時先嘗試整份載入；失敗則依母模型通道／類別重建來源網路，只複製對得上的層。
+PartialLoadReport load_pretrained_unet(UNet& dest, const TrainConfig& cfg, const std::string& path, const torch::Device& device) {
+    PartialLoadReport report;
+    if (try_load_unet(dest, path, device)) {
+        report.full_load = true;
+        report.summary_zh = "母模型結構完全相符，已整份載入。";
+        return report;
+    }
+    if (!cfg.partial_load) {
+        throw std::runtime_error("無法整份載入預訓練權重，且未啟用部分載入：" + path);
+    }
+
+    const std::string src_arch = cfg.pretrained_architecture.empty() ? cfg.architecture : cfg.pretrained_architecture;
+    std::vector<std::string> channels;
+    if (!cfg.pretrained_channel_mode.empty()) channels.push_back(cfg.pretrained_channel_mode);
+    channels.push_back(cfg.channel_mode);
+    channels.push_back("Gray");
+    channels.push_back("Color");
+    std::vector<int> class_try;
+    if (cfg.pretrained_num_classes >= 2) class_try.push_back(cfg.pretrained_num_classes);
+    class_try.push_back(cfg.num_classes);
+    for (int c = 2; c <= 32; ++c) class_try.push_back(c);
+
+    UNet src{nullptr};
+    bool loaded = false;
+    for (const auto& ch : channels) {
+        for (int classes : class_try) {
+            try {
+                src = make_model(src_arch, ch, classes, cfg.backbone, cfg.width_multiplier);
+            } catch (...) {
+                continue;
+            }
+            if (try_load_unet(src, path, device)) {
+                loaded = true;
+                break;
+            }
+        }
+        if (loaded) break;
+    }
+    if (!loaded) {
+        throw std::runtime_error("無法讀取母模型權重，部分載入失敗：" + path);
+    }
+    report = transfer_matching_state(dest, src);
+    dest->to(device);
+    return report;
 }
 
 struct ResumeExtraState {
@@ -1922,6 +1988,7 @@ EngineResult train_segmentation(
         int completed_before = 0;
         int start_epoch = 1;
         ResumeExtraState prev_extra;
+        PartialLoadReport partial_report;
         if (cfg.resume || cfg.train_mode == "Incremental") {
             std::string src = cfg.weights_in.empty() ? weights_out : cfg.weights_in;
             if (!fs::exists(utf8_to_path(src))) {
@@ -1932,7 +1999,11 @@ EngineResult train_segmentation(
             // 續訓時優先載入「最後一輪主模型權重（model.vzseg.last.pt）」以與優化器動量對齊；
             // 若是舊版檢查點沒有 last.pt，則優雅退回載入 model.vzseg.pt。
             std::string model_load_src = (cfg.resume && fs::exists(utf8_to_path(last_out))) ? last_out : src;
-            load_module(model, model_load_src, device);
+            if (cfg.resume) {
+                load_module(model, model_load_src, device);
+            } else {
+                partial_report = load_pretrained_unet(model, cfg, model_load_src, device);
+            }
             if (cfg.resume) {
                 if (!fs::exists(utf8_to_path(optim_out))) {
                     result.code = 1;
@@ -2339,8 +2410,10 @@ EngineResult train_segmentation(
            << "\"resolvedDevice\":\"" << json_escape(choice.resolved) << "\","
            << "\"deviceMessage\":\"" << json_escape(choice.message) << "\","
            << "\"fp16\":false,"
-           << "\"weights\":\"" << json_escape(weights_out) << "\","
-           << "\"curves\":" << curve.str()
+           << "\"weights\":\"" << json_escape(weights_out) << "\",";
+        if (!partial_report.summary_zh.empty())
+            os << partial_load_json_fields(partial_report) << ",";
+        os << "\"curves\":" << curve.str()
            << "}";
         result.json = os.str();
         result.code = 0;

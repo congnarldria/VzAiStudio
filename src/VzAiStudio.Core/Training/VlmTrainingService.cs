@@ -182,6 +182,17 @@ public sealed class VlmTrainingService
         VlmPalette palette,
         IReadOnlyList<VlmTrainSample> samples,
         Func<bool>? shouldStop = null,
+        Action<int, int, double, double, double>? progress = null) =>
+        config is null ? TrainCore(project, nodeId, config!, palette, samples!, shouldStop, progress) : ExternalData.TrainingProvenanceStore.Guard(project, () => NodeDir(project.RootPath, nodeId), config.TrainMode, config.InheritWeightsPath,
+            (samples ?? []).Select(s => s.ImageId), () => TrainCore(project, nodeId, config!, palette, samples!, shouldStop, progress));
+
+    private NativeCallResult TrainCore(
+        OpenProjectState project,
+        string nodeId,
+        VlmTrainConfig config,
+        VlmPalette palette,
+        IReadOnlyList<VlmTrainSample> samples,
+        Func<bool>? shouldStop = null,
         Action<int, int, double, double, double>? progress = null)
     {
         config.Clamp();
@@ -208,7 +219,7 @@ public sealed class VlmTrainingService
         Directory.CreateDirectory(work);
         var sampleJson = WriteSamples(work, samples);
         int numClasses = Math.Max(1, palette.Classes.Count);
-        var json = BuildTrainJson(config, palette, numClasses, dir, device);
+        var json = BuildTrainJson(config!, palette, numClasses, dir, device);
         var result = _native.TrainVlmAdapter(json, sampleJson, dir, shouldStop, progress);
         if (!result.Success || !NativeSegmentationBridge.DidSaveCheckpoint(result.Json))
             return result;

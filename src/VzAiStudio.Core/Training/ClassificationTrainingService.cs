@@ -100,6 +100,17 @@ public sealed class ClassificationTrainingService
         ClassificationAnnotationDocument labels,
         IReadOnlyList<ClassificationTrainSample> samples,
         Func<bool>? shouldStop = null,
+        Action<int, int, double, double, double>? progress = null) =>
+        config is null ? TrainCore(project, nodeId, config!, labels, samples!, shouldStop, progress) : ExternalData.TrainingProvenanceStore.Guard(project, () => NodeDir(project.RootPath, nodeId), config.TrainMode, config.PretrainedModelPath,
+            (samples ?? []).Select(s => s.ImageId), () => TrainCore(project, nodeId, config!, labels, samples!, shouldStop, progress));
+
+    private NativeCallResult TrainCore(
+        OpenProjectState project,
+        string nodeId,
+        ClassificationTrainConfig config,
+        ClassificationAnnotationDocument labels,
+        IReadOnlyList<ClassificationTrainSample> samples,
+        Func<bool>? shouldStop = null,
         Action<int, int, double, double, double>? progress = null)
     {
         config.Clamp();
@@ -137,12 +148,33 @@ public sealed class ClassificationTrainingService
         {
             var sampleJson = WriteSamples(work, samples);
             int numClasses = Math.Max(2, labels.Palette.Classes.Count);
-            var json = BuildTrainJson(config, numClasses, dir, device, pretrained.UsedPretrained);
+            var source = PartialWeightLoad.TryRead(config.PretrainedModelPath);
+            if (pretrained.UsedPretrained)
+            {
+                var hint = PartialWeightLoad.DescribeMismatch(
+                    source,
+                    config.ChannelMode == ChannelMode.Grayscale ? "Gray" : "Color",
+                    numClasses,
+                    config.Architecture.ToString());
+                if (!string.IsNullOrWhiteSpace(hint))
+                    StudioLogService.Default.Info("分類微調：" + hint);
+            }
+            var json = BuildTrainJson(config!, numClasses, dir, device, pretrained.UsedPretrained, source);
             var result = _native.TrainClassification(json, sampleJson, dir, shouldStop, progress);
             if (!result.Success || !NativeSegmentationBridge.DidSaveCheckpoint(result.Json))
                 return result;
+            result = PartialWeightLoad.AttachToResult(result, "分類");
             BestCheckpointStore.RetainAfterTrain(dir, StudioFormat.ClassificationWeightsFileName);
             PersistTrainResult(project.RootPath, nodeId, config, result, device, numClasses);
+            var note = PartialWeightLoad.DescribeFromNativeJson(result.Json);
+            if (!string.IsNullOrWhiteSpace(note) && ExternalData.TrainingProvenanceStore.TryLoad(dir) is { } prov)
+            {
+                prov.PartialLoadNote = note;
+                if (!string.IsNullOrWhiteSpace(config.PretrainedModelPath))
+                    prov.PretrainedFrom = Path.GetFileName(config.PretrainedModelPath);
+                ExternalData.TrainingProvenanceStore.Save(dir, prov);
+                ExternalData.TrainingProvenanceStore.StampMeta(dir, prov);
+            }
             return result;
         }
         finally
@@ -338,7 +370,10 @@ public sealed class ClassificationTrainingService
             weightsFile = StudioFormat.ClassificationWeightsFileName,
             device = device.Resolved == ComputeDeviceMode.Cuda ? "CUDA" : "CPU",
             trainedUtc,
-            epochsFinished = finished
+            epochsFinished = finished,
+            pretrainedModelPath = config.PretrainedModelPath,
+            fineTuneLrScale = config.FineTuneLrScale,
+            partialLoadNote = PartialWeightLoad.DescribeFromNativeJson(result.Json)
         };
         JsonFileStore.Write(Path.Combine(NodeDir(projectRoot, nodeId), StudioFormat.ModelMetaFileName), meta);
         ResumeCheckpointStore.Save(NodeDir(projectRoot, nodeId), new ResumeMetaDocument
@@ -393,12 +428,15 @@ public sealed class ClassificationTrainingService
         return sb.ToString();
     }
 
-    private static string BuildTrainJson(ClassificationTrainConfig config, int numClasses, string dir, ComputeDeviceDecision device, bool usedPretrained = false)
+    private static string BuildTrainJson(ClassificationTrainConfig config, int numClasses, string dir, ComputeDeviceDecision device, bool usedPretrained = false, PartialWeightLoad.SourceStructure? source = null)
     {
         var g = config.Geometry;
         var p = config.Preprocess;
         int epochs = config.TrainMode == TrainMode.Resume && config.ExtraEpochs > 0 ? config.ExtraEpochs : config.Epochs;
         string trainMode = PretrainedTrainSupport.TrainModeName(config.TrainMode, usedPretrained);
+        double lr = usedPretrained
+            ? PretrainedWeightsLoader.ComputeEffectiveLearningRate(0.001, config.PretrainedModelPath, config.FineTuneLrScale)
+            : 0.001;
         return $$"""
             {
               "architecture": "{{config.Architecture}}",
@@ -410,6 +448,11 @@ public sealed class ClassificationTrainingService
               "inputWidth": {{config.InputWidth}},
               "inputHeight": {{config.InputHeight}},
               "numClasses": {{numClasses}},
+              "learningRate": {{lr.ToString("R", System.Globalization.CultureInfo.InvariantCulture)}},
+              "partialLoad": {{(usedPretrained ? "true" : "false")}},
+              "pretrainedChannelMode": "{{Escape(source?.ChannelMode ?? "")}}",
+              "pretrainedNumClasses": {{source?.NumClasses ?? 0}},
+              "pretrainedArchitecture": "{{Escape(source?.Architecture ?? "")}}",
               "detectSmallObjects": {{(config.DetectSmallObjects ? "true" : "false")}},
               "contrastive": {{(config.ContrastiveLearning ? "true" : "false")}},
               "seed": {{config.Seed}},

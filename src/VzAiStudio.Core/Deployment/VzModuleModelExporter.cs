@@ -23,7 +23,8 @@ public static class VzModuleModelExporter
         ExportNode(project, nodeId, destinationPath, CancellationToken.None);
 
     /// <summary>匯出節點產線模型；<paramref name="cancellationToken"/> 會傳到封裝寫入的各段之間。</summary>
-    public static void ExportNode(OpenProjectState project, string nodeId, string destinationPath, CancellationToken cancellationToken)
+    /// <summary>回傳實際寫入的路徑；評估用匯出的檔名會加上「_僅評估」。</summary>
+    public static string ExportNode(OpenProjectState project, string nodeId, string destinationPath, CancellationToken cancellationToken, bool allowEvaluationOnly = false)
     {
         ArgumentNullException.ThrowIfNull(project);
         var node = project.Flow.Nodes.FirstOrDefault(n => string.Equals(n.Id, nodeId, StringComparison.OrdinalIgnoreCase))
@@ -39,6 +40,8 @@ public static class VzModuleModelExporter
 
         int channels = 3;
         int inputW = 256, inputH = 256;
+        var provenance = ExternalData.TrainingProvenanceStore.ForExport(project, nodeDir, node.Id);
+        if (!ExternalData.TrainingProvenanceStore.AuthorizeExport(provenance, allowEvaluationOnly)) throw new VzModelException(ExternalData.TrainingProvenanceStore.BlockMessage(provenance));
         var metaPath = Path.Combine(nodeDir, StudioFormat.ModelMetaFileName);
         if (File.Exists(metaPath))
         {
@@ -59,11 +62,13 @@ public static class VzModuleModelExporter
             }
         }
 
-        string weightsFile = Path.GetFileName(weightsPath);
+        string weightsFile = Path.GetFileName(weightsPath).Replace(ExternalData.DataLicense.EvaluationOnlyLabel, ExternalData.DataLicense.EvaluationOnlyAscii);
         var request = new VzModelExportRequest
         {
+            AllowEvaluationOnly = allowEvaluationOnly,
             Manifest = new VzModelManifest
             {
+                TrainingData = provenance,
                 Backbone = backbone,
                 InputChannels = channels,
                 TrainInputWidth = inputW,
@@ -96,7 +101,9 @@ public static class VzModuleModelExporter
             }
         };
 
+        if (provenance.EvaluationOnly) destinationPath = ExternalData.DataLicense.MarkFileName(destinationPath);
         VzModelPackager.Export(request, destinationPath, cancellationToken);
+        return destinationPath;
     }
 
     /// <summary>對應模組種類、權重檔名與骨幹名稱。</summary>

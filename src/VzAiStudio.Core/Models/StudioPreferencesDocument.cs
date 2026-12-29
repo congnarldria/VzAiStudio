@@ -28,6 +28,18 @@ public sealed class StudioPreferencesDocument
     /// </summary>
     public int SegmentationBrushSize { get; set; } = Segmentation.BrushSizePresets.DefaultSize;
 
+    /// <summary>
+    /// 是否允許把沒有授權紀錄的外部權重用於正式匯出。預設 false（保守）。
+    /// 仁杰尚未決定最終政策前，必須由使用者在偏好設定明確開啟。
+    /// </summary>
+    public bool AllowUnrecordedWeightsForReleaseExport { get; set; }
+
+    /// <summary>使用者開啟上述選項的時間；關閉時為 null。</summary>
+    public DateTimeOffset? AllowUnrecordedWeightsEnabledUtc { get; set; }
+
+    /// <summary>開啟未記錄權重正式匯出時寫入的說明。</summary>
+    public string AllowUnrecordedWeightsNote { get; set; } = "";
+
     public void Clamp()
     {
         if (string.IsNullOrWhiteSpace(ThemeName))
@@ -38,6 +50,18 @@ public sealed class StudioPreferencesDocument
         DefaultProjectFolder ??= "";
         AnnotationFillOpacity = Segmentation.AnnotationOverlayComposer.ClampOpacity(AnnotationFillOpacity);
         SegmentationBrushSize = Segmentation.BrushSizePresets.ResolveRemembered(SegmentationBrushSize);
+        AllowUnrecordedWeightsNote ??= "";
+        if (!AllowUnrecordedWeightsForReleaseExport)
+        {
+            AllowUnrecordedWeightsEnabledUtc = null;
+            AllowUnrecordedWeightsNote = "";
+        }
+        else if (AllowUnrecordedWeightsEnabledUtc is null)
+        {
+            AllowUnrecordedWeightsEnabledUtc = DateTimeOffset.UtcNow;
+            if (string.IsNullOrWhiteSpace(AllowUnrecordedWeightsNote))
+                AllowUnrecordedWeightsNote = "使用者在偏好設定明確允許未記錄授權的外部權重用於正式匯出。";
+        }
     }
 }
 
