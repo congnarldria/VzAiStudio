@@ -20,7 +20,7 @@ using VzAiStudio.Runtime;
 // VzInspectionResult Run(VzCameraImage image, VzRunOptions? options = null)
 using (var session = VzModelSession.Open(@"D:\models\screw.vzmodel")) // Auto：沒有 GPU 或 nvcuda.dll 時自動改用 CPU FP32
 {
-    session.Warmup();
+    // Open 預設已逐段預熱；必要時可再呼叫 Warmup()，或讀 session.LastWarmup。
     var image = new VzCameraImage(width, height, channels, pixels, stride); // 1ch 灰階或 3ch RGB；stride 含 BMP 補位
     VzInspectionResult r = session.Run(image);
 
