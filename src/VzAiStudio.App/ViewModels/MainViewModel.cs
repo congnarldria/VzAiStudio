@@ -523,7 +523,11 @@ public sealed partial class MainViewModel : ViewModelBase
         StatusMessage = $"已載入工作區：{_session.Workspace!.Name}";
     });
 
-    public string? TryOpenProject(string folder) => CaptureError(() =>
+    public string? TryOpenProject(string folder)
+    {
+        if (!EnsureNoLongOperationOrDefer("開啟／切換工程", () => { TryOpenProject(folder); }))
+            return null;
+        return CaptureError(() =>
     {
         var previousName = _session.ActiveProject?.Document.Name;
         var previousPath = _session.ActiveProject?.RootPath;
@@ -538,7 +542,8 @@ public sealed partial class MainViewModel : ViewModelBase
         StatusMessage = $"已開啟專案：{_session.ActiveProject!.Document.Name}";
         EnterWorkspace();
         MaybeWarnPendingRollback();
-    });
+        });
+    }
 
     public string? TryCreateProject(string name, string? notes) => CaptureError(() =>
     {
@@ -780,6 +785,8 @@ public sealed partial class MainViewModel : ViewModelBase
 
     private void CloseAllProjects()
     {
+        if (!EnsureNoLongOperationOrDefer("關閉所有工程", CloseAllProjects))
+            return;
         RunStudio(() =>
         {
             _session.CloseAllProjects();
@@ -921,6 +928,8 @@ public sealed partial class MainViewModel : ViewModelBase
 
     private void SwitchActiveProject(string projectId)
     {
+        if (!EnsureNoLongOperationOrDefer("切換工程", () => SwitchActiveProject(projectId)))
+            return;
         RunStudio(() =>
         {
             var beforeName = _session.ActiveProject?.Document.Name;

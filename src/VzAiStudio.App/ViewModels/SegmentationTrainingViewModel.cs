@@ -544,12 +544,12 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
         ClearRecommendCommand = new RelayCommand(ClearRecommend);
         EstimateSpeedCommand = new RelayCommand(() => _ = EstimateSpeedAsync(), () => !_busy);
         StartTrainCommand = new RelayCommand(() => _ = StartTrainAsync(), () => !_busy);
-        StopTrainCommand = new RelayCommand(() => _stopRequested = true);
+        StopTrainCommand = new RelayCommand(() => { _stopRequested = true; VzAiStudio.App.Services.LongOperationHub.Shared.RequestStop(); }, () => _busy);
         InferCommand = new RelayCommand(() => _ = InferAsync(), () => !_busy);
         RecalcCommand = new RelayCommand(RecalcThresholds);
         RefreshPostResultCommand = new RelayCommand(() => RefreshPostResult(save: true));
         SaveAsLabelCommand = new RelayCommand(SaveAsLabel);
-        EvaluateCommand = new RelayCommand(Evaluate);
+        EvaluateCommand = new RelayCommand(Evaluate, () => !_busy);
         BindEvaluationUpgradeCommands();
         BindAutoSearchCommands();
         JumpCorrectCommand = new RelayCommand(() => Jump(_eval?.Aggregate.CorrectImageIds, "正確預測"));
@@ -661,81 +661,154 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
 
     private async Task StartTrainAsync()
     {
-        _session.Logs.Info("開始訓練：分割節點 " + _nodeId);
         var project = RequireProject();
+        var hub = VzAiStudio.App.Services.LongOperationHub.Shared;
+        if (_busy || !hub.TryBegin("分割訓練", "正在準備訓練樣本…", out var token))
+        {
+            if (_busy)
+                StatusText = "已有作業執行中，請等待完成或先按「停止」。";
+            else
+                StatusText = "已有其他長時間作業執行中，請等待完成或先按「停止」。";
+            return;
+        }
+
+        _session.Logs.Info("開始訓練：分割節點 " + _nodeId);
         if (_train.Architecture == SegmentationArchitecture.Contrast)
         {
             RequestNotice?.Invoke("對比模型", "對比模型需要雙圖參考。目前工作區是單圖，已誠實拒絕訓練。");
+            hub.Finish("失敗", "對比模型需要雙圖參考，已拒絕訓練。");
             return;
         }
 
         _busy = true;
         _stopRequested = false;
+        System.Windows.Input.CommandManager.InvalidateRequerySuggested();
         StatusText = "正在準備訓練樣本…";
+        string outcome = "完成";
+        string finalStatus = StatusText;
         try
         {
-            var samples = await Task.Run(() => BuildTrainSamples(project));
-            var valSamples = await Task.Run(() => BuildValidationSamples(project));
-            var replayPool = await Task.Run(() => BuildReplayPoolIfNeeded(project, samples));
+            var samples = await Task.Run(() => BuildTrainSamples(project), token);
+            var valSamples = await Task.Run(() => BuildValidationSamples(project), token);
+            var replayPool = await Task.Run(() => BuildReplayPoolIfNeeded(project, samples), token);
             if (samples.Count == 0)
             {
                 RequestNotice?.Invoke("訓練", "沒有可用的訓練樣本。請先完成資料劃分與標注。");
+                outcome = "失敗";
+                finalStatus = "沒有可用的訓練樣本。";
+                StatusText = finalStatus;
                 return;
             }
 
             StatusText = valSamples.Count > 0
-                ? $"正在呼叫 LibTorch 訓練（訓練 {samples.Count} 張／驗證 {valSamples.Count} 張）…"
-                : $"正在呼叫 LibTorch 訓練（訓練 {samples.Count} 張，無驗證集）…";
+                ? $"正在訓練 準備中（訓練 {samples.Count} 張／驗證 {valSamples.Count} 張）…"
+                : $"正在訓練 準備中（訓練 {samples.Count} 張，無驗證集）…";
+            hub.Report(StatusText, 0, 0, "", force: true);
             CurvePoints.Clear();
+            int lastEpochLogged = -1;
             var result = await Task.Run(() => _session.Training.Train(
                 project, _nodeId, _train, samples,
-                () => _stopRequested,
-                (epoch, total, loss, recall, precision) =>
+                () => _stopRequested || token.IsCancellationRequested,
+                null,
+                validationSamples: valSamples, replaySamplePool: replayPool,
+                detailedProgress: p =>
                 {
-                    System.Windows.Application.Current?.Dispatcher.Invoke(() =>
+                    // 以「已完成輪數＋本輪批次比例」計算真實進度；批次進度不寫入曲線。
+                    double doneEpochs = p.IsBatch
+                        ? Math.Max(0, p.Epoch - 1) + p.EpochFraction
+                        : p.Epoch;
+                    string text = p.IsBatch
+                        ? $"正在訓練 第 {p.Epoch}/{p.TotalEpochs} 輪，批次 {p.Batch}/{p.Batches}  Loss={p.Loss:0.####}"
+                        : $"正在訓練 第 {p.Epoch}/{p.TotalEpochs} 輪  Loss={p.Loss:0.####}  Recall={p.Recall:0.###}  Precision={p.Precision:0.###}";
+                    hub.Report(text, doneEpochs, Math.Max(1, p.TotalEpochs), $"第 {p.Epoch}/{p.TotalEpochs} 輪");
+                    if (p.IsBatch)
+                        return;
+                    if (p.Epoch != lastEpochLogged)
+                        lastEpochLogged = p.Epoch;
+                    System.Windows.Application.Current?.Dispatcher.BeginInvoke(() =>
                     {
-                        StatusText = $"Epoch {epoch}/{total}  Loss={loss:0.####}  Recall={recall:0.###}  Precision={precision:0.###}";
+                        StatusText = $"Epoch {p.Epoch}/{p.TotalEpochs}  Loss={p.Loss:0.####}  Recall={p.Recall:0.###}  Precision={p.Precision:0.###}";
                         CurvePoints.Add(new TrainingCurvePoint
                         {
-                            Epoch = epoch,
-                            Loss = loss,
-                            PixelRecall = recall,
-                            PixelPrecision = precision
+                            Epoch = p.Epoch,
+                            Loss = p.Loss,
+                            PixelRecall = p.Recall,
+                            PixelPrecision = p.Precision
                         });
-                        CurveSummary = $"即時曲線：第 {epoch}/{total} 輪  Loss={loss:0.####}";
+                        CurveSummary = $"即時曲線：第 {p.Epoch}/{p.TotalEpochs} 輪  Loss={p.Loss:0.####}";
                         RequestRefreshCurves?.Invoke();
                     });
-                },
-                validationSamples: valSamples, replaySamplePool: replayPool));
+                }));
+
+            bool stopped = token.IsCancellationRequested || _stopRequested ||
+                           (result.Json?.Contains("\"stopped\":true", StringComparison.Ordinal) ?? false);
             if (!result.Success)
             {
                 RequestNotice?.Invoke("訓練失敗", result.Message);
                 StatusText = result.Message;
+                outcome = "失敗";
+                finalStatus = result.Message;
+                _session.Logs.Error("分割訓練", "訓練失敗：" + result.Message);
                 return;
             }
 
             LoadCurves();
             RecommendHint = BuildRecommendHint();
             RefreshModelVersions();
-            StatusText = "訓練完成，已寫入真實曲線、權重與模型版本快照。";
+            if (stopped)
+            {
+                bool saved = NativeSegmentationBridge.DidSaveCheckpoint(result.Json);
+                StatusText = saved
+                    ? "訓練已停止。已保留最後一個完整輪次的檢查點，可稍後用「繼續訓練／加輪次」接續。"
+                    : "訓練已停止。尚未完成任何新的完整輪次，既有模型與檢查點未被覆寫。";
+                outcome = "已停止";
+                finalStatus = StatusText;
+            }
+            else
+            {
+                StatusText = "訓練完成，已寫入真實曲線、權重與模型版本快照。";
+                finalStatus = StatusText;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            StatusText = "訓練已停止。尚未進入原生訓練，既有模型未被修改。";
+            outcome = "已停止";
+            finalStatus = StatusText;
         }
         catch (Exception ex)
         {
+            _session.Logs.Error("分割訓練", "訓練發生例外：" + ex.Message, ex);
             RequestNotice?.Invoke("訓練失敗", ex.Message);
+            StatusText = "訓練失敗：" + ex.Message;
+            outcome = "失敗";
+            finalStatus = StatusText;
         }
         finally
         {
             _busy = false;
+            System.Windows.Input.CommandManager.InvalidateRequerySuggested();
+            hub.Finish(outcome, finalStatus);
         }
         _session.Logs.Info("結束訓練：分割節點 " + _nodeId + "，狀態：" + StatusText);
     }
 
     private async Task InferAsync()
     {
-        _session.Logs.Info("開始推論：分割節點 " + _nodeId);
+        var hub = VzAiStudio.App.Services.LongOperationHub.Shared;
         var project = RequireProject();
+        if (_busy || !hub.TryBegin("分割全資料夾推論", "正在準備推理…", out var token))
+        {
+            StatusText = "已有長時間作業執行中，請等待完成或先按「停止」。";
+            return;
+        }
+
+        _session.Logs.Info("開始推論：分割節點 " + _nodeId);
         _busy = true;
+        System.Windows.Input.CommandManager.InvalidateRequerySuggested();
         StatusText = "正在推理…";
+        string outcome = "完成";
+        string finalStatus = StatusText;
         try
         {
             _infer.FeatureThresholds = FeatureRows.ToList();
@@ -743,15 +816,41 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
             var times = new List<double>();
             int fastNgCount = 0;
             bool fastMode = _infer.FastDecisionMode;
-            foreach (var image in project.Catalog.Images)
+            var images = project.Catalog.Images.ToList();
+            int total = images.Count;
+            int done = 0;
+            foreach (var image in images)
             {
+                if (token.IsCancellationRequested)
+                {
+                    outcome = "已停止";
+                    StatusText = $"推理已停止：已完成 {done}/{total} 張。已完成的推理結果都已保存，可再次啟動繼續。";
+                    finalStatus = StatusText;
+                    return;
+                }
+
                 var path = ProjectService.ResolveImagePath(project.RootPath, image);
+                done++;
+                hub.Report($"正在推理 影像 {done}/{total}：{image.FileName}", done - 1, total, $"影像 {done}/{total}");
                 if (!File.Exists(path))
                     continue;
-                BitmapSource bmp;
-                try { bmp = _loader.LoadFullImage(path); }
-                catch { continue; }
-                var rgb = RgbImageBufferConverter.FromBitmap(bmp);
+
+                // 讀圖與轉 RGB 也放到背景執行緒，避免大圖解碼卡住 UI。
+                var loaded = await Task.Run(() =>
+                {
+                    try
+                    {
+                        var bmp = _loader.LoadFullImage(path);
+                        return RgbImageBufferConverter.FromBitmap(bmp);
+                    }
+                    catch
+                    {
+                        return null;
+                    }
+                }, token);
+                if (loaded is null)
+                    continue;
+                var rgb = loaded;
                 if (fastMode)
                 {
                     var fast = await Task.Run(() => _session.Training.InferImageFast(
@@ -760,6 +859,8 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
                     {
                         RequestNotice?.Invoke("推理失敗", fast.Message);
                         StatusText = fast.Message;
+                        outcome = "失敗";
+                        finalStatus = fast.Message;
                         return;
                     }
                     times.Add(fast.ElapsedMs);
@@ -774,6 +875,8 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
                     {
                         RequestNotice?.Invoke("推理失敗", result.Message);
                         StatusText = result.Message;
+                        outcome = "失敗";
+                        finalStatus = result.Message;
                         return;
                     }
 
@@ -781,6 +884,7 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
                     if (cached is not null)
                         times.Add(cached.ElapsedMs);
                 }
+                hub.Report($"正在推理 影像 {done}/{total}：{image.FileName}", done, total, $"影像 {done}/{total}");
             }
 
             var eval = _session.Training.TryLoadEval(project.RootPath, _nodeId) ?? new EvaluationReport { NodeId = _nodeId };
@@ -790,17 +894,30 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
             StatusText = fastMode
                 ? $"極速判定完成，共 {times.Count} 張（NG {fastNgCount}／OK {times.Count - fastNgCount}，平均 {eval.Timing.ImageAvgMs:0.0} ms）。此模式不輸出熱圖，需檢視熱圖或重調閾值請關閉極速判定。"
                 : $"推理完成，共 {times.Count} 張。變更閾值可立即重算，不必重跑 GPU。";
+            finalStatus = StatusText;
+        }
+        catch (OperationCanceledException)
+        {
+            StatusText = "推理已停止。已完成的推理結果都已保存，可再次啟動。";
+            outcome = "已停止";
+            finalStatus = StatusText;
         }
         catch (Exception ex)
         {
+            _session.Logs.Error("分割推論", "推理發生例外：" + ex.Message, ex);
             RequestNotice?.Invoke("推理失敗", ex.Message);
+            outcome = "失敗";
+            finalStatus = "推理失敗：" + ex.Message;
         }
         finally
         {
             _busy = false;
+            System.Windows.Input.CommandManager.InvalidateRequerySuggested();
+            hub.Finish(outcome, finalStatus);
         }
         _session.Logs.Info("結束推論：分割節點 " + _nodeId + "，狀態：" + StatusText);
     }
+
 
     private void RecalcThresholds()
     {
@@ -847,53 +964,110 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
         StatusText = message;
     }
 
-    private void Evaluate()
+    private async void Evaluate()
     {
+        var hub = VzAiStudio.App.Services.LongOperationHub.Shared;
         var project = RequireProject();
-        var samples = new List<EvaluationImageSample>();
-        foreach (var image in project.Catalog.Images)
+        if (_busy || !hub.TryBegin("分割評估", "正在準備評估…", out var token))
         {
-            if (image.Width <= 0 || image.Height <= 0)
-                continue;
-            var canvas = LoadTrainingCanvas(project, image.Id, image.Width, image.Height);
-            ushort[] pred = new ushort[image.Width * image.Height];
-            if (_session.Training.HasPrediction(project.RootPath, _nodeId, image.Id))
-                pred = _session.Training.RecalcFromCache(project.RootPath, _nodeId, image.Id, _infer).Mask;
-            samples.Add(new EvaluationImageSample
-            {
-                ImageId = image.Id,
-                FileName = image.FileName,
-                ImageTagIds = image.TagIds?.ToList() ?? [],
-                ViewTagIds = CollectViewTags(project, image.Id),
-                InTrainSet = _split.TrainImageIds.Contains(image.Id),
-                InTestSet = _split.TestImageIds.Contains(image.Id),
-                Width = image.Width,
-                Height = image.Height,
-                GroundTruth = canvas.Defect,
-                Prediction = pred,
-                Ignore = canvas.Ignore
-            });
+            StatusText = "已有長時間作業執行中，請等待完成或先按「停止」。";
+            return;
         }
 
-        var names = _labels.Palette.Classes.ToDictionary(c => c.Id, c => c.Name);
-        var timing = _session.Training.TryLoadEval(project.RootPath, _nodeId)?.Timing ?? new ModelTimingStats();
-        _eval = SegmentationEvaluationEngine.Evaluate(_nodeId, samples, names, timing);
-        _session.Training.SaveEval(project.RootPath, _eval);
-        EvalSummary =
-            $"訓練精確率 {_eval.Aggregate.TrainPrecision:P1}／召回率 {_eval.Aggregate.TrainRecall:P1}\n" +
-            $"測試精確率 {_eval.Aggregate.TestPrecision:P1}／召回率 {_eval.Aggregate.TestRecall:P1}\n" +
-            $"圖像正確 {_eval.Aggregate.ImageCorrect}（{_eval.Aggregate.ImageCorrectRatio:P1}）／錯誤 {_eval.Aggregate.ImageWrong}（{_eval.Aggregate.ImageWrongRatio:P1}）\n" +
-            $"區域漏檢 {_eval.Aggregate.RegionMiss}／過檢 {_eval.Aggregate.RegionOver}";
-        ClassRows.Clear();
-        foreach (var row in _eval.ClassOverview)
-            ClassRows.Add(row);
-        MoreTableText = string.Join("\n", _eval.MoreTable.Select(r =>
-            $"{r.SplitName}：像素召回 {r.PixelRecall:P1} 精確率 {r.PixelPrecision:P1} 標注數 {r.LabeledCount} 召回數 {r.RecalledCount} 區域精確率 {r.RegionPrecision:P1} 區域召回率 {r.RegionRecall:P1}"));
-        TimingText = $"總耗時 {_eval.Timing.TotalMs:0} ms；單圖平均 {_eval.Timing.ImageAvgMs:0}／最大 {_eval.Timing.ImageMaxMs:0} ms；單輪平均 {_eval.Timing.EpochAvgMs:0}／最大 {_eval.Timing.EpochMaxMs:0} ms";
-        RebuildMatrix();
-        RefreshDetailedEvaluation();
-        StatusText = "已更新評估。";
+        _busy = true;
+        System.Windows.Input.CommandManager.InvalidateRequerySuggested();
+        _session.Logs.Info("開始評估：分割節點 " + _nodeId);
+        string outcome = "完成";
+        string finalStatus = "已更新評估。";
+        try
+        {
+            _infer.FeatureThresholds = FeatureRows.ToList();
+            var infer = _infer;
+            var images = project.Catalog.Images.ToList();
+            int total = images.Count;
+            var computed = await Task.Run(() =>
+            {
+                var samples = new List<EvaluationImageSample>();
+                int done = 0;
+                foreach (var image in images)
+                {
+                    token.ThrowIfCancellationRequested();
+                    done++;
+                    hub.Report($"正在評估 影像 {done}/{total}：{image.FileName}", done - 1, total, $"影像 {done}/{total}");
+                    if (image.Width <= 0 || image.Height <= 0)
+                        continue;
+                    var canvas = LoadTrainingCanvas(project, image.Id, image.Width, image.Height);
+                    ushort[] pred = new ushort[image.Width * image.Height];
+                    if (_session.Training.HasPrediction(project.RootPath, _nodeId, image.Id))
+                        pred = _session.Training.RecalcFromCache(project.RootPath, _nodeId, image.Id, infer).Mask;
+                    samples.Add(new EvaluationImageSample
+                    {
+                        ImageId = image.Id,
+                        FileName = image.FileName,
+                        ImageTagIds = image.TagIds?.ToList() ?? [],
+                        ViewTagIds = CollectViewTags(project, image.Id),
+                        InTrainSet = _split.TrainImageIds.Contains(image.Id),
+                        InTestSet = _split.TestImageIds.Contains(image.Id),
+                        Width = image.Width,
+                        Height = image.Height,
+                        GroundTruth = canvas.Defect,
+                        Prediction = pred,
+                        Ignore = canvas.Ignore
+                    });
+                    hub.Report($"正在評估 影像 {done}/{total}：{image.FileName}", done, total, $"影像 {done}/{total}");
+                }
+
+                token.ThrowIfCancellationRequested();
+                var names = _labels.Palette.Classes.ToDictionary(c => c.Id, c => c.Name);
+                var timing = _session.Training.TryLoadEval(project.RootPath, _nodeId)?.Timing ?? new ModelTimingStats();
+                var report = SegmentationEvaluationEngine.Evaluate(_nodeId, samples, names, timing);
+                token.ThrowIfCancellationRequested();
+                hub.Report("正在計算詳細評估指標…", total, total, $"影像 {total}/{total}", force: true);
+                var detailedSamples = BuildDetailedSamples(project);
+                var detailed = SegmentationEvaluationEngine.EvaluateDetailed(detailedSamples, infer);
+                return (report, detailed);
+            }, token);
+
+            _eval = computed.report;
+            _session.Training.SaveEval(project.RootPath, _eval);
+            EvalSummary =
+                $"訓練精確率 {_eval.Aggregate.TrainPrecision:P1}／召回率 {_eval.Aggregate.TrainRecall:P1}\n" +
+                $"測試精確率 {_eval.Aggregate.TestPrecision:P1}／召回率 {_eval.Aggregate.TestRecall:P1}\n" +
+                $"圖像正確 {_eval.Aggregate.ImageCorrect}（{_eval.Aggregate.ImageCorrectRatio:P1}）／錯誤 {_eval.Aggregate.ImageWrong}（{_eval.Aggregate.ImageWrongRatio:P1}）\n" +
+                $"區域漏檢 {_eval.Aggregate.RegionMiss}／過檢 {_eval.Aggregate.RegionOver}";
+            ClassRows.Clear();
+            foreach (var row in _eval.ClassOverview)
+                ClassRows.Add(row);
+            MoreTableText = string.Join("\n", _eval.MoreTable.Select(r =>
+                $"{r.SplitName}：像素召回 {r.PixelRecall:P1} 精確率 {r.PixelPrecision:P1} 標注數 {r.LabeledCount} 召回數 {r.RecalledCount} 區域精確率 {r.RegionPrecision:P1} 區域召回率 {r.RegionRecall:P1}"));
+            TimingText = $"總耗時 {_eval.Timing.TotalMs:0} ms；單圖平均 {_eval.Timing.ImageAvgMs:0}／最大 {_eval.Timing.ImageMaxMs:0} ms；單輪平均 {_eval.Timing.EpochAvgMs:0}／最大 {_eval.Timing.EpochMaxMs:0} ms";
+            RebuildMatrix();
+            ApplyDetailedEvaluation(computed.detailed);
+            StatusText = "已更新評估。";
+            finalStatus = StatusText;
+        }
+        catch (OperationCanceledException)
+        {
+            StatusText = "評估已停止。先前已保存的評估結果未被修改。";
+            outcome = "已停止";
+            finalStatus = StatusText;
+        }
+        catch (Exception ex)
+        {
+            _session.Logs.Error("分割評估", "評估發生例外：" + ex.Message, ex);
+            StatusText = "評估失敗：" + ex.Message;
+            outcome = "失敗";
+            finalStatus = StatusText;
+        }
+        finally
+        {
+            _busy = false;
+            System.Windows.Input.CommandManager.InvalidateRequerySuggested();
+            hub.Finish(outcome, finalStatus);
+        }
+        _session.Logs.Info("結束評估：分割節點 " + _nodeId + "，狀態：" + StatusText);
     }
+
 
     private void RebuildMatrix()
     {
@@ -1130,17 +1304,27 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
     /// 分割預設在「已套用視圖」分頁標註，若只讀 full 會漏掉這些標註。
     /// 尺寸不符且有內容的舊檔不會被刪除，會在狀態列提示未併入。
     /// </summary>
+    /// <summary>評估可能在背景執行緒讀取標註，狀態文字一律回到 UI 執行緒更新。</summary>
+    private void SetStatusTextSafe(string text)
+    {
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher is null || dispatcher.CheckAccess())
+            StatusText = text;
+        else
+            dispatcher.BeginInvoke(() => StatusText = text);
+    }
+
     private MaskCanvas LoadTrainingCanvas(OpenProjectState project, string imageId, int width, int height)
     {
         var merged = _session.Segmentations.LoadMergedCanvas(project.RootPath, _labels, imageId, Math.Max(1, width), Math.Max(1, height));
         foreach (var warning in merged.Unreadable)
         {
             if (_mergeWarnings.Add(warning))
-                StatusText = "注意：" + warning;
+                SetStatusTextSafe("注意：" + warning);
         }
 
         if (merged.ConflictPixels > 0 && _mergeWarnings.Add("conflict:" + imageId))
-            StatusText = $"注意：影像 {imageId} 有 {merged.ConflictPixels} 個像素在不同視圖標了不同類別，已保留先讀到的類別。";
+            SetStatusTextSafe($"注意：影像 {imageId} 有 {merged.ConflictPixels} 個像素在不同視圖標了不同類別，已保留先讀到的類別。");
         return merged.Canvas;
     }
 

@@ -4,8 +4,8 @@ using VzAiStudio.Core.Classification;
 using VzAiStudio.Core.Detection;
 using VzAiStudio.Core.Factory;
 using VzAiStudio.Core.Flow;
-using VzAiStudio.Core.Location;
 using VzAiStudio.Core.Models;
+using VzAiStudio.Core.Location;
 using VzAiStudio.Core.Ocr;
 using VzAiStudio.Core.Services;
 using VzAiStudio.Core.Training;
@@ -187,9 +187,10 @@ public sealed partial class MainViewModel
         });
     }
 
-    private void RunBatchInfer(bool onlyNew)
+    private async void RunBatchInfer(bool onlyNew)
     {
         if (!HasOpenProject) return;
+        var hub = VzAiStudio.App.Services.LongOperationHub.Shared;
         var node = ResolveCurrentModule();
         if (node is null)
         {
@@ -208,30 +209,69 @@ public sealed partial class MainViewModel
             return;
         }
 
-        int ok = 0, fail = 0;
-        foreach (var image in plan.Targets)
+        string opName = onlyNew ? "一鍵推理新增影像" : "一鍵推理所有影像";
+        if (!hub.TryBegin(opName, "正在準備" + opName + "…", out var token))
         {
-            var result = InferOneImage(node, image);
-            if (result) ok++;
-            else fail++;
+            StatusMessage = "已有長時間作業執行中，請等待完成或先按「停止」。";
+            return;
         }
 
-        StatusMessage = onlyNew
-            ? $"一鍵推理新增影像完成：成功 {ok}、失敗 {fail}、略過已推理 {plan.SkippedAlreadyInferred}。"
-            : $"一鍵推理所有影像完成：成功 {ok}、失敗 {fail}。";
-        RequestShowInfo?.Invoke("一鍵推理", StatusMessage + "\n失敗通常是尚未訓練模型或原生引擎未就緒，不會假裝成功。");
+        var project = _session.ActiveProject!;
+        var targets = plan.Targets.ToList();
+        int total = targets.Count;
+        int ok = 0, fail = 0, done = 0;
+        string outcome = "完成";
+        try
+        {
+            await Task.Run(() =>
+            {
+                foreach (var image in targets)
+                {
+                    if (token.IsCancellationRequested)
+                        break;
+                    done++;
+                    hub.Report($"正在推理 影像 {done}/{total}：{image.FileName}", done - 1, total, $"影像 {done}/{total}");
+                    if (InferOneImage(node, image, project)) ok++;
+                    else fail++;
+                    hub.Report($"正在推理 影像 {done}/{total}：{image.FileName}", done, total, $"影像 {done}/{total}");
+                }
+            });
+
+            if (token.IsCancellationRequested)
+            {
+                outcome = "已停止";
+                StatusMessage = $"{opName}已停止：已處理 {ok + fail}/{total} 張（成功 {ok}、失敗 {fail}）。已完成的推理結果都已保存。";
+            }
+            else
+            {
+                StatusMessage = onlyNew
+                    ? $"一鍵推理新增影像完成：成功 {ok}、失敗 {fail}、略過已推理 {plan.SkippedAlreadyInferred}。"
+                    : $"一鍵推理所有影像完成：成功 {ok}、失敗 {fail}。";
+            }
+        }
+        catch (Exception ex)
+        {
+            outcome = "失敗";
+            _session.Logs.Error("一鍵推理", "一鍵推理發生例外：" + ex.Message, ex);
+            StatusMessage = "一鍵推理失敗：" + ex.Message;
+        }
+        finally
+        {
+            hub.Finish(outcome, StatusMessage);
+        }
     }
 
-    private bool InferOneImage(FlowNodeRecord node, ProjectImageRecord image)
+    private bool InferOneImage(FlowNodeRecord node, ProjectImageRecord image, OpenProjectState? capturedProject = null)
     {
         try
         {
-            var path = System.IO.Path.Combine(_session.ActiveProject!.RootPath, image.RelativePath.Replace('/', System.IO.Path.DirectorySeparatorChar));
+            var project = capturedProject ?? _session.ActiveProject!;
+            var path = System.IO.Path.Combine(project.RootPath, image.RelativePath.Replace('/', System.IO.Path.DirectorySeparatorChar));
             if (!System.IO.File.Exists(path))
                 return false;
             // 交由 Core 一鍵推理流程：先把影像檔解碼成 RGB 緩衝區、依上游已套用「視圖轉換」裁切，
             // 推理成功時寫入該影像的推理快取，供標注視窗「保存測試結果為標注」讀回。
-            var result = new VzAiStudio.Core.Inference.OneClickInferenceService(_session).InferImage(_session.ActiveProject!, node, image);
+            var result = new VzAiStudio.Core.Inference.OneClickInferenceService(_session).InferImage(project, node, image);
             if (!result.Success)
                 _session.Logs.Write("警告", $"一鍵推理失敗（{node.DisplayName}／{image.FileName}）：{result.Message}");
             return result.Success;

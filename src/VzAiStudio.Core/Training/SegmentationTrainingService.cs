@@ -286,6 +286,7 @@ public sealed class SegmentationTrainingService
         IReadOnlyList<SegmentationTrainSample> samples,
         Func<bool>? shouldStop = null,
         Action<int, int, double, double, double>? progress = null,
+        Action<NativeTrainProgress>? detailedProgress = null,
         IReadOnlyList<SegmentationTrainSample>? validationSamples = null,
         IReadOnlyList<SegmentationTrainSample>? replaySamplePool = null)
     {
@@ -426,7 +427,7 @@ public sealed class SegmentationTrainingService
         NativeCallResult result;
         try
         {
-            result = _native.Train(configJson, sampleJson, nodeDir, shouldStop, progress);
+            result = _native.Train(configJson, sampleJson, nodeDir, shouldStop, progress, detailedProgress);
         }
         finally
         {

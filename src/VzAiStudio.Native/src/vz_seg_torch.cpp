@@ -1741,6 +1741,7 @@ EngineResult probe_device() {
 struct ValidationMetrics {
     double loss = 0.0;
     double dice = 0.0;
+    bool completed = true; // 驗證途中收到停止要求時為 false，呼叫端不可採用不完整的驗證指標。
 };
 
 // 在 torch::NoGradGuard + eval() 下對驗證集做無隨機增強評估，回傳加權平均損失與前景 Dice。
@@ -1750,7 +1751,8 @@ ValidationMetrics evaluate_validation(
     const TrainConfig& cfg,
     const torch::Tensor& class_alpha,
     const torch::Device& device,
-    bool restore_train_mode) {
+    bool restore_train_mode,
+    volatile int* stop_flag = nullptr) {
     ValidationMetrics out;
     if (val_samples.empty()) return out;
     torch::NoGradGuard no_grad;
@@ -1759,7 +1761,12 @@ ValidationMetrics evaluate_validation(
     int64_t total_samples = 0;
     int64_t tp = 0, fp = 0, fn = 0;
 
+    bool validation_stopped = false;
     for (size_t begin = 0; begin < val_samples.size(); begin += static_cast<size_t>(cfg.batch_size)) {
+        if (stop_flag && *stop_flag) {
+            validation_stopped = true;
+            break;
+        }
         size_t end = std::min(val_samples.size(), begin + static_cast<size_t>(cfg.batch_size));
         int bs = static_cast<int>(end - begin);
         std::vector<torch::Tensor> xs;
@@ -1802,6 +1809,7 @@ ValidationMetrics evaluate_validation(
     if (restore_train_mode)
         eval_model->train();
 
+    out.completed = !validation_stopped;
     out.loss = total_samples > 0 ? weighted_loss_sum / static_cast<double>(total_samples) : 0.0;
     int64_t denom = 2 * tp + fp + fn;
     out.dice = denom > 0 ? (2.0 * static_cast<double>(tp)) / static_cast<double>(denom) : 1.0;
@@ -2058,9 +2066,16 @@ EngineResult train_segmentation(
             double loss_sum = 0;
             int steps = 0;
             torch::Tensor last_pred, last_target;
+            const size_t batches_in_epoch = (order.size() + static_cast<size_t>(cfg.batch_size) - 1) / static_cast<size_t>(cfg.batch_size);
+            size_t batch_index = 0;
+            bool stopped_mid_epoch = false;
+            const int target_epochs_for_progress = target; // 迴圈內 target 會被標註張量遮蔽，先保存總輪數。
             for (size_t begin = 0; begin < order.size(); begin += static_cast<size_t>(cfg.batch_size)) {
-                if (stop_flag && *stop_flag)
+                if (stop_flag && *stop_flag) {
+                    // 在 batch 邊界停止：本輪尚未完整跑完，不可視為完整檢查點。
+                    stopped_mid_epoch = true;
                     break;
+                }
                 size_t end = std::min(order.size(), begin + static_cast<size_t>(cfg.batch_size));
                 int bs = static_cast<int>(end - begin);
                 std::vector<torch::Tensor> xs;
@@ -2101,6 +2116,20 @@ EngineResult train_segmentation(
                 ++steps;
                 last_pred = logits.argmax(1);
                 last_target = target;
+                ++batch_index;
+                // 批次級真實進度：沿用既有進度回呼，json 以 kind=batch 區分，呼叫端不會把它當成曲線點。
+                if (progress) {
+                    std::ostringstream bj;
+                    bj << "{\"kind\":\"batch\",\"epoch\":" << epoch << ",\"batch\":" << batch_index
+                       << ",\"batches\":" << batches_in_epoch << ",\"loss\":" << (loss_sum / steps) << "}";
+                    auto bs_text = bj.str();
+                    progress(epoch, target_epochs_for_progress, loss_sum / steps, last_recall, last_prec, bs_text.c_str(), user);
+                }
+            }
+
+            if (stopped_mid_epoch) {
+                // 捨棄未完成的這一輪，保留上一個完整輪次的檢查點（finished 維持上一個完整輪次）。
+                break;
             }
 
             last_loss = steps == 0 ? 0 : loss_sum / steps;
@@ -2112,18 +2141,22 @@ EngineResult train_segmentation(
             bool has_epoch_val = false;
             double epoch_val_loss = 0.0;
             double epoch_val_dice = 0.0;
-            if (!val_samples.empty()) {
+            if (!val_samples.empty() && !(stop_flag && *stop_flag)) {
                 has_epoch_val = true;
-                auto raw_val = evaluate_validation(model, val_samples, cfg, class_alpha, device, true);
+                auto raw_val = evaluate_validation(model, val_samples, cfg, class_alpha, device, true, stop_flag);
                 bool pick_ema = false;
                 ValidationMetrics chosen = raw_val;
                 if (cfg.use_ema && !ema_model.is_empty()) {
-                    auto ema_val = evaluate_validation(ema_model, val_samples, cfg, class_alpha, device, false);
+                    auto ema_val = evaluate_validation(ema_model, val_samples, cfg, class_alpha, device, false, stop_flag);
                     if (ema_val.loss < raw_val.loss - 1e-9 ||
                         (std::abs(ema_val.loss - raw_val.loss) <= 1e-9 && ema_val.dice >= raw_val.dice - 1e-9)) {
                         pick_ema = true;
                         chosen = ema_val;
                     }
+                }
+                if (!raw_val.completed || !chosen.completed) {
+                    // 驗證被停止：本輪訓練已完整完成，仍保存本輪權重，但不採用不完整的驗證結果。
+                    has_epoch_val = false;
                 }
                 epoch_val_loss = chosen.loss;
                 epoch_val_dice = chosen.dice;
@@ -2132,7 +2165,7 @@ EngineResult train_segmentation(
                 bool should_update_best = !cfg.keep_best_val || !has_best ||
                     (chosen.loss < best_val_loss - 1e-9) ||
                     (std::abs(chosen.loss - best_val_loss) <= 1e-9 && chosen.dice > best_val_dice + 1e-9);
-                if (should_update_best) {
+                if (should_update_best && has_epoch_val) {
                     has_best = true;
                     best_epoch = epoch;
                     best_val_loss = chosen.loss;

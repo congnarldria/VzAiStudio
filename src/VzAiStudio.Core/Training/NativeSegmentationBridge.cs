@@ -114,7 +114,8 @@ public sealed class NativeSegmentationBridge
         string samplesJson,
         string outputDir,
         Func<bool>? shouldStop,
-        Action<int, int, double, double, double>? progress)
+        Action<int, int, double, double, double>? progress,
+        Action<NativeTrainProgress>? detailedProgress = null)
     {
         var ready = EnsureReadyForCompute();
         if (!ready.Success)
@@ -129,6 +130,11 @@ public sealed class NativeSegmentationBridge
             cb = (epoch, total, loss, recall, precision, json, user) =>
             {
                 progress?.Invoke(epoch, total, loss, recall, precision);
+                if (detailedProgress is not null)
+                {
+                    string text = json == IntPtr.Zero ? "" : (System.Runtime.InteropServices.Marshal.PtrToStringUTF8(json) ?? "");
+                    detailedProgress(NativeTrainProgress.Parse(epoch, total, loss, recall, precision, text));
+                }
                 if (shouldStop?.Invoke() == true)
                     stop[0] = 1;
             };

@@ -14,6 +14,17 @@ namespace VzAiStudio.App.Views;
 /// </summary>
 public partial class MainWindow : Window
 {
+    private bool _closeAfterLongOperation;
+    private bool _closeScheduled;
+
+    /// <summary>長時間作業安全結束後再關閉主視窗。</summary>
+    private void OnLongOperationFinishedBeforeClose()
+    {
+        var hub = VzAiStudio.App.Services.LongOperationHub.Shared;
+        if (hub.HasActiveOperation) return;
+        hub.OperationFinished -= OnLongOperationFinishedBeforeClose;
+        Dispatcher.BeginInvoke(() => { _closeAfterLongOperation = true; Close(); });
+    }
     private const string LocalAidiDocsDir = @"C:\Program Files (x86)\AIDI-3.1.0-stable-20231208\documents\usage_doc\aidi_zh_TW";
     private const string LocalDevelopDocsDir = @"C:\Program Files (x86)\AIDI-3.1.0-stable-20231208\documents\develop_doc";
     private const string HandoverPlanPath = @"D:\VzAiStudio\BOT交接計劃.md";
@@ -267,8 +278,28 @@ public partial class MainWindow : Window
             var dlg = new AiGatewaySettingsDialog(_vm) { Owner = this };
             dlg.ShowDialog();
         };
-        Closing += (_, _) =>
+        _vm.RequestConfirmStopLongOperation = message =>
+            MessageBox.Show(this, message, "長時間作業執行中", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
+        Closing += (_, e) =>
         {
+            var hub = VzAiStudio.App.Services.LongOperationHub.Shared;
+            if (hub.HasActiveOperation && !_closeAfterLongOperation)
+            {
+                var answer = MessageBox.Show(this,
+                    "目前正在執行「" + hub.OperationName + "」。關閉前需要先停止該作業。\n\n要停止並在作業安全結束後關閉嗎？",
+                    "長時間作業執行中", MessageBoxButton.YesNo, MessageBoxImage.Question);
+                e.Cancel = true;
+                if (answer != MessageBoxResult.Yes)
+                    return;
+                hub.RequestStop();
+                _vm.StatusMessage = "正在停止「" + hub.OperationName + "」，安全結束後會關閉視窗…";
+                if (!_closeScheduled)
+                {
+                    _closeScheduled = true;
+                    hub.OperationFinished += OnLongOperationFinishedBeforeClose;
+                }
+                return;
+            }
             _embeddedSegmentation?.FlushPendingAnnotation();
             _embeddedJudgment?.SaveRulesQuietly();
             _vm.ShutdownAiGateway();

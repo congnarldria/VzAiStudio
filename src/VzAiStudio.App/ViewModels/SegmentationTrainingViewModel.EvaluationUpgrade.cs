@@ -92,7 +92,13 @@ public sealed partial class SegmentationTrainingViewModel
             return;
         _infer.FeatureThresholds = FeatureRows.ToList();
         var samples = BuildDetailedSamples(project);
-        _detailed = SegmentationEvaluationEngine.EvaluateDetailed(samples, _infer);
+        ApplyDetailedEvaluation(SegmentationEvaluationEngine.EvaluateDetailed(samples, _infer));
+    }
+
+    /// <summary>把已在背景算好的詳細評估結果套用到畫面（必須在 UI 執行緒呼叫）。</summary>
+    private void ApplyDetailedEvaluation(SegmentationDetailedEvaluation detailed)
+    {
+        _detailed = detailed;
 
         if (!_detailed.HasData)
         {

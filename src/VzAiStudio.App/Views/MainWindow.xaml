@@ -52,8 +52,8 @@
             <RowDefinition Height="Auto" />
             <!-- 3. 主工作區（中間畫布 + 右側圖庫與功能區） -->
             <RowDefinition Height="*" />
-            <!-- 4. 底部狀態列 -->
-            <RowDefinition Height="26" />
+            <!-- 4. 底部狀態列（含共用長時間作業進度區塊） -->
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
         <!-- ==================== 1. 選單列（對齊 MenuBar.md.txt 九大主選單） ==================== -->
@@ -837,10 +837,13 @@
 
         <!-- ==================== 4. 底部狀態列 ==================== -->
         <Border Grid.Row="3"
+                MinHeight="26"
                 Background="{StaticResource BgPanelBrush}"
                 BorderBrush="{StaticResource BorderSubtleBrush}"
                 BorderThickness="0,1,0,0"
                 Padding="10,0">
+            <DockPanel>
+                <controls:LongOperationProgressPanel DockPanel.Dock="Top" x:Name="SharedLongOperationProgressPanel" />
             <DockPanel VerticalAlignment="Center">
                 <!-- 右側：座標、像素值、縮放與圖庫數 -->
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
@@ -896,6 +899,7 @@
                                TextTrimming="CharacterEllipsis"
                                VerticalAlignment="Center" />
                 </StackPanel>
+            </DockPanel>
             </DockPanel>
         </Border>
         <!-- ==================== 6. 內嵌節點工作區（嚴格位於流程圖下方 Row 2，上方流程列永遠常駐） ==================== -->

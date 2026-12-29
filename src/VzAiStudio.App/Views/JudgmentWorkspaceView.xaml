@@ -19,6 +19,7 @@
                             Style="{StaticResource PrimaryButtonStyle}"
                             Margin="0,0,6,0"
                             Click="OnEvaluate" />
+                    <Button x:Name="EvaluateAllButton" Content="判定全部影像" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,6,0" Click="OnEvaluateAll" />
                     <Button x:Name="CycleOverlayButton"
                             Content="切換疊圖 (空白鍵)"
                             Style="{StaticResource SubtleButtonStyle}"
