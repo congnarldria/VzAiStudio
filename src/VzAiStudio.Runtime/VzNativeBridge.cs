@@ -22,6 +22,7 @@ namespace VzAiStudio.Runtime
         private static bool _resolverSet;
 #endif
         private static string? _preferredNativeDirectory;
+        private static string? _preferredLibTorchDirectory;
 
         static VzNativeBridge()
         {
@@ -39,6 +40,23 @@ namespace VzAiStudio.Runtime
                     _preferredNativeDirectory = string.IsNullOrWhiteSpace(value) ? null : value!.Trim();
                     _dllSearchInitialized = false;
                 }
+            }
+        }
+
+        /// <summary>
+        /// 在載入原生 DLL 之前指定搜尋目錄。
+        /// nativeDllDirectory 放 VzAiStudio.Native.dll；libTorchDirectory 放 LibTorch DLL 或 LibTorch 根目錄。
+        /// 空白表示不改該項。必須在第一次推論或探測之前呼叫。
+        /// </summary>
+        public static void ConfigureDllDirectories(string? nativeDllDirectory, string? libTorchDirectory)
+        {
+            lock (InitGate)
+            {
+                if (!string.IsNullOrWhiteSpace(nativeDllDirectory))
+                    _preferredNativeDirectory = nativeDllDirectory!.Trim();
+                if (!string.IsNullOrWhiteSpace(libTorchDirectory))
+                    _preferredLibTorchDirectory = libTorchDirectory!.Trim();
+                _dllSearchInitialized = false;
             }
         }
 
@@ -75,30 +93,34 @@ namespace VzAiStudio.Runtime
                 if (!string.IsNullOrWhiteSpace(baseDir) && Directory.Exists(baseDir))
                     dirs.Add(baseDir);
 
-                string? libTorch = Environment.GetEnvironmentVariable("VZ_LIBTORCH_DIR");
-                string? torchLibDir = null;
-                if (!string.IsNullOrWhiteSpace(libTorch))
+                string? torchLibDir = ResolveLibTorchDllDirectory(_preferredLibTorchDirectory);
+                if (string.IsNullOrEmpty(torchLibDir))
                 {
-                    string libDir = Path.Combine(libTorch!, "lib");
-                    if (Directory.Exists(libDir))
-                    {
-                        torchLibDir = libDir;
-                        dirs.Add(libDir);
-                    }
+                    string? libTorch = Environment.GetEnvironmentVariable("VZ_LIBTORCH_DIR");
+                    torchLibDir = ResolveLibTorchDllDirectory(libTorch);
                 }
-                else if (Directory.Exists(@"D:\third_party\libtorch\lib"))
-                {
+                if (string.IsNullOrEmpty(torchLibDir) && Directory.Exists(@"D:\third_party\libtorch\lib"))
                     torchLibDir = @"D:\third_party\libtorch\lib";
-                    dirs.Add(torchLibDir);
-                }
+                if (!string.IsNullOrEmpty(torchLibDir))
+                    dirs.Add(torchLibDir!);
 
                 if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
                 {
-                    // 透過 SetDllDirectoryW 與 PATH 補齊 LibTorch 相依目錄（不呼叫 SetDefaultDllDirectories 以免關閉 PATH 搜尋）。
+                    // 載入前先設 DLL 搜尋目錄。SetDllDirectory 維持舊行為；AddDllDirectory 讓 Native 與 LibTorch 可分開放。
                     try
                     {
                         if (!string.IsNullOrEmpty(torchLibDir))
                             SetDllDirectoryW(torchLibDir!);
+                    }
+                    catch { }
+
+                    try
+                    {
+                        foreach (var d in dirs)
+                        {
+                            if (Directory.Exists(d))
+                                AddDllDirectory(d);
+                        }
                     }
                     catch { }
 
@@ -423,6 +445,9 @@ namespace VzAiStudio.Runtime
             string baseDir = AppDomain.CurrentDomain.BaseDirectory;
             if (!string.IsNullOrWhiteSpace(baseDir))
                 dirs.Add(baseDir);
+            string? preferredTorch = ResolveLibTorchDllDirectory(_preferredLibTorchDirectory);
+            if (!string.IsNullOrEmpty(preferredTorch))
+                dirs.Add(preferredTorch!);
             string? env = Environment.GetEnvironmentVariable("VZ_LIBTORCH_DIR");
             if (!string.IsNullOrWhiteSpace(env))
             {
@@ -471,6 +496,20 @@ namespace VzAiStudio.Runtime
             string dir = Path.Combine(root, prefix + "_" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(dir);
             return dir;
+        }
+
+        /// <summary>把使用者給的 LibTorch 路徑解析成實際放 DLL 的目錄。</summary>
+        private static string? ResolveLibTorchDllDirectory(string? path)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+                return null;
+            string root = path!.Trim();
+            if (Directory.Exists(root) && File.Exists(Path.Combine(root, "c10.dll")))
+                return root;
+            string lib = Path.Combine(root, "lib");
+            if (Directory.Exists(lib))
+                return lib;
+            return Directory.Exists(root) ? root : null;
         }
 
         internal static bool IsPureAscii(string s)
@@ -538,6 +577,9 @@ namespace VzAiStudio.Runtime
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern bool SetDllDirectoryW(string lpPathName);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr AddDllDirectory(string lpPathName);
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
         private static extern IntPtr vz_get_last_error();

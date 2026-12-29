@@ -69,8 +69,10 @@ namespace VzAiStudio.Runtime.Pipeline
             public List<string> Reasons = new List<string>();
             public CancellationToken Token;
             public bool Masks;
+            public bool KeepRaw = true;
             public int DefectCount;
             public bool AnyCall, AllCached = true;
+            public Dictionary<string, List<string>> RawByStage = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
         }
 
         private readonly List<Stage> _stages = new List<Stage>();
@@ -212,6 +214,10 @@ namespace VzAiStudio.Runtime.Pipeline
                     if (c.MinArea.HasValue) st.Seg.MinArea = c.MinArea.Value;
                     st.Seg.ShowFilteredRegions = false;
                     st.Seg.FastDecisionMode = false;
+                    if (c.LabelDecisionMode.HasValue)
+                        st.Seg.LabelDecisionMode = c.LabelDecisionMode.Value == VzLabelDecisionMode.ClassProbabilityThreshold
+                            ? SegmentationLabelDecisionMode.ClassProbabilityThreshold
+                            : SegmentationLabelDecisionMode.ArgMax;
                     st.Seg.Clamp();
                     Enum.TryParse(f.ColorPreprocess, true, out st.Preprocess);
                     st.Preprocess = SegmentationColorPreprocess.Normalize(st.Preprocess);
@@ -272,7 +278,8 @@ namespace VzAiStudio.Runtime.Pipeline
         public VzInspectionResult Run(VzCameraImage image, VzRunOptions? options, int cpuThreads)
         {
             var total = Stopwatch.StartNew();
-            var ctx = new Ctx { Image = VzImageOps.FromImage(image), Masks = options?.ReturnMasks ?? false, Token = options?.CancellationToken ?? default };
+            bool keepRaw = _config.KeepRawNativeJson && (options?.KeepRawNativeJson ?? true);
+            var ctx = new Ctx { Image = VzImageOps.FromImage(image), Masks = options?.ReturnMasks ?? false, KeepRaw = keepRaw, Token = options?.CancellationToken ?? default };
             ctx.Token.ThrowIfCancellationRequested();
 
             int W = ctx.Image.Width, H = ctx.Image.Height;
@@ -390,6 +397,15 @@ namespace VzAiStudio.Runtime.Pipeline
             }
             ctx.R.ModelCacheHit = ctx.AnyCall && ctx.AllCached;
             ctx.R.TotalElapsedMs = total.Elapsed.TotalMilliseconds;
+            if (ctx.KeepRaw)
+            {
+                var raw = new JObject();
+                foreach (var kv in ctx.RawByStage)
+                    raw[kv.Key] = new JArray(kv.Value);
+                ctx.R.RawNativeJson = raw.ToString(Formatting.None);
+            }
+            else
+                ctx.R.RawNativeJson = "";
             return ctx.R;
         }
 

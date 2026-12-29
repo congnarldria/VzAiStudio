@@ -87,12 +87,24 @@ namespace VzAiStudio.Runtime
         /// <summary>
         /// 開啟 .vzmodel 封裝並準備推論實例。
         /// cpuIntraThreads 預設 1（關閉內部 OpenMP，配合 VzRuntimeScheduler 進行多模型無鎖並發）。
+        /// 原生 DLL 仍從 exe 旁、PreferredNativeDirectory 或 VZ_LIBTORCH_DIR 搜尋。
         /// </summary>
         public static VzModelSession Open(
             string vzModelPath,
             VzDeviceMode? overrideDevice = null,
             bool? overrideFp16 = null,
             int cpuIntraThreads = 1) => OpenCore(vzModelPath, overrideDevice, overrideFp16, cpuIntraThreads, null);
+
+        /// <summary>
+        /// 開啟 .vzmodel，並可指定 VzAiStudio.Native.dll 與 LibTorch DLL 目錄。
+        /// 未填目錄時行為與舊多載相同。必須在第一次載入原生 DLL 之前呼叫。
+        /// </summary>
+        public static VzModelSession Open(string vzModelPath, VzModelOpenOptions options)
+        {
+            if (options == null) throw new ArgumentNullException(nameof(options));
+            VzNativeBridge.ConfigureDllDirectories(options.NativeDllDirectory, options.LibTorchDirectory);
+            return Open(vzModelPath, options.DeviceMode, options.EnableFp16, options.CpuIntraThreads);
+        }
 
         internal static VzModelSession OpenCore(string vzModelPath, VzDeviceMode? overrideDevice, bool? overrideFp16, int cpuIntraThreads, Pipeline.IVzInferenceBackend? backend)
         {
@@ -305,10 +317,18 @@ namespace VzAiStudio.Runtime
             options?.CancellationToken.ThrowIfCancellationRequested();
             var engine = GetEngine();
             if (engine == null) return Inspect(image);
-            VzDeviceMode device; bool fp16; string status;
-            lock (_configGate) { engine = _engine!; device = _resolvedDevice; fp16 = _usedFp16; status = _deviceStatusMessage; }
+            VzDeviceMode device; bool fp16; string status; bool keepRaw;
+            lock (_configGate)
+            {
+                engine = _engine!;
+                device = _resolvedDevice;
+                fp16 = _usedFp16;
+                status = _deviceStatusMessage;
+                keepRaw = _runtimeConfig.KeepRawNativeJson && (options?.KeepRawNativeJson ?? true);
+            }
             var r = engine.Run(image, options, _cpuIntraThreads);
             r.ResolvedDevice = device; r.UsedFp16 = fp16; r.DeviceStatusMessage = status;
+            if (!keepRaw) r.RawNativeJson = "";
             return r;
         }
 
@@ -481,6 +501,7 @@ namespace VzAiStudio.Runtime
                                 AreaPixels = defectPixels,
                                 MaxProbability = item.Value<double?>("maxProb") ?? 1.0,
                                 MeanProbability = item.Value<double?>("maxProb") ?? 1.0,
+                                Score = item.Value<double?>("maxProb") ?? 1.0,
                                 X = item.Value<int?>("bboxX") ?? 0,
                                 Y = item.Value<int?>("bboxY") ?? 0,
                                 Width = item.Value<int?>("bboxW") ?? 0,
@@ -493,6 +514,7 @@ namespace VzAiStudio.Runtime
                 {
                     int baseOffset = b * perImgFloats;
                     float thresh = (float)cfg.ScoreThreshold;
+                    bool argMax = cfg.LabelDecisionMode == VzLabelDecisionMode.ArgMax;
                     for (int c = 1; c < numClasses; c++)
                     {
                         int cOffset = baseOffset + c * w * h;
@@ -506,27 +528,29 @@ namespace VzAiStudio.Runtime
                             for (int x = 0; x < w; x++)
                             {
                                 float p = probs[rowOff + x];
-                                if (p >= thresh)
-                                {
-                                    area++;
-                                    sumP += p;
-                                    if (p > maxP) maxP = p;
-                                    if (x < minX) minX = x;
-                                    if (x > maxX) maxX = x;
-                                    if (y < minY) minY = y;
-                                    if (y > maxY) maxY = y;
-                                }
+                                if (!PixelBelongsToClass(probs, baseOffset, numClasses, w * h, y * w + x, c, p, thresh, argMax))
+                                    continue;
+                                area++;
+                                sumP += p;
+                                if (p > maxP) maxP = p;
+                                if (x < minX) minX = x;
+                                if (x > maxX) maxX = x;
+                                if (y < minY) minY = y;
+                                if (y > maxY) maxY = y;
                             }
                         }
                         if (area >= cfg.MinDefectArea)
                         {
+                            double mean = sumP / area;
                             defects.Add(new VzDefectRegion
                             {
                                 ClassId = c,
                                 ClassName = ResolveClassName(stage, c),
                                 AreaPixels = area,
                                 MaxProbability = maxP,
-                                MeanProbability = sumP / area,
+                                MeanProbability = mean,
+                                // 分割 Score 定義為區域平均機率，與 MeanProbability 相同。
+                                Score = mean,
                                 X = minX,
                                 Y = minY,
                                 Width = maxX - minX + 1,
@@ -556,7 +580,7 @@ namespace VzAiStudio.Runtime
                             ElapsedMs = perImgNativeMs
                         }
                     },
-                    RawNativeJson = rawJson
+                    RawNativeJson = cfg.KeepRawNativeJson ? rawJson : ""
                 };
             }
 
@@ -662,7 +686,7 @@ namespace VzAiStudio.Runtime
                 else
                     throw new VzRuntimeException($"不支援的產線階段種類：{stage.Kind}");
 
-                results[i] = ParseModuleOutput(raw, stage, resolvedDevice, usedFp16, statusMsg, sw.Elapsed.TotalMilliseconds);
+                results[i] = ParseModuleOutput(raw, stage, resolvedDevice, usedFp16, statusMsg, sw.Elapsed.TotalMilliseconds, cfg.KeepRawNativeJson);
             }
 
             return results;
@@ -674,7 +698,8 @@ namespace VzAiStudio.Runtime
             VzDeviceMode resolvedDevice,
             bool usedFp16,
             string statusMsg,
-            double elapsedMs)
+            double elapsedMs,
+            bool keepRawNativeJson)
         {
             var root = string.IsNullOrWhiteSpace(rawJson) ? new JObject() : JObject.Parse(SanitizeNativeJson(rawJson));
             var defects = new List<VzDefectRegion>();
@@ -688,7 +713,9 @@ namespace VzAiStudio.Runtime
                 {
                     ClassId = classId,
                     ClassName = string.IsNullOrWhiteSpace(name) ? (isOk ? "OK" : "NG") : name,
-                    MaxProbability = root.Value<double?>("confidence") ?? 1
+                    MaxProbability = root.Value<double?>("confidence") ?? 1,
+                    MeanProbability = root.Value<double?>("confidence") ?? 1,
+                    Score = root.Value<double?>("confidence") ?? 1
                 });
             }
             else if (stage.Kind == VzPipelineStageKind.UnsupervisedAnomaly || stage.Kind == VzPipelineStageKind.UnsupervisedSegmentation)
@@ -715,8 +742,39 @@ namespace VzAiStudio.Runtime
                 UsedFp16 = usedFp16,
                 DeviceStatusMessage = statusMsg,
                 Defects = defects,
-                RawNativeJson = rawJson ?? ""
+                RawNativeJson = keepRawNativeJson ? (rawJson ?? "") : ""
             };
+        }
+
+        /// <summary>版本 1：判斷像素是否屬於指定前景類別。</summary>
+        private static bool PixelBelongsToClass(
+            float[] probs,
+            int baseOffset,
+            int numClasses,
+            int plane,
+            int pixel,
+            int classId,
+            float classProb,
+            float thresh,
+            bool argMax)
+        {
+            if (classProb < thresh)
+                return false;
+            if (!argMax)
+                return true;
+            // argmax：此類必須是含背景在內的最高機率；平手時保留編號較小的類別。
+            float best = probs[baseOffset + pixel];
+            int bestC = 0;
+            for (int k = 1; k < numClasses; k++)
+            {
+                float sv = probs[baseOffset + k * plane + pixel];
+                if (sv > best)
+                {
+                    best = sv;
+                    bestC = k;
+                }
+            }
+            return bestC == classId;
         }
 
         /// <summary>把原生 JSON 中的 NaN／Infinity 換成 0，避免 Newtonsoft 解析失敗。</summary>
@@ -764,6 +822,8 @@ namespace VzAiStudio.Runtime
                         Width = (int)(item.Value<double?>("w") ?? item.Value<double?>("width") ?? 1),
                         Height = (int)(item.Value<double?>("h") ?? item.Value<double?>("height") ?? 1),
                         MaxProbability = item.Value<double?>("score") ?? item.Value<double?>("confidence") ?? 1,
+                        MeanProbability = item.Value<double?>("score") ?? item.Value<double?>("confidence") ?? 1,
+                        Score = item.Value<double?>("score") ?? item.Value<double?>("confidence") ?? 1,
                         AreaPixels = Math.Max(1, (int)((item.Value<double?>("w") ?? 1) * (item.Value<double?>("h") ?? 1)))
                     });
                 }

@@ -41,6 +41,8 @@ public partial class FlowCanvasControl : UserControl
 
     public event Action<string>? NodeSelected;
     public event Action<string, FlowNodeRole?>? RequestSetRole;
+    /// <summary>分割節點右鍵設定判定方式。參數為節點識別碼與模式（null 表示沿用推理參數）。</summary>
+    public event Action<string, VzAiStudio.Core.Training.SegmentationLabelDecisionMode?>? RequestSetLabelDecisionMode;
     /// <summary>由主視窗填入「此節點使用的影像」選單。</summary>
     public event Action<string, MenuItem>? FillImageScopeMenu;
     /// <summary>使用者以左鍵點選節點（不含右鍵選單）。</summary>
@@ -645,6 +647,22 @@ public partial class FlowCanvasControl : UserControl
                 roles.Items.Add(item);
             }
             menu.Items.Add(roles);
+        }
+        if (string.Equals(node.TypeId, "segment", StringComparison.OrdinalIgnoreCase))
+        {
+            var modes = new MenuItem { Header = "分割判定方式" };
+            foreach (var (mode, text) in new (VzAiStudio.Core.Training.SegmentationLabelDecisionMode?, string)[]
+            {
+                (null, "沿用推理參數（預設 argmax）"),
+                (VzAiStudio.Core.Training.SegmentationLabelDecisionMode.ArgMax, "argmax（先取最高類別）"),
+                (VzAiStudio.Core.Training.SegmentationLabelDecisionMode.ClassProbabilityThreshold, "類別機率門檻（不必贏過背景）")
+            })
+            {
+                var item = CreateMenu(text, () => RequestSetLabelDecisionMode?.Invoke(node.Id, mode));
+                item.IsChecked = node.LabelDecisionMode == mode;
+                modes.Items.Add(item);
+            }
+            menu.Items.Add(modes);
         }
         if (FillImageScopeMenu is not null && FlowNodeImageScopes.Supports(node.TypeId))
         {

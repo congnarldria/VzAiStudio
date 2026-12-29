@@ -48,6 +48,20 @@ public sealed class ClassFeatureThreshold
     public double MaxShortSide { get; set; } = double.MaxValue;
 }
 
+/// <summary>
+/// 分割像素如何判定類別。
+/// ArgMax：先取機率最高的類別，若最高者是背景或未達像素門檻則視為背景。工作站與格式版本 2 預設用這個。
+/// ClassProbabilityThreshold：前景類別只要自身機率達到像素門檻就算該類，不必贏過背景。格式版本 1 預設用這個。
+/// 小模型若前景最高只有 0.41、背景 0.63，ArgMax 找不到個體，類別機率門檻在門檻 ≤ 0.41 時仍會出框。
+/// </summary>
+public enum SegmentationLabelDecisionMode
+{
+    /// <summary>argmax：每個像素取機率最高的類別，再套像素門檻。</summary>
+    ArgMax = 0,
+    /// <summary>類別機率門檻：前景類別機率 ≥ 像素門檻即成立，可與背景機率同時偏高。</summary>
+    ClassProbabilityThreshold = 1
+}
+
 /// <summary>測試／推理與閾值參數。</summary>
 public sealed class SegmentationInferConfig
 {
@@ -55,6 +69,10 @@ public sealed class SegmentationInferConfig
     public InferMode InferMode { get; set; } = InferMode.FastStart;
     public double PixelThreshold { get; set; } = 0.5;
     public double RegionThreshold { get; set; } = 0.5;
+    /// <summary>
+    /// 分割判定方式。預設 <see cref="SegmentationLabelDecisionMode.ArgMax"/>，與工作站及格式版本 2 現行行為相同。
+    /// </summary>
+    public SegmentationLabelDecisionMode LabelDecisionMode { get; set; } = SegmentationLabelDecisionMode.ArgMax;
     public ComputeDeviceMode DeviceMode { get; set; } = ComputeDeviceMode.Auto;
     public int CpuThreads { get; set; }
     public bool PreferCuda { get; set; } = true;
@@ -99,6 +117,8 @@ public sealed class SegmentationInferConfig
         FeatureThresholds ??= new List<ClassFeatureThreshold>();
         if (!Enum.IsDefined(MorphologyOperation))
             MorphologyOperation = SegmentationMorphologyOperation.None;
+        if (!Enum.IsDefined(LabelDecisionMode))
+            LabelDecisionMode = SegmentationLabelDecisionMode.ArgMax;
         MorphologyRadius = Math.Clamp(MorphologyRadius, 0, 64);
         MinArea = Math.Max(0, MinArea);
         MaxArea = Math.Max(0, MaxArea);

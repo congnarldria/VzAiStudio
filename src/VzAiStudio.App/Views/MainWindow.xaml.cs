@@ -314,6 +314,7 @@ public partial class MainWindow : Window
             _vm.SetFlowNodeRole(id, role);
             _embeddedSegmentation?.RefreshNodeRole();
         };
+        FlowCanvas.RequestSetLabelDecisionMode += (id, mode) => _vm.SetFlowNodeLabelDecisionMode(id, mode);
         _vm.ConfirmLeaveWorkspace = reason => ConfirmSaveBeforeLeave(reason);
         _vm.BeforeActiveProjectChanged += CloseEmbeddedWorkspace;
         _vm.ActiveProjectChanged += CloseEmbeddedWorkspace;

@@ -23,6 +23,7 @@
 
 ## 建置原則
 
+- Windows 上 MSVC 可能經由 `windows.h` 帶入 `near`／`far`／`min`／`max`／`ERROR`／`small` 巨集。區域變數不要用這些名稱；本專案已定義 `NOMINMAX`，`min`／`max` 請繼續用 `std::min`／`std::max`。
 - 純 C++17，**不要編譯任何 `.cu` 檔**。本機 `nvcc` 可能是 11.2，LibTorch 可能是 `cu126`；只要連結預先建好的 `torch_cuda` 即可使用 RTX 2080 Ti。
 - 以 `VZ_LIBTORCH_DIR` 或 `CMAKE_PREFIX_PATH` 尋找 LibTorch。Windows 若 `find_package(Torch)` 因找不到 CUDA 12.6 Toolkit 失敗，會改為直接匯入：
   - `include/`

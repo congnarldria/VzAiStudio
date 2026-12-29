@@ -111,11 +111,35 @@ public sealed class SegmentationTrainingService
     public SegmentationInferConfig LoadThresholdsOrDefault(string projectRoot, string nodeId)
     {
         var path = ThresholdsPath(projectRoot, nodeId);
+        SegmentationInferConfig cfg;
         if (!File.Exists(path))
-            return new SegmentationInferConfig();
-        var cfg = JsonFileStore.Read<SegmentationInferConfig>(path, "閾值檔");
-        cfg.Clamp();
+            cfg = new SegmentationInferConfig();
+        else
+        {
+            cfg = JsonFileStore.Read<SegmentationInferConfig>(path, "閾值檔");
+            cfg.Clamp();
+        }
+        ApplyFlowLabelDecision(projectRoot, nodeId, cfg);
         return cfg;
+    }
+
+    /// <summary>流程節點若指定了分割判定方式，覆寫推理參數，讓工作站各入口與匯出一致。</summary>
+    private static void ApplyFlowLabelDecision(string projectRoot, string nodeId, SegmentationInferConfig cfg)
+    {
+        try
+        {
+            var flowPath = ProjectLayout.FlowPath(projectRoot);
+            if (!File.Exists(flowPath))
+                return;
+            var flow = JsonFileStore.Read<FlowDocument>(flowPath, "流程圖檔");
+            var node = FlowGraph.FindNode(flow, nodeId);
+            if (node?.LabelDecisionMode is { } mode)
+                cfg.LabelDecisionMode = mode;
+        }
+        catch
+        {
+            // 流程檔讀不到時沿用閾值檔，不讓推理中斷。
+        }
     }
 
     public void SaveThresholds(string projectRoot, string nodeId, SegmentationInferConfig config)

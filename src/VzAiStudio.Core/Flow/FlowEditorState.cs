@@ -1,3 +1,5 @@
+using VzAiStudio.Core.Training;
+
 namespace VzAiStudio.Core.Flow;
 
 /// <summary>
@@ -280,6 +282,23 @@ public sealed class FlowEditorState
         {
             node.Enabled = enabled;
             return FlowOperationResult.Ok(enabled ? $"已啟用「{node.DisplayName}」。" : $"已停用「{node.DisplayName}」（Bypass）。", node.Id);
+        });
+    }
+
+    /// <summary>設定分割節點的判定方式；null 表示沿用推理參數（預設 argmax）。</summary>
+    public FlowOperationResult SetNodeLabelDecisionMode(string nodeId, SegmentationLabelDecisionMode? mode)
+    {
+        var node = FlowGraph.FindNode(_document, nodeId);
+        if (node is null)
+            return FlowOperationResult.Fail("找不到要設定分割判定方式的節點。");
+        if (!string.Equals(node.TypeId, "segment", StringComparison.OrdinalIgnoreCase))
+            return FlowOperationResult.Fail("只有分割節點可以設定分割判定方式。");
+        return Mutate(() =>
+        {
+            node.LabelDecisionMode = mode;
+            string text = mode == SegmentationLabelDecisionMode.ClassProbabilityThreshold ? "類別機率門檻"
+                : mode == SegmentationLabelDecisionMode.ArgMax ? "argmax" : "沿用推理參數（預設 argmax）";
+            return FlowOperationResult.Ok($"已將「{node.DisplayName}」的分割判定方式設為「{text}」。", node.Id);
         });
     }
 

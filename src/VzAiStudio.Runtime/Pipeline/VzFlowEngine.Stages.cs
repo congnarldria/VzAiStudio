@@ -24,8 +24,19 @@ namespace VzAiStudio.Runtime.Pipeline
             try { root = JObject.Parse(VzModelSession.SanitizeNativeJson(raw)); }
             catch (JsonException ex) { throw new VzRuntimeException($"階段「{st.Spec.Name}」的推論結果無法解析：{ex.Message}", ex); }
             if (track) ctx.R.NativeElapsedMs += VzJ.Num(root, "elapsedMs", VzJ.Num(root, "totalMs"));
+            if (ctx.KeepRaw)
+            {
+                string key = StageRawKey(st);
+                if (!ctx.RawByStage.TryGetValue(key, out var list))
+                    ctx.RawByStage[key] = list = new List<string>();
+                list.Add(raw ?? "");
+            }
             return root;
         }
+
+        /// <summary>原生 JSON 物件的鍵：優先用階段名稱，空白時用識別碼。</summary>
+        private static string StageRawKey(Stage st) =>
+            string.IsNullOrWhiteSpace(st.Spec.Name) ? st.Spec.Id : st.Spec.Name;
 
         private void RunModel(Stage st, StageOut o, string json, Ctx ctx)
         {
