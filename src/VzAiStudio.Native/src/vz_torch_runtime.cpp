@@ -2,10 +2,21 @@
 #include "vz_json.h"
 #include "vz_cpu_share.h"
 
+#include <torch/csrc/jit/runtime/graph_executor.h>
+
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <fstream>
+#include <mutex>
 #include <thread>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 #ifndef VZ_LIBTORCH_HAS_CUDA
 #define VZ_LIBTORCH_HAS_CUDA 0
@@ -85,7 +96,40 @@ void apply_cpu_threads(int threads) {
     cpu_share_set_this_thread_threads(threads);
 }
 
+static bool env_flag_enabled(const char* name) {
+    std::string s;
+#ifdef _WIN32
+    char buf[64] = {0};
+    DWORD n = GetEnvironmentVariableA(name, buf, static_cast<DWORD>(sizeof(buf)));
+    if (n == 0 || n >= sizeof(buf)) return false;
+    s.assign(buf, n);
+#else
+    const char* v = std::getenv(name);
+    if (v == nullptr || *v == '\0') return false;
+    s.assign(v);
+#endif
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\r' || s.back() == '\n')) s.pop_back();
+    return s == "1" || s == "true" || s == "yes" || s == "on";
+}
+
+void configure_infer_runtime_once() {
+    static std::once_flag flag;
+    std::call_once(flag, []() {
+        try {
+            // 兩段式分割是 eager UNet，不走 TorchScript。YOLO／RT-DETR 才走 JIT。
+            // profiling executor 會依第一次看到的形狀特化，新尺寸可能 bailout 再編譯。
+            // 預設改走 SIMPLE executor，並關掉 profiling。需要舊行為時設 VZ_JIT_PROFILING=1。
+            const bool profiling = env_flag_enabled("VZ_JIT_PROFILING");
+            torch::jit::getProfilingMode() = profiling;
+            torch::jit::getExecutorMode() = profiling;
+        } catch (...) {
+        }
+    });
+}
+
 DeviceChoice resolve_device(const std::string& mode_in, bool prefer_cuda, bool want_fp16, int cpu_threads) {
+    configure_infer_runtime_once();
     DeviceChoice c;
     c.requested = normalize_device_mode(mode_in, prefer_cuda);
     c.cpu_threads = cpu_threads <= 0 ? 0 : std::max(1, std::min(cpu_threads, 256));

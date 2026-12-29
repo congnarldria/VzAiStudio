@@ -24,6 +24,8 @@ struct DeviceChoice {
 
 std::string normalize_device_mode(std::string mode, bool prefer_cuda);
 bool cuda_available_safe();
+/// 推論期執行環境：預設關閉 TorchScript profiling／specialization，避免新尺寸觸發重新編譯。
+void configure_infer_runtime_once();
 int default_cpu_threads();
 void apply_cpu_threads(int threads);
 DeviceChoice resolve_device(const std::string& mode_in, bool prefer_cuda, bool want_fp16, int cpu_threads);

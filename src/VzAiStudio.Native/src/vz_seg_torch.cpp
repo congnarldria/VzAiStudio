@@ -14,6 +14,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -27,6 +28,13 @@
 #include <thread>
 #include <stdexcept>
 #include <vector>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 #ifndef VZ_LIBTORCH_HAS_CUDA
 #define VZ_LIBTORCH_HAS_CUDA 0
@@ -421,12 +429,34 @@ std::string normalize_precision_mode(std::string s) {
     return "";
 }
 
+// 讀取行程當下的環境變數。Windows 不用 std::getenv，避免看不到執行中改過的值。
+bool env_flag_enabled(const char* name) {
+    std::string s;
+#ifdef _WIN32
+    char buf[64] = {0};
+    DWORD n = GetEnvironmentVariableA(name, buf, static_cast<DWORD>(sizeof(buf)));
+    if (n == 0 || n >= sizeof(buf)) return false;
+    s.assign(buf, n);
+#else
+    const char* v = std::getenv(name);
+    if (v == nullptr || *v == '\0') return false;
+    s.assign(v);
+#endif
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\r' || s.back() == '\n')) s.pop_back();
+    return s == "1" || s == "true" || s == "yes" || s == "on";
+}
+
 void enable_cudnn_benchmark_once() {
 #if VZ_LIBTORCH_HAS_CUDA
     static std::once_flag flag;
     std::call_once(flag, []() {
         try {
-            at::globalContext().setBenchmarkCuDNN(true);
+            // 預設關閉。cudnn benchmark 會在第一次遇到新的 (N,C,H,W) 時窮舉演算法，
+            // 兩段式流程的裁切尺寸幾乎每張都不同，開啟後尾部耗時容易超過 1 秒。
+            // 需要舊行為時設 VZ_CUDNN_BENCHMARK=1。
+            const bool on = env_flag_enabled("VZ_CUDNN_BENCHMARK");
+            at::globalContext().setBenchmarkCuDNN(on);
         } catch (...) {
         }
     });
