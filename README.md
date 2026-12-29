@@ -29,6 +29,8 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 第三方元件與其授權見 [`THIRD_PARTY_NOTICES`](THIRD_PARTY_NOTICES)。LibTorch 等執行期相依不會放入本倉庫，建置時請自行安裝。
 
+Windows 雲端／無顯卡機器可用 [`scripts/setup-windows.ps1`](scripts/setup-windows.ps1) 安裝 .NET 10 SDK、Visual Studio 2022 Build Tools（MSVC／Windows SDK）與 CPU LibTorch 2.9.1，再用 [`scripts/build-windows.ps1`](scripts/build-windows.ps1) 建置原生 DLL 與方案。目標框架維持 `net10.0-windows`。
+
 請勿把現場零件影像、資料集、模型權重或 `.env` 金鑰提交進 git。相關副檔名與目錄已寫入 [`.gitignore`](.gitignore)。
 
 ## 文件
