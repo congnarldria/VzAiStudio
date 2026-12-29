@@ -1,3 +1,4 @@
+using VzAiStudio.Core.Detection;
 using VzAiStudio.Core.Format;
 using VzAiStudio.Core.Models;
 using VzAiStudio.Core.Services;
@@ -55,6 +56,12 @@ public static class VzModuleModelExporter
                     inputW = iwVal;
                 if (root.TryGetProperty("inputHeight", out var ih) && ih.TryGetInt32(out var ihVal) && ihVal > 0)
                     inputH = ihVal;
+                if (root.TryGetProperty("architecture", out var archEl) && archEl.ValueKind == System.Text.Json.JsonValueKind.String)
+                {
+                    var archName = archEl.GetString();
+                    if (!string.IsNullOrWhiteSpace(archName))
+                        backbone = archName;
+                }
             }
             catch (System.Text.Json.JsonException)
             {

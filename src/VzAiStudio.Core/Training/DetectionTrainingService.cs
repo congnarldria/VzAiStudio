@@ -126,6 +126,12 @@ public sealed class DetectionTrainingService
             return new NativeCallResult { Success = false, Message = device.Message };
         if (samples.Count == 0)
             return new NativeCallResult { Success = false, Message = "沒有檢測訓練樣本。" };
+        if (YoloArchitectureHelper.IsYoloDetect(config.Architecture) && config.TrainMode != TrainMode.Resume)
+        {
+            var yolo = YoloWeightCatalog.Probe(config.Architecture);
+            if (!yolo.Ready)
+                return new NativeCallResult { Success = false, Message = yolo.Message };
+        }
 
         EnsureNodeDir(project.RootPath, nodeId);
         var dir = NodeDir(project.RootPath, nodeId);
@@ -146,7 +152,9 @@ public sealed class DetectionTrainingService
         {
             var sampleJson = WriteSamples(work, samples);
             var first = samples[0];
-            var size = ResolveInput(config!, first.Width, first.Height);
+            var size = YoloArchitectureHelper.IsYoloDetect(config!.Architecture)
+                ? (w: 640, h: 640)
+                : ResolveInput(config!, first.Width, first.Height);
             int numClasses = Math.Max(1, samples.SelectMany(s => s.Boxes).Select(b => (int)b.ClassId).DefaultIfEmpty(1).Max());
             var json = BuildTrainJson(config!, numClasses, size.w, size.h, dir, device, pretrained.UsedPretrained);
             var result = NativeProgressLog.RunTrain(project, nodeId, "檢測訓練", device, shouldStop,
@@ -532,6 +540,8 @@ public sealed class DetectionTrainingService
               "cpuThreads": {{device.CpuThreads}},
               "weightsOut": "{{Escape(Path.Combine(dir, StudioFormat.DetectionWeightsFileName))}}",
               "optimizerOut": "{{Escape(Path.Combine(dir, StudioFormat.DetectionOptimizerFileName))}}",
+              "yoloWeights": "{{Escape(YoloArchitectureHelper.IsYoloDetect(config.Architecture) ? (YoloWeightCatalog.Probe(config.Architecture).TorchScriptPath ?? "") : "")}}",
+              "mosaic": true,
               "geometry": {
                 "flipVertical": {{(g.FlipVertical ? "true" : "false")}},
                 "flipHorizontal": {{(g.FlipHorizontal ? "true" : "false")}},

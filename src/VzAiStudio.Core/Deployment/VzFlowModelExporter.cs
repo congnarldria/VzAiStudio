@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using VzAiStudio.Core.Classification;
+using VzAiStudio.Core.Detection;
 using VzAiStudio.Core.Flow;
 using VzAiStudio.Core.Format;
 using VzAiStudio.Core.IO;
@@ -456,6 +457,9 @@ public static class VzFlowModelExporter
         string Str(string k) => obj[k]?.GetValue<string>() ?? "";
         f.Architecture = Str("architecture") is { Length: > 0 } a ? a : backbone;
         stage.Backbone = Str("backbone") is { Length: > 0 } b ? b : f.Architecture;
+        // YOLO11 推論必須依架構名稱分流；分割中繼檔的 backbone 仍可能是 UNet 線名。
+        if (YoloArchitectureHelper.IsYoloFamily(f.Architecture))
+            stage.Backbone = f.Architecture;
         if (obj["widthMultiplier"] is JsonNode wm) f.WidthMultiplier = wm.GetValue<double>();
         f.ChannelMode = Str("channelMode");
         stage.InputChannels = DetectionTrainingService.IsGrayChannel(f.ChannelMode) ? 1 : 3;

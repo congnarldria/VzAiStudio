@@ -165,7 +165,17 @@ public sealed class DetectionTrainingViewModel : ViewModelBase
 
     public string SpeedPresetDescription => DetectionSpeedPresetHelper.Description(_train.SpeedPreset);
 
-    public int ArchitectureIndex { get => (int)_train.Architecture; set { _train.Architecture = (DetectionArchitecture)Math.Clamp(value, 0, 2); OnPropertyChanged(); NotifyModelUiChanged(); } }
+    public int ArchitectureIndex { get => (int)_train.Architecture; set { _train.Architecture = (DetectionArchitecture)Math.Clamp(value, 0, 4); OnPropertyChanged(); OnPropertyChanged(nameof(YoloHint)); OnPropertyChanged(nameof(YoloHintVisible)); NotifyModelUiChanged(); } }
+    public bool YoloHintVisible => YoloArchitectureHelper.IsYoloDetect(_train.Architecture);
+    public string YoloHint
+    {
+        get
+        {
+            if (!YoloArchitectureHelper.IsYoloDetect(_train.Architecture))
+                return "";
+            return YoloWeightCatalog.Probe(_train.Architecture).Message;
+        }
+    }
     public bool FlipV { get => _train.Geometry.FlipVertical; set { _train.Geometry.FlipVertical = value; OnPropertyChanged(); } }
     public bool FlipH { get => _train.Geometry.FlipHorizontal; set { _train.Geometry.FlipHorizontal = value; OnPropertyChanged(); } }
     public bool Rot90 { get => _train.Geometry.Rotate90; set { _train.Geometry.Rotate90 = value; OnPropertyChanged(); } }
@@ -195,7 +205,14 @@ public sealed class DetectionTrainingViewModel : ViewModelBase
         DetectionSpeedPresetHelper.DisplayName(DetectionSpeedPreset.Balanced),
         DetectionSpeedPresetHelper.DisplayName(DetectionSpeedPreset.HighPrecision)
     ];
-    public IReadOnlyList<string> ArchitectureNames { get; } = ["簡單（Simple，輕量單尺度）", "中等（Medium，雙尺度）", "複雜（Complex，多尺度 FPN）"];
+    public IReadOnlyList<string> ArchitectureNames { get; } =
+    [
+        "簡單（Simple，輕量單尺度）",
+        "中等（Medium，雙尺度）",
+        "複雜（Complex，多尺度 FPN）",
+        "YOLO11n（官方預訓練，LibTorch 微調）",
+        "YOLO11s（官方預訓練，LibTorch 微調）"
+    ];
     public IReadOnlyList<string> InferModeNames { get; } = ["快速啟動", "極速推理（高精度）", "極速推理"];
     public IReadOnlyList<string> ScopeNames { get; } = ["所有", "名稱檢索", "視圖 Tag", "圖像 Tag", "訓練集", "測試集"];
     public IReadOnlyList<string> LevelNames { get; } = ["圖片級", "區域級"];
@@ -242,7 +259,7 @@ public sealed class DetectionTrainingViewModel : ViewModelBase
         SplitCountCommand = new RelayCommand(() => ApplySplit(true));
         RecommendCommand = new RelayCommand(Recommend);
         EstimateSpeedCommand = new RelayCommand(() => _ = EstimateSpeedAsync(), () => !_busy);
-        StartTrainCommand = new RelayCommand(() => _ = StartTrainAsync(false), () => !_busy);
+        StartTrainCommand = new RelayCommand(() => _ = StartTrainAsync(false), CanStartTrain);
         ResumeTrainCommand = new RelayCommand(() => _ = StartTrainAsync(true), () => !_busy);
         StopTrainCommand = new RelayCommand(() => { _stopRequested = true; VzAiStudio.App.Services.LongOperationHub.Shared.RequestStop(); });
         InferCommand = new RelayCommand(() => _ = InferAsync(), () => !_busy);
@@ -753,8 +770,20 @@ public sealed class DetectionTrainingViewModel : ViewModelBase
         SplitSummary = $"訓練 {_split.TrainImageIds.Count} 張／測試 {_split.TestImageIds.Count} 張／推薦 {_split.RecommendedImageIds.Count} 張。";
     }
 
+    private bool CanStartTrain()
+    {
+        if (_busy)
+            return false;
+        if (!YoloArchitectureHelper.IsYoloDetect(_train.Architecture))
+            return true;
+        return YoloWeightCatalog.Probe(_train.Architecture).Ready;
+    }
+
     private void NotifyModelUiChanged()
     {
+        OnPropertyChanged(nameof(YoloHint));
+        OnPropertyChanged(nameof(YoloHintVisible));
+        System.Windows.Input.CommandManager.InvalidateRequerySuggested();
         var project = _session.ActiveProject;
         if (project is null)
             return;

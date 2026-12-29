@@ -63,6 +63,18 @@
                             <Label Content="自訂輸入高（0＝不用）" /><TextBox Text="{Binding CustomHeight}" />
                             <Label Content="檢測網路" />
                             <ComboBox ItemsSource="{Binding ArchitectureNames}" SelectedIndex="{Binding ArchitectureIndex}" />
+                            <TextBlock Text="{Binding YoloHint}" TextWrapping="Wrap" Foreground="{StaticResource TextMutedBrush}" FontSize="11.5" Margin="0,4,0,8">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding YoloHintVisible}" Value="True">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
                             <CheckBox Content="高精度模式" IsChecked="{Binding HighPrecision}" Margin="0,6,0,8" />
                             <TextBlock Text="幾何增強（會同步變換框座標）" FontWeight="SemiBold" />
                             <CheckBox Content="垂直翻轉" IsChecked="{Binding FlipV}" />

@@ -104,6 +104,18 @@
                             <Label Content="自訂輸入高（0＝不用）" /><TextBox Text="{Binding CustomHeight}" />
                             <Label Content="模型架構" />
                             <ComboBox ItemsSource="{Binding ArchitectureNames}" SelectedIndex="{Binding ArchitectureIndex}" />
+                            <TextBlock Text="{Binding YoloHint}" TextWrapping="Wrap" Foreground="{StaticResource TextMutedBrush}" FontSize="11.5" Margin="0,4,0,8">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding YoloHintVisible}" Value="True">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
                             <Label Content="骨幹架構（P2-6）" />
                             <ComboBox ItemsSource="{Binding BackboneNames}" SelectedIndex="{Binding BackboneIndex}" ToolTip="標準 UNet 為預設架構；可重參數化 RepVGG 於推論期自動折疊為單一 3×3 卷積；輕量窄版 RepVGG（0.5×）將通道數減半，算力需求約 1/4，適合產線極速檢測。" />
                             <CheckBox Content="穩定變換（約慢 20%）" IsChecked="{Binding StableTransform}" Margin="0,6,0,6" />

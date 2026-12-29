@@ -369,6 +369,12 @@ public sealed class SegmentationTrainingService
             return new NativeCallResult { Success = false, Message = device.Message };
         if (samples.Count == 0)
             return new NativeCallResult { Success = false, Message = "沒有訓練樣本。" };
+        if (YoloArchitectureHelper.IsYoloSeg(config.Architecture) && config.TrainMode != TrainMode.Resume)
+        {
+            var yolo = YoloWeightCatalog.Probe(config.Architecture);
+            if (!yolo.Ready)
+                return new NativeCallResult { Success = false, Message = yolo.Message };
+        }
 
         EnsureNodeDir(project.RootPath, nodeId);
         var nodeDir = NodeDir(project.RootPath, nodeId);
@@ -428,7 +434,9 @@ public sealed class SegmentationTrainingService
         int maxValCls = validationSamples is { Count: > 0 } ? validationSamples.SelectMany(s => s.Label).DefaultIfEmpty((ushort)0).Max() : 0;
         int numClasses = Math.Max(2, Math.Max(Math.Max(maxTrainCls, maxValCls), mixedMaxCls) + 1);
         var first = effectiveSamples[0];
-        var size = PrecisionLevelRecommender.ResolveInputSize(config, first.Width, first.Height);
+        var size = YoloArchitectureHelper.IsYoloSeg(config.Architecture)
+            ? (Width: 640, Height: 640)
+            : PrecisionLevelRecommender.ResolveInputSize(config, first.Width, first.Height);
 
         // P0-3：切片設定寫入專案設定檔，重新開啟專案時可還原訓練參數頁的切片選項。
         var tiling = config.GetTileSettings();
@@ -475,6 +483,9 @@ public sealed class SegmentationTrainingService
                 size = PrecisionLevelRecommender.ResolveInputSize(config, tiling.TileWidth, tiling.TileHeight);
             }
         }
+
+        if (YoloArchitectureHelper.IsYoloSeg(config.Architecture))
+            size = (Width: 640, Height: 640);
 
         PretrainedWeightsResolution? pretrainedRes = null;
         if (config.TrainMode != TrainMode.Resume && !string.IsNullOrWhiteSpace(config.PretrainedModelPath))
@@ -1358,6 +1369,8 @@ public sealed class SegmentationTrainingService
               "weightsIn": "{{Escape(weightsInPath)}}",
               "weightsOut": "{{Escape(weightsOut)}}",
               "optimizerOut": "{{Escape(optimOut)}}",
+              "yoloWeights": "{{Escape(YoloArchitectureHelper.IsYoloSeg(config.Architecture) ? (YoloWeightCatalog.Probe(config.Architecture).TorchScriptPath ?? "") : "")}}",
+              "mosaic": true,
               "partialLoad": {{(usePretrained ? "true" : "false")}},
               "pretrainedChannelMode": "{{Escape(pretrainedChannel)}}",
               "pretrainedNumClasses": {{pretrainedClasses}},
@@ -1403,7 +1416,9 @@ public sealed class SegmentationTrainingService
     {
         int batch = infer.InferMode == InferMode.FastStart ? 1 : Math.Max(infer.BatchSize, 4);
         bool fp16 = ComputeDeviceSelector.ShouldUseFp16(device.Resolved, infer.UseFp16);
-        string backbone = SegmentationBackboneHelper.NormalizeWireName(meta.Backbone);
+        string backbone = YoloArchitectureHelper.IsYoloFamily(meta.Architecture)
+            ? meta.Architecture
+            : SegmentationBackboneHelper.NormalizeWireName(meta.Backbone);
         double wm = meta.WidthMultiplier > 0
             ? meta.WidthMultiplier
             : (backbone == "repvgg_narrow" ? 0.5 : 1.0);
