@@ -7,6 +7,10 @@
 #include <torch/script.h>
 #include <torch/torch.h>
 
+#ifndef VZ_LIBTORCH_HAS_CUDA
+#define VZ_LIBTORCH_HAS_CUDA 0
+#endif
+
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -1632,6 +1636,19 @@ EngineResult benchmark_yolo_speed(const std::string& config_json) {
     }
 }
 
+void prepare_yolo_bn_eval_device(const torch::Device& device) {
+    // BN 檢查要比的是「推論是否仍用當批統計」，不是 cuDNN 為不同 batch 挑不同核心造成的浮點差。
+    // 關閉 benchmark／TF32，並要求決定性演算法，避免把核心差異誤判成 BN 沒凍結。
+    if (!device.is_cuda()) return;
+#if VZ_LIBTORCH_HAS_CUDA
+    try { at::globalContext().setBenchmarkCuDNN(false); } catch (...) {}
+    try { at::globalContext().setDeterministicCuDNN(true); } catch (...) {}
+    try { at::globalContext().setAllowTF32CuBLAS(false); } catch (...) {}
+    try { at::globalContext().setAllowTF32CuDNN(false); } catch (...) {}
+    try { at::globalContext().setDeterministicAlgorithms(true, false); } catch (...) {}
+#endif
+}
+
 EngineResult run_yolo_bn_eval_test(const std::string& dir, const std::string& device) {
     EngineResult result;
     fs::create_directories(utf8_to_path(dir));
@@ -1671,6 +1688,7 @@ EngineResult run_yolo_bn_eval_test(const std::string& dir, const std::string& de
 
     auto choice = resolve_device(device, device != "cpu", false, 0);
     if (!choice.ok) { result.code = 1; result.error = choice.error; return result; }
+    prepare_yolo_bn_eval_device(choice.device);
     auto module = load_infer_graph_with_weights(weights, "Yolo11n", choice.device);
     module.eval();
     YoloSample s;
@@ -1679,30 +1697,62 @@ EngineResult run_yolo_bn_eval_test(const std::string& dir, const std::string& de
     letterbox_nchw(s, kImgsz, kImgsz, chw);
     auto input1 = chw.unsqueeze(0).to(choice.device).to(torch::kFloat32);
     auto input2 = torch::cat({input1, input1}, 0);
+    // 另做一張內容不同的圖。若 BN 仍用當批統計，同一張圖放進「兩張不同圖」的 batch 後輸出會明顯改變；
+    // 只複製同一張圖做成 batch=2 時，當批平均幾乎不變，抓不到真正的 BN 問題。
+    std::vector<uint8_t> img_b = img;
+    for (int y = 8; y < 40; ++y)
+        for (int x = 8; x < 40; ++x) {
+            img_b[(y * W + x) * 3 + 0] = 30;
+            img_b[(y * W + x) * 3 + 1] = 180;
+            img_b[(y * W + x) * 3 + 2] = 40;
+        }
+    YoloSample sb;
+    sb.width = W; sb.height = H; sb.channels = 3; sb.image = img_b;
+    torch::Tensor chw_b;
+    letterbox_nchw(sb, kImgsz, kImgsz, chw_b);
+    auto input_b = chw_b.unsqueeze(0).to(choice.device).to(torch::kFloat32);
+    auto input_mix = torch::cat({input1, input_b}, 0);
     torch::NoGradGuard ng;
     auto before = snapshot_running_mean(module);
     auto y1 = forward_yolo(module, input1);
     auto y1b = forward_yolo(module, input1);
     auto y2 = forward_yolo(module, input2);
+    auto ymix = forward_yolo(module, input_mix);
     const double rm_delta = max_running_mean_delta(before, module);
     const double score_diff = (y1.scores - y2.scores.narrow(0, 0, 1)).abs().max().item<double>();
     const double box_diff = (y1.boxes - y2.boxes.narrow(0, 0, 1)).abs().max().item<double>();
     const double repeat_diff = (y1.scores - y1b.scores).abs().max().item<double>();
+    const double mix_score = (y1.scores - ymix.scores.narrow(0, 0, 1)).abs().max().item<double>();
+    const double mix_box = (y1.boxes - ymix.boxes.narrow(0, 0, 1)).abs().max().item<double>();
     const double logit_diff = std::max(score_diff, box_diff);
-    if (!(logit_diff < 1e-3)) {
-        result.code = 4;
-        result.error = "YOLO 同一張圖 batch 1 與 batch 2 的 logits 差超過 1e-3，BatchNorm 仍在用當批統計。";
-        return result;
-    }
+    const double mix_diff = std::max(mix_score, mix_box);
+    // running_mean 被改寫就是 BN 仍在 training，CPU／GPU 都直接失敗，不靠放寬門檻掩蓋。
     if (!(rm_delta <= 0.0)) {
         result.code = 4;
         result.error = "YOLO 推論後 running_mean 被改寫，BatchNorm 仍停留在 training 行為。";
+        return result;
+    }
+    // CPU 維持 1e-3。CUDA 上即使 BN 已凍結，batch=1 與 batch=2 仍可能因 cuDNN 為不同 N 選擇不同 FP32 核心，
+    // 累積到略高於 1e-3。RTX 2080 Ti 是 Turing，沒有 TF32。這裡用 5e-3：仍遠小於 BN 用當批統計時
+    // 「不同內容混 batch」會出現的差距（通常遠大於 1e-2），又不會把合理的核心差異誤判成 BN 失敗。
+    const double tol = choice.device.is_cuda() ? 5e-3 : 1e-3;
+    if (!(repeat_diff < tol)) {
+        result.code = 4;
+        result.error = "YOLO 同一輸入重跑的 logits 差超過容許值，推論不穩定。repeatDiff=" + std::to_string(repeat_diff);
+        return result;
+    }
+    if (!(logit_diff < tol) || !(mix_diff < tol)) {
+        result.code = 4;
+        result.error = "YOLO batch 1 與 batch 2 的 logits 差超過容許值，BatchNorm 仍在用當批統計。logitDiff=" +
+                       std::to_string(logit_diff) + " mixDiff=" + std::to_string(mix_diff);
         return result;
     }
     std::ostringstream os;
     os << "{\"ok\":true,\"epochs\":3,\"batch1vsBatch2LogitDiff\":" << logit_diff
        << ",\"scoreDiff\":" << score_diff << ",\"boxDiff\":" << box_diff
        << ",\"repeatDiff\":" << repeat_diff
+       << ",\"mixedBatchLogitDiff\":" << mix_diff
+       << ",\"logitTolerance\":" << tol
        << ",\"runningMeanDelta\":" << rm_delta
        << ",\"runningMeanCount\":" << before.size()
        << ",\"device\":\"" << json_escape(device_name(choice.device)) << "\"}";
