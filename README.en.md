@@ -2,7 +2,7 @@
 
 Languages: [繁體中文](README.md) · [English](README.en.md) · [日本語](README.ja.md)
 
-Auto labeling overview: [HIGHLIGHTS.md](HIGHLIGHTS.md) · [English](HIGHLIGHTS.en.md) · [日本語](HIGHLIGHTS.ja.md)
+Auto labeling: current status and direction: [OVERVIEW.md](OVERVIEW.md) · [English](OVERVIEW.en.md) · [日本語](OVERVIEW.ja.md)
 
 VzAiStudio is an independently developed Windows industrial-vision workstation for defect inspection, labeling, training, and inference on parts such as screws. The stack is C# WPF (`net10.0-windows`), C/C++ native DLLs, and LibTorch C++.
 
@@ -27,7 +27,8 @@ Segmentation labeling can draft a pixel-level mask for the current image, a numb
 ## Documents
 
 - Local help page: [`docs/help/index.html`](docs/help/index.html)
-- Auto labeling: [`docs/AUTO_LABELING.en.md`](docs/AUTO_LABELING.en.md)
+- Auto labeling: current status and direction: [`OVERVIEW.en.md`](OVERVIEW.en.md)
+- Auto-labeling notes: [`docs/AUTO_LABELING.en.md`](docs/AUTO_LABELING.en.md)
 - SAM assisted labeling: [`docs/SAM_ANNOTATION.md`](docs/SAM_ANNOTATION.md)
 - External labeling tools (X-AnyLabeling / ISAT): [`docs/EXTERNAL_LABELING.md`](docs/EXTERNAL_LABELING.md)
 - Project format: [`docs/project-format.md`](docs/project-format.md)

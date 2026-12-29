@@ -2,7 +2,7 @@
 
 語言： [繁體中文](README.md) · [English](README.en.md) · [日本語](README.ja.md)
 
-自動標註介紹： [HIGHLIGHTS.md](HIGHLIGHTS.md) · [English](HIGHLIGHTS.en.md) · [日本語](HIGHLIGHTS.ja.md)
+自動標註：現況與方向： [OVERVIEW.md](OVERVIEW.md) · [English](OVERVIEW.en.md) · [日本語](OVERVIEW.ja.md)
 
 VzAiStudio 是獨立開發的 Windows 工業視覺工作站，用來做螺絲等零件的缺陷檢測、標注、訓練與推論。技術棧為 C# WPF（`net10.0-windows`）、C／C++ 原生 DLL，以及 LibTorch C++。
 
@@ -27,7 +27,8 @@ Copyright (C) 2026 仁杰 盧 (congnarldria)
 ## 文件
 
 - 本機說明頁：[`docs/help/index.html`](docs/help/index.html)
-- 自動標註：[`docs/AUTO_LABELING.md`](docs/AUTO_LABELING.md)
+- 自動標註：現況與方向：[`OVERVIEW.md`](OVERVIEW.md)
+- 自動標註說明：[`docs/AUTO_LABELING.md`](docs/AUTO_LABELING.md)
 - SAM 智能標注：[`docs/SAM_ANNOTATION.md`](docs/SAM_ANNOTATION.md)
 - 外部標註工具（X-AnyLabeling／ISAT）：[`docs/EXTERNAL_LABELING.md`](docs/EXTERNAL_LABELING.md)
 - 專案格式：[`docs/project-format.md`](docs/project-format.md)

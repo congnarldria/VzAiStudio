@@ -2,7 +2,7 @@
 
 言語： [繁體中文](README.md) · [English](README.en.md) · [日本語](README.ja.md)
 
-自動アノテーションの紹介： [HIGHLIGHTS.md](HIGHLIGHTS.md) · [English](HIGHLIGHTS.en.md) · [日本語](HIGHLIGHTS.ja.md)
+自動アノテーション：現状と方向： [OVERVIEW.md](OVERVIEW.md) · [English](OVERVIEW.en.md) · [日本語](OVERVIEW.ja.md)
 
 VzAiStudio は独自開発の Windows 産業用ビジョン作業端末です。ねじなどの部品について、欠陥検査、アノテーション、学習、推論を行います。構成は C# WPF（`net10.0-windows`）、C／C++ のネイティブ DLL、LibTorch C++ です。
 
@@ -27,7 +27,8 @@ AGPL-3.0 に従い、本プログラムを複製、改変、再配布できま�
 ## 文書
 
 - ローカル説明ページ：[`docs/help/index.html`](docs/help/index.html)
-- 自動アノテーション：[`docs/AUTO_LABELING.ja.md`](docs/AUTO_LABELING.ja.md)
+- 自動アノテーション：現状と方向：[`OVERVIEW.ja.md`](OVERVIEW.ja.md)
+- 自動アノテーションの説明：[`docs/AUTO_LABELING.ja.md`](docs/AUTO_LABELING.ja.md)
 - SAM による補助アノテーション：[`docs/SAM_ANNOTATION.md`](docs/SAM_ANNOTATION.md)
 - 外部アノテーションツール（X-AnyLabeling／ISAT）：[`docs/EXTERNAL_LABELING.md`](docs/EXTERNAL_LABELING.md)
 - プロジェクト形式：[`docs/project-format.md`](docs/project-format.md)

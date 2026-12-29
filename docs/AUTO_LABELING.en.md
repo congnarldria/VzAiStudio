@@ -112,7 +112,7 @@ If the image already has an inference cache, the app recalculates from the curre
 
 ### Purpose
 
-No model, CPU only. Builds an irregular mask draft from local grayscale residual and warm-color (red / orange) anomalies. Use it to start the first batch before any model exists, or to coarse-screen suspected defects.
+No model, CPU only. Builds an irregular mask draft from local grayscale residual and warm-color (red / orange) anomalies. It can be used when the first batch has no model yet, or when suspected defects need to be listed first. The result still needs human review.
 
 ### When to use / not use
 
@@ -159,7 +159,7 @@ Catalog text: suitable for image classify, OCR, and coarse screening; not for fi
 ### Actual behavior
 
 - The 「AI 像素級不規則預標」 dialog can select this item.
-- After confirm, `SegmentationPreLabelService` fails: a general vision / classify model does not natively output a pixel-level irregular mask, and asks you to choose the local segmentation model, feature mask, or LAN host.
+- After confirm, `SegmentationPreLabelService` fails and says this source is not connected to segmentation pre-label. It asks you to choose the local segmentation model, the feature mask, the LAN host, or cloud pre-label with a key already set.
 - **No** code reads 「本機 Ollama 端點」 to send an image or fetch classify / OCR results.
 - The hardware guard has a `forLocalLlm` flag, but startup never checks a local large model with that flag.
 
