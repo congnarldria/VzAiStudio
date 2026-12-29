@@ -14,6 +14,7 @@ public partial class AiPreLabelDialog : Window
 
     public AutoLabelBatchSelectionRequest SelectionRequest { get; private set; } = new();
     public string SelectedProviderId { get; private set; } = AutoLabelProviderCatalog.LocalSegmentationModelId;
+    public bool OpenSettingsRequested { get; private set; }
 
     public AiPreLabelDialog(int totalImages, string? defaultProviderId = null)
     {
@@ -42,6 +43,48 @@ public partial class AiPreLabelDialog : Window
             ? $"✅ 支援像素級不規則遮罩（分類：{desc.CategoryDisplayName}）"
             : $"ℹ️ 僅供分類／初篩輔助，不直接輸出不規則遮罩（分類：{desc.CategoryDisplayName}）";
         ProviderPurposeText.Text = desc.PurposeDescription;
+        RefreshCloudKeyStatus(desc);
+    }
+
+    private void RefreshCloudKeyStatus(AutoLabelProviderDescriptor desc)
+    {
+        bool cloud = desc.Id is AutoLabelProviderCatalog.OpenRouterFreeId or AutoLabelProviderCatalog.OpenRouterPaidId;
+        if (!cloud)
+        {
+            CloudKeyStatusText.Visibility = Visibility.Collapsed;
+            OpenCloudSettingsButton.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var settings = AiGatewaySettingsStore.Load();
+        bool hasKey = CloudVisionKeyStore.HasKey() || !string.IsNullOrWhiteSpace(settings.OpenRouterApiKey);
+        string model = settings.ResolveCloudModel(desc.Id);
+        if (!hasKey)
+        {
+            CloudKeyStatusText.Text = "尚未設定 API 金鑰。請開啟設定頁填入金鑰，預設端點是 OpenRouter。";
+            CloudKeyStatusText.Visibility = Visibility.Visible;
+            OpenCloudSettingsButton.Visibility = Visibility.Visible;
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(model))
+        {
+            CloudKeyStatusText.Text = "已設定 API 金鑰，但尚未填寫模型名稱。請到設定頁填入實際模型名稱。";
+            CloudKeyStatusText.Visibility = Visibility.Visible;
+            OpenCloudSettingsButton.Visibility = Visibility.Visible;
+            return;
+        }
+
+        CloudKeyStatusText.Text = $"雲端端點：{settings.CloudBaseUrl}　模型：{model}";
+        CloudKeyStatusText.Foreground = (System.Windows.Media.Brush)FindResource("TextSecondaryBrush");
+        CloudKeyStatusText.Visibility = Visibility.Visible;
+        OpenCloudSettingsButton.Visibility = Visibility.Visible;
+    }
+
+    private void OnOpenCloudSettingsClick(object sender, RoutedEventArgs e)
+    {
+        OpenSettingsRequested = true;
+        DialogResult = false;
     }
 
     private void OnRangeBoxFocus(object sender, RoutedEventArgs e) => ModeRangeRadio.IsChecked = true;
@@ -83,6 +126,22 @@ public partial class AiPreLabelDialog : Window
         else
         {
             req.Mode = AutoLabelBatchMode.CurrentImage;
+        }
+
+        if (provider.Id is AutoLabelProviderCatalog.OpenRouterFreeId or AutoLabelProviderCatalog.OpenRouterPaidId)
+        {
+            var settings = AiGatewaySettingsStore.Load();
+            if (!CloudVisionKeyStore.HasKey() && string.IsNullOrWhiteSpace(settings.OpenRouterApiKey))
+            {
+                ValidationErrorText.Text = "尚未設定 API 金鑰。請按「開啟設定頁」填入後再產生草稿。";
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(settings.ResolveCloudModel(provider.Id)))
+            {
+                ValidationErrorText.Text = "尚未填寫模型名稱。請按「開啟設定頁」填入實際模型名稱。";
+                return;
+            }
         }
 
         SelectionRequest = req;

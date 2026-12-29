@@ -134,12 +134,12 @@ public static class AutoLabelProviderCatalog
                 DisplayName = "OpenRouter（免費視覺／輔助模型）",
                 Category = AutoLabelSourceCategory.CloudFree,
                 CategoryDisplayName = GetCategoryDisplayName(AutoLabelSourceCategory.CloudFree),
-                PurposeDescription = "OpenRouter 雲端免費模型（雲端首選）：適合遠端多模態輔助、圖檔分類與文字說明，支援 API Key 與經由內網主機代轉給無外網產線機台；不直接輸出精細像素級不規則遮罩。",
+                PurposeDescription = "雲端免付費預標：預設端點 OpenRouter，也可改成自訂 OpenAI 相容 Base URL。視覺模型依類別名稱回傳缺陷框，再由 SAM 或框內特徵貼邊轉成不規則遮罩草稿。須自備 API 金鑰；影像會送出本機。模型名稱請自行填寫。",
                 RequiresInternet = true,
-                SupportsPixelIrregularMask = false,
-                SupportsServerRelay = true,
+                SupportsPixelIrregularMask = true,
+                SupportsServerRelay = false,
                 DefaultEndpoint = "https://openrouter.ai/api/v1",
-                DefaultModelName = "google/gemma-3-27b-it:free"
+                DefaultModelName = ""
             },
             new()
             {
@@ -147,12 +147,12 @@ public static class AutoLabelProviderCatalog
                 DisplayName = "OpenRouter（付費進階模型）",
                 Category = AutoLabelSourceCategory.CloudPaid,
                 CategoryDisplayName = GetCategoryDisplayName(AutoLabelSourceCategory.CloudPaid),
-                PurposeDescription = "OpenRouter 雲端付費模型（付費首選）：可呼叫高階多模態與邏輯模型協助複雜影像初篩、分類與參數建議，需填入 API Key，並支援透過內網主機轉派。",
+                PurposeDescription = "雲端付費預標：預設端點 OpenRouter，也可改成 xAI、OpenAI 或自架的 OpenAI 相容服務。流程與免付費相同：模型只回傳缺陷框，遮罩來自 SAM 或框內特徵貼邊。須自備 API 金鑰，呼叫可能產生費用。模型名稱請自行填寫。",
                 RequiresInternet = true,
-                SupportsPixelIrregularMask = false,
-                SupportsServerRelay = true,
+                SupportsPixelIrregularMask = true,
+                SupportsServerRelay = false,
                 DefaultEndpoint = "https://openrouter.ai/api/v1",
-                DefaultModelName = "anthropic/claude-sonnet-4"
+                DefaultModelName = ""
             }
         };
     }
@@ -210,8 +210,32 @@ public sealed class AiGatewaySettingsDocument
     public bool EnableClientMode { get; set; }
     public string RemoteServerUrl { get; set; } = "http://192.168.1.100:5890";
     public string SelectedProviderId { get; set; } = AutoLabelProviderCatalog.LocalSegmentationModelId;
+
+    /// <summary>只存在記憶體。磁碟上的金鑰由 CloudVisionKeyStore 以 DPAPI 保存，不寫進此 JSON。</summary>
+    [JsonIgnore]
     public string OpenRouterApiKey { get; set; } = "";
+
+    /// <summary>測試可把金鑰目錄指到暫存資料夾；正式執行使用 %LOCALAPPDATA%\VzAiStudio。</summary>
+    [JsonIgnore]
+    public string? KeyDirectory { get; set; }
+
     public string OllamaEndpoint { get; set; } = "http://127.0.0.1:11434";
+    public string CloudBaseUrl { get; set; } = DefaultCloudBaseUrl;
+    public string CloudFreeModel { get; set; } = "";
+    public string CloudPaidModel { get; set; } = "";
+    public int CloudTimeoutSeconds { get; set; } = 90;
+    public int CloudRetryCount { get; set; } = 2;
+    public int CloudRetryDelayMs { get; set; } = 800;
+    public int CloudMaxSide { get; set; } = CloudVisionImageEncoder.DefaultMaxSide;
+
+    public const string DefaultCloudBaseUrl = "https://openrouter.ai/api/v1";
+    public const string SuggestedFreeModels = "google/gemma-3-27b-it:free、meta-llama/llama-3.2-11b-vision-instruct:free";
+    public const string SuggestedPaidModels = "openai/gpt-4o-mini、anthropic/claude-sonnet-4、x-ai/grok-2-vision-1212";
+
+    public string ResolveCloudModel(string providerId) =>
+        string.Equals(providerId, AutoLabelProviderCatalog.OpenRouterPaidId, StringComparison.OrdinalIgnoreCase)
+            ? (CloudPaidModel ?? "").Trim()
+            : (CloudFreeModel ?? "").Trim();
 
     public void Clamp()
     {
@@ -226,6 +250,16 @@ public sealed class AiGatewaySettingsDocument
         RemoteServerUrl = (RemoteServerUrl ?? "").Trim();
         OpenRouterApiKey = (OpenRouterApiKey ?? "").Trim();
         OllamaEndpoint = string.IsNullOrWhiteSpace(OllamaEndpoint) ? "http://127.0.0.1:11434" : OllamaEndpoint.Trim();
+        CloudBaseUrl = string.IsNullOrWhiteSpace(CloudBaseUrl) ? DefaultCloudBaseUrl : CloudBaseUrl.Trim();
+        CloudFreeModel = (CloudFreeModel ?? "").Trim();
+        CloudPaidModel = (CloudPaidModel ?? "").Trim();
+        if (CloudTimeoutSeconds < 5 || CloudTimeoutSeconds > 600)
+            CloudTimeoutSeconds = 90;
+        CloudRetryCount = Math.Clamp(CloudRetryCount, 0, 5);
+        if (CloudRetryDelayMs < 10 || CloudRetryDelayMs > 10_000)
+            CloudRetryDelayMs = 800;
+        if (CloudMaxSide < 64 || CloudMaxSide > 4096)
+            CloudMaxSide = CloudVisionImageEncoder.DefaultMaxSide;
         if (string.IsNullOrWhiteSpace(SelectedProviderId))
             SelectedProviderId = AutoLabelProviderCatalog.LocalSegmentationModelId;
     }
@@ -242,7 +276,15 @@ public sealed class AiGatewaySettingsDocument
         RemoteServerUrl = RemoteServerUrl,
         SelectedProviderId = SelectedProviderId,
         OpenRouterApiKey = OpenRouterApiKey,
-        OllamaEndpoint = OllamaEndpoint
+        KeyDirectory = KeyDirectory,
+        OllamaEndpoint = OllamaEndpoint,
+        CloudBaseUrl = CloudBaseUrl,
+        CloudFreeModel = CloudFreeModel,
+        CloudPaidModel = CloudPaidModel,
+        CloudTimeoutSeconds = CloudTimeoutSeconds,
+        CloudRetryCount = CloudRetryCount,
+        CloudRetryDelayMs = CloudRetryDelayMs,
+        CloudMaxSide = CloudMaxSide
     };
 }
 
@@ -274,22 +316,30 @@ public static class AiGatewaySettingsStore
         return Path.Combine(dir, "ai-gateway-hardware.log");
     }
 
-    public static AiGatewaySettingsDocument Load(string? path = null)
+    public static AiGatewaySettingsDocument Load(string? path = null, string? keyDirectory = null)
     {
         var file = path ?? DefaultSettingsPath();
         try
         {
             if (!File.Exists(file))
-                return new AiGatewaySettingsDocument();
+            {
+                var empty = new AiGatewaySettingsDocument { KeyDirectory = keyDirectory };
+                empty.OpenRouterApiKey = CloudVisionKeyStore.TryLoad(keyDirectory) ?? "";
+                return empty;
+            }
+
             var json = File.ReadAllText(file);
             var doc = JsonSerializer.Deserialize<AiGatewaySettingsDocument>(json, JsonOptions)
                 ?? new AiGatewaySettingsDocument();
+            doc.KeyDirectory = keyDirectory;
+            MigratePlaintextKey(json, doc, file);
+            doc.OpenRouterApiKey = CloudVisionKeyStore.TryLoad(doc.KeyDirectory) ?? "";
             doc.Clamp();
             return doc;
         }
         catch
         {
-            return new AiGatewaySettingsDocument();
+            return new AiGatewaySettingsDocument { KeyDirectory = keyDirectory };
         }
     }
 
@@ -301,8 +351,36 @@ public static class AiGatewaySettingsStore
         var dir = Path.GetDirectoryName(file);
         if (!string.IsNullOrWhiteSpace(dir))
             Directory.CreateDirectory(dir);
+        if (!string.IsNullOrWhiteSpace(doc.OpenRouterApiKey))
+            CloudVisionKeyStore.Save(doc.OpenRouterApiKey, doc.KeyDirectory);
         var tmp = file + ".tmp";
         File.WriteAllText(tmp, JsonSerializer.Serialize(doc, JsonOptions));
         File.Move(tmp, file, overwrite: true);
+    }
+
+    /// <summary>舊版把金鑰明文寫在 JSON。讀到後改存 DPAPI，並立刻重寫設定檔去掉明文。</summary>
+    private static void MigratePlaintextKey(string json, AiGatewaySettingsDocument doc, string settingsFile)
+    {
+        try
+        {
+            using var parsed = JsonDocument.Parse(json);
+            if (!parsed.RootElement.TryGetProperty("OpenRouterApiKey", out var keyEl) &&
+                !parsed.RootElement.TryGetProperty("openRouterApiKey", out keyEl))
+                return;
+            var plain = keyEl.ValueKind == JsonValueKind.String ? keyEl.GetString() : null;
+            if (string.IsNullOrWhiteSpace(plain))
+                return;
+            if (!CloudVisionKeyStore.HasKey(doc.KeyDirectory))
+                CloudVisionKeyStore.Save(plain, doc.KeyDirectory);
+            doc.OpenRouterApiKey = "";
+            var rewritten = JsonSerializer.Deserialize<AiGatewaySettingsDocument>(json, JsonOptions) ?? doc;
+            rewritten.OpenRouterApiKey = "";
+            rewritten.Clamp();
+            File.WriteAllText(settingsFile, JsonSerializer.Serialize(rewritten, JsonOptions));
+        }
+        catch
+        {
+            // 遷移失敗時不把金鑰內容寫進日誌。
+        }
     }
 }

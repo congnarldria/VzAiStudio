@@ -68,6 +68,8 @@ Projects/
 *.webp
 !docs/images/
 !docs/images/**
+*.dpapi
+cloud-vision-api-key.dpapi
 *.vzrle
 *.vzmsk
 !src/VzAiStudio.App/Assets/
