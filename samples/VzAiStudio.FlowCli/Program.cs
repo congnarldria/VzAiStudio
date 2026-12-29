@@ -1,6 +1,8 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using VzAiStudio.Core.Deployment;
 using VzAiStudio.Core.Imaging;
 using VzAiStudio.Core.Inference;
@@ -24,6 +26,7 @@ internal static class Program
     private static int Main(string[] args)
     {
         Console.OutputEncoding = Encoding.UTF8;
+        VzCpuShare.PrepareBeforeNativeLoad();
         if (args.Length == 0 || IsHelp(args[0]))
         {
             PrintRootHelp();
@@ -224,11 +227,15 @@ internal static class Program
         if (args.Length == 0 || args.Any(IsHelp))
         {
             Console.WriteLine("""
-                用法：VzAiStudio.FlowCli bench --model <流程.vzmodel> --images <影像資料夾> [--out <輸出資料夾>] [--warmup <次數>] [--repeat <每張重複次數>] [--native <原生程式庫目錄>]
+                用法：
+                  VzAiStudio.FlowCli bench --model <流程.vzmodel> --images <影像資料夾> [--out <輸出資料夾>] [--warmup <次數>] [--repeat <每張重複次數>] [--threads auto|N] [--native <原生程式庫目錄>]
+                  VzAiStudio.FlowCli bench --concurrent <模型1.vzmodel> <模型2.vzmodel> ... --threads auto|N [--image <圖檔>] [--repeat <次數>] [--device auto|cuda|cpu] [--native <原生程式庫目錄>]
 
                 說明：
-                  對同一批圖分別以 CUDA 與 CPU 量測整條流程，以及前處理、分割1、裁切、分割2、後處理、判定
-                  的平均／P50／P95。每次量測前會暖機。CPU 多模型設定為 intra_op=1、inter_op=1，
+                  預設對同一批圖分別以 CUDA 與 CPU 量測整條流程，以及前處理、分割1、裁切、分割2、後處理、判定
+                  的平均／P50／P95。每次量測前會暖機。未指定 --threads 時維持 intra_op=1、inter_op=1。
+                  --concurrent 會在同一行程內為每個模型開一條執行緒同時推論，輸出每個模型的平均／最小／最大毫秒與總牆鐘時間。
+                  --threads auto：依實體核心÷CPU 模型數分配；--threads N：每個模型固定 N 條 intra-op 執行緒。
                   不設 ProcessorAffinity，也不跨模型加全域鎖。
                   目標參考：GPU 整體 ≤ 50 ms，純 CPU ≤ 150 ms。本工具用來找出慢在哪一段。
 
@@ -240,6 +247,9 @@ internal static class Program
             return args.Length == 0 ? ExitUsage : ExitOk;
         }
 
+        if (args.Any(a => string.Equals(a, "--concurrent", StringComparison.OrdinalIgnoreCase)))
+            return RunConcurrentBench(args);
+
         var opt = ParseOptions(args);
         if (!opt.TryGetValue("model", out var modelPath) || !opt.TryGetValue("images", out var imageDir))
             return UsageError("bench 需要 --model 與 --images。");
@@ -250,6 +260,12 @@ internal static class Program
         int warmup = ParseInt(opt.GetValueOrDefault("warmup", "3"), 3);
         int repeat = ParseInt(opt.GetValueOrDefault("repeat", "1"), 1);
         if (warmup < 0 || repeat < 1) return UsageError("--warmup 不可為負，--repeat 至少為 1。");
+        int cpuThreads = 1;
+        if (opt.TryGetValue("threads", out var threadsText))
+        {
+            if (!TryParseThreads(threadsText, out cpuThreads))
+                return UsageError("--threads 只能是 auto 或正整數。");
+        }
 
         var images = ListImages(imageDir);
         if (images.Count == 0) return RuntimeError("影像資料夾裡沒有可解碼的 BMP／PNG／JPEG。");
@@ -264,7 +280,7 @@ internal static class Program
         bool cpuOk = false;
         foreach (var request in new[] { RtDevice.Cuda, RtDevice.Cpu })
         {
-            var one = BenchDevice(modelPath, decoded, request, warmup, repeat);
+            var one = BenchDevice(modelPath, decoded, request, warmup, repeat, cpuThreads);
             report[request == RtDevice.Cuda ? "cuda" : "cpu"] = one;
             PrintBench(one);
             if (request == RtDevice.Cpu && one.TryGetValue("ok", out var okFlag) && okFlag is not false)
@@ -284,17 +300,207 @@ internal static class Program
         return ExitOk;
     }
 
+    /// <summary>同一行程內多模型並發量測。保留 acceptance 的 bench 子命令，並加上 --concurrent 與 --threads。</summary>
+    private static int RunConcurrentBench(string[] args)
+    {
+        var models = new List<string>();
+        string threadsArg = "auto";
+        string? imagePath = null;
+        int repeat = 20;
+        var device = RtDevice.Cpu;
+        string? nativeDir = null;
+
+        for (int i = 0; i < args.Length; i++)
+        {
+            string a = args[i];
+            if (string.Equals(a, "--concurrent", StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (string.Equals(a, "--threads", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+            {
+                threadsArg = args[++i];
+                continue;
+            }
+            if (string.Equals(a, "--image", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+            {
+                imagePath = args[++i];
+                continue;
+            }
+            if (string.Equals(a, "--repeat", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+            {
+                repeat = Math.Max(1, ParseInt(args[++i], 20));
+                continue;
+            }
+            if (string.Equals(a, "--device", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+            {
+                var parsed = ParseDevice(args[++i]);
+                if (parsed is null) return UsageError("--device 只能是 auto、cuda 或 cpu。");
+                device = ToVzDevice(parsed.Value);
+                continue;
+            }
+            if (string.Equals(a, "--native", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+            {
+                nativeDir = args[++i];
+                continue;
+            }
+            if (a.EndsWith(".vzmodel", StringComparison.OrdinalIgnoreCase))
+            {
+                models.Add(a);
+                continue;
+            }
+            return UsageError("無法辨識的參數：" + a);
+        }
+
+        if (models.Count == 0)
+            return UsageError("bench --concurrent 需要至少一個 .vzmodel。");
+        if (!TryParseThreads(threadsArg, out int threads))
+            return UsageError("--threads 只能是 auto 或正整數。");
+
+        if (!string.IsNullOrWhiteSpace(nativeDir))
+        {
+            NativeSegmentationBridge.PreferredNativeDirectory = nativeDir;
+            VzNativeBridge.PreferredNativeDirectory = nativeDir;
+        }
+
+        if (threads > 0)
+            VzCpuShare.SetFixedThreads(threads);
+        else
+            VzCpuShare.SetFixedThreads(0);
+
+        Console.WriteLine("=== FlowCli 同行程多模型並發 ===");
+        Console.WriteLine("實體核心=" + VzCpuShare.PhysicalCores +
+            "，邏輯處理器=" + VzCpuTopology.LogicalCoreCount +
+            "，執行緒模式=" + (threads > 0 ? ("固定 " + threads) : "auto") +
+            "，OMP_NUM_THREADS=" + (Environment.GetEnvironmentVariable("OMP_NUM_THREADS") ?? "") +
+            "，模型數=" + models.Count);
+
+        var sessions = new List<VzModelSession>();
+        try
+        {
+            foreach (var path in models)
+            {
+                if (!File.Exists(path))
+                    return RuntimeError("找不到 .vzmodel：" + path);
+                sessions.Add(VzModelSession.Open(path, device, overrideFp16: false, cpuIntraThreads: threads));
+            }
+
+            Console.WriteLine("已開啟 CPU 模型數=" + VzCpuShare.CpuModelCount +
+                "，每個模型預計執行緒=" + VzCpuShare.ResolveThreads(Math.Max(1, VzCpuShare.CpuModelCount), threads));
+
+            var images = new VzCameraImage[sessions.Count];
+            VzCameraImage? shared = null;
+            if (!string.IsNullOrWhiteSpace(imagePath))
+            {
+                if (!File.Exists(imagePath))
+                    return RuntimeError("找不到影像：" + imagePath);
+                shared = ToCamera(StudioImageCodec.DecodeFile(imagePath));
+            }
+            for (int i = 0; i < sessions.Count; i++)
+                images[i] = shared ?? DummyImage(sessions[i]);
+
+            for (int i = 0; i < sessions.Count; i++)
+                sessions[i].Warmup(2);
+
+            var perModel = new List<double>[sessions.Count];
+            for (int i = 0; i < sessions.Count; i++)
+                perModel[i] = [];
+
+            Exception? workerError = null;
+            var wall = Stopwatch.StartNew();
+            var workers = new Thread[sessions.Count];
+            for (int i = 0; i < sessions.Count; i++)
+            {
+                int idx = i;
+                workers[i] = new Thread(() =>
+                {
+                    try
+                    {
+                        for (int r = 0; r < repeat; r++)
+                        {
+                            var sw = Stopwatch.StartNew();
+                            sessions[idx].Run(images[idx], new VzRunOptions { ReturnMasks = false });
+                            lock (perModel[idx])
+                                perModel[idx].Add(sw.Elapsed.TotalMilliseconds);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        workerError = ex;
+                    }
+                })
+                {
+                    IsBackground = true,
+                    Name = "FlowCli-" + idx
+                };
+                workers[i].Start();
+            }
+            foreach (var w in workers)
+                w.Join();
+            wall.Stop();
+
+            if (workerError is not null)
+                return RuntimeError("並發推論失敗：" + workerError.Message);
+
+            for (int i = 0; i < sessions.Count; i++)
+                PrintConcurrentStats(models[i], perModel[i], wall.Elapsed.TotalMilliseconds);
+            Console.WriteLine("總牆鐘時間：" + wall.Elapsed.TotalMilliseconds.ToString("F2", CultureInfo.InvariantCulture) + " ms（每模型 " + repeat + " 次）");
+            return ExitOk;
+        }
+        finally
+        {
+            foreach (var s in sessions)
+                s.Dispose();
+        }
+    }
+
+    private static bool TryParseThreads(string text, out int threads)
+    {
+        threads = 0;
+        if (string.Equals(text, "auto", StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) && n > 0)
+        {
+            threads = n;
+            return true;
+        }
+        return false;
+    }
+
+    private static void PrintConcurrentStats(string name, List<double> times, double wallMs)
+    {
+        if (times.Count == 0)
+        {
+            Console.WriteLine(name + "：沒有量到樣本。");
+            return;
+        }
+        Console.WriteLine(name +
+            "：平均 " + times.Average().ToString("F2", CultureInfo.InvariantCulture) +
+            " ms，最小 " + times.Min().ToString("F2", CultureInfo.InvariantCulture) +
+            " ms，最大 " + times.Max().ToString("F2", CultureInfo.InvariantCulture) +
+            " ms，樣本 " + times.Count +
+            "，牆鐘 " + wallMs.ToString("F2", CultureInfo.InvariantCulture) + " ms");
+    }
+
+    private static VzCameraImage DummyImage(VzModelSession session)
+    {
+        var cfg = session.RuntimeConfig;
+        int w = cfg.InputWidth > 0 ? cfg.InputWidth : 256;
+        int h = cfg.InputHeight > 0 ? cfg.InputHeight : 256;
+        int ch = session.Manifest.InputChannels == 1 ? 1 : 3;
+        return new VzCameraImage(w, h, ch, new byte[w * h * ch]);
+    }
+
     private static Dictionary<string, object?> BenchDevice(
         string modelPath,
         List<(string Name, VzCameraImage Image)> images,
         RtDevice request,
         int warmup,
-        int repeat)
+        int repeat,
+        int cpuThreads)
     {
         VzModelSession session;
         try
         {
-            session = VzModelSession.Open(modelPath, request, overrideFp16: false, cpuIntraThreads: 1);
+            session = VzModelSession.Open(modelPath, request, overrideFp16: false, cpuIntraThreads: cpuThreads);
         }
         catch (Exception ex)
         {
@@ -308,7 +514,7 @@ internal static class Program
 
         using (session)
         {
-            VzNativeBridge.SetCpuThreads(1, 1);
+            VzNativeBridge.SetCpuThreads(cpuThreads, 1);
             bool fallback = request == RtDevice.Cuda && session.ResolvedDevice != RtDevice.Cuda;
             Console.WriteLine($"請求 {request}，實際 {session.ResolvedDevice}：{session.DeviceStatusMessage}");
             session.Warmup(Math.Max(1, warmup));
@@ -372,7 +578,7 @@ internal static class Program
                 ["resolved"] = session.ResolvedDevice.ToString(),
                 ["fallback"] = fallback,
                 ["deviceStatus"] = session.DeviceStatusMessage,
-                ["cpuIntraOp"] = 1,
+                ["cpuIntraOp"] = cpuThreads,
                 ["cpuInterOp"] = 1,
                 ["processorAffinity"] = false,
                 ["warmup"] = warmup,
@@ -445,7 +651,7 @@ internal static class Program
             if (!a.StartsWith("--", StringComparison.Ordinal))
                 throw new InvalidOperationException("無法辨識的參數：" + a);
             string key = a[2..];
-            if (key is "eval" or "help")
+            if (key is "eval" or "help" or "concurrent")
             {
                 map[key] = "1";
                 continue;
@@ -486,7 +692,7 @@ internal static class Program
             子命令：
               export-flow   把工程整條流程匯出成單一 .vzmodel（與介面共用 VzFlowModelExporter）
               compare       比對工作站推論與 SDK Run 的 OK/NG、個體框、缺陷框與遮罩 IoU
-              bench         在 CUDA 與 CPU 量測整條流程與各階段耗時
+              bench         在 CUDA 與 CPU 量測整條流程與各階段耗時；加上 --concurrent 可同時跑多個模型
 
             使用 --help 查看各子命令的參數、結束碼與說明。
             """);

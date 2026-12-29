@@ -104,7 +104,7 @@ public sealed class NativeVzModuleInferenceBackend : IVzModuleInferenceBackend
               "inputWidth": {{request.Config.InputWidth}},
               "inputHeight": {{request.Config.InputHeight}},
               "deviceMode": "{{device}}",
-              "cpuThreads": {{Math.Max(1, Environment.ProcessorCount)}},
+              "cpuThreads": {{HardwareRuntime.Current.Infer.CpuThreads}},
               "scoreFloor": 0.3
             }
             """;

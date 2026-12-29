@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- 子行程探測：驗證機器已設 OMP_NUM_THREADS 時不自動分配。 -->
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>VzAiStudio.CpuShare.Probe</RootNamespace>
+    <AssemblyName>VzAiStudio.CpuShare.Probe</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\VzAiStudio.Runtime\VzAiStudio.Runtime.csproj" />
+  </ItemGroup>
+</Project>

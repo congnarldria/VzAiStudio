@@ -28,6 +28,8 @@ namespace VzAiStudio.Runtime
         private bool _usedFp16;
         private string _deviceStatusMessage;
         private int _cpuIntraThreads;
+        private int _cpuShareToken;
+        private bool _cpuShareIsCpu;
         private bool _disposed;
         private string _manifestText = "";
         private volatile Pipeline.VzFlowEngine? _engine;
@@ -77,7 +79,7 @@ namespace VzAiStudio.Runtime
         /// <summary>繁體中文裝置狀態說明。</summary>
         public string DeviceStatusMessage => _deviceStatusMessage;
 
-        /// <summary>此實例送往 LibTorch 的 CPU intra-op 執行緒數（0 表示交由全域設定，1 表示關閉內部 OpenMP 搶核）。</summary>
+        /// <summary>此實例的 CPU intra-op 執行緒數。0 表示自動（實體核心÷CPU 模型數）；大於 0 表示固定 N。</summary>
         public int CpuIntraThreads
         {
             get => _cpuIntraThreads;
@@ -86,13 +88,13 @@ namespace VzAiStudio.Runtime
 
         /// <summary>
         /// 開啟 .vzmodel 封裝並準備推論實例。
-        /// cpuIntraThreads 預設 1（關閉內部 OpenMP，配合 VzRuntimeScheduler 進行多模型無鎖並發）。
+        /// cpuIntraThreads 預設 0（自動：實體核心÷同時開著的 CPU 模型數）。大於 0 表示固定 N。
         /// </summary>
         public static VzModelSession Open(
             string vzModelPath,
             VzDeviceMode? overrideDevice = null,
             bool? overrideFp16 = null,
-            int cpuIntraThreads = 1) => OpenCore(vzModelPath, overrideDevice, overrideFp16, cpuIntraThreads, null);
+            int cpuIntraThreads = 0) => OpenCore(vzModelPath, overrideDevice, overrideFp16, cpuIntraThreads, null);
 
         internal static VzModelSession OpenCore(string vzModelPath, VzDeviceMode? overrideDevice, bool? overrideFp16, int cpuIntraThreads, Pipeline.IVzInferenceBackend? backend)
         {
@@ -157,6 +159,16 @@ namespace VzAiStudio.Runtime
                 if (overrideFp16.HasValue)
                     config.EnableFp16 = overrideFp16.Value;
 
+                VzCpuShare.PrepareBeforeNativeLoad();
+                int threads = cpuIntraThreads;
+                if (threads <= 0)
+                {
+                    if (string.Equals(config.CpuThreadMode, "fixed", StringComparison.OrdinalIgnoreCase) && config.CpuThreads > 0)
+                        threads = config.CpuThreads;
+                    else
+                        threads = 0;
+                }
+
                 var (resolved, fp16, statusMsg) = backend != null ? (VzDeviceMode.Cpu, false, "測試後端（CPU）。") : ResolveDevice(config);
                 var session = new VzModelSession(
                     Path.GetFullPath(vzModelPath),
@@ -167,9 +179,13 @@ namespace VzAiStudio.Runtime
                     resolved,
                     fp16,
                     statusMsg,
-                    Math.Max(0, Math.Min(256, cpuIntraThreads)));
+                    Math.Max(0, Math.Min(256, threads)));
                 session._manifestText = manifestText;
                 session._backend = backend;
+                session._cpuShareIsCpu = resolved != VzDeviceMode.Cuda;
+                session._cpuShareToken = VzCpuShare.RegisterSession(session._cpuShareIsCpu);
+                if (threads > 0)
+                    VzCpuShare.SetFixedThreads(threads);
                 if (manifest.IsFlowPackage)
                 {
                     session._engine = session.CreateEngine(config, resolved, fp16);
@@ -307,7 +323,9 @@ namespace VzAiStudio.Runtime
             if (engine == null) return Inspect(image);
             VzDeviceMode device; bool fp16; string status;
             lock (_configGate) { engine = _engine!; device = _resolvedDevice; fp16 = _usedFp16; status = _deviceStatusMessage; }
-            var r = engine.Run(image, options, _cpuIntraThreads);
+            if (device != VzDeviceMode.Cuda)
+                VzCpuShare.ApplyInferThreads();
+            var r = engine.Run(image, options, EffectiveCpuThreads());
             r.ResolvedDevice = device; r.UsedFp16 = fp16; r.DeviceStatusMessage = status;
             return r;
         }
@@ -317,9 +335,18 @@ namespace VzAiStudio.Runtime
         {
             ThrowIfDisposed();
             if (image == null) throw new ArgumentNullException(nameof(image));
+            if (_resolvedDevice != VzDeviceMode.Cuda)
+                VzCpuShare.ApplyInferThreads();
             if (_engine != null) return Run(image);
             var results = InspectBatch(new[] { image });
             return results[0];
+        }
+
+        private int EffectiveCpuThreads()
+        {
+            if (_cpuIntraThreads > 0)
+                return _cpuIntraThreads;
+            return VzCpuShare.ResolveThreads(Math.Max(1, VzCpuShare.CpuModelCount), 0);
         }
 
         /// <summary>
@@ -597,7 +624,7 @@ namespace VzAiStudio.Runtime
                 ["stableTransform"] = !cfg.FastDecisionMode,
                 ["preferCuda"] = cuda,
                 ["deviceMode"] = device,
-                ["cpuThreads"] = _cpuIntraThreads,
+                ["cpuThreads"] = EffectiveCpuThreads(),
                 ["gpuIndex"] = cfg.GpuIndex
             };
             return obj.ToString(Newtonsoft.Json.Formatting.None);
@@ -634,7 +661,7 @@ namespace VzAiStudio.Runtime
                     ",\"inputWidth\":" + cfg.InputWidth +
                     ",\"inputHeight\":" + cfg.InputHeight +
                     ",\"deviceMode\":\"" + device +
-                    "\",\"cpuThreads\":" + _cpuIntraThreads +
+                    "\",\"cpuThreads\":" + EffectiveCpuThreads() +
                     ",\"scoreFloor\":0.3}";
 
                 string raw;
@@ -905,6 +932,8 @@ namespace VzAiStudio.Runtime
         {
             if (_disposed) return;
             _disposed = true;
+            VzCpuShare.UnregisterSession(_cpuShareToken, _cpuShareIsCpu);
+            _cpuShareToken = 0;
             TryDeleteDirectory(_extractDir);
         }
     }

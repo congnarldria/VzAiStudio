@@ -30,12 +30,19 @@ public sealed class VzInferenceRunner : IDisposable
     private string? _tempRoot;
     private bool _disposed;
     private HardwareSettingsDocument? _previousHardware;
+    private int _cpuShareToken;
+    private bool _cpuShareIsCpu;
 
     /// <summary>使用指定選項建立執行器。options 為 null 時使用預設值。</summary>
     public VzInferenceRunner(VzInferenceOptions? options = null)
     {
         _options = (options ?? VzInferenceOptions.CreateDefault()).Clone();
         _options.Clamp();
+        VzAiStudio.Runtime.VzCpuShare.PrepareBeforeNativeLoad();
+        if (string.Equals(_options.CpuThreadMode, "fixed", StringComparison.OrdinalIgnoreCase) && _options.CpuThreads > 0)
+            VzAiStudio.Runtime.VzCpuShare.SetFixedThreads(_options.CpuThreads);
+        else
+            VzAiStudio.Runtime.VzCpuShare.SetFixedThreads(0);
         if (!string.IsNullOrWhiteSpace(_options.NativeDllDirectory))
             NativeSegmentationBridge.PreferredNativeDirectory = _options.NativeDllDirectory;
     }
@@ -119,6 +126,7 @@ public sealed class VzInferenceRunner : IDisposable
             ReplaceProject(opened, string.IsNullOrWhiteSpace(versionId)
                 ? $"專案：{opened.Document.Name}"
                 : $"專案：{opened.Document.Name}（版本 {versionId}）");
+            RegisterCpuShareSession();
         }
         catch (StudioException ex)
         {
@@ -195,6 +203,7 @@ public sealed class VzInferenceRunner : IDisposable
         CopyDirectory(packageFolder, destModels);
         ReplaceTempRoot(Path.GetDirectoryName(created.RootPath)!);
         ReplaceProject(created, $"模型封裝：{manifest.ModuleName}（{manifest.TypeId}）");
+        RegisterCpuShareSession();
     }
 
     /// <summary>對單張影像執行流程推理與綜合判定。</summary>
@@ -228,6 +237,7 @@ public sealed class VzInferenceRunner : IDisposable
             _disposed = true;
             RestoreHardware();
             CleanupTemp();
+            UnregisterCpuShareSession();
             _project = null;
         }
     }
@@ -270,10 +280,16 @@ public sealed class VzInferenceRunner : IDisposable
             }
 
             if (decision.Resolved == ComputeDeviceMode.Cpu)
+            {
                 result.UsedFp16 = false;
+                VzAiStudio.Runtime.VzCpuShare.ApplyInferThreads();
+            }
 
             var imageId = "sdk" + Guid.NewGuid().ToString("N")[..12];
-            var nodes = _pipeline.Run(_project, image, imageId, decision.Resolved, decision.CpuThreads, ct);
+            int cpuThreads = string.Equals(_options.CpuThreadMode, "fixed", StringComparison.OrdinalIgnoreCase)
+                ? _options.CpuThreads
+                : 0;
+            var nodes = _pipeline.Run(_project, image, imageId, decision.Resolved, cpuThreads, ct);
             result.Nodes = nodes;
             result.Judgment = _pipeline.EvaluateJudgment(_project, image, imageId, nodes);
             result.Ok = true;
@@ -335,7 +351,9 @@ public sealed class VzInferenceRunner : IDisposable
             _ => ComputeDeviceMode.Auto
         };
         settings.Infer.MaxGpuCount = _options.MaxGpuCount;
-        settings.Infer.CpuThreads = _options.CpuThreads;
+        settings.Infer.CpuThreads = string.Equals(_options.CpuThreadMode, "fixed", StringComparison.OrdinalIgnoreCase)
+            ? _options.CpuThreads
+            : 0;
         if (_options.GpuPriority is { Count: > 0 })
             settings.Infer.GpuPriority = _options.GpuPriority.ToList();
         HardwareRuntime.Apply(settings);
@@ -399,8 +417,26 @@ public sealed class VzInferenceRunner : IDisposable
 
     private void ReplaceProject(OpenProjectState project, string description)
     {
+        UnregisterCpuShareSession();
         _project = project;
         _loadedKind = description;
+    }
+
+    private void RegisterCpuShareSession()
+    {
+        UnregisterCpuShareSession();
+        var probe = _pipeline.Native.Probe();
+        var decision = ResolveDevice(probe.CudaAvailable);
+        _cpuShareIsCpu = !decision.Success || decision.Resolved != ComputeDeviceMode.Cuda;
+        _cpuShareToken = VzAiStudio.Runtime.VzCpuShare.RegisterSession(_cpuShareIsCpu);
+    }
+
+    private void UnregisterCpuShareSession()
+    {
+        if (_cpuShareToken <= 0)
+            return;
+        VzAiStudio.Runtime.VzCpuShare.UnregisterSession(_cpuShareToken, _cpuShareIsCpu);
+        _cpuShareToken = 0;
     }
 
     private void ReplaceTempRoot(string tempRoot)

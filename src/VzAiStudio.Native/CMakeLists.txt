@@ -91,6 +91,7 @@ add_library(VzAiStudio.Native SHARED
   src/vz_json.cpp
   src/vz_native_api.cpp
   src/vz_geom_match.cpp
+  src/vz_cpu_share.cpp
 )
 
 target_include_directories(VzAiStudio.Native
@@ -186,4 +187,9 @@ endif()
 
 if(UNIX AND NOT APPLE)
   target_link_libraries(VzAiStudio.Native PRIVATE ${CMAKE_DL_LIBS})
+  find_package(OpenMP)
+  if(OpenMP_CXX_FOUND)
+    # Linux 測試建置連結 OpenMP，讓 stub 也能驗證每條執行緒各自的 omp_set_num_threads。
+    target_link_libraries(VzAiStudio.Native PRIVATE OpenMP::OpenMP_CXX)
+  endif()
 endif()

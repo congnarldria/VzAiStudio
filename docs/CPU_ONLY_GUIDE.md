@@ -15,6 +15,20 @@ SAM 智能標注預設走 ONNX Runtime 的 CPU 執行提供者（FP32）。Auto�
 「設定 → 硬體選擇」可分別設定訓練與推理的裝置模式、最大 GPU 數量、多卡優先權與 CPU 執行緒數。  
 **最大 GPU 數量設為 0 時，一律強制走 CPU（FP32，停用 FP16）。**
 
+## 多模型 CPU 執行緒分配
+
+同一行程同時開啟多個 CPU 模型時，不再使用舊的「多模型 CPU 時 intra=1」硬性規定。改為：
+
+1. 啟動時偵測**實體核心數**（Windows 以 `GetLogicalProcessorInformationEx` 計算 `RelationProcessorCore`，不含超執行緒），寫入 `studio.log`。
+2. 若機器已設定 `OMP_NUM_THREADS` 或 `MKL_NUM_THREADS`，依機器設定，不自動分配。
+3. 否則在載入 LibTorch／OpenMP 前，先把預設執行緒設成實體核心的一半。
+4. 每次 CPU 推論前，在**該條推論執行緒**上把 intra-op 設成 `max(1, 實體核心 ÷ 目前開著的 CPU 模型數)`。GPU 模型不計入。inter-op 固定為 1。
+5. 不加跨模型全域鎖，不手動設定 `ProcessorAffinity`。
+
+偏好設定與 `.vzmodel` 的 `runtime_config.json` 提供「CPU 執行緒：自動（核心÷模型數）／固定 N」，預設為自動。
+
+LibTorch 2.9.1 的 `at::set_num_threads` 會寫入行程共用設定，新執行緒之後會吃到最後一次的值。因此推論路徑改在該執行緒呼叫 `omp_set_num_threads`，讓兩條推論執行緒各自保有自己的數字。
+
 ## 建置
 
 1. 無顯卡電腦請安裝 **CPU-only LibTorch**。

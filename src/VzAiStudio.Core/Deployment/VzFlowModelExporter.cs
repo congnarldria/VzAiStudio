@@ -53,7 +53,7 @@ public sealed class VzFlowExportPlan
         new[] { EndpointWarning, Warnings.Count == 0 ? "" : string.Join(Environment.NewLine, Warnings.Select(w => "・" + w)) }.Where(s => s.Length > 0));
 
     internal Rt.VzModelManifest Manifest { get; } = new() { FormatVersion = Rt.VzModelManifest.FlowFormatVersion, CompatibilityNote = VzModelPackager.CompatibilityNote };
-    internal Rt.VzRuntimeConfig Config { get; } = new() { DeviceMode = Rt.VzDeviceMode.Auto, StageConfigs = [], NgWhenNoInstance = true };
+    internal Rt.VzRuntimeConfig Config { get; } = new() { DeviceMode = Rt.VzDeviceMode.Auto, CpuThreadMode = "auto", StageConfigs = [], NgWhenNoInstance = true };
     internal Dictionary<string, string> Files { get; } = new(StringComparer.OrdinalIgnoreCase);
 }
 

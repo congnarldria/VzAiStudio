@@ -31,7 +31,7 @@
   - `include/torch/csrc/api/include/`
   - `lib/torch.lib`、`torch_cpu.lib`、`torch_cuda.lib`、`c10.lib`、`c10_cuda.lib`
 - 找不到 LibTorch 時仍可建置 stub，`vz_probe_device` 會誠實回報 `hasLibTorch=false`，訓練／推理會失敗，不會產生假曲線。
-- **無顯卡／CPU 是一等公民**：訓練與推理都必須能在 CPU 以 `float32` 完成。裝置可選 `auto`／`cuda`／`cpu`。`auto` 在沒有可用 CUDA 時會顯示「未偵測到可用 CUDA 顯卡，自動改用 CPU 執行」。`cuda` 在無顯卡時誠實失敗。CPU 會停用 FP16，並可用 `cpuThreads` 設定 `at::set_num_threads`。
+- **無顯卡／CPU 是一等公民**：訓練與推理都必須能在 CPU 以 `float32` 完成。裝置可選 `auto`／`cuda`／`cpu`。`auto` 在沒有可用 CUDA 時會顯示「未偵測到可用 CUDA 顯卡，自動改用 CPU 執行」。`cuda` 在無顯卡時誠實失敗。CPU 會停用 FP16。推論的 intra-op 執行緒改在該條執行緒呼叫 `omp_set_num_threads`，自動模式為 `max(1, 實體核心÷CPU 模型數)`；不再呼叫會改寫行程共用狀態的 `at::set_num_threads`。舊的「多模型時 intra=1」已取消。
 - CMake 會偵測 `libtorch/lib` 是否有 `torch_cuda.lib`／`c10_cuda.lib`（或 Linux 對應 `.so`），定義 `VZ_LIBTORCH_HAS_CUDA`。CPU-only 套件（例如 `libtorch-win-shared-with-deps-2.9.1+cpu.zip`）不必改 CMake 就能編成同一顆 `VzAiStudio.Native.dll`。
 - CUDA 版在 MSVC 會 delay-load `torch_cuda.dll`／`c10_cuda.dll`。無 NVIDIA 驅動的電腦仍建議直接部署 CPU-only LibTorch。C# 會區分找不到 `nvcuda.dll` 與原生 DLL 載入失敗。
 - 權重存成 `model.vzseg.pt`（CPU 張量）。載入時以 `map_location` 對應目標 `torch::Device`，GPU 訓練後可拿到純 CPU 機器推理。第 8 階段檢測／分類分別使用 `model.vzdet.pt`／`model.vzcls.pt`，續訓另存 `optim.vzdet.pt`／`optim.vzcls.pt`。第 9 階段定位／OCR 使用 `model.vzloc.pt`／`model.vzocr.pt`，續訓另存 `optim.vzloc.pt`／`optim.vzocr.pt` 與 `resume-meta.json`。第 10 階段非監督分割／分類使用 `model.vzuseg.pt`／`model.vzucls.pt`，續訓另存 `optim.vzuseg.pt`／`optim.vzucls.pt`。第 13 階段本機 VLM 微調使用 `model.vzvlm.pt`，續訓另存 `optim.vzvlm.pt` 與 `resume-meta.json`，繼承上次模型走 `inheritWeightsPath`。保存時只呼叫 `model->to(torch::kCPU)`，浮點轉換只走 `convert_floating_dtype`，避免把 `BatchNorm2d::num_batches_tracked` 轉壞。

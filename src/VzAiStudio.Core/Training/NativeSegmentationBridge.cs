@@ -815,6 +815,7 @@ public sealed class NativeSegmentationBridge
         {
             if (_resolverSet)
                 return;
+            VzAiStudio.Runtime.VzCpuShare.PrepareBeforeNativeLoad();
             NativeLibrary.SetDllImportResolver(typeof(Native).Assembly, Resolve);
             TryPrependTorchPath();
             _resolverSet = true;

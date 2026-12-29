@@ -67,6 +67,9 @@ namespace VzAiStudio.Runtime
                 if (_dllSearchInitialized)
                     return;
 
+                // 必須在預載 c10／torch_cpu／OpenMP 之前設定執行緒環境，否則 LibTorch 會開滿所有核心。
+                VzCpuShare.PrepareBeforeNativeLoad();
+
                 var dirs = new List<string>();
                 if (!string.IsNullOrWhiteSpace(_preferredNativeDirectory) && Directory.Exists(_preferredNativeDirectory))
                     dirs.Add(_preferredNativeDirectory!);
@@ -207,8 +210,7 @@ namespace VzAiStudio.Runtime
         }
 
         /// <summary>
-        /// 設定 LibTorch CPU 內部執行緒數（intra_op 與 inter_op）。
-        /// 多模型並發時建議設為 (1, 1) 以徹底停用內部 OpenMP 搶核，改由 VzRuntimeScheduler 平行排程。
+        /// 設定 CPU 執行緒模式。intraOp &gt; 0 為固定 N；0 為自動（實體核心÷CPU 模型數）。inter-op 固定為 1。
         /// </summary>
         public static void SetCpuThreads(int intraOp, int interOp = 1)
         {

@@ -1,5 +1,6 @@
 #include "vz_native_api.h"
 #include "vz_seg_engine.h"
+#include "vz_cpu_share.h"
 
 #include <cstdlib>
 #include <cstring>
@@ -40,6 +41,7 @@ int finish(const vz::EngineResult& r, char** out_json) {
 extern "C" {
 
 int vz_get_api_version(void) {
+    vz::cpu_share_ensure_init();
     return 5;
 }
 
@@ -85,6 +87,7 @@ int vz_infer_segmentation(
         g_last_error = "推理參數不可為空。";
         return 1;
     }
+    vz::cpu_share_apply_infer_threads();
     return finish(
         vz::infer_segmentation(config_json, image, width, height, channels, out_prob, out_prob_len),
         out_json);
@@ -126,6 +129,7 @@ int vz_infer_detection(
         g_last_error = "檢測推理參數不可為空。";
         return 1;
     }
+    vz::cpu_share_apply_infer_threads();
     return finish(vz::infer_detection(config_json, image, width, height, channels), out_json);
 }
 
@@ -167,6 +171,7 @@ int vz_infer_classification(
         g_last_error = "分類推理參數不可為空。";
         return 1;
     }
+    vz::cpu_share_apply_infer_threads();
     return finish(
         vz::infer_classification(config_json, image, width, height, channels, out_cam, out_cam_len),
         out_json);
@@ -222,6 +227,7 @@ int vz_infer_location(
         g_last_error = "定位推理參數不可為空。";
         return 1;
     }
+    vz::cpu_share_apply_infer_threads();
     return finish(vz::infer_location(config_json, image, width, height, channels), out_json);
 }
 
@@ -261,6 +267,7 @@ int vz_infer_ocr(
         g_last_error = "OCR 推理參數不可為空。";
         return 1;
     }
+    vz::cpu_share_apply_infer_threads();
     return finish(vz::infer_ocr(config_json, image, width, height, channels), out_json);
 }
 
@@ -302,6 +309,7 @@ int vz_infer_unsuper_seg(
         g_last_error = "非監督分割推理參數不可為空。";
         return 1;
     }
+    vz::cpu_share_apply_infer_threads();
     return finish(
         vz::infer_unsuper_seg(config_json, image, width, height, channels, out_score, out_score_len),
         out_json);
@@ -345,6 +353,7 @@ int vz_infer_unsuper_cls(
         g_last_error = "非監督分類推理參數不可為空。";
         return 1;
     }
+    vz::cpu_share_apply_infer_threads();
     return finish(
         vz::infer_unsuper_cls(config_json, image, width, height, channels, out_score, out_score_len),
         out_json);
@@ -386,6 +395,7 @@ int vz_infer_vlm_adapter(
         g_last_error = "VLM 微調推理參數不可為空。";
         return 1;
     }
+    vz::cpu_share_apply_infer_threads();
     return finish(vz::infer_vlm_adapter(config_json, image, width, height, channels), out_json);
 }
 
@@ -420,6 +430,7 @@ int vz_infer_segmentation_batch(
         g_last_error = "批次分割推理參數不可為空。";
         return 1;
     }
+    vz::cpu_share_apply_infer_threads();
     return finish(
         vz::infer_segmentation_batch(config_json, images, batch_count, width, height, channels, out_probs, out_probs_len),
         out_json);
@@ -436,6 +447,7 @@ int vz_infer_segmentation_fast(
         g_last_error = "極速判定分割推理參數不可為空。";
         return 1;
     }
+    vz::cpu_share_apply_infer_threads();
     return finish(
         vz::infer_segmentation_fast(config_json, image, width, height, channels),
         out_json);
@@ -461,7 +473,56 @@ int vz_eval_segmentation_loss(
 }
 
 int vz_set_cpu_threads(int intra_op, int inter_op) {
-    return vz::set_cpu_threads(intra_op, inter_op);
+    vz::cpu_share_ensure_init();
+    vz::cpu_share_set_mode(intra_op);
+    vz::cpu_share_pin_interop_once();
+    (void)inter_op;
+    return vz::set_cpu_threads(intra_op, 1);
+}
+
+int vz_cpu_share_init(void) {
+    vz::cpu_share_ensure_init();
+    return 0;
+}
+
+int vz_cpu_share_physical_cores(void) {
+    return vz::cpu_share_physical_cores();
+}
+
+int vz_cpu_share_env_locked(void) {
+    return vz::cpu_share_env_locked() ? 1 : 0;
+}
+
+int vz_cpu_share_register_session(int is_cpu) {
+    return vz::cpu_share_register_session(is_cpu);
+}
+
+void vz_cpu_share_unregister_session(int token) {
+    vz::cpu_share_unregister_session(token);
+}
+
+void vz_cpu_share_set_session_cpu(int token, int is_cpu) {
+    vz::cpu_share_set_session_cpu(token, is_cpu);
+}
+
+int vz_cpu_share_cpu_model_count(void) {
+    return vz::cpu_share_cpu_model_count();
+}
+
+int vz_cpu_share_compute_intra(int physical_cores, int cpu_models) {
+    return vz::cpu_share_compute_intra(physical_cores, cpu_models);
+}
+
+int vz_cpu_share_apply_infer_threads(void) {
+    return vz::cpu_share_apply_infer_threads();
+}
+
+int vz_cpu_share_this_thread_threads(void) {
+    return vz::cpu_share_this_thread_threads();
+}
+
+void vz_cpu_share_set_this_thread_threads(int n) {
+    vz::cpu_share_set_this_thread_threads(n);
 }
 
 int vz_get_cpu_threads(int* out_intra_op, int* out_inter_op) {
