@@ -34,6 +34,7 @@ public sealed class FlowTemplateUiTests
                 view.Height = 760;
                 MeasureAndLayout(view, 1280, 760);
                 Assert.True(view.ItemsList.Items.Count >= 6);
+                Assert.Equal("還原上次套用", view.RestoreButton.Content);
                 shots.Add(SaveShot(view, "template_list.png"));
 
                 var apply = session.FlowTemplates.Apply(project, BuiltInFlowTemplates.TwoStageColorRust(), backupExisting: false);
@@ -60,6 +61,36 @@ public sealed class FlowTemplateUiTests
                 MeasureAndLayout(view, 1280, 760);
                 Assert.Contains(session.Templates.List(), i => i.Id == saved.Id);
                 shots.Add(SaveShot(view, "template_saved.png"));
+
+                var saveDlg = new TemplateApplySaveDialog("目前有尚未儲存的標註修改。\n儲存：先寫入再套用。\n不儲存：放棄未存修改，但備份仍會留下當下標註狀態。\n取消：完全不套用。");
+                saveDlg.Width = 480;
+                saveDlg.Show();
+                saveDlg.UpdateLayout();
+                Assert.Equal(VzAiStudio.Core.Services.CloseSaveChoice.Cancel, saveDlg.Choice);
+                shots.Add(SaveShot(saveDlg, "template_unsaved_prompt.png"));
+                saveDlg.Close();
+
+                var classDlg = new TemplateClassConflictDialog(
+                [
+                    new FlowTemplateClassConflict
+                    {
+                        NodeId = "seg1",
+                        NodeDisplayName = "缺陷分割",
+                        TypeId = "segment",
+                        ExistingClasses = ["1:刮痕"],
+                        TemplateClasses = ["1:缺陷"],
+                        SuggestedMapping =
+                        [
+                            new FlowTemplateClassMapEntry { OldId = 1, OldName = "刮痕", NewId = 1, NewName = "缺陷" }
+                        ]
+                    }
+                ]);
+                classDlg.Width = 640;
+                classDlg.Height = 480;
+                classDlg.Show();
+                classDlg.UpdateLayout();
+                shots.Add(SaveShot(classDlg, "template_class_mapping.png"));
+                classDlg.Close();
             }
             catch (Exception ex)
             {
@@ -78,7 +109,26 @@ public sealed class FlowTemplateUiTests
         try { Directory.Delete(root, true); } catch { /* 暫存清不掉不影響判定 */ }
         if (failure is not null)
             throw new Xunit.Sdk.XunitException("模板畫面 STA 測試失敗：" + failure);
-        Assert.Equal(3, shots.Count);
+        Assert.Equal(5, shots.Count);
+
+        Assert.True(VzAiStudio.App.Services.FlowTemplateApplyGuard.IsBlocked(true, false));
+        Assert.True(VzAiStudio.App.Services.FlowTemplateApplyGuard.IsBlocked(false, true));
+        Assert.False(VzAiStudio.App.Services.FlowTemplateApplyGuard.IsBlocked(false, false));
+        Assert.Contains("請先按停止", VzAiStudio.App.Services.FlowTemplateApplyGuard.BlockMessage("訓練", "套用流程模板"));
+
+        var hub = VzAiStudio.App.Services.LongOperationHub.Shared;
+        if (hub.TryBegin("訓練", "模板套用防護測試", out _))
+        {
+            try
+            {
+                Assert.True(hub.HasActiveOperation);
+                Assert.True(VzAiStudio.App.Services.FlowTemplateApplyGuard.IsBlocked(hub.HasActiveOperation, hub.IsRunning));
+            }
+            finally
+            {
+                hub.Finish("停止", "模板套用防護測試結束");
+            }
+        }
         foreach (var shot in shots)
             Assert.True(File.Exists(shot) && new FileInfo(shot).Length > 0, "缺少截圖：" + shot);
     }

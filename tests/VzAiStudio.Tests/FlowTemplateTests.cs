@@ -166,6 +166,206 @@ public sealed class FlowTemplateTests
     }
 
     [Fact]
+    public void OpenStroke_CanEndOrCancel_WithoutLeavingHalfStroke()
+    {
+        var canvas = new VzAiStudio.Core.Segmentation.MaskCanvas(8, 8);
+        var editor = new VzAiStudio.Core.Segmentation.SegmentationEditorState(
+            VzAiStudio.Core.Services.SegmentationService.CreateEmpty("seg-stroke"), canvas)
+        {
+            BrushSize = 1
+        };
+        editor.BeginStroke();
+        editor.PaintStamp(3, 3);
+        Assert.True(editor.HasOpenStroke);
+        Assert.NotEqual(0, canvas.Defect[canvas.Index(3, 3)]);
+
+        editor.CancelStroke();
+        Assert.False(editor.HasOpenStroke);
+        Assert.Equal(0, canvas.Defect[canvas.Index(3, 3)]);
+
+        editor.BeginStroke();
+        editor.PaintStamp(2, 2);
+        editor.EndStroke();
+        Assert.False(editor.HasOpenStroke);
+        Assert.NotEqual(0, canvas.Defect[canvas.Index(2, 2)]);
+    }
+
+    [Fact]
+    public void Apply_KeepsExistingClassIds_WhenTemplateClassesDiffer()
+    {
+        using var env = TemplateTestEnv.Create();
+        var imagePath = Path.Combine(env.Root, "mask.bmp");
+        WriteTinyBmp(imagePath);
+        env.Session.Imports.ImportFiles(env.Project, [imagePath]);
+        env.Session.SaveActiveProjectCatalog();
+
+        var flow = new FlowEditorState(env.Project.Flow);
+        Assert.True(flow.AddNode("segment", FlowGraph.FindInputNode(flow.Document)!.Id).Success);
+        env.Project.Flow = FlowGraph.Clone(flow.Document);
+        env.Session.SaveActiveProjectFlow();
+        var seg = env.Project.Flow.Nodes.First(n => n.TypeId == "segment");
+        var labels = env.Session.Segmentations.LoadOrCreate(env.Project, seg.Id);
+        labels.Palette.Classes = [new VzAiStudio.Core.Segmentation.LabelClass { Id = 1, Name = "刮痕", Color = "#2ECC71" }];
+        var imageId = env.Project.Catalog.Images[0].Id;
+        labels.Images[imageId] = new VzAiStudio.Core.Segmentation.SegmentationImageRecord
+        {
+            ImageId = imageId,
+            Views = { ["full"] = new VzAiStudio.Core.Segmentation.SegmentationViewRecord { ViewId = "full", Width = 1, Height = 1, HasDefect = true } }
+        };
+        env.Session.Segmentations.SaveDocument(env.Project.RootPath, labels);
+        var canvas = new VzAiStudio.Core.Segmentation.MaskCanvas(1, 1);
+        canvas.Defect[0] = 1;
+        env.Session.Segmentations.SaveCanvas(env.Project.RootPath, labels, imageId, "full", canvas);
+
+        var conflicts = env.Session.FlowTemplates.DescribeClassConflicts(env.Project, BuiltInFlowTemplates.SingleSegment());
+        Assert.NotEmpty(conflicts);
+
+        var result = env.Session.FlowTemplates.Apply(env.Project, BuiltInFlowTemplates.SingleSegment(), backupExisting: true);
+        Assert.True(result.Success, result.Message);
+        env.Project.Flow = env.Session.Flows.LoadOrCreate(env.Project.RootPath);
+        var kept = env.Project.Flow.Nodes.First(n => n.TypeId == "segment");
+        Assert.Equal(seg.Id, kept.Id);
+        var after = env.Session.Segmentations.PeekOrDefault(env.Project.RootPath, kept.Id);
+        Assert.Contains(after.Palette.Classes, c => c.Id == 1 && c.Name == "刮痕");
+        Assert.Contains(after.Palette.Classes, c => c.Name == "缺陷");
+        var loaded = env.Session.Segmentations.LoadCanvas(env.Project.RootPath, kept.Id, imageId, "full", 1, 1);
+        Assert.Equal(1, loaded.Defect[0]);
+    }
+
+    [Fact]
+    public void Apply_BackupKeepsRemovedNodeAnnotations_AndRestoreBringsFlowBack()
+    {
+        using var env = TemplateTestEnv.Create();
+        var flow = new FlowEditorState(env.Project.Flow);
+        Assert.True(flow.AddNode("classify", FlowGraph.FindInputNode(flow.Document)!.Id).Success);
+        env.Project.Flow = FlowGraph.Clone(flow.Document);
+        env.Session.SaveActiveProjectFlow();
+        var clsId = env.Project.Flow.Nodes.First(n => n.TypeId == "classify").Id;
+        env.Session.Classifications.LoadOrCreate(env.Project, clsId);
+        var oldFlowNames = env.Project.Flow.Nodes.Select(n => n.DisplayName).ToList();
+
+        var result = env.Session.FlowTemplates.Apply(env.Project, BuiltInFlowTemplates.SingleSegment(), backupExisting: true);
+        Assert.True(result.Success, result.Message);
+        Assert.False(string.IsNullOrWhiteSpace(result.BackupPath));
+        var backupLabels = Path.Combine(result.BackupPath!, "labels", clsId);
+        Assert.True(Directory.Exists(backupLabels), "被移出流程的分類節點標註應留在備份。");
+        Assert.True(Directory.Exists(Path.Combine(env.Project.RootPath, "labels", clsId)), "移除節點的標註目錄不可被刪掉。");
+
+        var restored = env.Session.FlowTemplates.RestoreLastBackup(env.Project);
+        Assert.True(restored.Success, restored.Message);
+        env.Project.Flow = env.Session.Flows.LoadOrCreate(env.Project.RootPath);
+        Assert.Equal(oldFlowNames, env.Project.Flow.Nodes.Select(n => n.DisplayName).ToList());
+        Assert.Contains(env.Project.Flow.Nodes, n => n.Id == clsId);
+    }
+
+    [Fact]
+    public void Apply_ConfirmedMapping_RemapsMaskClassIds()
+    {
+        using var env = TemplateTestEnv.Create();
+        var imagePath = Path.Combine(env.Root, "map.bmp");
+        WriteTinyBmp(imagePath);
+        env.Session.Imports.ImportFiles(env.Project, [imagePath]);
+        env.Session.SaveActiveProjectCatalog();
+
+        var flow = new FlowEditorState(env.Project.Flow);
+        Assert.True(flow.AddNode("segment", FlowGraph.FindInputNode(flow.Document)!.Id).Success);
+        env.Project.Flow = FlowGraph.Clone(flow.Document);
+        env.Session.SaveActiveProjectFlow();
+        var seg = env.Project.Flow.Nodes.First(n => n.TypeId == "segment");
+        var labels = env.Session.Segmentations.LoadOrCreate(env.Project, seg.Id);
+        labels.Palette.Classes = [new VzAiStudio.Core.Segmentation.LabelClass { Id = 1, Name = "刮痕", Color = "#2ECC71" }];
+        var imageId = env.Project.Catalog.Images[0].Id;
+        labels.Images[imageId] = new VzAiStudio.Core.Segmentation.SegmentationImageRecord
+        {
+            ImageId = imageId,
+            Views = { ["full"] = new VzAiStudio.Core.Segmentation.SegmentationViewRecord { ViewId = "full", Width = 1, Height = 1, HasDefect = true } }
+        };
+        env.Session.Segmentations.SaveDocument(env.Project.RootPath, labels);
+        var canvas = new VzAiStudio.Core.Segmentation.MaskCanvas(1, 1);
+        canvas.Defect[0] = 1;
+        env.Session.Segmentations.SaveCanvas(env.Project.RootPath, labels, imageId, "full", canvas);
+
+        var conflicts = env.Session.FlowTemplates.DescribeClassConflicts(env.Project, BuiltInFlowTemplates.SingleSegment());
+        Assert.Single(conflicts);
+        var options = new FlowTemplateApplyOptions
+        {
+            BackupExisting = true,
+            ClassPolicy = FlowTemplateClassPolicy.ApplyConfirmedMapping,
+            ConfirmedMappings =
+            {
+                [conflicts[0].NodeId] =
+                [
+                    new FlowTemplateClassMapEntry { OldId = 1, OldName = "刮痕", NewId = 1, NewName = "缺陷" }
+                ]
+            }
+        };
+        var result = env.Session.FlowTemplates.Apply(env.Project, BuiltInFlowTemplates.SingleSegment(), options);
+        Assert.True(result.Success, result.Message);
+        env.Project.Flow = env.Session.Flows.LoadOrCreate(env.Project.RootPath);
+        var kept = env.Project.Flow.Nodes.First(n => n.TypeId == "segment");
+        var after = env.Session.Segmentations.PeekOrDefault(env.Project.RootPath, kept.Id);
+        Assert.Contains(after.Palette.Classes, c => c.Id == 1 && c.Name == "缺陷");
+        Assert.DoesNotContain(after.Palette.Classes, c => c.Name == "刮痕");
+        var loaded = env.Session.Segmentations.LoadCanvas(env.Project.RootPath, kept.Id, imageId, "full", 1, 1);
+        Assert.Equal(1, loaded.Defect[0]);
+    }
+
+    [Fact]
+    public void Apply_WithoutConfirmedMapping_RefusesWhenPolicyRequiresIt()
+    {
+        using var env = TemplateTestEnv.Create();
+        var imagePath = Path.Combine(env.Root, "needmap.bmp");
+        WriteTinyBmp(imagePath);
+        env.Session.Imports.ImportFiles(env.Project, [imagePath]);
+        env.Session.SaveActiveProjectCatalog();
+        var flow = new FlowEditorState(env.Project.Flow);
+        Assert.True(flow.AddNode("segment", FlowGraph.FindInputNode(flow.Document)!.Id).Success);
+        env.Project.Flow = FlowGraph.Clone(flow.Document);
+        env.Session.SaveActiveProjectFlow();
+        var segId = env.Project.Flow.Nodes.First(n => n.TypeId == "segment").Id;
+        var labels = env.Session.Segmentations.LoadOrCreate(env.Project, segId);
+        labels.Palette.Classes = [new VzAiStudio.Core.Segmentation.LabelClass { Id = 1, Name = "刮痕", Color = "#2ECC71" }];
+        labels.Images[env.Project.Catalog.Images[0].Id] = new VzAiStudio.Core.Segmentation.SegmentationImageRecord
+        {
+            ImageId = env.Project.Catalog.Images[0].Id
+        };
+        env.Session.Segmentations.SaveDocument(env.Project.RootPath, labels);
+
+        var result = env.Session.FlowTemplates.Apply(env.Project, BuiltInFlowTemplates.SingleSegment(), new FlowTemplateApplyOptions
+        {
+            BackupExisting = true,
+            ClassPolicy = FlowTemplateClassPolicy.ApplyConfirmedMapping
+        });
+        Assert.False(result.Success);
+        Assert.Contains("對應表", result.Message);
+        Assert.Equal("刮痕", env.Session.Segmentations.PeekOrDefault(env.Project.RootPath, segId).Palette.Classes[0].Name);
+    }
+
+    [Fact]
+    public void Apply_BackupPrefersUnsavedSnapshotLabels()
+    {
+        using var env = TemplateTestEnv.Create();
+        var flow = new FlowEditorState(env.Project.Flow);
+        Assert.True(flow.AddNode("segment", FlowGraph.FindInputNode(flow.Document)!.Id).Success);
+        env.Project.Flow = FlowGraph.Clone(flow.Document);
+        env.Session.SaveActiveProjectFlow();
+        var segId = env.Project.Flow.Nodes.First(n => n.TypeId == "segment").Id;
+        env.Session.Segmentations.LoadOrCreate(env.Project, segId);
+
+        var liveMarker = Path.Combine(env.Project.RootPath, "labels", segId, "committed-marker.txt");
+        File.WriteAllText(liveMarker, "committed");
+        var snapDir = Path.Combine(env.Project.RootPath, "temp", "template-unsaved-snapshot", "labels", segId);
+        Directory.CreateDirectory(snapDir);
+        File.WriteAllText(Path.Combine(snapDir, "unsaved-marker.txt"), "current-unsaved");
+
+        var result = env.Session.FlowTemplates.Apply(env.Project, BuiltInFlowTemplates.SingleSegment(), backupExisting: true);
+        Assert.True(result.Success, result.Message);
+        Assert.True(File.Exists(Path.Combine(result.BackupPath!, "labels", segId, "unsaved-marker.txt")));
+        Assert.False(File.Exists(Path.Combine(result.BackupPath!, "labels", segId, "committed-marker.txt")));
+        Assert.True(File.Exists(liveMarker), "選擇不儲存時，工程現場仍應保留已提交標註。");
+    }
+
+    [Fact]
     public void Capture_DoesNotIncludeImagesOrWeights()
     {
         using var env = TemplateTestEnv.Create();
