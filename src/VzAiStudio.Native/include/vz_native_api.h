@@ -169,6 +169,7 @@ VZ_NATIVE_API int vz_infer_ocr(
 VZ_NATIVE_API int vz_run_ocr_self_test(const char* work_dir, char** out_json);
 
 /// 非監督分割訓練。只用 OK 圖。支援 Simple／Complex、邏輯類缺陷、切分訓練、resume=true、device=auto|cpu|cuda。
+/// architecture="patchcore" 時建立 PatchCore 記憶庫；推論依模型檔頭自動辨識。分類 API 亦同。
 VZ_NATIVE_API int vz_train_unsuper_seg(
     const char* config_json,
     const char* samples_json,

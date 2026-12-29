@@ -1,4 +1,5 @@
 #include "vz_json.h"
+#include "vz_patchcore.h"
 #include "vz_seg_engine.h"
 #include "vz_torch_runtime.h"
 
@@ -271,6 +272,7 @@ EngineResult train_unsuper_cls(
     if (!err.empty()) { result.code = 1; result.error = "非監督分類訓練組態 JSON 無效：" + err; return result; }
     Json smj = Json::parse(samples_json, err);
     if (!err.empty()) { result.code = 1; result.error = "非監督分類樣本 JSON 無效：" + err; return result; }
+    if (patchcore::requested(cfgj)) return patchcore::train(cfgj, smj, output_dir, stop_flag, progress, user, true);
     TrainConfig cfg = parse_train(cfgj);
     if (cfg.weights_out.empty()) cfg.weights_out = path_to_utf8(utf8_to_path(output_dir) / "model.vzucls.pt");
     if (cfg.optimizer_out.empty()) cfg.optimizer_out = path_to_utf8(utf8_to_path(output_dir) / "optim.vzucls.pt");
@@ -379,6 +381,7 @@ EngineResult train_unsuper_cls(
             write_center(path_to_utf8(utf8_to_path(output_dir) / "latent-center.json"), center);
 
             save_module(model, cfg.weights_out);
+            patchcore::refresh_stale_best(cfg.weights_out);
             { std::ofstream out(utf8_to_path(cfg.optimizer_out), std::ios::binary); if (!out) throw std::runtime_error(std::string("無法寫入最佳化器：") + cfg.optimizer_out); torch::save(optimizer, out); }
             std::ostringstream resume;
             resume << "{\"format\":\"vzresume\",\"completedEpochs\":" << finished << ",\"targetEpochs\":" << target
@@ -421,6 +424,8 @@ EngineResult infer_unsuper_cls(
     std::string err;
     Json cfgj = Json::parse(config_json, err);
     if (!err.empty()) { result.code = 1; result.error = "非監督分類推理組態 JSON 無效：" + err; return result; }
+    if (patchcore::requested(cfgj) || patchcore::is_model_file(cfgj.get_string("weights")))
+        return patchcore::infer(cfgj, image, width, height, channels, out_score, out_score_len, true);
     InferConfig cfg;
     cfg.weights = cfgj.get_string("weights");
     cfg.architecture = cfgj.get_string("architecture", "Simple");

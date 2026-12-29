@@ -711,6 +711,8 @@ public sealed class NativeDeviceProbe
     public bool DllLoaded { get; set; }
     public bool NvCudaPresent { get; set; }
     public bool LibTorchHasCuda { get; set; }
+    /// <summary>原生 DLL 是否內建 PatchCore；舊版 DLL 不會回報此欄位。</summary>
+    public bool SupportsPatchCore { get; set; }
     public string LoadFailureKind { get; set; } = "";
     public string ResolvedDevice { get; set; } = "";
 }

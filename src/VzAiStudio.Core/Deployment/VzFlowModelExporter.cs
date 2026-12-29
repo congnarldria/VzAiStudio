@@ -368,8 +368,12 @@ public static class VzFlowModelExporter
             {
                 var infer = new UnsupervisedSegTrainingService().LoadInferOrDefault(root, id);
                 infer.Clamp();
+                // PatchCore 的得分固定在 0..1，避免沿用舊的邏輯類缺陷設定把閾值上限放到 2。
+                bool isPatchCore = PatchCoreSupport.IsPatchCoreFile(weights);
+                if (isPatchCore) infer.LogicDefect = false;
                 json = UnsupervisedSegTrainingService.BuildInferConfigJson(root, id, "", infer, null, ExportDevice);
-                f.ImageChannels = 3; // 工作站固定以 3 通道送入
+                // 工作站固定以 3 通道送入；PatchCore 對 1ch／3ch 結果一致，保留影像原本的通道數。
+                f.ImageChannels = isPatchCore ? 0 : 3;
                 cfg.PixelThreshold = infer.PixelThreshold; cfg.RegionThreshold = infer.RegionThreshold;
                 if (infer.FeatureMinArea >= 0 && infer.FeatureMinArea == Math.Floor(infer.FeatureMinArea)) cfg.MinArea = (int)infer.FeatureMinArea;
                 cfg.Advanced = Block(infer);

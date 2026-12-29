@@ -357,3 +357,4 @@ ProjectA/
 - 視圖轉換文件 `dynamicCrop`：`enabled`、`classId`、`padding`、`enableRotation`、`minComponentArea`、`maxComponents`、`fixedWidth`、`fixedHeight`。
 - 綜合判定文件 `aggregation`：`Auto`、`WholeImage`、`AnyInstanceDefect`、`PerInstanceRules`。
 - 推理快取中的 `{影像id}.instances.json` 記錄該次推理使用的個體，各個體機率圖以 `{影像id}__dyn_{n}` 保存。
+- 非監督訓練設定新增 PatchCore（`modelMode: PatchCore`、`patchCore`），模型檔格式見 `docs/PATCHCORE.md`。

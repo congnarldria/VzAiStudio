@@ -65,6 +65,7 @@ public sealed class NativeSegmentationBridge
             probe.VramFreeMb = root.TryGetProperty("vramFreeMb", out var vf) ? vf.GetDouble() : 0;
             probe.Message = root.TryGetProperty("message", out var m) ? m.GetString() ?? "" : "";
             probe.LibTorchHasCuda = root.TryGetProperty("libtorchHasCuda", out var hc) && hc.GetBoolean();
+            probe.SupportsPatchCore = root.TryGetProperty("supportsPatchCore", out var spc) && spc.GetBoolean();
             probe.ResolvedDevice = root.TryGetProperty("resolvedDevice", out var rd) ? rd.GetString() ?? "" : "";
             probe.NvCudaPresent = IsNvCudaPresent();
             if (!probe.HasLibTorch && string.IsNullOrWhiteSpace(probe.Message))

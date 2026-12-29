@@ -1,4 +1,5 @@
 #include "vz_json.h"
+#include "vz_patchcore.h"
 #include "vz_seg_engine.h"
 #include "vz_torch_runtime.h"
 #include "vz_conv_bn_fusion.h"
@@ -883,6 +884,7 @@ EngineResult train_unsuper_seg(
     if (!err.empty()) { result.code = 1; result.error = "非監督分割訓練組態 JSON 無效：" + err; return result; }
     Json smj = Json::parse(samples_json, err);
     if (!err.empty()) { result.code = 1; result.error = "非監督分割樣本 JSON 無效：" + err; return result; }
+    if (patchcore::requested(cfgj)) return patchcore::train(cfgj, smj, output_dir, stop_flag, progress, user, false);
     TrainConfig cfg = parse_train(cfgj);
     if (cfg.weights_out.empty()) cfg.weights_out = path_to_utf8(utf8_to_path(output_dir) / "model.vzuseg.pt");
     if (cfg.optimizer_out.empty()) cfg.optimizer_out = path_to_utf8(utf8_to_path(output_dir) / "optim.vzuseg.pt");
@@ -1037,6 +1039,7 @@ EngineResult train_unsuper_seg(
         if (saved_checkpoint) {
             if (use_draem) save_module(draem_model, cfg.weights_out);
             else save_module(ae_model, cfg.weights_out);
+            patchcore::refresh_stale_best(cfg.weights_out);
             unsuper_seg_cache_invalidate(cfg.weights_out);
             {
                 std::ofstream out(utf8_to_path(cfg.optimizer_out), std::ios::binary);
@@ -1088,6 +1091,8 @@ EngineResult infer_unsuper_seg(
     std::string err;
     Json cfgj = Json::parse(config_json, err);
     if (!err.empty()) { result.code = 1; result.error = "非監督分割推理組態 JSON 無效：" + err; return result; }
+    if (patchcore::requested(cfgj) || patchcore::is_model_file(cfgj.get_string("weights")))
+        return patchcore::infer(cfgj, image, width, height, channels, out_score, out_score_len, false);
     InferConfig cfg;
     cfg.weights = cfgj.get_string("weights");
     cfg.architecture = canonical_architecture(cfgj.get_string("architecture", "Simple"));

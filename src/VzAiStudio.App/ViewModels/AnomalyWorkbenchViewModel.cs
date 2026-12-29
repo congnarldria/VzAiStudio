@@ -13,7 +13,7 @@ using VzAiStudio.Core.Viewing;
 namespace VzAiStudio.App.ViewModels;
 
 /// <summary>第 10 階段六個模組共用工作台。業務邏輯在 Core，畫面只負責互動。</summary>
-public sealed class AnomalyWorkbenchViewModel : ViewModelBase
+public sealed partial class AnomalyWorkbenchViewModel : ViewModelBase
 {
     private readonly StudioSession _session;
     private readonly string _nodeId;
@@ -152,7 +152,11 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
             }
         }
     }
-    public int ModelModeIndex { get => _modelModeIndex; set => SetProperty(ref _modelModeIndex, value); }
+    public int ModelModeIndex
+    {
+        get => _modelModeIndex;
+        set { if (SetProperty(ref _modelModeIndex, value)) NotifyModelModeChanged(); }
+    }
     public int ArchitectureIndex { get => _architectureIndex; set => SetProperty(ref _architectureIndex, value); }
     public bool TileTrain { get => _tileTrain; set => SetProperty(ref _tileTrain, value); }
     public int MaxPrecision { get => _maxPrecision; set => SetProperty(ref _maxPrecision, value); }
@@ -187,7 +191,7 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
     public bool RotationAugment { get => _rotationAugment; set => SetProperty(ref _rotationAugment, value); }
     public int ClassId { get => _classId; set => SetProperty(ref _classId, value); }
     public string ClassName { get => _className; set => SetProperty(ref _className, value); }
-    public double ScoreMax => LogicDefect && _typeId == "unsuper-segment" ? 2 : 1;
+    public double ScoreMax => LogicDefect && _typeId == "unsuper-segment" && !IsPatchCoreSelected ? 2 : 1;
     public Visibility TrainPanelVisibility => _typeId is "unsuper-segment" or "unsuper-classify" ? Visibility.Visible : Visibility.Collapsed;
     public Visibility LogicPanelVisibility => _typeId is "unsuper-segment" ? Visibility.Visible : Visibility.Collapsed;
     public Visibility ElSegPanelVisibility => _typeId is "el-unsuper-segment" ? Visibility.Visible : Visibility.Collapsed;
@@ -196,7 +200,7 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
     public Visibility ClsPanelVisibility => _typeId is "unsuper-classify" ? Visibility.Visible : Visibility.Collapsed;
     public Visibility MaskButtonVisibility => _typeId is "unsuper-segment" or "el-unsuper-segment" ? Visibility.Visible : Visibility.Collapsed;
     public string[] DeviceModeNames { get; } = ["Auto", "CUDA", "CPU"];
-    public string[] ModelModeNames { get; } = ["快速重建模式（預設）", "高精度 DRAEM 雙子網路（Perlin 合成異常）"];
+    public string[] ModelModeNames { get; private set; } = ["快速重建模式（預設）", "高精度 DRAEM 雙子網路（Perlin 合成異常）"];
     public string[] ArchitectureNames { get; } = ["Simple", "Complex"];
 
     public ICommand MarkOkCommand { get; }
@@ -226,6 +230,7 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
         if (SelectedImage is null) return;
         var project = _session.ActiveProject!;
         CurrentBitmap = _loader.LoadFullImage(ProjectService.ResolveImagePath(project.RootPath, project.Catalog.Images.First(i => i.Id == SelectedImage.Id)));
+        if (_trainedWithPatchCore && _typeId == "unsuper-segment") Recalc();
     }
 
     public void JumpToBin(int binIndex)
@@ -263,7 +268,8 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
             RegionThreshold = infer.RegionThreshold;
             MinDefectDiameter = infer.MinDefectDiameter;
             LogicDefect = infer.LogicDefect || trainCfg.LogicDefect;
-            ModelModeIndex = trainCfg.ModelMode == UnsupervisedSegModelMode.Draem ? 1 : 0;
+            LoadPatchCoreState(trainCfg.PatchCore);
+            ModelModeIndex = trainCfg.ModelMode == UnsupervisedSegModelMode.PatchCore ? 2 : trainCfg.ModelMode == UnsupervisedSegModelMode.Draem ? 1 : 0;
             ArchitectureIndex = trainCfg.Architecture == UnsupervisedArchitecture.Complex ? 1 : 0;
             TileTrain = trainCfg.TileTrain;
             MaxPrecision = trainCfg.MaxPrecision;
@@ -275,6 +281,7 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
         else if (_typeId == "unsuper-classify")
         {
             Threshold = _session.UnsuperClsTraining.LoadInferOrDefault(project.RootPath, _nodeId).NgThreshold;
+            LoadPatchCoreState(null);
         }
     }
 
@@ -396,6 +403,7 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
 
     private void TrainDeep(CancellationToken token, VzAiStudio.App.Services.LongOperationHub hub)
     {
+        if (IsPatchCoreSelected) { TrainPatchCore(token, hub); return; }
         var project = _session.ActiveProject!;
         var samples = CollectTrainSamples();
         token.ThrowIfCancellationRequested();
@@ -430,6 +438,7 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
                     : "非監督分割訓練已停止。尚未完成任何新的完整輪次，既有模型未被覆寫。";
                 return;
             }
+            if (result.Success) _trainedWithPatchCore = false;
             StatusText = result.Success ? "非監督分割訓練完成。" : result.Message;
             if (!result.Success) RequestNotice?.Invoke("非監督分割", result.Message);
         }
@@ -456,6 +465,7 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
                 StatusText = "非監督分類訓練已停止。已完成的完整輪次結果以原生訓練寫出的權重為準。";
                 return;
             }
+            if (result.Success) _trainedWithPatchCore = false;
             StatusText = result.Success ? "非監督分類訓練完成。" : result.Message;
             if (!result.Success) RequestNotice?.Invoke("非監督分類", result.Message);
         }
@@ -575,11 +585,12 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
             }
 
             hub.Report("正在整理推理結果…", total, Math.Max(1, total), $"影像 {total}/{total}", force: true);
+            if (_typeId is "unsuper-segment" or "unsuper-classify") _trainedWithPatchCore = ReadPatchInfo() is not null;
             _samples.Clear();
             foreach (var sample in computed.list)
                 _samples.Add(sample);
             Recalc();
-            StatusText = "推理完成。變更閾值只重算統計，不會重跑 GPU。";
+            StatusText = "推理完成。變更閾值只重算統計，不會重跑 GPU。" + _inferDeviceMessage;
             finalStatus = StatusText;
         }
         catch (OperationCanceledException)
@@ -619,8 +630,9 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
                 LogicDefect = LogicDefect,
                 DeviceMode = (ComputeDeviceMode)Math.Clamp(DeviceModeIndex, 0, 2)
             };
-            var call = _session.UnsuperSegTraining.InferImage(project, _nodeId, imageId, rgb.Rgb, rgb.Width, rgb.Height, 3, infer);
+            var call = _session.UnsuperSegTraining.InferImage(project, _nodeId, imageId, InferPixels(rgb), rgb.Width, rgb.Height, InferChannels(rgb), infer);
             if (!call.Success) throw new InvalidOperationException(call.Message);
+            _inferDeviceMessage = PatchCoreSupport.DeviceMessage(call.Json);
             return _session.UnsuperSegTraining.TryLoadScoreCache(project.RootPath, _nodeId, imageId)?.ImageScore ?? 0;
         }
 
@@ -633,8 +645,9 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
                 DefectRadius = DefectRadius,
                 DeviceMode = (ComputeDeviceMode)Math.Clamp(DeviceModeIndex, 0, 2)
             };
-            var call = _session.UnsuperClsTraining.InferImage(project, _nodeId, imageId, rgb.Rgb, rgb.Width, rgb.Height, 3, infer);
+            var call = _session.UnsuperClsTraining.InferImage(project, _nodeId, imageId, InferPixels(rgb), rgb.Width, rgb.Height, InferChannels(rgb), infer);
             if (!call.Success) throw new InvalidOperationException(call.Message);
+            _inferDeviceMessage = PatchCoreSupport.DeviceMessage(call.Json);
             return _session.UnsuperClsTraining.TryLoadPrediction(project.RootPath, _nodeId, imageId)?.Score ?? 0;
         }
 
@@ -695,6 +708,7 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
                 {
                     var post = _session.UnsuperSegTraining.RecalcFromCache(project.RootPath, _nodeId, SelectedImage.Id, infer);
                     ResultText = $"區域 {post.Regions.Count}（不含類別），影像得分 {post.ImageScore:0.000}，判定 {(post.IsNg ? "NG" : "OK")}";
+                    ShowRegions(post);
                 }
                 catch
                 {

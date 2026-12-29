@@ -66,7 +66,17 @@ public sealed class UnsupervisedSegTrainingService
                 if (root.TryGetProperty("architecture", out var a))
                 {
                     var arch = a.GetString() ?? "Simple";
-                    if (string.Equals(arch, "draem", StringComparison.OrdinalIgnoreCase))
+                    if (string.Equals(arch, PatchCoreConfig.NativeArchitecture, StringComparison.OrdinalIgnoreCase))
+                    {
+                        fallback.ModelMode = UnsupervisedSegModelMode.PatchCore;
+                        fallback.PatchCore = new PatchCoreConfig
+                        {
+                            Backbone = root.TryGetProperty("backbone", out var bb) ? bb.GetString() ?? PatchCoreConfig.ResNet18 : PatchCoreConfig.ResNet18,
+                            CoresetRatio = root.TryGetProperty("coresetRatio", out var cr) ? cr.GetDouble() : 0.1
+                        };
+                        fallback.Clamp();
+                    }
+                    else if (string.Equals(arch, "draem", StringComparison.OrdinalIgnoreCase))
                         fallback.ModelMode = UnsupervisedSegModelMode.Draem;
                     else if (string.Equals(arch, "Complex", StringComparison.OrdinalIgnoreCase))
                         fallback.Architecture = UnsupervisedArchitecture.Complex;
@@ -127,6 +137,11 @@ public sealed class UnsupervisedSegTrainingService
 
         var dir = NodeDir(project.RootPath, nodeId);
         Directory.CreateDirectory(dir);
+        var patch = config.ModelMode == UnsupervisedSegModelMode.PatchCore
+            ? new PatchCoreSupport.Request(config.PatchCore!, config.ChannelMode, config.TrainMode, config.BatchSize, config.Seed, config.DeviceMode, config.Geometry, config.PretrainedModelPath)
+            : null;
+        if (PatchCoreSupport.CheckBeforeTrain(patch, probe, config.TrainMode, Path.Combine(dir, StudioFormat.UnsuperSegWeightsFileName)) is { } blocked)
+            return new NativeCallResult { Success = false, Message = blocked };
         SaveTrainConfig(project.RootPath, nodeId, config);
         if (config.TrainMode == TrainMode.Resume &&
             !ResumeCheckpointStore.CanResume(dir, StudioFormat.UnsuperSegWeightsFileName, StudioFormat.UnsuperSegOptimizerFileName))
@@ -144,7 +159,9 @@ public sealed class UnsupervisedSegTrainingService
         try
         {
             var used = trainIds is null ? samples : samples.Where(s => trainIds.Contains(s.ImageId)).ToList();
-            var result = _native.TrainUnsuperSeg(BuildTrainJson(config, dir, device, pretrained.UsedPretrained), WriteSamples(work, used), dir, shouldStop, progress);
+            var trainJson = patch is null ? BuildTrainJson(config, dir, device, pretrained.UsedPretrained)
+                : PatchCoreSupport.BuildTrainJson(patch, used, Path.Combine(dir, StudioFormat.UnsuperSegWeightsFileName), device.CpuThreads);
+            var result = _native.TrainUnsuperSeg(trainJson, WriteSamples(work, used), dir, shouldStop, progress);
             if (!result.Success || !NativeSegmentationBridge.DidSaveCheckpoint(result.Json)) return result;
             BestCheckpointStore.RetainAfterTrain(dir, StudioFormat.UnsuperSegWeightsFileName);
             Persist(project.RootPath, nodeId, config, result, device);
@@ -343,7 +360,7 @@ public sealed class UnsupervisedSegTrainingService
             var imagePath = Path.Combine(work, id + ".rgb");
             File.WriteAllBytes(imagePath, s.Image);
             if (i > 0) sb.Append(',');
-            sb.Append($"{{\"width\":{s.Width},\"height\":{s.Height},\"channels\":{s.Channels},\"imagePath\":\"{Escape(imagePath)}\"}}");
+            sb.Append($"{{\"width\":{s.Width},\"height\":{s.Height},\"channels\":{s.Channels},\"imagePath\":\"{Escape(imagePath)}\"" + (s.Stride > 0 ? $",\"stride\":{s.Stride}" : "") + "}");
         }
 
         sb.Append("]}");
@@ -478,6 +495,10 @@ public sealed class UnsupervisedClsTrainingService
             return new NativeCallResult { Success = false, Message = device.Message };
         var dir = NodeDir(project.RootPath, nodeId);
         Directory.CreateDirectory(dir);
+        var patch = config.PatchCore is null ? null
+            : new PatchCoreSupport.Request(config.PatchCore, config.ChannelMode, config.TrainMode, config.BatchSize, config.Seed, config.DeviceMode, config.Geometry, config.PretrainedModelPath);
+        if (PatchCoreSupport.CheckBeforeTrain(patch, probe, config.TrainMode, Path.Combine(dir, StudioFormat.UnsuperClsWeightsFileName)) is { } blocked)
+            return new NativeCallResult { Success = false, Message = blocked };
         if (config.TrainMode == TrainMode.Resume &&
             !ResumeCheckpointStore.CanResume(dir, StudioFormat.UnsuperClsWeightsFileName, StudioFormat.UnsuperClsOptimizerFileName))
         {
@@ -515,6 +536,8 @@ public sealed class UnsupervisedClsTrainingService
               "preprocess": { "lighting": {{config.Preprocess.Lighting.ToString(System.Globalization.CultureInfo.InvariantCulture)}} }
             }
             """;
+        if (patch is not null)
+            json = PatchCoreSupport.BuildTrainJson(patch, used, Path.Combine(dir, StudioFormat.UnsuperClsWeightsFileName), device.CpuThreads);
         var result = _native.TrainUnsuperCls(json, WriteSamples(work, used), dir, shouldStop, progress);
         if (!result.Success || !NativeSegmentationBridge.DidSaveCheckpoint(result.Json)) return result;
         BestCheckpointStore.RetainAfterTrain(dir, StudioFormat.UnsuperClsWeightsFileName);
@@ -531,7 +554,7 @@ public sealed class UnsupervisedClsTrainingService
     internal static string BuildInferConfigJson(string projectRoot, string nodeId, string weights, UnsupervisedClsInferConfig infer, UnsupervisedClsTrainConfig? hint, ComputeDeviceDecision device)
     {
         int iw = hint?.InputWidth ?? 128, ih = hint?.InputHeight ?? 128;
-        string arch = hint?.Architecture.ToString() ?? "Simple";
+        string arch = hint?.ResolveNativeArchitecture() ?? "Simple";
         // 架構與輸入尺寸以訓練寫入的 model-meta.json 為準；Complex 架構的通道數與 Simple 不同，錯配會導致載入權重失敗。
         var metaPath = Path.Combine(NodeDir(projectRoot, nodeId), StudioFormat.ModelMetaFileName);
         if (File.Exists(metaPath))
@@ -671,7 +694,7 @@ public sealed class UnsupervisedClsTrainingService
             Seed = config.Seed,
             Device = device.Resolved == ComputeDeviceMode.Cuda ? "CUDA" : "CPU",
             DeviceMode = UnsupervisedSegTrainingService.DeviceModeName(config.DeviceMode),
-            Architecture = config.Architecture.ToString(),
+            Architecture = config.ResolveNativeArchitecture(),
             WeightsFile = StudioFormat.UnsuperClsWeightsFileName,
             OptimizerFile = StudioFormat.UnsuperClsOptimizerFileName,
             Curves = curves.Points
@@ -689,7 +712,7 @@ public sealed class UnsupervisedClsTrainingService
             var imagePath = Path.Combine(work, id + ".rgb");
             File.WriteAllBytes(imagePath, s.Image);
             if (i > 0) sb.Append(',');
-            sb.Append($"{{\"width\":{s.Width},\"height\":{s.Height},\"channels\":{s.Channels},\"imagePath\":\"{UnsupervisedSegTrainingService.Escape(imagePath)}\"}}");
+            sb.Append($"{{\"width\":{s.Width},\"height\":{s.Height},\"channels\":{s.Channels},\"imagePath\":\"{UnsupervisedSegTrainingService.Escape(imagePath)}\"" + (s.Stride > 0 ? $",\"stride\":{s.Stride}" : "") + "}");
         }
 
         sb.Append("]}");

@@ -1722,6 +1722,7 @@ EngineResult probe_device() {
     std::ostringstream os;
     os << "{"
        << "\"hasLibTorch\":true,"
+       << "\"supportsPatchCore\":true,"
        << "\"torchVersion\":\"" << json_escape(torch_version_text()) << "\","
        << "\"cudaAvailable\":" << (cuda ? "true" : "false") << ","
        << "\"deviceCount\":" << count << ","
