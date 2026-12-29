@@ -611,7 +611,7 @@ public sealed class PreferencesDialog : Window
     {
         Title = "偏好設定";
         Width = 560;
-        Height = 460;
+        Height = 520;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = Phase14Ui.Bg;
         var pref = session.Preferences.LoadPreferences();
@@ -627,6 +627,14 @@ public sealed class PreferencesDialog : Window
         var log = new ComboBox { Margin = new Thickness(0, 0, 0, 6) };
         foreach (var level in new[] { "除錯", "資訊", "警告", "錯誤" }) log.Items.Add(level);
         log.SelectedItem = pref.LogLevel;
+        var batchLog = new CheckBox
+        {
+            Content = "詳細 batch 進度記錄",
+            IsChecked = pref.LogDetailedBatchProgress,
+            Foreground = Phase14Ui.Text,
+            Margin = new Thickness(0, 0, 0, 6),
+            ToolTip = "開啟後，訓練與批次推論會把節流後的 batch 進度寫入 studio.log。關閉後仍記錄每輪結束、停止、失敗與 CPU 回退。"
+        };
         var panel = new StackPanel { Margin = new Thickness(16) };
         panel.Children.Add(Phase14Ui.Label("主題資訊"));
         panel.Children.Add(theme);
@@ -639,6 +647,7 @@ public sealed class PreferencesDialog : Window
         panel.Children.Add(project);
         panel.Children.Add(Phase14Ui.Label("日誌層級"));
         panel.Children.Add(log);
+        panel.Children.Add(batchLog);
         panel.Children.Add(Phase14Ui.Btn("儲存", (_, _) =>
         {
             pref.ThemeName = theme.Text;
@@ -647,7 +656,9 @@ public sealed class PreferencesDialog : Window
             pref.DefaultWorkspaceFolder = workspace.Text;
             pref.DefaultProjectFolder = project.Text;
             pref.LogLevel = log.SelectedItem as string ?? "資訊";
+            pref.LogDetailedBatchProgress = batchLog.IsChecked == true;
             session.Preferences.SavePreferences(pref);
+            VzAiStudio.Core.Training.NativeProgressLog.DetailedBatchProgressOverride = pref.LogDetailedBatchProgress;
             var hw = session.Hardware.Load(session.WorkspaceRoot);
             hw.Train.DeviceMode = pref.DefaultDeviceMode;
             hw.Infer.DeviceMode = pref.DefaultDeviceMode;

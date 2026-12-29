@@ -428,7 +428,8 @@ public sealed class SegmentationTrainingService
         NativeCallResult result;
         try
         {
-            result = _native.Train(configJson, sampleJson, nodeDir, shouldStop, progress, detailedProgress);
+            result = NativeProgressLog.RunTrain(project, nodeId, "分割訓練", device, shouldStop,
+                () => _native.Train(configJson, sampleJson, nodeDir, shouldStop, progress, detailedProgress));
         }
         finally
         {

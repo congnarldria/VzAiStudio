@@ -138,7 +138,8 @@ public sealed class ClassificationTrainingService
             var sampleJson = WriteSamples(work, samples);
             int numClasses = Math.Max(2, labels.Palette.Classes.Count);
             var json = BuildTrainJson(config, numClasses, dir, device, pretrained.UsedPretrained);
-            var result = _native.TrainClassification(json, sampleJson, dir, shouldStop, progress);
+            var result = NativeProgressLog.RunTrain(project, nodeId, "分類訓練", device, shouldStop,
+                () => _native.TrainClassification(json, sampleJson, dir, shouldStop, progress));
             if (!result.Success || !NativeSegmentationBridge.DidSaveCheckpoint(result.Json))
                 return result;
             BestCheckpointStore.RetainAfterTrain(dir, StudioFormat.ClassificationWeightsFileName);

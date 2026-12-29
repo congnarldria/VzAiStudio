@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Windows.Input;
 using VzAiStudio.Core.Services;
+using VzAiStudio.Core.Training;
 
 namespace VzAiStudio.App.Services;
 
@@ -89,6 +90,23 @@ public sealed class LongOperationHub : INotifyPropertyChanged
         }
 
         StudioLogService.Default.Info($"長時間作業開始：{operationName}。{initialStatus}");
+        if (IsInferenceOperation(operationName))
+        {
+            string deviceText = "CPU";
+            try
+            {
+                var probe = new NativeSegmentationBridge().Probe();
+                var device = HardwareRuntime.ResolveInfer(ComputeDeviceMode.Auto, probe.CudaAvailable, requestedFp16: false);
+                deviceText = NativeProgressLogFormatter.DeviceText(device);
+                NativeProgressLog.BeginInference(operationName, "", operationName, deviceText);
+                if (NativeProgressLogFormatter.IsCpuFallback(device) && !string.IsNullOrWhiteSpace(device.Message))
+                    NativeProgressLog.Write("警告", operationName + "：回退 CPU：" + device.Message + "。");
+            }
+            catch
+            {
+                NativeProgressLog.BeginInference(operationName, "", operationName, deviceText);
+            }
+        }
         Post(() =>
         {
             OperationName = operationName;
@@ -132,6 +150,9 @@ public sealed class LongOperationHub : INotifyPropertyChanged
         if (milestone)
             StudioLogService.Default.Info($"長時間作業進度：{_operationName}｜{statusText}｜{countText}");
 
+        if (IsInferenceOperation(_operationName) && total > 0)
+            NativeProgressLog.ReportInference((int)Math.Max(0, completed), (int)Math.Max(1, total), statusText);
+
         bool indeterminate = total <= 0;
         double pct = indeterminate ? 0 : Math.Clamp(completed / total * 100.0, 0, 100);
         var elapsed = _clock.Elapsed;
@@ -164,6 +185,7 @@ public sealed class LongOperationHub : INotifyPropertyChanged
 
         try { cts.Cancel(); } catch (ObjectDisposedException) { return; }
         StudioLogService.Default.Info($"長時間作業收到停止要求：{_operationName}（已用 {FormatDuration(_clock.Elapsed)}）。");
+        NativeProgressLog.Write("警告", _operationName + "：收到停止要求。");
         Post(() =>
         {
             StopRequested = true;
@@ -193,6 +215,8 @@ public sealed class LongOperationHub : INotifyPropertyChanged
         }
 
         StudioLogService.Default.Info($"長時間作業結束：{name}｜{outcome}｜耗時 {FormatDuration(elapsed)}｜{finalStatus}");
+        if (IsInferenceOperation(name))
+            NativeProgressLog.EndInference(outcome, string.IsNullOrWhiteSpace(finalStatus) ? outcome : finalStatus);
         Post(() =>
         {
             StopElapsedTimer();
@@ -291,6 +315,11 @@ public sealed class LongOperationHub : INotifyPropertyChanged
         // 非同步投遞，背景執行緒不會被 UI 阻塞。
         ctx.Post(_ => action(), null);
     }
+
+    private static bool IsInferenceOperation(string operationName) =>
+        !string.IsNullOrWhiteSpace(operationName) &&
+        (operationName.Contains("推論", StringComparison.Ordinal) ||
+         operationName.Contains("推理", StringComparison.Ordinal));
 
     private bool Set<T>(ref T field, T value, [CallerMemberName] string? name = null)
     {

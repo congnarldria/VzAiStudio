@@ -161,7 +161,8 @@ public sealed class UnsupervisedSegTrainingService
             var used = trainIds is null ? samples : samples.Where(s => trainIds.Contains(s.ImageId)).ToList();
             var trainJson = patch is null ? BuildTrainJson(config, dir, device, pretrained.UsedPretrained)
                 : PatchCoreSupport.BuildTrainJson(patch, used, Path.Combine(dir, StudioFormat.UnsuperSegWeightsFileName), device.CpuThreads);
-            var result = _native.TrainUnsuperSeg(trainJson, WriteSamples(work, used), dir, shouldStop, progress);
+            var result = NativeProgressLog.RunTrain(project, nodeId, patch is null ? "非監督分割訓練" : "PatchCore 建模", device, shouldStop,
+                () => _native.TrainUnsuperSeg(trainJson, WriteSamples(work, used), dir, shouldStop, progress));
             if (!result.Success || !NativeSegmentationBridge.DidSaveCheckpoint(result.Json)) return result;
             BestCheckpointStore.RetainAfterTrain(dir, StudioFormat.UnsuperSegWeightsFileName);
             Persist(project.RootPath, nodeId, config, result, device);
@@ -538,7 +539,8 @@ public sealed class UnsupervisedClsTrainingService
             """;
         if (patch is not null)
             json = PatchCoreSupport.BuildTrainJson(patch, used, Path.Combine(dir, StudioFormat.UnsuperClsWeightsFileName), device.CpuThreads);
-        var result = _native.TrainUnsuperCls(json, WriteSamples(work, used), dir, shouldStop, progress);
+        var result = NativeProgressLog.RunTrain(project, nodeId, patch is null ? "非監督分類訓練" : "PatchCore 建模", device, shouldStop,
+            () => _native.TrainUnsuperCls(json, WriteSamples(work, used), dir, shouldStop, progress));
         if (!result.Success || !NativeSegmentationBridge.DidSaveCheckpoint(result.Json)) return result;
         BestCheckpointStore.RetainAfterTrain(dir, StudioFormat.UnsuperClsWeightsFileName);
         Persist(project.RootPath, nodeId, config, result, device);

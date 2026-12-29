@@ -209,7 +209,8 @@ public sealed class VlmTrainingService
         var sampleJson = WriteSamples(work, samples);
         int numClasses = Math.Max(1, palette.Classes.Count);
         var json = BuildTrainJson(config, palette, numClasses, dir, device);
-        var result = _native.TrainVlmAdapter(json, sampleJson, dir, shouldStop, progress);
+        var result = NativeProgressLog.RunTrain(project, nodeId, "VLM 本機微調訓練", device, shouldStop,
+            () => _native.TrainVlmAdapter(json, sampleJson, dir, shouldStop, progress));
         if (!result.Success || !NativeSegmentationBridge.DidSaveCheckpoint(result.Json))
             return result;
         PersistTrainResult(project.RootPath, nodeId, config, palette, result, device);

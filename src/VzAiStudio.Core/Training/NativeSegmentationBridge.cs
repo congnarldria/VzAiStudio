@@ -126,16 +126,16 @@ public sealed class NativeSegmentationBridge
         if (shouldStop?.Invoke() == true)
             stop[0] = 1;
         Native.vz_progress_cb? cb = null;
-        if (progress is not null || shouldStop is not null)
+        if (progress is not null || shouldStop is not null || detailedProgress is not null || NativeProgressLog.HasActiveSession)
         {
             cb = (epoch, total, loss, recall, precision, json, user) =>
             {
+                string text = json == IntPtr.Zero ? "" : (System.Runtime.InteropServices.Marshal.PtrToStringUTF8(json) ?? "");
+                // 回呼執行緒只把進度交給記錄器入列，不在這裡寫檔。
+                NativeProgressLog.ReportNative(epoch, total, loss, recall, precision, text);
                 progress?.Invoke(epoch, total, loss, recall, precision);
                 if (detailedProgress is not null)
-                {
-                    string text = json == IntPtr.Zero ? "" : (System.Runtime.InteropServices.Marshal.PtrToStringUTF8(json) ?? "");
                     detailedProgress(NativeTrainProgress.Parse(epoch, total, loss, recall, precision, text));
-                }
                 if (shouldStop?.Invoke() == true)
                     stop[0] = 1;
             };
@@ -570,10 +570,12 @@ public sealed class NativeSegmentationBridge
         if (shouldStop?.Invoke() == true)
             stop[0] = 1;
         Native.vz_progress_cb? cb = null;
-        if (progress is not null || shouldStop is not null)
+        if (progress is not null || shouldStop is not null || NativeProgressLog.HasActiveSession)
         {
             cb = (epoch, total, loss, recall, precision, json, user) =>
             {
+                string text = json == IntPtr.Zero ? "" : (System.Runtime.InteropServices.Marshal.PtrToStringUTF8(json) ?? "");
+                NativeProgressLog.ReportNative(epoch, total, loss, recall, precision, text);
                 progress?.Invoke(epoch, total, loss, recall, precision);
                 if (shouldStop?.Invoke() == true)
                     stop[0] = 1;

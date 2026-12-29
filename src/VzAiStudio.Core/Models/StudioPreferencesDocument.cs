@@ -24,6 +24,12 @@ public sealed class StudioPreferencesDocument
     public double LiveLogPanelHeight { get; set; } = StudioLogLiveLimits.DefaultPanelHeight;
 
     /// <summary>
+    /// 是否把訓練／推論的詳細 batch 進度寫入 studio.log。
+    /// 舊設定檔沒有此欄位時預設開啟；關閉後仍會記錄每輪結束、停止、失敗與 CPU 回退。
+    /// </summary>
+    public bool LogDetailedBatchProgress { get; set; } = true;
+
+    /// <summary>
     /// 分割標注筆／遮罩疊加的預設填色不透明度（0.0～1.0）。
     /// 舊版設定檔沒有這個欄位時，會採用預設的標準半透明 0.45。
     /// </summary>
