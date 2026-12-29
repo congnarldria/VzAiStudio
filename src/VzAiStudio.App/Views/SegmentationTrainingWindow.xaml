@@ -283,6 +283,9 @@
                         <ComboBox Width="260" HorizontalAlignment="Left" ItemsSource="{Binding InferencePrecisionModeNames}" SelectedIndex="{Binding InferencePrecisionModeIndex}" ToolTip="自動模式會在 NVIDIA GPU 上啟用 FP16 半精度大幅提速，於無 GPU 或強制 CPU 時自動回退 FP32；強制 FP32 則一律以單精度執行。" />
                         <CheckBox Content="極速判定模式（產線純判 OK/NG，不輸出熱圖）" IsChecked="{Binding FastDecisionMode}" Margin="0,8,0,4" ToolTip="勾選後產線推論只於裝置端計算 OK/NG、缺陷面積與外接框，不拷貝整張機率熱圖回主記憶體。互動檢視熱圖或需重調閾值時建議關閉，產線純判 OK/NG 時開啟最快。" />
                         <CheckBox Content="高解析自動切塊推理（第 5 階段 AutoSplitSettings）" IsChecked="{Binding AutoSplitEnabled}" Margin="0,4,0,8" />
+                        <Label Content="分割判定方式" />
+                        <ComboBox Width="280" HorizontalAlignment="Left" ItemsSource="{Binding LabelDecisionModeNames}" SelectedIndex="{Binding LabelDecisionModeIndex}"
+                                  ToolTip="argmax：先取機率最高的類別。類別機率門檻：前景機率達到像素門檻即可成立，不必贏過背景。" />
                         <Label Content="像素閾值 0～1" />
                         <Slider Minimum="0" Maximum="1" Value="{Binding PixelThreshold}" />
                         <Label Content="區域閾值 0～1（整塊保留或整塊刪除）" />

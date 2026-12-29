@@ -210,8 +210,22 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
         CommitClassWeightSettings();
         JsonFileStore.Write(path, _train);
         _session.Training.SaveThresholds(project.RootPath, _nodeId, _infer);
+        SyncFlowNodeLabelDecisionMode();
         ParametersDirty = false;
         _session.Logs.Info("已保存訓練／推理參數：節點 " + _nodeId);
+    }
+
+    /// <summary>把推理參數裡的分割判定方式寫回流程節點，讓右鍵選單與匯出看到同一設定。</summary>
+    private void SyncFlowNodeLabelDecisionMode()
+    {
+        var project = _session.ActiveProject;
+        if (project is null)
+            return;
+        var node = FlowGraph.FindNode(project.Flow, _nodeId);
+        if (node is null)
+            return;
+        node.LabelDecisionMode = _infer.LabelDecisionMode;
+        _session.Flows.Save(project.RootPath, project.Flow);
     }
 
     /// <summary>使用者選擇不保存時，切換工作區不再自動寫入。</summary>
@@ -529,6 +543,18 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
     public string InferNote => _infer.InferModeHonestyNote;
     public double PixelThreshold { get => _infer.PixelThreshold; set { _infer.PixelThreshold = value; OnPropertyChanged(); } }
     public double RegionThreshold { get => _infer.RegionThreshold; set { _infer.RegionThreshold = value; OnPropertyChanged(); } }
+    public IReadOnlyList<string> LabelDecisionModeNames { get; } = ["argmax（先取最高類別）", "類別機率門檻（不必贏過背景）"];
+    /// <summary>分割判定方式。0＝argmax，1＝類別機率門檻。預設 argmax，與工作站現行行為相同。</summary>
+    public int LabelDecisionModeIndex
+    {
+        get => (int)_infer.LabelDecisionMode;
+        set
+        {
+            _infer.LabelDecisionMode = value == 1 ? SegmentationLabelDecisionMode.ClassProbabilityThreshold : SegmentationLabelDecisionMode.ArgMax;
+            OnPropertyChanged();
+            SyncFlowNodeLabelDecisionMode();
+        }
+    }
     public bool AutoSplitEnabled { get => _infer.AutoSplit.Enabled; set { _infer.AutoSplit.Enabled = value; OnPropertyChanged(); } }
 
     // ===== P0-1 連通域後處理與缺陷過濾參數（直接綁定已保存的推理設定） =====

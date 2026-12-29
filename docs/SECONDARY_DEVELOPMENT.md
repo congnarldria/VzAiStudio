@@ -41,6 +41,52 @@ using (var session = VzModelSession.Open(@"D:\models\screw.vzmodel")) // Auto：
 - `Instances`：被下游動態裁切的上游結果（以及定位、OCR、裝配檢查的結果）。`Rect` 不含餘量，`CropRect` 是實際裁切範圍。
 - `Defects`：其餘分割、檢測結果。`InstanceIndex` 指向所屬個體，沒有時為 -1。分類結果在 `Classifications`。
 - 有綜合判定規則時照規則判定；`DecisionClass` 是規則輸出的類別名，名稱以 OK 開頭或為「良品」「合格」時 `IsOk = true`。沒有規則時，有任何缺陷即 NG；動態裁切找不到個體也是 NG（可設 `NgWhenNoInstance = false` 關閉）。
+- **`VzDefectRegion.Score`（分割）＝該區域前景像素的平均機率**，與 `MeanProbability` 相同。`MaxProbability` 是區域內最高像素機率。版本 1 與版本 2 都依此填寫。
+- **`RawNativeJson`**：版本 1 是該次原生推論原文。版本 2 是依階段名稱區分的物件，例如 `{"分割":["{...}"],"分割 2":["{...}","{...}"]}`。預設保留；可在 `runtime_config.json` 設 `"keepRawNativeJson": false`，或 `Run` 時設 `KeepRawNativeJson = false` 以省記憶體。
+
+### 指定原生 DLL 目錄
+
+舊的 `Open(path)` 仍從 exe 旁、`VZ_LIBTORCH_DIR` 搜尋。產線若把 DLL 放在其他目錄，請在第一次載入原生引擎之前使用：
+
+```csharp
+using (var session = VzModelSession.Open(@"D:\models\screw.vzmodel", new VzModelOpenOptions
+{
+    DeviceMode = VzDeviceMode.Cpu,
+    CpuIntraThreads = 1,
+    NativeDllDirectory = @"D:\vzai\native",          // 內含 VzAiStudio.Native.dll
+    LibTorchDirectory = @"C:\third_party\libtorch-cpu" // 可給根目錄或 lib 目錄
+}))
+{
+    var r = session.Run(image, new VzRunOptions { KeepRawNativeJson = true });
+    Console.WriteLine(r.RawNativeJson);
+}
+```
+
+載入前會呼叫 `SetDllDirectory` 與 `AddDllDirectory`。原生 DLL 一旦載入，之後再改目錄不會換成另一份已載入的模組。
+
+### 分割判定方式（argmax／類別機率門檻）
+
+| 方式 | 像素如何算前景 | 預設 |
+| --- | --- | --- |
+| `ArgMax` | 先取含背景在內機率最高的類別；最高者是背景，或最高值未達像素門檻，則為背景 | 工作站、格式版本 2 |
+| `ClassProbabilityThreshold` | 前景類別只要自身機率 ≥ 門檻就算該類，不必贏過背景 | 格式版本 1 |
+
+小模型若某像素前景最高 0.41、背景 0.63：argmax 判成背景，找不到個體；類別機率門檻在門檻 ≤ 0.41 時仍會出框。兩種方式的區域分數都是入選像素的平均機率。
+
+工作站可在分割節點右鍵「分割判定方式」，或在推理參數選擇。匯出後寫入 `runtime_config.json`：
+
+```csharp
+session.UpdateRuntimeConfig(cfg =>
+{
+    // 版本 2
+    cfg.GetStageConfig("分割").LabelDecisionMode = VzLabelDecisionMode.ClassProbabilityThreshold;
+    cfg.GetStageConfig("分割").PixelThreshold = 0.40;
+    // 版本 1
+    cfg.LabelDecisionMode = VzLabelDecisionMode.ArgMax;
+    cfg.ScoreThreshold = 0.40;
+    cfg.KeepRawNativeJson = true;
+});
+```
 
 ### 修改參數
 
@@ -54,7 +100,7 @@ session.UpdateRuntimeConfig(cfg =>
 session.SaveRuntimeConfig();
 ```
 
-可調欄位在 `runtime_config.json` 的 `stageConfigs`：`inputWidth/inputHeight`、`batchSize`、`pixelThreshold`、`regionThreshold`、`minArea`、`confidenceThreshold`、`advanced`（其餘後處理）、`cropPadding`、`enableRotationDeskew`、`minComponentArea`、`largestComponentOnly`、`maxComponents`、`fixedCropWidth/fixedCropHeight`、`judgmentRules`。全域有效欄位為 `deviceMode`、`enableFp16`、`roi`、`ngWhenNoInstance`、`cpuThreadMode`（`auto`／`fixed`，預設 `auto`）、`cpuThreads`（固定模式的 N）。舊的「多模型 CPU 時 intra=1」已改為自動分配（實體核心÷CPU 模型數）。舊的全域 `scoreThreshold` 等不作用。manifest 中的結構唯讀。
+可調欄位在 `runtime_config.json` 的 `stageConfigs`：`inputWidth/inputHeight`、`batchSize`、`pixelThreshold`、`regionThreshold`、`minArea`、`labelDecisionMode`（`ArgMax` 或 `ClassProbabilityThreshold`）、`confidenceThreshold`、`advanced`（其餘後處理）、`cropPadding`、`enableRotationDeskew`、`minComponentArea`、`largestComponentOnly`、`maxComponents`、`fixedCropWidth/fixedCropHeight`、`judgmentRules`。全域有效欄位為 `deviceMode`、`enableFp16`、`roi`、`ngWhenNoInstance`、`keepRawNativeJson`、`cpuThreadMode`（`auto`／`fixed`，預設 `auto`）、`cpuThreads`（固定模式的 N）。舊的「多模型 CPU 時 intra=1」已改為自動分配（實體核心÷CPU 模型數）。版本 1 另可用全域 `scoreThreshold`、`minDefectArea`、`labelDecisionMode`。manifest 中的結構唯讀。
 
 ### 封裝格式（版本 2）
 

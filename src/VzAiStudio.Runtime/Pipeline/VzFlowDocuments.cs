@@ -174,6 +174,11 @@ namespace VzAiStudio.Runtime.Pipeline
         public double? RegionThreshold { get; set; }
         /// <summary>分割最小區域面積（像素）。</summary>
         public int? MinArea { get; set; }
+        /// <summary>
+        /// 分割判定方式。null 表示維持版本 2 預設 argmax。
+        /// 設成 <see cref="VzLabelDecisionMode.ClassProbabilityThreshold"/> 時，前景類別機率達到像素門檻即可成立。
+        /// </summary>
+        public VzLabelDecisionMode? LabelDecisionMode { get; set; }
         /// <summary>檢測／定位／OCR 的信心閾值，或非監督分類的 NG 閾值。</summary>
         public double? ConfidenceThreshold { get; set; }
         /// <summary>其餘後處理設定（形態學、各類別特徵閾值等），格式同工作站。</summary>

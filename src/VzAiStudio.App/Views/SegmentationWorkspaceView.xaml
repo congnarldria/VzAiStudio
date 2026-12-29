@@ -1240,6 +1240,9 @@
                             <CheckBox Content="高解析自動切塊推理" IsChecked="{Binding AutoSplitEnabled}" Margin="0,0,0,6" />
 
                             <TextBlock Text="門檻與缺陷過濾" FontWeight="SemiBold" Margin="0,4,0,4" />
+                            <Label Content="分割判定方式" />
+                            <ComboBox ItemsSource="{Binding LabelDecisionModeNames}" SelectedIndex="{Binding LabelDecisionModeIndex}" Margin="0,0,0,4"
+                                      ToolTip="argmax：先取機率最高的類別，最高者若是背景就不出框。類別機率門檻：前景機率達到像素門檻即可成立，不必贏過背景。小模型前景 0.41、背景 0.63 時，只有類別機率門檻會出框。" />
                             <DockPanel>
                                 <TextBlock DockPanel.Dock="Right" Text="{Binding PixelThreshold, StringFormat={}{0:0.00}}" FontFamily="Consolas" VerticalAlignment="Center" />
                                 <Label Content="像素機率門檻（0～1）" />

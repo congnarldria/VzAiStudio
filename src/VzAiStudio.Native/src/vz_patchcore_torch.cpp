@@ -373,6 +373,7 @@ torch::Tensor kcenter(const torch::Tensor& feats, int64_t k, std::mt19937& rng, 
             const float* cp = fp + c * d;
             float cs = csq[c];
             int64_t next = 0;
+            // 變數不可命名為 far：MSVC 會先含入 windows.h，far 是空白巨集，編不過。
             float farDist = -2.f;
             for (int64_t i = 0; i < n; ++i) {
                 if (dist[i] < 0) continue;

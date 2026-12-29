@@ -295,6 +295,12 @@ public sealed class VzModelRuntimeConfig
     /// <summary>整圖綜合判定樹。</summary>
     public FilterRuleNode? ComprehensiveDecision { get; set; }
 
+    /// <summary>格式版本 1 分割判定方式。預設類別機率門檻，維持舊行為。</summary>
+    public VzAiStudio.Runtime.VzLabelDecisionMode LabelDecisionMode { get; set; } = VzAiStudio.Runtime.VzLabelDecisionMode.ClassProbabilityThreshold;
+
+    /// <summary>是否保留原生 JSON。預設 true。</summary>
+    public bool KeepRawNativeJson { get; set; } = true;
+
     /// <summary>
     /// 以下欄位若出現在 JSON 且與 manifest 不一致，載入或更新時會視為企圖修改唯讀結構。
     /// 正常產線參數檔不應填寫這些欄位。
@@ -334,6 +340,8 @@ public sealed class VzModelRuntimeConfig
         CropLargestComponentOnly = CropLargestComponentOnly,
         RegionFilter = RegionFilter?.Clone(),
         ComprehensiveDecision = ComprehensiveDecision?.Clone(),
+        LabelDecisionMode = LabelDecisionMode,
+        KeepRawNativeJson = KeepRawNativeJson,
         Backbone = Backbone,
         InputChannels = InputChannels,
         ClassCount = ClassCount,

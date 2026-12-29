@@ -7,6 +7,21 @@ using Newtonsoft.Json.Serialization;
 
 namespace VzAiStudio.Runtime
 {
+    /// <summary>
+    /// 分割像素判定方式。
+    /// ArgMax：先取機率最高的類別，最高者若是背景或未達像素門檻則視為背景。格式版本 2 預設。
+    /// ClassProbabilityThreshold：前景類別只要自身機率達到門檻就算該類，不必贏過背景。格式版本 1 預設。
+    /// 例如前景最高 0.41、背景 0.63 時，ArgMax 找不到個體，類別機率門檻在門檻 ≤ 0.41 時仍會出框。
+    /// </summary>
+    [JsonConverter(typeof(StringEnumConverter))]
+    public enum VzLabelDecisionMode
+    {
+        /// <summary>argmax：每個像素取機率最高的類別，再套像素／分數門檻。</summary>
+        ArgMax = 0,
+        /// <summary>類別機率門檻：前景類別機率達到門檻即成立。</summary>
+        ClassProbabilityThreshold = 1
+    }
+
     /// <summary>推論裝置選擇模式。</summary>
     [JsonConverter(typeof(StringEnumConverter))]
     public enum VzDeviceMode
@@ -206,6 +221,17 @@ namespace VzAiStudio.Runtime
         /// <summary>最小缺陷面積（像素，預設 1）。</summary>
         public int MinDefectArea { get; set; } = 1;
 
+        /// <summary>
+        /// 格式版本 1 的分割判定方式。預設 <see cref="VzLabelDecisionMode.ClassProbabilityThreshold"/>，維持舊版只看類別機率門檻的行為。
+        /// 版本 2 請改各階段 <see cref="Pipeline.VzFlowStageConfig.LabelDecisionMode"/>。
+        /// </summary>
+        public VzLabelDecisionMode LabelDecisionMode { get; set; } = VzLabelDecisionMode.ClassProbabilityThreshold;
+
+        /// <summary>
+        /// 是否在結果中保留各階段原生 JSON。預設 true。產線若要省記憶體可設 false，此時 <see cref="VzInspectionResult.RawNativeJson"/> 為空字串。
+        /// </summary>
+        public bool KeepRawNativeJson { get; set; } = true;
+
         /// <summary>若在 runtime_config.json 中出現且與 manifest 不符，將拒絕載入以保護唯讀結構。</summary>
         public string? Backbone { get; set; }
         public int? InputChannels { get; set; }
@@ -256,6 +282,8 @@ namespace VzAiStudio.Runtime
             CropLargestComponentOnly = CropLargestComponentOnly,
             ScoreThreshold = ScoreThreshold,
             MinDefectArea = MinDefectArea,
+            LabelDecisionMode = LabelDecisionMode,
+            KeepRawNativeJson = KeepRawNativeJson,
             Backbone = Backbone,
             InputChannels = InputChannels,
             ClassCount = ClassCount,
@@ -305,7 +333,10 @@ namespace VzAiStudio.Runtime
         /// <summary>產生此缺陷的階段識別碼。</summary>
         public string StageId { get; set; } = "";
 
-        /// <summary>分數（0～1；分割為區域平均機率）。</summary>
+        /// <summary>
+        /// 分數（0～1）。分割區域的定義是該區域前景像素的平均機率，與 <see cref="MeanProbability"/> 相同。
+        /// 版本 1 與版本 2 都填這個值；舊版版本 1 曾漏填而一直是 0。
+        /// </summary>
         public double Score { get; set; }
 
         /// <summary>面積（原圖像素數），同 <see cref="AreaPixels"/>。</summary>
@@ -350,6 +381,10 @@ namespace VzAiStudio.Runtime
         public string DeviceStatusMessage { get; set; } = "";
         public List<VzDefectRegion> Defects { get; set; } = new List<VzDefectRegion>();
         public List<VzStageTiming> StageTimings { get; set; } = new List<VzStageTiming>();
+        /// <summary>
+        /// 原生引擎回傳的 JSON。版本 1 是該次推論的原文；版本 2 是依階段名稱區分的物件，值為該階段各視圖的原生 JSON 陣列。
+        /// <see cref="VzRuntimeConfig.KeepRawNativeJson"/> 或 <see cref="VzRunOptions.KeepRawNativeJson"/> 為 false 時為空字串。
+        /// </summary>
         public string RawNativeJson { get; set; } = "";
 
         /// <summary>綜合判定輸出的類別名稱（可為自訂名稱）；沒有規則時同 <see cref="Decision"/>。</summary>

@@ -145,6 +145,20 @@ public sealed partial class MainViewModel
 
     public void SetFlowNodeRole(string nodeId, FlowNodeRole? role) => ApplyFlowResult(_flowEditor.SetNodeRole(nodeId, role));
 
+    public void SetFlowNodeLabelDecisionMode(string nodeId, VzAiStudio.Core.Training.SegmentationLabelDecisionMode? mode)
+    {
+        ApplyFlowResult(_flowEditor.SetNodeLabelDecisionMode(nodeId, mode));
+        if (_session.ActiveProject is { } project)
+        {
+            // 立刻寫檔，避免 LoadThresholdsOrDefault 讀到尚未落盤的舊流程。
+            _session.Flows.Save(project.RootPath, project.Flow);
+            var infer = _session.Training.LoadThresholdsOrDefault(project.RootPath, nodeId);
+            if (mode.HasValue)
+                infer.LabelDecisionMode = mode.Value;
+            _session.Training.SaveThresholds(project.RootPath, nodeId, infer);
+        }
+    }
+
     public void SetFlowNodeImageScope(string nodeId, VzAiStudio.Core.Flow.FlowNodeImageScope? scope) => ApplyFlowResult(_flowEditor.SetNodeImageScope(nodeId, scope));
 
     /// <summary>公開資料匯入後同步流程範圍與圖庫。</summary>

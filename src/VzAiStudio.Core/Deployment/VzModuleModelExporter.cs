@@ -1,4 +1,5 @@
 using VzAiStudio.Core.Detection;
+using VzAiStudio.Core.Flow;
 using VzAiStudio.Core.Format;
 using VzAiStudio.Core.Models;
 using VzAiStudio.Core.Services;
@@ -101,7 +102,10 @@ public static class VzModuleModelExporter
                 DeviceMode = VzDeviceMode.Auto,
                 InputWidth = inputW,
                 InputHeight = inputH,
-                EnableRotationDeskew = false
+                EnableRotationDeskew = false,
+                // 版本 1 預設維持類別機率門檻；若流程節點或推理參數指定了判定方式則寫入。
+                LabelDecisionMode = ResolveV1LabelMode(project, node),
+                KeepRawNativeJson = true
             },
             Weights = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
             {
@@ -127,4 +131,20 @@ public static class VzModuleModelExporter
         "unsuper-segment" => (VzPipelineStageKind.UnsupervisedSegmentation, StudioFormat.UnsuperSegWeightsFileName, "Simple"),
         _ => throw new VzModelException($"不支援的模組類型：{typeId}")
     };
+
+    /// <summary>版本 1 匯出時決定分割判定方式。未指定時維持類別機率門檻。</summary>
+    private static VzAiStudio.Runtime.VzLabelDecisionMode ResolveV1LabelMode(OpenProjectState project, FlowNodeRecord node)
+    {
+        if (node.LabelDecisionMode == SegmentationLabelDecisionMode.ArgMax)
+            return VzAiStudio.Runtime.VzLabelDecisionMode.ArgMax;
+        if (node.LabelDecisionMode == SegmentationLabelDecisionMode.ClassProbabilityThreshold)
+            return VzAiStudio.Runtime.VzLabelDecisionMode.ClassProbabilityThreshold;
+        if (string.Equals(node.TypeId, "segment", StringComparison.OrdinalIgnoreCase))
+        {
+            var infer = new SegmentationTrainingService().LoadThresholdsOrDefault(project.RootPath, node.Id);
+            if (infer.LabelDecisionMode == SegmentationLabelDecisionMode.ArgMax)
+                return VzAiStudio.Runtime.VzLabelDecisionMode.ArgMax;
+        }
+        return VzAiStudio.Runtime.VzLabelDecisionMode.ClassProbabilityThreshold;
+    }
 }

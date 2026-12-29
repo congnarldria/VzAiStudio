@@ -86,5 +86,10 @@ namespace VzAiStudio.Runtime
         public bool ReturnMasks { get; set; }
         /// <summary>在階段與視圖之間檢查；取消時擲出 <see cref="OperationCanceledException"/>。</summary>
         public CancellationToken CancellationToken { get; set; }
+        /// <summary>
+        /// 是否保留各階段原生 JSON，預設 true。false 時結果的 RawNativeJson 為空字串，可省記憶體。
+        /// 若 runtime_config.json 的 keepRawNativeJson 也是 false，同樣不保留。
+        /// </summary>
+        public bool KeepRawNativeJson { get; set; } = true;
     }
 }

@@ -354,6 +354,9 @@ public static class VzFlowModelExporter
                 var svc = new SegmentationTrainingService();
                 var meta = svc.TryLoadMeta(root, id) ?? throw new VzModelException($"「{node.DisplayName}」缺少模型中繼資料 {StudioFormat.ModelMetaFileName}。");
                 var infer = svc.LoadThresholdsOrDefault(root, id);
+                // 流程節點若指定了判定方式，匯出時覆寫推理參數，讓工作站與 SDK 用同一套規則。
+                if (node.LabelDecisionMode.HasValue)
+                    infer.LabelDecisionMode = node.LabelDecisionMode.Value;
                 infer.Clamp();
                 json = SegmentationTrainingService.BuildInferJson(meta, "", infer, ExportDevice);
                 f.InferMode = infer.InferMode.ToString();
@@ -367,6 +370,9 @@ public static class VzFlowModelExporter
                 plan.Config.EnableFp16 |= infer.UseFp16;
                 cfg.BatchSize = infer.BatchSize > 1 ? infer.BatchSize : 8;
                 cfg.PixelThreshold = infer.PixelThreshold; cfg.RegionThreshold = infer.RegionThreshold; cfg.MinArea = infer.MinArea;
+                cfg.LabelDecisionMode = infer.LabelDecisionMode == SegmentationLabelDecisionMode.ClassProbabilityThreshold
+                    ? Rt.VzLabelDecisionMode.ClassProbabilityThreshold
+                    : Rt.VzLabelDecisionMode.ArgMax;
                 cfg.Advanced = Block(infer);
                 Classes(new SegmentationService().PeekOrDefault(root, id).Palette.Classes.Where(c => c.Id > 0).Select(c => ((int)c.Id, c.Name)));
                 break;
