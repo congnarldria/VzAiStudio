@@ -140,6 +140,23 @@ public partial class SegmentationWorkspaceView : UserControl
     /// <summary>離開工作區前，把目前畫布的標注寫回（與切換圖像時的自動保存行為一致）。</summary>
     public void FlushPendingAnnotation() => _vm.FlushPendingAnnotation();
 
+    /// <summary>畫布正在畫筆劃或平移時，主視窗不應以方向鍵切換圖庫。</summary>
+    public bool IsCanvasStrokeInProgress => Canvas.IsStrokeInProgress;
+
+    /// <summary>依專案影像識別碼切換標注畫布。切換前會先寫回目前標注。</summary>
+    public bool TrySelectImageByProjectId(string imageId)
+    {
+        if (string.IsNullOrWhiteSpace(imageId))
+            return false;
+        var item = _vm.Images.FirstOrDefault(i => string.Equals(i.ImageId, imageId, StringComparison.OrdinalIgnoreCase));
+        if (item is null)
+            return false;
+        if (ReferenceEquals(_vm.SelectedImage, item))
+            return true;
+        _vm.SelectedImage = item;
+        return true;
+    }
+
     /// <summary>是否還有尚未寫入的標注或訓練／推理參數。</summary>
     public bool HasUnsavedChanges => _vm.HasUnsavedAnnotation || (_trainingVm?.ParametersDirty ?? false);
 

@@ -28,6 +28,12 @@ public sealed class StudioPreferencesDocument
     /// </summary>
     public int SegmentationBrushSize { get; set; } = Segmentation.BrushSizePresets.DefaultSize;
 
+    /// <summary>圖庫檢視模式：「詳細」或「小圖」。舊設定檔沒有此欄位時維持詳細模式。</summary>
+    public string GalleryViewMode { get; set; } = VzAiStudio.Core.Gallery.GalleryViewSettings.CompactMode;
+
+    /// <summary>小圖模式縮圖解碼寬度。允許 96、128、160、192。</summary>
+    public int GalleryThumbnailDecodeWidth { get; set; } = 128;
+
     public void Clamp()
     {
         if (string.IsNullOrWhiteSpace(ThemeName))
@@ -38,6 +44,8 @@ public sealed class StudioPreferencesDocument
         DefaultProjectFolder ??= "";
         AnnotationFillOpacity = Segmentation.AnnotationOverlayComposer.ClampOpacity(AnnotationFillOpacity);
         SegmentationBrushSize = Segmentation.BrushSizePresets.ResolveRemembered(SegmentationBrushSize);
+        GalleryViewMode = VzAiStudio.Core.Gallery.GalleryViewSettings.NormalizeMode(GalleryViewMode);
+        GalleryThumbnailDecodeWidth = VzAiStudio.Core.Gallery.GalleryViewSettings.NormalizeDecodeWidth(GalleryThumbnailDecodeWidth);
     }
 }
 

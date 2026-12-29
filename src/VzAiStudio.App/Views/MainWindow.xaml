@@ -42,6 +42,8 @@
         <KeyBinding Modifiers="Control" Key="Subtract" Command="{Binding ZoomOutCommand}" />
         <KeyBinding Key="PageUp" Command="{Binding PreviousImageCommand}" />
         <KeyBinding Key="PageDown" Command="{Binding NextImageCommand}" />
+        <KeyBinding Key="Home" Command="{Binding FirstImageCommand}" />
+        <KeyBinding Key="End" Command="{Binding LastImageCommand}" />
     </Window.InputBindings>
 
     <Grid>
@@ -531,13 +533,18 @@
                         </DockPanel>
                     </Border>
 
-                    <!-- 圖庫進階控制列（第 3 階段：篩選、排序、Tag、重置） -->
+                    <!-- 圖庫進階控制列：搜尋 ID、篩選、排序、全選、檢視模式與縮圖大小 -->
                     <Border Grid.Row="1"
                             Background="{StaticResource BgElevatedBrush}"
                             BorderBrush="{StaticResource BorderSubtleBrush}"
                             BorderThickness="0,0,0,1"
                             Padding="8,5">
                         <StackPanel>
+                            <DockPanel Margin="0,0,0,4">
+                                <TextBox Text="{Binding GallerySearchText, UpdateSourceTrigger=PropertyChanged}"
+                                         ToolTip="搜尋 ID、檔名或備註。輸入 2 會找出顯示序號或檔名含 2 的影像。"
+                                         VerticalAlignment="Center" />
+                            </DockPanel>
                             <DockPanel>
                                 <Button DockPanel.Dock="Left" Content="篩選" Margin="0,0,4,0" Style="{StaticResource SubtleButtonStyle}"
                                         Command="{Binding OpenGalleryFilterCommand}" />
@@ -554,6 +561,40 @@
                                           SelectedValuePath="Field"
                                           SelectedValue="{Binding SelectedSortField, Mode=TwoWay}"
                                           ToolTip="排序欄位。檔名採自然排序：img2 會排在 img10 前面。" />
+                            </DockPanel>
+                            <DockPanel Margin="0,4,0,0">
+                                <CheckBox DockPanel.Dock="Left"
+                                          Content="全選"
+                                          IsChecked="{Binding GallerySelectAll, Mode=TwoWay}"
+                                          VerticalAlignment="Center"
+                                          Margin="0,0,8,0"
+                                          ToolTip="選取目前篩選結果中的全部影像（Ctrl+A）" />
+                                <TextBlock DockPanel.Dock="Left"
+                                           Text="{Binding GalleryIndexText}"
+                                           FontFamily="Consolas"
+                                           FontSize="11.5"
+                                           VerticalAlignment="Center"
+                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                           ToolTip="目前索引／總數" />
+                                <Button DockPanel.Dock="Right"
+                                        Content="{Binding GalleryViewModeToggleText}"
+                                        Style="{StaticResource SubtleButtonStyle}"
+                                        Command="{Binding ToggleGalleryViewModeCommand}"
+                                        ToolTip="切換小圖／詳細檢視。狀態會記入偏好設定。" />
+                                <ComboBox DockPanel.Dock="Right"
+                                          Width="64"
+                                          Margin="0,0,4,0"
+                                          ItemsSource="{Binding ThumbnailSizeOptions}"
+                                          DisplayMemberPath="Label"
+                                          SelectedValuePath="DecodeWidth"
+                                          SelectedValue="{Binding GalleryThumbnailDecodeWidth, Mode=TwoWay}"
+                                          ToolTip="小圖縮圖大小" />
+                                <Button DockPanel.Dock="Right"
+                                        Content="清快取"
+                                        Margin="0,0,4,0"
+                                        Style="{StaticResource SubtleButtonStyle}"
+                                        Command="{Binding ClearThumbnailCacheCommand}"
+                                        ToolTip="清除縮圖磁碟快取，不會刪除原圖或標注。" />
                             </DockPanel>
                             <TextBlock Text="{Binding GalleryFilterSummary}"
                                        Foreground="{StaticResource TextMutedBrush}"
@@ -577,8 +618,17 @@
                                  VirtualizingPanel.IsVirtualizingWhenGrouping="True"
                                  VirtualizingPanel.VirtualizationMode="Recycling"
                                  VirtualizingPanel.ScrollUnit="Pixel"
+                                 VirtualizingPanel.CacheLength="4"
+                                 VirtualizingPanel.CacheLengthUnit="Item"
                                  ScrollViewer.CanContentScroll="True"
+                                 Loaded="OnGalleryListLoaded"
+                                 ScrollViewer.ScrollChanged="OnGalleryScrollChanged"
                                  Padding="6">
+                            <ListBox.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <VirtualizingStackPanel Orientation="Vertical" />
+                                </ItemsPanelTemplate>
+                            </ListBox.ItemsPanel>
                             <ListBox.ContextMenu>
                                 <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
                                     <MenuItem Header="設定／管理圖像 Tag" Command="{Binding OpenTagManagerCommand}" />
@@ -653,6 +703,63 @@
                             <ListBox.ItemTemplate>
                                 <DataTemplate>
                                     <Grid>
+                                    <!-- 小圖模式：單欄縮圖，左上 ID、左下序號、狀態角標 -->
+                                    <Grid Visibility="{Binding DataContext.IsCompactGallery, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}">
+                                        <Border Background="{StaticResource BgDeepBrush}"
+                                                BorderBrush="{StaticResource BorderSubtleBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="3"
+                                                ClipToBounds="True"
+                                                Height="{Binding DataContext.CompactThumbHeight, RelativeSource={RelativeSource AncestorType=Window}}">
+                                            <Grid>
+                                                <Image Source="{Binding Thumbnail}"
+                                                       Stretch="Uniform"
+                                                       RenderOptions.BitmapScalingMode="LowQuality" />
+                                                <TextBlock Text="載入中"
+                                                           FontSize="10"
+                                                           Foreground="{StaticResource TextMutedBrush}"
+                                                           HorizontalAlignment="Center"
+                                                           VerticalAlignment="Center"
+                                                           Visibility="{Binding IsThumbnailLoading, Converter={StaticResource BoolToVis}}" />
+                                                <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="4,4,0,0"
+                                                        CornerRadius="3" Padding="5,1" Background="#CCDC2626">
+                                                    <Border.Style>
+                                                        <Style TargetType="Border">
+                                                            <Setter Property="Background" Value="#CC2563EB" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IdBadgeIsAlert}" Value="True">
+                                                                    <Setter Property="Background" Value="#CCDC2626" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Border.Style>
+                                                    <TextBlock Text="{Binding DisplayId}" FontSize="10" FontWeight="SemiBold" Foreground="White" FontFamily="Consolas" />
+                                                </Border>
+                                                <TextBlock Text="{Binding Id}"
+                                                           FontSize="10"
+                                                           FontFamily="Consolas"
+                                                           Foreground="White"
+                                                           Margin="5,0,0,3"
+                                                           HorizontalAlignment="Left"
+                                                           VerticalAlignment="Bottom" />
+                                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,4,3">
+                                                    <Border Background="#CC111827" CornerRadius="2" Padding="4,0" Margin="2,0,0,0"
+                                                            Visibility="{Binding HasAnnotation, Converter={StaticResource BoolToVis}}">
+                                                        <TextBlock Text="已標註" FontSize="9.5" Foreground="#FFFCA5A5" />
+                                                    </Border>
+                                                    <Border Background="#CC111827" CornerRadius="2" Padding="4,0" Margin="2,0,0,0">
+                                                        <TextBlock Text="{Binding StatusText}" FontSize="9.5" Foreground="White" />
+                                                    </Border>
+                                                    <Border Background="#CC111827" CornerRadius="2" Padding="4,0" Margin="2,0,0,0"
+                                                            Visibility="{Binding HasSplitLabel, Converter={StaticResource BoolToVis}}">
+                                                        <TextBlock Text="{Binding SplitLabel}" FontSize="9.5" Foreground="#FF93C5FD" />
+                                                    </Border>
+                                                </StackPanel>
+                                            </Grid>
+                                        </Border>
+                                    </Grid>
+                                    <!-- 詳細模式：保留原本縮圖加檔名、解析度與 Tag -->
+                                    <Grid Visibility="{Binding DataContext.IsCompactGallery, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVisInv}}">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="76" />
                                             <ColumnDefinition Width="*" />
@@ -731,6 +838,7 @@
                                                        Foreground="{StaticResource TextMutedBrush}"
                                                        Visibility="{Binding HasExtraTags, Converter={StaticResource BoolToVis}}" />
                                         </StackPanel>
+                                    </Grid>
                                     </Grid>
                                 </DataTemplate>
                             </ListBox.ItemTemplate>
