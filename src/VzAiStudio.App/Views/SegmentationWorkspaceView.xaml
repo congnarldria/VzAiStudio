@@ -365,6 +365,14 @@
                                     <Slider Width="80" Minimum="1" Maximum="512" Value="{Binding BrushSize}" VerticalAlignment="Center" ToolTip="拖曳調整畫筆大小（A 放大／D 縮小）" />
                                 </StackPanel>
     
+                                <!-- SAM 智能標注 -->
+                                <StackPanel x:Name="PropSamPanel" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
+                                    <Button Content="接受草稿" Style="{StaticResource SegPropButtonStyle}" Command="{Binding AcceptSamCommand}" ToolTip="把 SAM 草稿寫入目前類別，顏色沿用專案標註色。寫入後仍可用筆刷微調。" />
+                                    <Button Content="扣除" Style="{StaticResource SegPropButtonStyle}" Command="{Binding SubtractSamCommand}" ToolTip="從目前類別扣除 SAM 草稿範圍（Shift＋Enter）" />
+                                    <Button Content="捨棄草稿" Style="{StaticResource SegPropButtonStyle}" Command="{Binding DiscardSamCommand}" ToolTip="捨棄 SAM 提示與草稿，不改動正式標注（Esc）" />
+                                    <TextBlock Text="{Binding SamDeviceStatus}" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11" Margin="6,0,0,0" TextTrimming="CharacterEllipsis" MaxWidth="420" />
+                                </StackPanel>
+
                                 <!-- 貼邊框選／貼邊點選 -->
                                 <StackPanel x:Name="PropEdgePanel" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
                                     <TextBlock Text="靈敏度" VerticalAlignment="Center" Margin="0,0,4,0" ToolTip="半自動貼邊標注的靈敏度／容差 0～100，數值越大越容易納入與背景差異較小的像素。調整後會即時重算貼邊預覽。" />
@@ -569,6 +577,23 @@
                                 <Path Style="{StaticResource SegIconPath}" Data="M9,1 V5 M9,13 V17 M1,9 H5 M13,9 H17" />
                             </Grid>
                         </Button>
+                        <Button x:Name="ToolSamButton" Style="{StaticResource SegIconToolButtonStyle}" Command="{Binding ToolCommand}" CommandParameter="Sam"
+                                IsEnabled="{Binding CanUseSam}"
+                                ToolTip="{Binding SamButtonToolTip}">
+                            <Grid Width="18" Height="18">
+                                <Path Style="{StaticResource SegIconPath}" Data="M3,13 C4,7 8,4 13,6 C16,8 15,13 11,15 C7,16 3,15 3,13 Z" />
+                                <Path Style="{StaticResource SegIconPath}" Data="M9,2 V5 M7.5,3.5 H10.5" />
+                            </Grid>
+                        </Button>
+                        <TextBlock x:Name="SamUnavailableReasonText"
+                                   Text="{Binding SamUnavailableReason}"
+                                   TextWrapping="Wrap"
+                                   FontSize="10"
+                                   Width="92"
+                                   Margin="2,2,2,4"
+                                   Foreground="{StaticResource StatusNgBrush}"
+                                   Visibility="{Binding HasSamUnavailableReason, Converter={StaticResource BoolToVis}}"
+                                   ToolTip="{Binding SamUnavailableReason}" />
 
                         <Border x:Name="ToolGroupSeparator4" Height="1" Width="26" Background="{StaticResource BorderStrongBrush}" Margin="0,5" />
 

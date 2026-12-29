@@ -102,6 +102,7 @@ public partial class SegmentationWorkspaceView : UserControl
                 SegmentationCanvasToolKind.Pan => SegmentationCanvasTool.Pan,
                 SegmentationCanvasToolKind.EdgeSnapBox => SegmentationCanvasTool.EdgeSnapBox,
                 SegmentationCanvasToolKind.EdgeSnapPoint => SegmentationCanvasTool.EdgeSnapPoint,
+                SegmentationCanvasToolKind.Sam => SegmentationCanvasTool.Sam,
                 _ => SegmentationCanvasTool.CircleBrush
             };
             // 選了任何繪圖工具，就離開腐蝕膨脹屬性面板。
@@ -112,6 +113,8 @@ public partial class SegmentationWorkspaceView : UserControl
         Canvas.DocumentEdited += () => _vm.NotifyCanvasEdited();
         Canvas.EdgeSnapBoxSelected += rect => _vm.PreviewEdgeSnapBox(rect);
         Canvas.EdgeSnapPointClicked += pt => _vm.PreviewEdgeSnapPoint(pt.X, pt.Y);
+        Canvas.SamPointClicked += async (pt, positive) => await _vm.HandleSamPointAsync(pt.X, pt.Y, positive);
+        Canvas.SamBoxSelected += async rect => await _vm.HandleSamBoxAsync(rect);
         Canvas.StatusHint += hint => _vm.StatusText = hint;
         Canvas.ZoomChanged += zoom => _vm.UpdateZoom(zoom);
         Canvas.HoverPixelChanged += (pt, r, g, b, isGray) => _vm.UpdateHoverPixel(pt, r, g, b, isGray);
@@ -125,6 +128,9 @@ public partial class SegmentationWorkspaceView : UserControl
             _initialized = true;
             // 事件都接好之後才載入第一張圖，確保需要詢問時會跳出三選一對話框。
             _vm.LoadInitialImage();
+            _vm.RefreshSamAvailability();
+            if (!_vm.SamReady)
+                _vm.StatusText = _vm.SamUnavailableReason;
             RefreshCanvas();
             // 開啟時預設工具為「平移／檢視」，要畫時再選筆刷，避免誤點畫出缺陷點；預設圖層為「缺陷標注」。
             Canvas.Tool = SegmentationCanvasTool.Pan;
@@ -190,7 +196,7 @@ public partial class SegmentationWorkspaceView : UserControl
     private void OnHelpClick(object sender, RoutedEventArgs e)
     {
         // 點擊「?」時把操作說明顯示在狀態列；滑鼠移上則由 ToolTip 顯示。
-        _vm.StatusText = "操作提示：A 放大／D 縮小畫筆，Ctrl+Z 復原，Ctrl+Y 重做，Enter 完成多邊形或套用貼邊，Esc 取消預覽。" + _vm.SmartHint;
+        _vm.StatusText = "操作提示：A 放大／D 縮小畫筆，Ctrl+Z 復原，Ctrl+Y 重做，Enter 完成多邊形或套用貼邊／SAM 草稿，Esc 取消預覽。" + _vm.SmartHint + " " + _vm.SamHint;
     }
 
     /// <summary>把目前選取的圖層與繪圖工具按鈕換成醒目的選取樣式，其餘按鈕恢復一般樣式，並更新單行動態屬性列。</summary>
@@ -221,7 +227,8 @@ public partial class SegmentationWorkspaceView : UserControl
             (ToolEraserButton, SegmentationCanvasTool.Eraser),
             (ToolPanButton, SegmentationCanvasTool.Pan),
             (ToolEdgeSnapBoxButton, SegmentationCanvasTool.EdgeSnapBox),
-            (ToolEdgeSnapPointButton, SegmentationCanvasTool.EdgeSnapPoint)
+            (ToolEdgeSnapPointButton, SegmentationCanvasTool.EdgeSnapPoint),
+            (ToolSamButton, SegmentationCanvasTool.Sam)
         ];
         foreach (var (button, tool) in tools)
             button.Style = !_morphPanelOpen && Canvas.Tool == tool ? iconActive : iconNormal;
@@ -239,6 +246,7 @@ public partial class SegmentationWorkspaceView : UserControl
             or SegmentationCanvasTool.PencilFill;
         bool smart = tool is SegmentationCanvasTool.SmartForeground or SegmentationCanvasTool.SmartBackground;
         bool edge = tool is SegmentationCanvasTool.EdgeSnapBox or SegmentationCanvasTool.EdgeSnapPoint;
+        bool sam = tool is SegmentationCanvasTool.Sam;
         bool hint = tool is SegmentationCanvasTool.Pan or SegmentationCanvasTool.PenFill or SegmentationCanvasTool.TwoPointCircle;
 
         PropBrushPanel.Visibility = !_morphPanelOpen && brush ? Visibility.Visible : Visibility.Collapsed;
@@ -246,6 +254,7 @@ public partial class SegmentationWorkspaceView : UserControl
         PropEraserPanel.Visibility = !_morphPanelOpen && tool == SegmentationCanvasTool.Eraser ? Visibility.Visible : Visibility.Collapsed;
         PropSmartPanel.Visibility = !_morphPanelOpen && smart ? Visibility.Visible : Visibility.Collapsed;
         PropEdgePanel.Visibility = !_morphPanelOpen && edge ? Visibility.Visible : Visibility.Collapsed;
+        PropSamPanel.Visibility = !_morphPanelOpen && sam ? Visibility.Visible : Visibility.Collapsed;
         PropHintPanel.Visibility = !_morphPanelOpen && hint ? Visibility.Visible : Visibility.Collapsed;
         PropMorphPanel.Visibility = _morphPanelOpen ? Visibility.Visible : Visibility.Collapsed;
 
@@ -456,7 +465,15 @@ public partial class SegmentationWorkspaceView : UserControl
         if (key == Key.Enter && Keyboard.FocusedElement is not TextBox)
         {
             // 有貼邊預覽時，Enter 代表「套用貼邊」；否則維持原本完成多邊形的行為。
-            if (_vm.HasEdgeSnapPreview)
+            if (_vm.HasSamPreview)
+            {
+                if (Keyboard.Modifiers == ModifierKeys.Shift)
+                    _vm.SubtractSamCommand.Execute(null);
+                else
+                    _vm.AcceptSamCommand.Execute(null);
+                Canvas.CancelPreview();
+            }
+            else if (_vm.HasEdgeSnapPreview)
             {
                 _vm.ApplyEdgeSnap();
                 Canvas.CancelPreview();
@@ -472,7 +489,9 @@ public partial class SegmentationWorkspaceView : UserControl
 
         if (key == Key.Escape)
         {
-            // Esc 同時清除多邊形預覽與貼邊預覽；貼邊預覽取消時不改動正式標注。
+            // Esc 同時清除多邊形預覽、貼邊預覽與 SAM 草稿；取消時不改動正式標注。
+            if (_vm.HasSamPreview || _vm.HasSamPrompt)
+                _vm.DiscardSamCommand.Execute(null);
             _vm.CancelEdgeSnap();
             Canvas.CancelPreview();
             e.Handled = true;

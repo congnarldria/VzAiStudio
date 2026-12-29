@@ -1,6 +1,7 @@
 <Window x:Class="VzAiStudio.App.Views.SegmentationWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:VzAiStudio.App.Controls"
         Title="分割標注工作區"
         Width="1480"
         Height="900"
@@ -9,4 +10,9 @@
         WindowStartupLocation="CenterOwner"
         Background="{StaticResource BgDeepBrush}"
         Foreground="{StaticResource TextPrimaryBrush}">
+    <!-- 獨立視窗沒有主視窗底部進度列；SAM encoder 等長作業仍要看得到步驟文字與停止鈕。 -->
+    <DockPanel>
+        <controls:LongOperationProgressPanel DockPanel.Dock="Bottom" />
+        <ContentControl x:Name="WorkspaceHost" />
+    </DockPanel>
 </Window>

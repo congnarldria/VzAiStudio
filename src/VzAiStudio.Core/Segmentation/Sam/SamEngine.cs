@@ -138,6 +138,8 @@ public sealed class SamEngine : IDisposable
             var geometry = SamGeometry.For(Spec, image.Width, image.Height);
             var input = Preprocess(image, geometry, Spec.PadColor);
             ct.ThrowIfCancellationRequested();
+            if (Spec.EncoderExpectsNormalized)
+                NormalizeInPlace(input, Spec);
             var features = _backend.Encode(input, ct);
             ct.ThrowIfCancellationRequested();
             var embedding = new SamEmbedding { Geometry = geometry, Features = features, EncodeMilliseconds = watch.Elapsed.TotalMilliseconds };
@@ -235,6 +237,25 @@ public sealed class SamEngine : IDisposable
             }
         });
         return dst;
+    }
+
+    /// <summary>把 0～255 的 NCHW 張量改成 (x-mean)/std。補邊若已填 mean，正規化後會變成 0。</summary>
+    public static void NormalizeInPlace(float[] nchw, SamModelSpec spec)
+    {
+        ArgumentNullException.ThrowIfNull(nchw);
+        ArgumentNullException.ThrowIfNull(spec);
+        int plane = spec.InputSize * spec.InputSize;
+        if (nchw.Length < plane * 3)
+            throw new SamException("SAM 前處理張量尺寸不足，無法正規化。");
+        var mean = spec.PixelMean;
+        var std = spec.PixelStd;
+        for (int c = 0; c < 3; c++)
+        {
+            float m = mean[c], s = std[c] == 0 ? 1f : std[c];
+            int offset = c * plane;
+            for (int i = 0; i < plane; i++)
+                nchw[offset + i] = (nchw[offset + i] - m) / s;
+        }
     }
 
     private static (int Start, float[] Weights)[] Taps(int from, int to)

@@ -816,8 +816,18 @@ public sealed partial class SegmentationViewModel : ViewModelBase
         SaveOkAndNextCommand = new RelayCommand(() => SaveCurrent(jumpNext: true, asOk: true));
         SaveTestResultCommand = new RelayCommand(SaveTestResult);
         BindAiPreLabelCommands();
+        BindSamCommands();
         OpenTrainingCommand = new RelayCommand(() => RequestOpenTraining?.Invoke());
-        UndoCommand = new RelayCommand(() => { if (_editor.Undo()) { StatusText = "已復原。"; RequestRefresh?.Invoke(); } });
+        UndoCommand = new RelayCommand(() =>
+        {
+            if (_editor.HasSamPreview || !_editor.SamPrompts.IsEmpty)
+            {
+                _ = UndoSamPromptAsync();
+                return;
+            }
+
+            if (_editor.Undo()) { StatusText = "已復原。"; RequestRefresh?.Invoke(); }
+        });
         RedoCommand = new RelayCommand(() => { if (_editor.Redo()) { StatusText = "已重做。"; RequestRefresh?.Invoke(); } });
         InvertCommand = new RelayCommand(() => { _editor.Invert(); StatusText = "已反選目前圖層。"; RequestRefresh?.Invoke(); });
         MorphologyCommand = new RelayCommand(ApplyMorphology);
@@ -1864,7 +1874,8 @@ public enum SegmentationCanvasToolKind
     Eraser,
     Pan,
     EdgeSnapBox,
-    EdgeSnapPoint
+    EdgeSnapPoint,
+    Sam
 }
 
 public sealed class SegmentationImageItem

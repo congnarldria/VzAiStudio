@@ -43,6 +43,7 @@ public class SegmentationEmbeddedWorkspaceTests
                      "ToolCircleBrushButton", "ToolSquareBrushButton", "ToolLineBrushButton", "ToolSquareLineBrushButton",
                      "ToolPenFillButton", "ToolPencilFillButton", "ToolTwoPointCircleButton", "ToolMagicWandButton",
                      "ToolSmartForegroundButton", "ToolSmartBackgroundButton", "ToolEdgeSnapBoxButton", "ToolEdgeSnapPointButton",
+                     "ToolSamButton",
                      "ToolEraserButton", "ToolPanButton", "MorphPanelButton",
                      "UndoIconButton", "RedoIconButton", "InvertIconButton", "FitIconButton", "SaveIconButton",
                      "SaveNextIconButton", "OkNextIconButton", "SaveTestIconButton", "HelpIconButton"
@@ -56,7 +57,7 @@ public class SegmentationEmbeddedWorkspaceTests
         Assert.Contains("ToolTipService.InitialShowDelay\" Value=\"150\"", view);
         Assert.Contains("ToolTipService.ShowDuration\" Value=\"8000\"", view);
         Assert.DoesNotContain("Text=\"{Binding SmartHint}\" TextWrapping=\"Wrap\" Foreground", view);
-        foreach (var panel in new[] { "PropBrushPanel", "PropMagicPanel", "PropEraserPanel", "PropSmartPanel", "PropEdgePanel", "PropMorphPanel", "PropHintPanel" })
+        foreach (var panel in new[] { "PropBrushPanel", "PropMagicPanel", "PropEraserPanel", "PropSmartPanel", "PropSamPanel", "PropEdgePanel", "PropMorphPanel", "PropHintPanel" })
             Assert.Contains($"x:Name=\"{panel}\"", view);
     }
 

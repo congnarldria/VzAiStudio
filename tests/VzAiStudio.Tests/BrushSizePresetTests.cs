@@ -54,6 +54,7 @@ public sealed class BrushSizePresetTests
             "ToolGroupSeparator1", "ToolCircleBrushButton", "ToolEraserButton", "ToolSquareBrushButton", "BrushSizePresetCombo",
             "ToolGroupSeparator2", "ToolPenFillButton", "ToolLineBrushButton", "ToolSquareLineBrushButton", "ToolPencilFillButton", "ToolTwoPointCircleButton",
             "ToolGroupSeparator3", "ToolMagicWandButton", "ToolSmartForegroundButton", "ToolSmartBackgroundButton", "ToolEdgeSnapBoxButton", "ToolEdgeSnapPointButton",
+            "ToolSamButton",
             "ToolGroupSeparator4", "MorphPanelButton"
         ];
         int previous = -1;

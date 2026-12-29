@@ -332,7 +332,7 @@ public sealed partial class SegmentationEditorState
 
     public bool HasEdgeSnapPreview => _edgeSnapPreview is not null;
 
-    /// <summary>畫布疊加層要顯示的預覽：智能標注預覽優先，其次為貼邊預覽。</summary>
+    /// <summary>畫布疊加層要顯示的預覽：SAM 草稿優先，其次為智能標注預覽，再次為貼邊預覽。</summary>
     public byte[]? CombinedPreviewMask => _samPreview ?? _smartPreview ?? _edgeSnapPreview;
 
     /// <summary>貼邊框選：只產生預覽，不修改正式標注。</summary>

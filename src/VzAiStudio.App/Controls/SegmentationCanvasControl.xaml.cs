@@ -28,7 +28,10 @@ public enum SegmentationCanvasTool
     EdgeSnapBox,
 
     /// <summary>貼邊點選：在瑕疵內點一下產生貼邊預覽。</summary>
-    EdgeSnapPoint
+    EdgeSnapPoint,
+
+    /// <summary>SAM 智能標注：正點、負點或拉框產生遮罩草稿。</summary>
+    Sam
 }
 
 /// <summary>
@@ -52,6 +55,7 @@ public partial class SegmentationCanvasControl : System.Windows.Controls.UserCon
     private readonly List<MaskPoint> _freehand = new();
     private AnnotationComponentInfo? _highlight;
     private MaskRect? _edgeSnapBoxPreview;
+    private MaskRect? _samBoxPreview;
     private bool _isPointerInImage;
     private Point _hoverScreenPos;
     private List<AnnotationComponentInfo> _cachedDefectComponents = new();
@@ -118,6 +122,12 @@ public partial class SegmentationCanvasControl : System.Windows.Controls.UserCon
 
     /// <summary>貼邊框選完成拖曳時觸發，參數為影像像素座標的矩形。</summary>
     public event Action<MaskRect>? EdgeSnapBoxSelected;
+
+    /// <summary>SAM 正點或負點。第二個參數 true 為正點。</summary>
+    public event Action<MaskPoint, bool>? SamPointClicked;
+
+    /// <summary>SAM 拉框完成。</summary>
+    public event Action<MaskRect>? SamBoxSelected;
 
     /// <summary>貼邊點選按下時觸發，參數為影像像素座標。</summary>
     public event Action<MaskPoint>? EdgeSnapPointClicked;
@@ -277,6 +287,8 @@ public partial class SegmentationCanvasControl : System.Windows.Controls.UserCon
             var snapPen = new Pen(EdgeSnapBoxBrush, 1.4 / _zoom) { DashStyle = DashStyles.Dash };
             dc.DrawRectangle(null, snapPen, new Rect(snapBox.X, snapBox.Y, snapBox.Width, snapBox.Height));
         }
+
+        DrawSamPrompts(dc);
 
         if (RoiPreview is { } roi && roi.Width > 0 && roi.Height > 0)
         {
@@ -518,7 +530,17 @@ public partial class SegmentationCanvasControl : System.Windows.Controls.UserCon
             return;
         }
 
-        if (_editor is null || e.ChangedButton != MouseButton.Left)
+        if (_editor is null)
+            return;
+
+        if (Tool == SegmentationCanvasTool.Sam && e.ChangedButton == MouseButton.Right)
+        {
+            SamPointClicked?.Invoke(pixel, false);
+            InvalidateVisual();
+            return;
+        }
+
+        if (e.ChangedButton != MouseButton.Left)
             return;
 
         if (RoiSelecting)
@@ -542,6 +564,17 @@ public partial class SegmentationCanvasControl : System.Windows.Controls.UserCon
             return;
         }
 
+        if (Tool == SegmentationCanvasTool.Sam)
+        {
+            _drawing = true;
+            _startPixel = pixel;
+            _lastPixel = pixel;
+            CaptureMouse();
+            _samBoxPreview = new MaskRect(pixel.X, pixel.Y, 1, 1);
+            InvalidateVisual();
+            return;
+        }
+
         _drawing = true;
         _startPixel = pixel;
         _lastPixel = pixel;
@@ -556,11 +589,23 @@ public partial class SegmentationCanvasControl : System.Windows.Controls.UserCon
             case SegmentationCanvasTool.CircleBrush:
             case SegmentationCanvasTool.SquareBrush:
                 _editor.BrushShape = Tool == SegmentationCanvasTool.SquareBrush ? BrushShape.Square : BrushShape.Circle;
+                if (_editor.HasSamPreview)
+                {
+                    _editor.StampSamDraft(pixel.X, pixel.Y, erase: false);
+                    RefreshOverlay();
+                    break;
+                }
                 _editor.BeginStroke();
                 _editor.PaintStamp(pixel.X, pixel.Y);
                 RefreshOverlay();
                 break;
             case SegmentationCanvasTool.Eraser:
+                if (_editor.HasSamPreview)
+                {
+                    _editor.StampSamDraft(pixel.X, pixel.Y, erase: true);
+                    RefreshOverlay();
+                    break;
+                }
                 _editor.BeginStroke();
                 _editor.EraseStamp(pixel.X, pixel.Y);
                 RefreshOverlay();
@@ -648,16 +693,30 @@ public partial class SegmentationCanvasControl : System.Windows.Controls.UserCon
             return;
         }
 
+        if (Tool == SegmentationCanvasTool.Sam)
+        {
+            int x = Math.Min(_startPixel.X, pixel.X);
+            int y = Math.Min(_startPixel.Y, pixel.Y);
+            _samBoxPreview = new MaskRect(x, y, Math.Abs(pixel.X - _startPixel.X) + 1, Math.Abs(pixel.Y - _startPixel.Y) + 1);
+            InvalidateVisual();
+            return;
+        }
+
         switch (Tool)
         {
             case SegmentationCanvasTool.CircleBrush:
             case SegmentationCanvasTool.SquareBrush:
-                _editor.PaintLine(_lastPixel.X, _lastPixel.Y, pixel.X, pixel.Y, Tool == SegmentationCanvasTool.SquareBrush);
+                if (_editor.HasSamPreview)
+                    _editor.StampSamDraftLine(_lastPixel.X, _lastPixel.Y, pixel.X, pixel.Y, erase: false);
+                else
+                    _editor.PaintLine(_lastPixel.X, _lastPixel.Y, pixel.X, pixel.Y, Tool == SegmentationCanvasTool.SquareBrush);
                 _lastPixel = pixel;
                 RefreshOverlay();
                 break;
             case SegmentationCanvasTool.Eraser:
-                if (_editor.EraserShape == EraserShape.Line)
+                if (_editor.HasSamPreview)
+                    _editor.StampSamDraftLine(_lastPixel.X, _lastPixel.Y, pixel.X, pixel.Y, erase: true);
+                else if (_editor.EraserShape == EraserShape.Line)
                     _editor.EraseLine(_lastPixel.X, _lastPixel.Y, pixel.X, pixel.Y);
                 else
                     _editor.EraseLine(_lastPixel.X, _lastPixel.Y, pixel.X, pixel.Y);
@@ -718,9 +777,36 @@ public partial class SegmentationCanvasControl : System.Windows.Controls.UserCon
                 RefreshOverlay();
                 return;
             }
+            case SegmentationCanvasTool.Sam:
+            {
+                int dx = Math.Abs(pixel.X - _startPixel.X);
+                int dy = Math.Abs(pixel.Y - _startPixel.Y);
+                _drawing = false;
+                ReleaseMouseCapture();
+                if (dx < 3 && dy < 3)
+                {
+                    bool positive = Keyboard.Modifiers != ModifierKeys.Shift;
+                    SamPointClicked?.Invoke(_startPixel, positive);
+                }
+                else
+                {
+                    int x = Math.Min(_startPixel.X, pixel.X);
+                    int y = Math.Min(_startPixel.Y, pixel.Y);
+                    var rect = new MaskRect(x, y, Math.Abs(pixel.X - _startPixel.X) + 1, Math.Abs(pixel.Y - _startPixel.Y) + 1);
+                    _samBoxPreview = rect;
+                    SamBoxSelected?.Invoke(rect);
+                }
+                InvalidateVisual();
+                return;
+            }
             case SegmentationCanvasTool.CircleBrush:
             case SegmentationCanvasTool.SquareBrush:
             case SegmentationCanvasTool.Eraser:
+                if (_editor.HasSamPreview)
+                {
+                    StatusHint?.Invoke("已修正 SAM 草稿，接受後才會寫入標注。");
+                    break;
+                }
                 _editor.EndStroke();
                 DocumentEdited?.Invoke();
                 break;
@@ -790,7 +876,27 @@ public partial class SegmentationCanvasControl : System.Windows.Controls.UserCon
         _polyPoints.Clear();
         _freehand.Clear();
         _edgeSnapBoxPreview = null;
+        _samBoxPreview = null;
         InvalidateVisual();
+    }
+
+    private void DrawSamPrompts(DrawingContext dc)
+    {
+        if (_editor is null)
+            return;
+        var box = _samBoxPreview ?? _editor.SamPrompts.Box;
+        if (box is { } samBox && samBox.Width > 0 && samBox.Height > 0)
+        {
+            var pen = new Pen(EdgeSnapBoxBrush, 1.4 / _zoom) { DashStyle = DashStyles.Dash };
+            dc.DrawRectangle(null, pen, new Rect(samBox.X, samBox.Y, samBox.Width, samBox.Height));
+        }
+
+        foreach (var p in _editor.SamPrompts.Points)
+        {
+            var fill = p.Positive ? SmartForegroundBrush : Freeze(new SolidColorBrush(Color.FromRgb(0xE7, 0x4C, 0x3C)));
+            double r = Math.Max(3.0, 4.0 / _zoom);
+            dc.DrawEllipse(fill, new Pen(SmartOutlineBrush, 1.0 / _zoom), new Point(p.X + 0.5, p.Y + 0.5), r, r);
+        }
     }
 
     private MaskPoint ToPixel(Point screen)

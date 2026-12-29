@@ -12,7 +12,7 @@ VzAiStudio 本身以 AGPL-3.0 授權。下列第三方元件**沒有**以原始�
 | ZXing.Net 0.16.10 | Apache-2.0 | 相容（單向相容於 GPLv3／AGPLv3） | NuGet 讀碼函式庫 |
 | Newtonsoft.Json 13.0.3 | MIT | 相容 | NuGet，供 `VzAiStudio.Runtime` 使用 |
 | Microsoft.CodeAnalysis.CSharp 4.14.0（Roslyn） | MIT | 相容 | NuGet，綜合判定／工具 C# 腳本 |
-| Microsoft.ML.OnnxRuntime 1.32.0（含 System.Numerics.Tensors 9.0.0） | MIT | 相容 | NuGet，預留給開發中的 SAM 智能標注 |
+| Microsoft.ML.OnnxRuntime 1.32.0（含 System.Numerics.Tensors 9.0.0） | MIT | 相容 | NuGet，SAM 智能標注的 ONNX 推論 |
 | Anomalib（僅參考演算法） | Apache-2.0 | 相容 | PatchCore 的 C++ 自行實作 |
 | torchvision（ResNet 結構；權重不在倉庫） | BSD-3-Clause | 相容 | PatchCore 骨幹 |
 | .NET 10 / WPF / Windows Desktop | MIT | 相容 | 執行與建置框架，未 vendored |
@@ -170,9 +170,22 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ## 11. ONNX Runtime
 
 - 套件：`Microsoft.ML.OnnxRuntime` 1.32.0（相依 `Microsoft.ML.OnnxRuntime.Managed` 與 `System.Numerics.Tensors` 9.0.0）
-- 用途：`VzAiStudio.Sam` 專案預留給開發中的 SAM 智能標注，目前尚無呼叫它的程式碼。
+- 用途：`VzAiStudio.Sam` 以 ONNX Runtime 執行 SAM encoder／decoder，供分割標注產生遮罩草稿。
 - 授權：MIT
 - 專案：<https://github.com/microsoft/onnxruntime>
 - Copyright (c) Microsoft Corporation。散布二進位時須附上套件內的 `LICENSE` 與 `ThirdPartyNotices.txt`。
+
+## 12. SAM／MobileSAM 權重（不在本倉庫）
+
+本倉庫**不含**任何 `.onnx`／`.pt` 權重。使用者若要使用 SAM 智能標注，須自行下載授權允許商用的權重。建議來源：
+
+| 項目 | 來源 URL | 授權 |
+|---|---|---|
+| MobileSAM 原始碼與 `mobile_sam.pt` | https://github.com/ChaoningZhang/MobileSAM | Apache-2.0 |
+| MobileSAM ONNX encoder／decoder（建議） | https://huggingface.co/enzim/MobileSAM-ONNX | Apache-2.0（衍生自 MobileSAM） |
+| Segment Anything（SAM） | https://github.com/facebookresearch/segment-anything | Apache-2.0 |
+| EfficientSAM | https://github.com/yformer/EfficientSAM | Apache-2.0 |
+
+放置位置、SHA256 與 `sam.json` 格式見 `docs/SAM_ANNOTATION.md`。含 CC BY-NC 或其他非商業條款的權重不會被載入。
 
 若之後新增 NuGet 套件、改為內嵌第三方原始碼，或開始散布 LibTorch／CUDA 二進位，請更新本檔。

@@ -16,7 +16,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- CPU 版。若要改用 GPU 版，換成 Microsoft.ML.OnnxRuntime.Gpu（兩者不能同時參考），見 docs/SAM_ANNOTATION.md。 -->
+    <!-- CPU 版，確保沒有 nvcuda.dll 的電腦也能完整使用。CUDA 只在換成 Gpu 套件且驅動可用時選用，失敗回退 CPU。見 docs/SAM_ANNOTATION.md。 -->
     <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.32.0" />
   </ItemGroup>
 </Project>

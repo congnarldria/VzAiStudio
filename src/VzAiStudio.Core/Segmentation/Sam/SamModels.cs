@@ -29,6 +29,12 @@ public sealed class SamModelSpec
     /// <summary>第 0 張是否為單遮罩輸出，其餘為多候選。</summary>
     public bool HasSingleMaskOutput { get; init; } = true;
     public float[] PadColor { get; init; } = [123.675f, 116.28f, 103.53f];
+
+    /// <summary>true：encoder 吃已做 ImageNet 正規化的張量；false：encoder 內部自己正規化，輸入維持 0～255。</summary>
+    public bool EncoderExpectsNormalized { get; init; }
+
+    public float[] PixelMean { get; init; } = [123.675f, 116.28f, 103.53f];
+    public float[] PixelStd { get; init; } = [58.395f, 57.12f, 57.375f];
 }
 
 /// <summary>SAM 推論後端；正式版為 ONNX Runtime。</summary>
