@@ -1,12 +1,33 @@
 # stage5-nightly 交接筆記
 
-寫於 2026-12-29 凌晨（Windows 雲端機，無 GPU）。分支 `stage5-nightly` 以一般 push 推上 `origin/stage5-nightly`。沒有開 PR，沒有 force push，沒有動 `main`。
+寫於 2026-12-29（Windows 雲端機，無 GPU）。分支 `stage5-nightly` 以一般 push 推上 `origin/stage5-nightly`。沒有開 PR，沒有 force push，沒有動 `main`。
 
-## 本輪 2080 Ti 修正（第 1、2、3、4、6 項）
+## 本輪合併 compare-fix 與 latency
 
-第 5 項（工作站／SDK compare、stride、JSON inf）改由 `stage5-compare-fix` 處理。本分支沒有留下讀圖、前處理、compare、export-flow 的修改。
+起點是 `7909458`。依序用 `git merge --no-ff` 併入：
 
-本輪一般 push 的 commit：
+| 順序 | 分支 | 合併時的遠端 SHA | 合併 commit |
+|---|---|---|---|
+| 10 | `stage5-compare-fix` | `5c7f0bc` | `f8ff961` |
+| 11 | `stage5-latency` | `804b607` | `2488663` |
+
+合併後另有：
+
+- `0276b47`：分割後處理 5 ms 時限改取五輪最佳平均，避免雲端機排程抖動誤判失敗。Release 門檻仍是小於 5 ms。
+
+兩邊功能都保留：
+
+- nightly：YOLO 關閉 cuDNN benchmark／TF32 並要求決定性演算法、DETR 的 `move_script_module_to_device`、SAM cuDNN 重用、SAM 版本解析。
+- compare-fix：工作站列出所有階段、`--device` 傳遞、JSON inf／NaN、共用 BMP 解碼。
+- latency：cuDNN benchmark 預設關、TorchScript profiling 關、逐段預熱、bench 逐次 CSV。
+
+cuDNN 設定統一在 `vz_torch_runtime`：推論預設關閉 benchmark（`VZ_CUDNN_BENCHMARK=1` 可恢復舊行為），YOLO BatchNorm 檢查改呼叫同一處的決定性設定。
+
+這台機器：.NET SDK 10.0.405、MSVC 14.44、CPU LibTorch 2.9.1（`C:\third_party\libtorch-cpu`）。沒有 `nvcuda.dll`。原生建置目錄是 `build\native-cpu`（不進 git）。目標框架維持 `net10.0-windows`，沒有把 `EnableWindowsTargeting` 寫進 csproj。不編譯 `.cu`，不用 Python。
+
+GPU 行為只能在 2080 Ti 複驗，步驟見下方「2080 Ti 複驗」。
+
+## 先前 2080 Ti 修正（第 1、2、3、4、6 項）
 
 | 項 | commit | 摘要 |
 |---|---|---|
@@ -15,19 +36,6 @@
 | 3 | `39f04ae` | YOLO11 CUDA BN 檢查：凍結證明、mixed batch、CUDA 容許差 5e-3 |
 | 4 | `682a1b1` | RT-DETR 把參數、buffer 與動態 `pos_embed` 搬到模型裝置 |
 | 6 | `d2dca8e` | 少數類加權短訓練改單執行緒，並以 IoU／Recall 判定 |
-
-本輪依指示只跑相關子集，沒有重跑完整測試：
-
-- `TryParseVersion`：通過 14
-- `SamProviderSelectorTests`：通過 29
-- `Yolo11DetectionTests`：通過 4（CPU BN）
-- `vz_detr_self_test` CPU：結束碼 0
-- `DetrDetectionTests`：通過 8
-- `SegmentationClassWeightTests`：兩專案各通過 8
-
-原生 Release（CPU LibTorch）建置 0 錯誤。GPU 行為只能在 2080 Ti 複驗，步驟見下方「2080 Ti 複驗」。
-
-這台機器：.NET SDK 10.0.405、MSVC 14.44、CPU LibTorch 2.9.1（`C:\third_party\libtorch-cpu`）。沒有 `nvcuda.dll`。原生建置目錄是 `build\native-cpu`（不進 git）。
 
 ## 已合併的分支
 
@@ -44,6 +52,8 @@
 | 7 | `stage5-samgpu` | `1bb0879` | `72f8c40` |
 | 8 | `stage5-detr` | `17a99e9` | `7268b32` |
 | 9 | `stage5-sdkfix` | `10b4a23` | `c7e6dd0` |
+| 10 | `stage5-compare-fix` | `5c7f0bc` | `f8ff961` |
+| 11 | `stage5-latency` | `804b607` | `2488663` |
 
 合併之後另有這些修正 commit：
 
@@ -53,6 +63,7 @@
 - `3ae989f`：把 RTX 2080 Ti 驗收腳本加入 `tools/acceptance/`，預設分支改為 `stage5-nightly`。
 - `166f201`：背景載入的 BMP 先複製成獨立凍結點陣圖，綜合判定不再因執行緒擁有權失敗。
 - `ceb371e`：內嵌分割訓練分頁在缺少 YOLO11 權重時顯示繁中提示。
+- `0276b47`：分割後處理 5 ms 時限改取五輪最佳平均，避免雲端機排程抖動誤判失敗。
 
 ## 衝突檔與解法
 
@@ -117,14 +128,39 @@
 - `VzFlowEngine.cs`：同時保留階段耗時欄位與依階段名稱保存的 `RawByStage`。
 - `VzModelSession.cs`：`Open` 預設仍是 cpushare 的自動執行緒 0；`Run` 同時套用 CPU 執行緒分配，並依 `keepRawNativeJson` 決定是否清空 `RawNativeJson`。
 
+### stage5-compare-fix（`f8ff961`）
+
+沒有衝突。自動合併後仍保留 nightly 的 YOLO BN 決定性設定、DETR `move_script_module_to_device`、SAM cuDNN 重用與版本解析，並納入 compare-fix 的工作站全階段列出、`--device`、有限 JSON 與共用 BMP 解碼。
+
+### stage5-latency（`2488663`）
+
+- `src/VzAiStudio.Native/src/vz_torch_runtime.cpp`：同時保留 nightly 的 `#include <string>` 與 SAM CUDA 12.8 預載，以及 latency 的 `#include <mutex>`、Windows 標頭、TorchScript profiling 預設關閉與 `configure_infer_runtime_once`。
+- cuDNN 不再由 `vz_seg_torch.cpp` 與 `vz_yolo_torch.cpp` 各自呼叫 `setBenchmarkCuDNN`。推論預設關閉 benchmark，YOLO BN 檢查的 TF32／決定性旗標也改由 `vz_torch_runtime` 設定。
+
 ## 建置結果
 
-- 原生 DLL：Release、CPU LibTorch，不編譯 `.cu`。`build\native-cpu\Release\VzAiStudio.Native.dll` 約 1.75 MB，依賴 `torch_cpu.dll` 與 `c10.dll`。sdkfix 合併後已重編。
+- 本輪合併後，原生 Debug 與 Release 都以 CPU LibTorch 重編，0 錯誤，不編譯 `.cu`。`build\native-cpu\Release\VzAiStudio.Native.dll` 約 1.77 MB。
+- C# 方案與方案外的 ClassWeight.Tests、CpuShare.Probe、SdkFixVerify，Debug 與 Release 都是 0 錯誤。目標框架維持 `net10.0-windows`。
 - 第一次原生建置失敗，原因是 `vz_patchcore_torch.cpp` 的變數名 `far` 被 Windows `far` 巨集吃掉。已改名 `farDist`。
-- C# 方案 Debug 與 Release 在 sdkfix 合併、BMP 修正與 YOLO 內嵌提示之後都建過，0 錯誤。目標框架維持 `net10.0-windows`。
 - 測試輸出目錄不要放 `torch_cpu.dll`／`c10.dll` 副本。若同時把 LibTorch 放進 PATH，行程會因「Key already registered with the same priority: C10」崩潰。只靠 `VZ_LIBTORCH_DIR` 與 PATH 載入。
 
 ## 測試結果
+
+本輪 compare-fix 與 latency 合併後：
+
+- `VzAiStudio.Tests` Release：失敗 0、通過 916、略過 0、合計 916，耗時 59 分 56 秒。
+- `VzAiStudio.Tests` Debug：失敗 0、通過 916、略過 0、合計 916，耗時 58 分 25 秒。
+- `VzAiStudio.YoloTests` Debug／Release：各通過 4
+- `VzAiStudio.HeadlessTests` Debug／Release：各通過 20
+- `VzAiStudio.CoreHostTests` Debug／Release：各通過 7
+- `VzAiStudio.CpuShare.Tests` Debug／Release：各通過 8
+- `VzAiStudio.ClassWeight.Tests` Debug／Release：各通過 8
+- `IncrementalReplay_StratifiedDeterministic_AndPreventsForgettingOnCpu` 連續 3 次都通過。
+- CpuShare.Probe net472：`physical=4`、`locked=0`、`models=1`、`applied=4`、`omp=2`、結束碼 0。
+- `VzAiStudio.SdkFixVerify` net472：`SDKFIX_VERIFY_OK`，結束碼 0。CPU 訓練 6 epoch，`lastLoss=0.799115`。
+- `vz_detr_self_test` CPU：結束碼 0。四組都滿足 gradOk、loss 下降、bestIoU ≥ 0.3、logitDiff < 1e-3、`running_mean` 不變。
+
+先前完整測試數字如下，保留備查。
 
 sdkfix 合併後、YOLO 內嵌提示修正前：
 
@@ -229,9 +265,26 @@ Windows 上以 CPU、合成資料執行 `vz_detr_self_test.exe`，權重目錄 `
 
 ## 2080 Ti 複驗
 
-雲端這台沒有 GPU。下面在 DESKTOP-VBD690S、RTX 2080 Ti、`D:\third_party\libtorch`（cu126）執行。不要改 PATH，不要裝完整 CUDA Toolkit。第 5 項 compare 由 `stage5-compare-fix` 負責。
+雲端這台沒有 GPU。下面在 DESKTOP-VBD690S、RTX 2080 Ti、`D:\third_party\libtorch`（cu126）一次跑完。不要改 PATH，不要裝完整 CUDA Toolkit。複驗預設不要設 `VZ_CUDNN_BENCHMARK` 或 `VZ_JIT_PROFILING`。
 
-先取這次的 `stage5-nightly`，用 CUDA LibTorch 重編原生 DLL，並安裝 SAM 執行期：
+準備：
+
+- 兩個真實專案：`D:\VzAiStudio\Projects\ThreadDamage_2Stage_20261229`、`D:\VzAiStudio\Projects\RedRust_2Stage_20261229`
+- 每個專案一份「每張寬或高都不同」的影像資料夾，不要只用同一張圖重複跑
+- YOLO／DETR TorchScript 已放到 `%LOCALAPPDATA%\VzAiStudio\models\`
+
+依序執行，前一步失敗就停：
+
+1. 取 `stage5-nightly`，用 CUDA LibTorch 重編原生 DLL，建置 Release，安裝 SAM 執行期。
+2. 確認 SAM CUDA 版本是 12.8，不是 6.14。
+3. 同一工作站行程內，LibTorch CUDA 推論與 SAM 智能標注交錯 100 次。
+4. YOLO11 CUDA BatchNorm 檢查。
+5. RT-DETR CUDA 自我測試，確認 `pos_embed` 已在模型裝置。
+6. 兩個真實專案各自 `export-flow` 後，用 `--device cuda` 做 compare。
+7. 兩個真實專案各自做逐次 bench，門檻 1000 ms；再跑雙模型 concurrent。
+8. 類別權重測試。
+
+### 0. 取分支、建置、安裝執行期
 
 ```powershell
 cd D:\VzAiStudio
@@ -243,35 +296,28 @@ $env:PATH = "D:\third_party\libtorch\lib;" + $env:PATH
 cmake -S src\VzAiStudio.Native -B D:\third_party\vz-native-build -G "Visual Studio 17 2022" -A x64 -DVZ_LIBTORCH_DIR=D:\third_party\libtorch
 cmake --build D:\third_party\vz-native-build --config Release
 Copy-Item D:\third_party\vz-native-build\Release\VzAiStudio.Native.dll src\VzAiStudio.App\bin\Release\net10.0-windows\ -Force
+Copy-Item D:\third_party\vz-native-build\Release\VzAiStudio.Native.dll samples\VzAiStudio.FlowCli\bin\Release\net10.0\ -Force
 dotnet build VzAiStudio.sln -c Release
 powershell -ExecutionPolicy Bypass -File .\tools\acceptance\accept_2080ti.ps1 -ContinueAfterReview -WeightsDir D:\VzAiStudio_weights -InstallSamGpuRuntime
 ```
 
-第一次若尚未做過備份審查，先跑不加 `-ContinueAfterReview` 的腳本。
+第一次若尚未做過備份審查，先跑不加 `-ContinueAfterReview` 的腳本。建置必須 0 錯誤。
 
 ### 1. SAM CUDA 版本
 
 確認 `%LOCALAPPDATA%\VzAiStudio\runtime\sam-cuda\cudart64_12.dll` 存在。在工作站把推理設成 CUDA 或 Auto，開 SAM。狀態列應顯示 CUDA 12.8，不可把版本讀成 6.14 後改走 CPU。
 
-### 2. LibTorch 與 SAM 交錯 100 次
+### 2. SAM CUDA 與 LibTorch 同行程交錯 100 次
 
 同一個工作站行程內：先用任一 LibTorch CUDA 模型推論一張圖，再做一次 SAM 智能標注。重複 100 次。每次 SAM encoder 都必須實際走 CUDA，不可在 LibTorch 已載入 cuDNN 9.10.2 之後退回 CPU，也不可出現 `0x8007007F`。
 
-### 3. YOLO11 CUDA BatchNorm
+### 3. YOLO11 CUDA
 
-權重需已轉成 TorchScript。在已建置的 Release 輸出目錄執行 YOLO BN 檢查，裝置用 `cuda`。通過條件：`runningMeanDelta` 為 0，`batch1vsBatch2LogitDiff` 與 `mixedBatchLogitDiff` 都小於 JSON 裡的 `logitTolerance`（CUDA 為 0.005）。`running_mean` 被改寫就是 BN 仍在 training，不可當成通過。
+權重需已轉成 TorchScript。對原生 API `RunYoloBnEvalTest(workDir, "cuda")` 跑一次。通過條件：`runningMeanDelta` 為 0，`batch1vsBatch2LogitDiff` 與 `mixedBatchLogitDiff` 都小於 JSON 裡的 `logitTolerance`（CUDA 為 0.005）。`running_mean` 被改寫就是 BN 仍在 training，不可當成通過。
 
-可用方案總管或下列方式呼叫已建置的橋接（路徑依本機調整）：
+`VzAiStudio.YoloTests` 目前固定跑 CPU，只能當 CPU 對照，不能代替這一步。
 
-```powershell
-$env:VZ_LIBTORCH_DIR = "D:\third_party\libtorch"
-$env:PATH = "D:\third_party\libtorch\lib;D:\VzAiStudio\src\VzAiStudio.App\bin\Release\net10.0-windows;" + $env:PATH
-dotnet test tests\VzAiStudio.YoloTests\VzAiStudio.YoloTests.csproj -c Release --nologo --filter "FullyQualifiedName~NativeBnEval_AfterTrain_BatchInvariantAndRunningMeanFrozen"
-```
-
-上面這條測試目前固定跑 CPU。2080 Ti 上請再對同一原生 API `RunYoloBnEvalTest(workDir, "cuda")` 跑一次，確認 CUDA JSON 通過。
-
-### 4. RT-DETR CUDA `pos_embed`
+### 4. RT-DETR CUDA
 
 ```powershell
 $env:VZ_LIBTORCH_DIR = "D:\third_party\libtorch"
@@ -281,9 +327,49 @@ New-Item -ItemType Directory -Force -Path D:\VzAiStudio_runs\detr-cuda | Out-Nul
 D:\third_party\vz-native-build\Release\vz_detr_self_test.exe '{"workDir":"D:\\VzAiStudio_runs\\detr-cuda","modelsDir":"C:\\Users\\vz\\AppData\\Local\\VzAiStudio\\models\\detr","device":"cuda"}'
 ```
 
-結束碼必須是 0。CUDA 推論不可再出現 `pos_embed` 或其它張量留在 CPU 的裝置不一致。modelsDir 請改成這台實際的 DETR TorchScript 目錄。
+結束碼必須是 0。CUDA 推論不可再出現 `pos_embed` 或其它張量留在 CPU 的裝置不一致。`modelsDir` 請改成這台實際的 DETR TorchScript 目錄。位置參數呼叫只會跑 CPU，不能代替這一步。
 
-### 6. 類別權重測試
+### 5. 兩個真實專案 compare
+
+先匯出，再比對。`--device cuda` 必須傳到工作站與 SDK 兩端。通過條件：結束碼 0、不一致 0 張。結束碼 3 表示工作站與 SDK 不一致。
+
+```powershell
+$flow = "D:\VzAiStudio\samples\VzAiStudio.FlowCli\bin\Release\net10.0\VzAiStudio.FlowCli.exe"
+$out = "D:\VzAiStudio_runs\nightly-retest"
+New-Item -ItemType Directory -Force -Path $out | Out-Null
+
+& $flow export-flow --project D:\VzAiStudio\Projects\ThreadDamage_2Stage_20261229 --out $out\thread.vzmodel --eval
+& $flow compare --project D:\VzAiStudio\Projects\ThreadDamage_2Stage_20261229 --images D:\VzAiStudio\Projects\ThreadDamage_2Stage_20261229\複驗影像_尺寸各異 --model $out\thread.vzmodel --out $out\thread-compare --device cuda
+
+& $flow export-flow --project D:\VzAiStudio\Projects\RedRust_2Stage_20261229 --out $out\rust.vzmodel --eval
+& $flow compare --project D:\VzAiStudio\Projects\RedRust_2Stage_20261229 --images D:\VzAiStudio\Projects\RedRust_2Stage_20261229\複驗影像_尺寸各異 --model $out\rust.vzmodel --out $out\rust-compare --device cuda
+```
+
+工作站端必須列出所有階段的檢出。影像資料夾請改成這台實際路徑。
+
+### 6. 兩個真實專案逐次 bench（門檻 1000 ms）
+
+影像資料夾裡每一張的寬或高都要不同。`--duration 1800` 是同一行程連跑 30 分鐘。通過條件：預熱後最大值遠低於 1 秒，超過 1000 ms 的次數為 0。每次推論會寫入 `bench.csv` 或 `bench-concurrent.csv`。請核對 CSV 裡的 `image_w`／`image_h` 與 `crop_sizes` 確實在變。
+
+```powershell
+$flow = "D:\VzAiStudio\samples\VzAiStudio.FlowCli\bin\Release\net10.0\VzAiStudio.FlowCli.exe"
+$out = "D:\VzAiStudio_runs\nightly-retest"
+$thread = "$out\thread.vzmodel"
+$rust = "$out\rust.vzmodel"
+$threadImg = "D:\VzAiStudio\Projects\ThreadDamage_2Stage_20261229\複驗影像_尺寸各異"
+$rustImg = "D:\VzAiStudio\Projects\RedRust_2Stage_20261229\複驗影像_尺寸各異"
+
+& $flow bench --model $thread --images $threadImg --out $out\thread-gpu --device cuda --duration 1800 --threshold-ms 1000
+& $flow bench --model $rust --images $rustImg --out $out\rust-gpu --device cuda --duration 1800 --threshold-ms 1000
+& $flow bench --model $thread --images $threadImg --out $out\thread-cpu --device cpu --duration 1800 --threshold-ms 1000
+& $flow bench --model $rust --images $rustImg --out $out\rust-cpu --device cpu --duration 1800 --threshold-ms 1000
+& $flow bench --concurrent $thread $rust --images $threadImg --out $out\concurrent-gpu --device cuda --duration 1800 --threshold-ms 1000 --threads 1
+& $flow bench --concurrent $thread $rust --images $threadImg --out $out\concurrent-cpu --device cpu --duration 1800 --threshold-ms 1000 --threads auto
+```
+
+參考目標仍是 GPU 整條流程 ≤ 50 ms、純 CPU ≤ 150 ms；產線硬性門檻是預熱後單張不得超過 1000 ms。
+
+### 7. 類別權重測試
 
 ```powershell
 dotnet test tests\VzAiStudio.Tests\VzAiStudio.Tests.csproj -c Release --nologo --filter "FullyQualifiedName~ShortCpuTrain_WeightedMinorityClass_HasHigherIoUThanUnweighted"
@@ -294,9 +380,7 @@ dotnet test tests\VzAiStudio.ClassWeight.Tests\VzAiStudio.ClassWeight.Tests.cspr
 
 ## 還沒做的步驟
 
-1. 第 1～4 項的 GPU 行為，依上方「2080 Ti 複驗」在實機跑完。
-2. 本輪沒有重跑完整測試；先前同一份第 1、2、3、4、6 項程式在雲端完整 Debug／Release 測試曾通過，但這次 push 只跑子集。
-3. GPU 整條流程耗時（目標 ≤ 50 ms）與 2080 Ti 上的純 CPU 耗時（目標 ≤ 150 ms）。
-4. 第 5 項 compare／stride／JSON inf 由 `stage5-compare-fix` 處理。
+1. 依上方「2080 Ti 複驗」在實機一次跑完：YOLO／DETR CUDA、SAM CUDA 與 LibTorch 同行程交錯 100 次、兩個真實專案的 compare 與逐次 bench（門檻 1000 ms）。
+2. GPU 整條流程耗時（目標 ≤ 50 ms）與 2080 Ti 上的純 CPU 耗時（目標 ≤ 150 ms）。
 
 不要開 PR，不要 force push，不要動 `main`。
