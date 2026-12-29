@@ -1021,7 +1021,7 @@ EngineResult infer_detection(
         s.ignore.assign(width * height, 0);
         if (cfg.channel_mode == "Gray" || cfg.channel_mode == "Grayscale") to_gray(s);
 
-        torch::NoGradGuard no_grad;
+        c10::InferenceMode infer_guard;
         auto input = sample_to_input(s, cfg.input_w, cfg.input_h).unsqueeze(0).to(choice.device);
         if (cfg.use_fp16 && choice.use_cuda) input = input.to(torch::kFloat16);
         else input = input.to(torch::kFloat32);
@@ -1277,7 +1277,7 @@ EngineResult benchmark_detection_speed(const std::string& config_json) {
         if (dc.use_fp16)
             convert_floating_dtype(*model, torch::kFloat16);
 
-        torch::NoGradGuard nograd;
+        c10::InferenceMode infer_guard;
         auto opts = torch::TensorOptions()
             .dtype(dc.use_fp16 ? torch::kFloat16 : torch::kFloat32)
             .device(dc.device);

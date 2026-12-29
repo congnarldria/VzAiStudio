@@ -20,41 +20,115 @@ public static class GeometricMatchEngine
         if (templates.Count == 0)
             return [];
         var search = ToGray(image, width, height, channels);
-        var field = Sobel(search, width, height);
-        ApplyMask(field, searchMask, width, height);
+        // 與原生 vz_geom_match_find 相同：先在金字塔頂層粗搜，再回到原解析度做鄰域精搜與次像素修正。
+        // 舊後備路徑以約 1/12 模板短邊為步長、只在 ±2 px 內修正，週期性螺牙容易鎖到錯誤峰值。
+        var pyramid = BuildPyramid(search, width, height, levels: 3);
+        int top = pyramid.Count - 1;
+        var topLevel = pyramid[top];
+        var coarseField = Sobel(topLevel.Pixels, topLevel.Width, topLevel.Height);
+        double scaleLv = topLevel.Width / (double)Math.Max(1, width);
+        var fineField = Sobel(search, width, height);
+        ApplyMask(fineField, searchMask, width, height);
+
+        int roiX = Math.Clamp(config.RoiW > 0 ? config.RoiX : 0, 0, Math.Max(0, width - 1));
+        int roiY = Math.Clamp(config.RoiH > 0 ? config.RoiY : 0, 0, Math.Max(0, height - 1));
+        int roiW = config.RoiW > 0 ? config.RoiW : width;
+        int roiH = config.RoiH > 0 ? config.RoiH : height;
+        roiW = Math.Clamp(roiW, 1, width - roiX);
+        roiH = Math.Clamp(roiH, 1, height - roiY);
+
         var hits = new List<GeometricMatchHit>();
         foreach (var templ in templates)
         {
             var edges = BuildEdges(templ);
             if (edges.Count < 8)
                 continue;
+
+            int step = Math.Max(1, (int)Math.Round(Math.Min(templ.Width, templ.Height) * scaleLv / 6.0));
+            var coarse = new List<GeometricMatchHit>();
             for (double ang = config.AngleMinDeg; ang <= config.AngleMaxDeg + 1e-6; ang += config.AngleStepDeg)
             for (double sc = config.ScaleMin; sc <= config.ScaleMax + 1e-6; sc += config.ScaleStep)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                int step = Math.Max(1, (int)Math.Round(Math.Min(templ.Width, templ.Height) * sc / 12.0));
-                int x0 = Math.Max(0, config.RoiW > 0 ? config.RoiX : 0);
-                int y0 = Math.Max(0, config.RoiH > 0 ? config.RoiY : 0);
-                int x1 = config.RoiW > 0 ? Math.Min(width - 1, config.RoiX + config.RoiW) : width - 1;
-                int y1 = config.RoiH > 0 ? Math.Min(height - 1, config.RoiY + config.RoiH) : height - 1;
+                double tw = templ.Width * sc * scaleLv;
+                double th = templ.Height * sc * scaleLv;
+                int x0 = (int)(roiX * scaleLv + tw * 0.5);
+                int y0 = (int)(roiY * scaleLv + th * 0.5);
+                int x1 = (int)((roiX + roiW) * scaleLv - tw * 0.5);
+                int y1 = (int)((roiY + roiH) * scaleLv - th * 0.5);
+                x0 = Math.Clamp(x0, 0, topLevel.Width - 1);
+                y0 = Math.Clamp(y0, 0, topLevel.Height - 1);
+                x1 = Math.Clamp(x1, 0, topLevel.Width - 1);
+                y1 = Math.Clamp(y1, 0, topLevel.Height - 1);
                 for (int y = y0; y <= y1; y += step)
                 for (int x = x0; x <= x1; x += step)
                 {
-                    float score = ScoreAt(field, width, height, edges, templ, x, y, ang, sc);
-                    if (score < config.MinScore)
+                    float score = ScoreAt(coarseField, topLevel.Width, topLevel.Height, edges, templ, x, y, ang, sc * scaleLv);
+                    if (score < config.MinScore * 0.75)
                         continue;
-                    var hit = new GeometricMatchHit
+                    coarse.Add(new GeometricMatchHit
                     {
                         ClassId = templ.ClassId,
-                        X = Math.Clamp(x, 0, width),
-                        Y = Math.Clamp(y, 0, height),
+                        X = x / Math.Max(1e-6, scaleLv),
+                        Y = y / Math.Max(1e-6, scaleLv),
                         AngleDeg = ang,
                         Scale = sc,
                         Score = score
-                    };
-                    Refine(field, width, height, edges, templ, hit);
-                    hits.Add(hit);
+                    });
                 }
+            }
+
+            coarse.Sort((a, b) => b.Score.CompareTo(a.Score));
+            if (coarse.Count > 40)
+                coarse.RemoveRange(40, coarse.Count - 40);
+
+            int rad = Math.Max(2, step * (1 << top));
+            double angStep = Math.Max(0.5, config.AngleStepDeg * 0.5);
+            double scStep = Math.Max(0.01, config.ScaleStep * 0.5);
+            foreach (var cand in coarse)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var best = new GeometricMatchHit
+                {
+                    ClassId = cand.ClassId,
+                    X = cand.X,
+                    Y = cand.Y,
+                    AngleDeg = cand.AngleDeg,
+                    Scale = cand.Scale,
+                    Score = -1
+                };
+                for (double ang = cand.AngleDeg - config.AngleStepDeg; ang <= cand.AngleDeg + config.AngleStepDeg + 1e-6; ang += angStep)
+                {
+                    if (ang < config.AngleMinDeg - 1e-6 || ang > config.AngleMaxDeg + 1e-6)
+                        continue;
+                    for (double sc = cand.Scale - config.ScaleStep; sc <= cand.Scale + config.ScaleStep + 1e-6; sc += scStep)
+                    {
+                        if (sc < config.ScaleMin - 1e-6 || sc > config.ScaleMax + 1e-6)
+                            continue;
+                        for (int dy = -rad; dy <= rad; dy++)
+                        for (int dx = -rad; dx <= rad; dx++)
+                        {
+                            double x = cand.X + dx;
+                            double y = cand.Y + dy;
+                            float score = ScoreAt(fineField, width, height, edges, templ, x, y, ang, sc);
+                            if (score > best.Score)
+                            {
+                                best.X = x;
+                                best.Y = y;
+                                best.AngleDeg = ang;
+                                best.Scale = sc;
+                                best.Score = score;
+                            }
+                        }
+                    }
+                }
+
+                if (best.Score < config.MinScore)
+                    continue;
+                RefineSubpixel(fineField, width, height, edges, templ, best);
+                best.X = Math.Clamp(best.X, 0, width);
+                best.Y = Math.Clamp(best.Y, 0, height);
+                hits.Add(best);
             }
         }
 
@@ -147,25 +221,70 @@ public static class GeometricMatchEngine
         return edges.Count == 0 ? 0 : (float)(acc / edges.Count);
     }
 
-    private static void Refine(
+    /// <summary>在整數峰值四周做拋物線次像素修正，讓定位對齊不必被整數格點拖偏。</summary>
+    private static void RefineSubpixel(
         GradField field, int width, int height,
         List<(float X, float Y, float Dx, float Dy)> edges,
         GeometricMatchTemplate templ,
         GeometricMatchHit hit)
     {
-        for (int dy = -2; dy <= 2; dy++)
-        for (int dx = -2; dx <= 2; dx++)
+        float Score(double x, double y) => ScoreAt(field, width, height, edges, templ, x, y, hit.AngleDeg, hit.Scale);
+        float cx = Score(hit.X, hit.Y);
+        float xm = Score(hit.X - 1, hit.Y);
+        float xp = Score(hit.X + 1, hit.Y);
+        float ym = Score(hit.X, hit.Y - 1);
+        float yp = Score(hit.X, hit.Y + 1);
+        double nx = hit.X + ParabolaOffset(xm, cx, xp);
+        double ny = hit.Y + ParabolaOffset(ym, cx, yp);
+        float refined = Score(nx, ny);
+        // 次像素取樣仍走最近鄰，分數變差時保留整數峰值，避免 NMS 改選錯誤角度。
+        if (refined + 1e-6f >= hit.Score)
         {
-            double x = Math.Clamp(hit.X + dx, 0, width);
-            double y = Math.Clamp(hit.Y + dy, 0, height);
-            float score = ScoreAt(field, width, height, edges, templ, x, y, hit.AngleDeg, hit.Scale);
-            if (score > hit.Score)
+            hit.X = nx;
+            hit.Y = ny;
+            hit.Score = refined;
+        }
+    }
+
+    private static double ParabolaOffset(float left, float center, float right)
+    {
+        double denom = left - 2.0 * center + right;
+        if (Math.Abs(denom) < 1e-9)
+            return 0;
+        return Math.Clamp(0.5 * (left - right) / denom, -0.75, 0.75);
+    }
+
+    private static List<(byte[] Pixels, int Width, int Height)> BuildPyramid(byte[] src, int width, int height, int levels)
+    {
+        var pyramid = new List<(byte[] Pixels, int Width, int Height)> { (src, width, height) };
+        for (int lv = 1; lv < levels; lv++)
+        {
+            var prev = pyramid[^1];
+            if (prev.Width < 16 || prev.Height < 16)
+                break;
+            pyramid.Add(Downsample(prev.Pixels, prev.Width, prev.Height));
+        }
+        return pyramid;
+    }
+
+    private static (byte[] Pixels, int Width, int Height) Downsample(byte[] src, int width, int height)
+    {
+        int dw = Math.Max(1, width / 2);
+        int dh = Math.Max(1, height / 2);
+        var dst = new byte[dw * dh];
+        for (int y = 0; y < dh; y++)
+        {
+            int y0 = Math.Min(height - 1, y * 2);
+            int y1 = Math.Min(height - 1, y0 + 1);
+            for (int x = 0; x < dw; x++)
             {
-                hit.X = x;
-                hit.Y = y;
-                hit.Score = score;
+                int x0 = Math.Min(width - 1, x * 2);
+                int x1 = Math.Min(width - 1, x0 + 1);
+                int sum = src[y0 * width + x0] + src[y0 * width + x1] + src[y1 * width + x0] + src[y1 * width + x1];
+                dst[y * dw + x] = (byte)(sum / 4);
             }
         }
+        return (dst, dw, dh);
     }
 
     private static List<GeometricMatchHit> Nms(List<GeometricMatchHit> hits, IReadOnlyList<GeometricMatchTemplate> templates, GeometricMatchConfig config)

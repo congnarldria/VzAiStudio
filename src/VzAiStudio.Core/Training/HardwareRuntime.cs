@@ -1,3 +1,4 @@
+using System.Threading;
 using VzAiStudio.Core.Models;
 
 namespace VzAiStudio.Core.Training;
@@ -9,6 +10,8 @@ public static class HardwareRuntime
 {
     private static readonly object Gate = new();
     private static HardwareSettingsDocument _current = HardwareSettingsDocument.CreateDefault();
+    private static readonly AsyncLocal<ComputeDeviceMode?> ForcedInferMode = new();
+    private static readonly AsyncLocal<int?> ForcedInferThreads = new();
 
     public static HardwareSettingsDocument Current
     {
@@ -39,7 +42,32 @@ public static class HardwareRuntime
         bool cudaAvailable,
         bool requestedFp16,
         int cpuThreads = 0)
-        => Resolve(Current.Infer, requested, cudaAvailable, requestedFp16, cpuThreads);
+    {
+        if (ForcedInferMode.Value is { } forced)
+            requested = forced;
+        if (ForcedInferThreads.Value is { } threads && threads > 0)
+            cpuThreads = threads;
+        return Resolve(Current.Infer, requested, cudaAvailable, requestedFp16, cpuThreads);
+    }
+
+    /// <summary>無頭命令列在單次推論期間強制裝置與 CPU 執行緒；結束時還原。</summary>
+    public static IDisposable ForceInfer(ComputeDeviceMode mode, int cpuThreads = 1)
+    {
+        var prevMode = ForcedInferMode.Value;
+        var prevThreads = ForcedInferThreads.Value;
+        ForcedInferMode.Value = mode;
+        ForcedInferThreads.Value = Math.Max(1, cpuThreads);
+        return new RestoreForce(prevMode, prevThreads);
+    }
+
+    private sealed class RestoreForce(ComputeDeviceMode? mode, int? threads) : IDisposable
+    {
+        public void Dispose()
+        {
+            ForcedInferMode.Value = mode;
+            ForcedInferThreads.Value = threads;
+        }
+    }
 
     public static ComputeDeviceDecision Resolve(
         HardwareChannelSettings channel,

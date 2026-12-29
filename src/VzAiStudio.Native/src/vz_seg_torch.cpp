@@ -2469,7 +2469,8 @@ torch::Tensor preprocess_batch_on_device(
                 .size(std::vector<int64_t>{target_h, target_w})
                 .mode(torch::kNearest));
     }
-    return x.contiguous();
+    // permute 後通常不連續；已連續時 contiguous() 不會再配置。
+    return x.is_contiguous() ? x : x.contiguous();
 }
 
 /// 裝置端極速判定：在 GPU（或 CPU）端直接由模型輸出 logits 計算每張圖的 OK/NG、
@@ -2664,7 +2665,7 @@ EngineResult infer_segmentation_batch(
         // 取得已融合且唯讀的 eval() 模型指標後立即釋放快取鎖，讓多模型／多相機可無鎖真正並發推論。
         cache_lock.unlock();
 
-        torch::NoGradGuard no_grad;
+        c10::InferenceMode infer_guard;
         torch::Tensor input;
         if (cfg.architecture == "Contrast") {
             auto ref_path = cfgj.get_string("referencePath");
@@ -3064,7 +3065,7 @@ EngineResult benchmark_segmentation_speed(const std::string& config_json) {
                 if (b.is_floating_point()) b.set_data(b.to(torch::kFloat16));
         }
 
-        torch::NoGradGuard nograd;
+        c10::InferenceMode infer_guard;
         auto opts = torch::TensorOptions()
             .dtype(dc.use_fp16 ? torch::kFloat16 : torch::kFloat32)
             .device(dc.device);

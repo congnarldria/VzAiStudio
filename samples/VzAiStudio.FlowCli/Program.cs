@@ -1,0 +1,524 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using VzAiStudio.Core.Deployment;
+using VzAiStudio.Core.Imaging;
+using VzAiStudio.Core.Inference;
+using VzAiStudio.Core.Models;
+using VzAiStudio.Core.Services;
+using VzAiStudio.Core.Training;
+using VzAiStudio.Runtime;
+using RtDevice = VzAiStudio.Runtime.VzDeviceMode;
+using RtResult = VzAiStudio.Runtime.VzInspectionResult;
+
+namespace VzAiStudio.FlowCli;
+
+/// <summary>無頭命令列：export-flow、compare、bench。</summary>
+internal static class Program
+{
+    private const int ExitOk = 0;
+    private const int ExitRuntime = 1;
+    private const int ExitUsage = 2;
+    private const int ExitMismatch = 3;
+
+    private static int Main(string[] args)
+    {
+        Console.OutputEncoding = Encoding.UTF8;
+        if (args.Length == 0 || IsHelp(args[0]))
+        {
+            PrintRootHelp();
+            return args.Length == 0 ? ExitUsage : ExitOk;
+        }
+
+        try
+        {
+            return args[0] switch
+            {
+                "export-flow" => RunExport(args.Skip(1).ToArray()),
+                "compare" => RunCompare(args.Skip(1).ToArray()),
+                "bench" => RunBench(args.Skip(1).ToArray()),
+                _ => UsageError($"未知子命令「{args[0]}」。請使用 export-flow、compare 或 bench。")
+            };
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine("執行失敗：" + ex.Message);
+            return ExitRuntime;
+        }
+    }
+
+    private static int RunExport(string[] args)
+    {
+        if (args.Length == 0 || args.Any(IsHelp))
+        {
+            Console.WriteLine("""
+                用法：VzAiStudio.FlowCli export-flow --project <工程資料夾> --out <輸出.vzmodel> [--eval] [--native <原生程式庫目錄>]
+
+                說明：
+                  讀取工程資料夾，把整條流程（例如 分割1 → 視圖轉換裁切 → 分割2 → 綜合判定）
+                  匯出成單一 .vzmodel。實際寫檔呼叫與介面相同的 VzFlowModelExporter.Export。
+
+                結束碼：
+                  0 成功
+                  1 匯出失敗（流程不完整、缺少權重、授權阻擋等）
+                  2 參數錯誤
+                """);
+            return args.Length == 0 ? ExitUsage : ExitOk;
+        }
+
+        var opt = ParseOptions(args);
+        if (!opt.TryGetValue("project", out var projectRoot) || !opt.TryGetValue("out", out var dest))
+            return UsageError("export-flow 需要 --project 與 --out。");
+        ApplyNative(opt);
+
+        if (!Directory.Exists(projectRoot))
+            return RuntimeError($"找不到工程資料夾：{projectRoot}");
+
+        var session = CreateSession();
+        OpenProjectState project;
+        try { project = session.Projects.Open(projectRoot); }
+        catch (Exception ex) { return RuntimeError("無法開啟工程：" + ex.Message); }
+
+        var plan = VzFlowModelExporter.Inspect(project);
+        Console.WriteLine(plan.Describe());
+        if (!plan.CanExport)
+            return RuntimeError(plan.Error ?? "目前無法匯出。");
+
+        if (plan.BlocksReleaseExport && !opt.ContainsKey("eval"))
+            return RuntimeError("此工程含受限或未記錄授權的資料，正式匯出被阻擋。若只要評估用檔案，請加上 --eval。");
+
+        try
+        {
+            var done = VzFlowModelExporter.Export(project, dest, (msg, n, total) =>
+                Console.WriteLine($"[{n}/{total}] {msg}"), allowEvaluationOnly: opt.ContainsKey("eval"));
+            Console.WriteLine((done.EvaluationOnly ? "【僅評估】已匯出：" : "已匯出整條流程：") + done.OutputPath);
+            return ExitOk;
+        }
+        catch (Exception ex)
+        {
+            return RuntimeError("匯出 .vzmodel 失敗：" + ex.Message);
+        }
+    }
+
+    private static int RunCompare(string[] args)
+    {
+        if (args.Length == 0 || args.Any(IsHelp))
+        {
+            Console.WriteLine("""
+                用法：VzAiStudio.FlowCli compare --project <工程資料夾> --images <影像資料夾> --model <流程.vzmodel> --out <輸出資料夾> [--device auto|cuda|cpu] [--native <原生程式庫目錄>]
+
+                說明：
+                  對影像資料夾內每一張圖，分別走工作站推論路徑（OneClickInferenceService + JudgmentService）
+                  與 SDK VzModelSession.Run（載入匯出的 .vzmodel），逐張比對 OK/NG、每個個體矩形、
+                  每個缺陷矩形與遮罩 IoU。輸出 compare.csv 與 summary.json。
+
+                結束碼：
+                  0 全部一致
+                  1 執行失敗
+                  2 參數錯誤
+                  3 有不一致的影像
+                """);
+            return args.Length == 0 ? ExitUsage : ExitOk;
+        }
+
+        var opt = ParseOptions(args);
+        if (!opt.TryGetValue("project", out var projectRoot) ||
+            !opt.TryGetValue("images", out var imageDir) ||
+            !opt.TryGetValue("model", out var modelPath) ||
+            !opt.TryGetValue("out", out var outDir))
+            return UsageError("compare 需要 --project、--images、--model 與 --out。");
+        ApplyNative(opt);
+
+        if (!Directory.Exists(projectRoot)) return RuntimeError($"找不到工程資料夾：{projectRoot}");
+        if (!Directory.Exists(imageDir)) return RuntimeError($"找不到影像資料夾：{imageDir}");
+        if (!File.Exists(modelPath)) return RuntimeError($"找不到 .vzmodel：{modelPath}");
+
+        var device = ParseDevice(opt.GetValueOrDefault("device", "auto"));
+        if (device is null) return UsageError("--device 只能是 auto、cuda 或 cpu。");
+
+        var images = ListImages(imageDir);
+        if (images.Count == 0) return RuntimeError("影像資料夾裡沒有可解碼的 BMP／PNG／JPEG。");
+
+        Directory.CreateDirectory(outDir);
+        var session = CreateSession();
+        OpenProjectState project;
+        try { project = session.Projects.Open(projectRoot); }
+        catch (Exception ex) { return RuntimeError("無法開啟工程：" + ex.Message); }
+
+        VzModelSession sdk;
+        try { sdk = VzModelSession.Open(modelPath, ToVzDevice(device.Value), overrideFp16: false, cpuIntraThreads: 1); }
+        catch (Exception ex) { return RuntimeError("無法載入 .vzmodel：" + ex.Message); }
+
+        using (sdk)
+        {
+            VzNativeBridge.SetCpuThreads(1, 1);
+            Console.WriteLine("SDK 裝置：" + sdk.DeviceStatusMessage);
+            var runner = new WorkstationFlowRunner(session);
+            var summary = new FlowCompareSummary
+            {
+                SdkDevice = sdk.DeviceStatusMessage
+            };
+
+            var csv = new StringBuilder();
+            csv.AppendLine("file,match,workstation,sdk,ws_instances,sdk_instances,ws_defects,sdk_defects,max_instance_rect_diff,max_defect_rect_diff,min_mask_iou,note");
+
+            foreach (var path in images)
+            {
+                DecodedImage decoded;
+                try { decoded = StudioImageCodec.DecodeFile(path); }
+                catch (Exception ex) { return RuntimeError($"解碼失敗（{Path.GetFileName(path)}）：{ex.Message}"); }
+
+                string imageId = Path.GetFileNameWithoutExtension(path);
+                var ws = runner.Run(project, imageId, decoded.Buffer, device.Value, cpuThreads: 1);
+                if (summary.WorkstationDevice.Length == 0)
+                    summary.WorkstationDevice = ws.DeviceStatusMessage;
+                if (!ws.Success)
+                    return RuntimeError($"工作站推論失敗（{Path.GetFileName(path)}）：{ws.Message}");
+
+                RtResult sdkResult;
+                try
+                {
+                    var cam = ToCamera(decoded);
+                    sdkResult = sdk.Run(cam, new VzRunOptions { ReturnMasks = true });
+                }
+                catch (Exception ex)
+                {
+                    return RuntimeError($"SDK 推論失敗（{Path.GetFileName(path)}）：{ex.Message}");
+                }
+
+                var one = FlowCompareMath.Compare(Path.GetFileName(path), ws, sdkResult, decoded.Width, decoded.Height);
+                summary.Images.Add(one);
+                summary.ImageCount++;
+                if (!one.Match) summary.MismatchCount++;
+                summary.MaxInstanceRectDiff = Math.Max(summary.MaxInstanceRectDiff, Finite(one.MaxInstanceRectDiff));
+                summary.MaxDefectRectDiff = Math.Max(summary.MaxDefectRectDiff, Finite(one.MaxDefectRectDiff));
+                summary.MinMaskIoU = Math.Min(summary.MinMaskIoU, one.MinMaskIoU);
+
+                csv.AppendLine(string.Join(",",
+                    Csv(one.FileName),
+                    one.Match ? "1" : "0",
+                    one.WorkstationDecision,
+                    one.SdkDecision,
+                    one.WorkstationInstanceCount,
+                    one.SdkInstanceCount,
+                    one.WorkstationDefectCount,
+                    one.SdkDefectCount,
+                    Fmt(one.MaxInstanceRectDiff),
+                    Fmt(one.MaxDefectRectDiff),
+                    Fmt(one.MinMaskIoU),
+                    Csv(one.Note)));
+                Console.WriteLine($"{one.FileName}：工作站 {one.WorkstationDecision}／SDK {one.SdkDecision}，{(one.Match ? "一致" : "不一致")} {one.Note}");
+            }
+
+            File.WriteAllText(Path.Combine(outDir, "compare.csv"), csv.ToString(), new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(outDir, "summary.json"), JsonSerializer.Serialize(summary, JsonOpts()), new UTF8Encoding(false));
+            Console.WriteLine($"比對完成：{summary.ImageCount} 張，不一致 {summary.MismatchCount} 張，最大個體矩形差 {Fmt(summary.MaxInstanceRectDiff)} px，最大缺陷矩形差 {Fmt(summary.MaxDefectRectDiff)} px，最小遮罩 IoU {Fmt(summary.MinMaskIoU)}。");
+            Console.WriteLine($"工作站裝置：{summary.WorkstationDevice}");
+            Console.WriteLine($"SDK 裝置：{summary.SdkDevice}");
+            return summary.MismatchCount == 0 ? ExitOk : ExitMismatch;
+        }
+    }
+
+    private static int RunBench(string[] args)
+    {
+        if (args.Length == 0 || args.Any(IsHelp))
+        {
+            Console.WriteLine("""
+                用法：VzAiStudio.FlowCli bench --model <流程.vzmodel> --images <影像資料夾> [--out <輸出資料夾>] [--warmup <次數>] [--repeat <每張重複次數>] [--native <原生程式庫目錄>]
+
+                說明：
+                  對同一批圖分別以 CUDA 與 CPU 量測整條流程，以及前處理、分割1、裁切、分割2、後處理、判定
+                  的平均／P50／P95。每次量測前會暖機。CPU 多模型設定為 intra_op=1、inter_op=1，
+                  不設 ProcessorAffinity，也不跨模型加全域鎖。
+                  目標參考：GPU 整體 ≤ 50 ms，純 CPU ≤ 150 ms。本工具用來找出慢在哪一段。
+
+                結束碼：
+                  0 成功
+                  1 執行失敗
+                  2 參數錯誤
+                """);
+            return args.Length == 0 ? ExitUsage : ExitOk;
+        }
+
+        var opt = ParseOptions(args);
+        if (!opt.TryGetValue("model", out var modelPath) || !opt.TryGetValue("images", out var imageDir))
+            return UsageError("bench 需要 --model 與 --images。");
+        ApplyNative(opt);
+        if (!File.Exists(modelPath)) return RuntimeError($"找不到 .vzmodel：{modelPath}");
+        if (!Directory.Exists(imageDir)) return RuntimeError($"找不到影像資料夾：{imageDir}");
+
+        int warmup = ParseInt(opt.GetValueOrDefault("warmup", "3"), 3);
+        int repeat = ParseInt(opt.GetValueOrDefault("repeat", "1"), 1);
+        if (warmup < 0 || repeat < 1) return UsageError("--warmup 不可為負，--repeat 至少為 1。");
+
+        var images = ListImages(imageDir);
+        if (images.Count == 0) return RuntimeError("影像資料夾裡沒有可解碼的 BMP／PNG／JPEG。");
+        var decoded = new List<(string Name, VzCameraImage Image)>();
+        foreach (var path in images)
+        {
+            try { decoded.Add((Path.GetFileName(path), ToCamera(StudioImageCodec.DecodeFile(path)))); }
+            catch (Exception ex) { return RuntimeError($"解碼失敗（{Path.GetFileName(path)}）：{ex.Message}"); }
+        }
+
+        var report = new Dictionary<string, object?>();
+        bool cpuOk = false;
+        foreach (var request in new[] { RtDevice.Cuda, RtDevice.Cpu })
+        {
+            var one = BenchDevice(modelPath, decoded, request, warmup, repeat);
+            report[request == RtDevice.Cuda ? "cuda" : "cpu"] = one;
+            PrintBench(one);
+            if (request == RtDevice.Cpu && one.TryGetValue("ok", out var okFlag) && okFlag is not false)
+                cpuOk = true;
+            if (request == RtDevice.Cpu && !one.ContainsKey("ok"))
+                cpuOk = true;
+        }
+        if (!cpuOk)
+            return RuntimeError("CPU 量測失敗，無法完成 bench。");
+
+        if (opt.TryGetValue("out", out var outDir))
+        {
+            Directory.CreateDirectory(outDir);
+            File.WriteAllText(Path.Combine(outDir, "bench.json"), JsonSerializer.Serialize(report, JsonOpts()), new UTF8Encoding(false));
+            Console.WriteLine("已寫入：" + Path.Combine(outDir, "bench.json"));
+        }
+        return ExitOk;
+    }
+
+    private static Dictionary<string, object?> BenchDevice(
+        string modelPath,
+        List<(string Name, VzCameraImage Image)> images,
+        RtDevice request,
+        int warmup,
+        int repeat)
+    {
+        VzModelSession session;
+        try
+        {
+            session = VzModelSession.Open(modelPath, request, overrideFp16: false, cpuIntraThreads: 1);
+        }
+        catch (Exception ex)
+        {
+            return new Dictionary<string, object?>
+            {
+                ["requested"] = request.ToString(),
+                ["ok"] = false,
+                ["error"] = ex.Message
+            };
+        }
+
+        using (session)
+        {
+            VzNativeBridge.SetCpuThreads(1, 1);
+            bool fallback = request == RtDevice.Cuda && session.ResolvedDevice != RtDevice.Cuda;
+            Console.WriteLine($"請求 {request}，實際 {session.ResolvedDevice}：{session.DeviceStatusMessage}");
+            session.Warmup(Math.Max(1, warmup));
+            for (int i = 0; i < warmup; i++)
+                session.Run(images[i % images.Count].Image);
+
+            var overall = new List<double>();
+            var preprocess = new List<double>();
+            var segInfer = new List<(int Ordinal, double Ms)>();
+            var crop = new List<double>();
+            var post = new List<double>();
+            var judge = new List<double>();
+            var stageBuckets = new Dictionary<string, List<double>>(StringComparer.Ordinal);
+
+            foreach (var img in images)
+            {
+                for (int r = 0; r < repeat; r++)
+                {
+                    var result = session.Run(img.Image);
+                    overall.Add(result.TotalElapsedMs);
+                    double pre = 0, po = 0, cr = 0, ju = 0;
+                    int segOrdinal = 0;
+                    foreach (var st in result.StageTimings)
+                    {
+                        if (!stageBuckets.TryGetValue(st.StageName, out var bucket))
+                            stageBuckets[st.StageName] = bucket = [];
+                        bucket.Add(st.ElapsedMs);
+                        if (string.Equals(st.StageKind, "Crop", StringComparison.OrdinalIgnoreCase))
+                            cr += st.ElapsedMs;
+                        else if (string.Equals(st.StageKind, "Judgment", StringComparison.OrdinalIgnoreCase))
+                            ju += st.ElapsedMs;
+                        else
+                        {
+                            pre += st.PreprocessMs;
+                            po += st.PostprocessMs;
+                            if (string.Equals(st.StageKind, "Segmentation", StringComparison.OrdinalIgnoreCase))
+                                segInfer.Add((++segOrdinal, st.InferMs));
+                        }
+                    }
+                    preprocess.Add(pre);
+                    crop.Add(cr);
+                    post.Add(po);
+                    judge.Add(ju);
+                }
+            }
+
+            var phases = new Dictionary<string, FlowTimingStats>
+            {
+                ["整體"] = FlowBenchStats.Compute("整體", overall),
+                ["前處理"] = FlowBenchStats.Compute("前處理", preprocess),
+                ["裁切"] = FlowBenchStats.Compute("裁切", crop),
+                ["後處理"] = FlowBenchStats.Compute("後處理", post),
+                ["判定"] = FlowBenchStats.Compute("判定", judge)
+            };
+            foreach (var g in segInfer.GroupBy(s => s.Ordinal).OrderBy(g => g.Key))
+                phases["分割" + g.Key] = FlowBenchStats.Compute("分割" + g.Key, g.Select(x => x.Ms).ToList());
+
+            return new Dictionary<string, object?>
+            {
+                ["requested"] = request.ToString(),
+                ["resolved"] = session.ResolvedDevice.ToString(),
+                ["fallback"] = fallback,
+                ["deviceStatus"] = session.DeviceStatusMessage,
+                ["cpuIntraOp"] = 1,
+                ["cpuInterOp"] = 1,
+                ["processorAffinity"] = false,
+                ["warmup"] = warmup,
+                ["repeat"] = repeat,
+                ["imageCount"] = images.Count,
+                ["phases"] = phases,
+                ["stages"] = stageBuckets.ToDictionary(kv => kv.Key, kv => FlowBenchStats.Compute(kv.Key, kv.Value))
+            };
+        }
+    }
+
+    private static void PrintBench(Dictionary<string, object?> one)
+    {
+        if (one.TryGetValue("ok", out var ok) && ok is false)
+        {
+            Console.WriteLine($"請求 {one["requested"]} 失敗：{one["error"]}");
+            return;
+        }
+        Console.WriteLine($"[{one["requested"]} → {one["resolved"]}] {one["deviceStatus"]}" +
+                          (one["fallback"] is true ? "（已回退）" : ""));
+        if (one["phases"] is Dictionary<string, FlowTimingStats> phases)
+        {
+            foreach (var p in phases.Values)
+                Console.WriteLine($"  {p.Name}：平均 {p.MeanMs:F2} ms，P50 {p.P50Ms:F2} ms，P95 {p.P95Ms:F2} ms（n={p.Count}）");
+        }
+    }
+
+    private static StudioSession CreateSession()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "vz-flowcli-settings");
+        Directory.CreateDirectory(dir);
+        return new StudioSession(dir);
+    }
+
+    private static void ApplyNative(Dictionary<string, string> opt)
+    {
+        if (opt.TryGetValue("native", out var dir) && !string.IsNullOrWhiteSpace(dir))
+        {
+            NativeSegmentationBridge.PreferredNativeDirectory = dir;
+            VzNativeBridge.PreferredNativeDirectory = dir;
+        }
+    }
+
+    private static List<string> ListImages(string dir) =>
+        Directory.GetFiles(dir)
+            .Where(p =>
+            {
+                var ext = Path.GetExtension(p);
+                return ext.Equals(".bmp", StringComparison.OrdinalIgnoreCase) ||
+                       ext.Equals(".png", StringComparison.OrdinalIgnoreCase) ||
+                       ext.Equals(".jpg", StringComparison.OrdinalIgnoreCase) ||
+                       ext.Equals(".jpeg", StringComparison.OrdinalIgnoreCase);
+            })
+            .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+    private static VzCameraImage ToCamera(DecodedImage decoded)
+    {
+        if (decoded.IsGrayscale)
+            return new VzCameraImage(decoded.Width, decoded.Height, 1, decoded.Buffer.ToGrayscaleBytes());
+        return new VzCameraImage(decoded.Width, decoded.Height, 3, decoded.Rgb);
+    }
+
+    private static Dictionary<string, string> ParseOptions(string[] args)
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < args.Length; i++)
+        {
+            string a = args[i];
+            if (!a.StartsWith("--", StringComparison.Ordinal))
+                throw new InvalidOperationException("無法辨識的參數：" + a);
+            string key = a[2..];
+            if (key is "eval" or "help")
+            {
+                map[key] = "1";
+                continue;
+            }
+            if (i + 1 >= args.Length)
+                throw new InvalidOperationException($"參數 --{key} 缺少值。");
+            map[key] = args[++i];
+        }
+        return map;
+    }
+
+    private static ComputeDeviceMode? ParseDevice(string text) => text.ToLowerInvariant() switch
+    {
+        "auto" => ComputeDeviceMode.Auto,
+        "cuda" => ComputeDeviceMode.Cuda,
+        "cpu" => ComputeDeviceMode.Cpu,
+        _ => null
+    };
+
+    private static RtDevice ToVzDevice(ComputeDeviceMode mode) => mode switch
+    {
+        ComputeDeviceMode.Cuda => RtDevice.Cuda,
+        ComputeDeviceMode.Cpu => RtDevice.Cpu,
+        _ => RtDevice.Auto
+    };
+
+    private static int ParseInt(string text, int fallback) =>
+        int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) ? n : fallback;
+
+    private static bool IsHelp(string arg) =>
+        arg is "-h" or "--help" or "-?" or "/?";
+
+    private static void PrintRootHelp()
+    {
+        Console.WriteLine("""
+            VzAiStudio.FlowCli — 無頭流程工具
+
+            子命令：
+              export-flow   把工程整條流程匯出成單一 .vzmodel（與介面共用 VzFlowModelExporter）
+              compare       比對工作站推論與 SDK Run 的 OK/NG、個體框、缺陷框與遮罩 IoU
+              bench         在 CUDA 與 CPU 量測整條流程與各階段耗時
+
+            使用 --help 查看各子命令的參數、結束碼與說明。
+            """);
+    }
+
+    private static int UsageError(string message)
+    {
+        Console.Error.WriteLine(message);
+        return ExitUsage;
+    }
+
+    private static int RuntimeError(string message)
+    {
+        Console.Error.WriteLine(message);
+        return ExitRuntime;
+    }
+
+    private static JsonSerializerOptions JsonOpts() => new()
+    {
+        WriteIndented = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+    };
+
+    private static string Fmt(double v) =>
+        double.IsInfinity(v) ? "inf" : v.ToString("0.###", CultureInfo.InvariantCulture);
+
+    private static double Finite(double v) => double.IsInfinity(v) ? 1e9 : v;
+
+    private static string Csv(string text)
+    {
+        if (text.Contains('"') || text.Contains(',') || text.Contains('\n'))
+            return "\"" + text.Replace("\"", "\"\"") + "\"";
+        return text;
+    }
+}

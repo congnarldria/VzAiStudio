@@ -71,6 +71,7 @@ namespace VzAiStudio.Runtime.Pipeline
             public bool Masks;
             public int DefectCount;
             public bool AnyCall, AllCached = true;
+            public double PreprocessMs, InferMs, PostprocessMs;
         }
 
         private readonly List<Stage> _stages = new List<Stage>();
@@ -295,6 +296,7 @@ namespace VzAiStudio.Runtime.Pipeline
             {
                 ctx.Token.ThrowIfCancellationRequested();
                 var sw = Stopwatch.StartNew();
+                ctx.PreprocessMs = ctx.InferMs = ctx.PostprocessMs = 0;
                 int viewCount;
                 if (st.Spec.Kind == VzPipelineStageKind.Judgment)
                 {
@@ -349,14 +351,22 @@ namespace VzAiStudio.Runtime.Pipeline
                     {
                         output.Views = input;
                         viewCount = input.Count;
+                        var extractSw = Stopwatch.StartNew();
                         foreach (var v in input) v.F ??= VzImageOps.Extract(ctx.Image, v.T);
+                        ctx.PreprocessMs += extractSw.Elapsed.TotalMilliseconds;
                         RunModel(st, output, st.NativeJson.Replace("\"cpuThreads\":\"__vz_cpu__\"", "\"cpuThreads\":" + cpu), ctx);
                     }
                 }
+                double elapsed = sw.Elapsed.TotalMilliseconds;
+                if (st.Spec.Kind == VzPipelineStageKind.Crop)
+                    ctx.PostprocessMs = elapsed;
+                else if (st.Spec.Kind == VzPipelineStageKind.Judgment)
+                    ctx.PostprocessMs = elapsed;
                 ctx.R.StageTimings.Add(new VzStageTiming
                 {
                     StageId = st.Spec.Id, StageName = st.Spec.Name, StageKind = st.Spec.Kind == VzPipelineStageKind.Crop ? "Crop" : st.Spec.Kind.ToString(),
-                    ViewCount = viewCount, ElapsedMs = sw.Elapsed.TotalMilliseconds
+                    ViewCount = viewCount, ElapsedMs = elapsed,
+                    PreprocessMs = ctx.PreprocessMs, InferMs = ctx.InferMs, PostprocessMs = ctx.PostprocessMs
                 });
             }
             ctx.Token.ThrowIfCancellationRequested();

@@ -319,6 +319,12 @@ namespace VzAiStudio.Runtime
         public string StageKind { get; set; } = "";
         /// <summary>此階段處理的視圖數量（格式版本 2）。</summary>
         public int ViewCount { get; set; }
+        /// <summary>前處理耗時（取圖、色彩轉換、縮放準備）。</summary>
+        public double PreprocessMs { get; set; }
+        /// <summary>模型推論耗時。</summary>
+        public double InferMs { get; set; }
+        /// <summary>後處理耗時（閾值、連通元件、座標映回）。</summary>
+        public double PostprocessMs { get; set; }
     }
 
     /// <summary>單張影像推論結果。</summary>
