@@ -91,6 +91,52 @@ public sealed class Yolo11DetectionTests
             {
                 Assert.True(segLast.GetDouble() < segFirst.GetDouble());
             }
+            if (root.TryGetProperty("bnEval", out var bn))
+            {
+                Assert.True(bn.GetProperty("ok").GetBoolean());
+                Assert.True(bn.GetProperty("batch1vsBatch2LogitDiff").GetDouble() < 1e-3);
+                Assert.Equal(0, bn.GetProperty("runningMeanDelta").GetDouble());
+            }
+        }
+        finally
+        {
+            try { Directory.Delete(work, true); } catch { /* 暫存清理失敗不影響測試結論 */ }
+        }
+    }
+
+    [Fact]
+    public void NativeBnEval_AfterTrain_BatchInvariantAndRunningMeanFrozen()
+    {
+        var models = YoloWeightCatalog.DefaultDirectory();
+        var train = Path.Combine(models, YoloWeightCatalog.TrainTorchScriptFileName("Yolo11n"));
+        var infer = Path.Combine(models, YoloWeightCatalog.InferTorchScriptFileName("Yolo11n"));
+        if (!File.Exists(train) || !File.Exists(infer))
+        {
+            _output.WriteLine("略過 YOLO BatchNorm 測試：找不到已轉換的 Yolo11n TorchScript。目錄：" + models);
+            return;
+        }
+
+        var bridge = new NativeSegmentationBridge();
+        var ready = bridge.EnsureReadyForCompute();
+        if (!ready.Success)
+        {
+            _output.WriteLine("略過 YOLO BatchNorm 測試：" + ready.Message);
+            return;
+        }
+
+        var work = Path.Combine(Path.GetTempPath(), "vz-yolo-bn-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(work);
+        try
+        {
+            var result = bridge.RunYoloBnEvalTest(work, "cpu");
+            _output.WriteLine(result.Json);
+            Assert.True(result.Success, result.Message);
+            using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(result.Json) ? "{}" : result.Json);
+            var root = doc.RootElement;
+            Assert.True(root.GetProperty("ok").GetBoolean());
+            Assert.True(root.GetProperty("batch1vsBatch2LogitDiff").GetDouble() < 1e-3);
+            Assert.Equal(0, root.GetProperty("runningMeanDelta").GetDouble());
+            Assert.True(root.GetProperty("runningMeanCount").GetInt32() > 0);
         }
         finally
         {

@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <numeric>
 #include <queue>
 #include <random>
@@ -71,6 +72,11 @@ struct RawOut {
     bool has_mask = false;
 };
 
+std::string default_yolo_dir();
+int cls_head_classes(torch::jit::Module& module);
+void convert_first_conv_to_gray(torch::jit::Module& module);
+void rebuild_class_heads(torch::jit::Module& module, int num_classes);
+
 std::string lower_copy(std::string s) {
     for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     return s;
@@ -123,6 +129,114 @@ void save_module(torch::jit::script::Module& module, const std::string& path) {
     std::ofstream out(utf8_to_path(path), std::ios::binary);
     if (!out) throw std::runtime_error("無法寫入 YOLO 權重：" + path);
     module.save(out);
+}
+
+int first_conv_in_channels(torch::jit::Module& module) {
+    for (auto p : module.named_parameters()) {
+        if (p.value.dim() == 4) return static_cast<int>(p.value.size(1));
+    }
+    return 3;
+}
+
+std::string resolve_infer_torchscript(const std::string& architecture, const std::string& hint_path) {
+    if (!architecture.empty()) {
+        auto p = utf8_to_path(default_yolo_dir()) / (architecture + ".infer.torchscript.pt");
+        if (fs::exists(p)) return path_to_utf8(p);
+    }
+    if (!hint_path.empty()) {
+        std::string swapped = hint_path;
+        auto pos = swapped.find(".train.torchscript.");
+        if (pos != std::string::npos) {
+            swapped.replace(pos, 18, ".infer.torchscript.");
+            if (fs::exists(utf8_to_path(swapped))) return swapped;
+        }
+        if (hint_path.find(".infer.torchscript.") != std::string::npos && fs::exists(utf8_to_path(hint_path))) {
+            return hint_path;
+        }
+        auto sibling = utf8_to_path(hint_path).parent_path() / (architecture + ".infer.torchscript.pt");
+        if (!architecture.empty() && fs::exists(sibling)) return path_to_utf8(sibling);
+    }
+    return {};
+}
+
+void copy_module_state(torch::jit::Module& dst, torch::jit::Module& src) {
+    std::map<std::string, torch::Tensor> params;
+    std::map<std::string, torch::Tensor> buffers;
+    for (auto p : src.named_parameters()) params[p.name] = p.value;
+    for (auto b : src.named_buffers()) buffers[b.name] = b.value;
+    int copied = 0;
+    for (auto p : dst.named_parameters()) {
+        auto it = params.find(p.name);
+        if (it == params.end()) {
+            throw std::runtime_error("推論用 YOLO 圖缺少參數：" + p.name);
+        }
+        if (it->second.sizes() != p.value.sizes()) {
+            throw std::runtime_error("YOLO 參數形狀不符，無法載回推論圖：" + p.name);
+        }
+        setattr_tensor(dst, p.name, it->second.detach().to(p.value.device()).to(p.value.scalar_type()).contiguous().clone());
+        ++copied;
+    }
+    for (auto b : dst.named_buffers()) {
+        auto it = buffers.find(b.name);
+        if (it == buffers.end()) continue;
+        if (it->second.sizes() != b.value.sizes()) {
+            throw std::runtime_error("YOLO buffer 形狀不符，無法載回推論圖：" + b.name);
+        }
+        setattr_tensor(dst, b.name, it->second.detach().to(b.value.device()).to(b.value.scalar_type()).contiguous().clone());
+        ++copied;
+    }
+    if (copied <= 0) throw std::runtime_error("沒有可複製的 YOLO 權重。");
+}
+
+void adapt_module_layout(torch::jit::Module& module, int channels, int num_classes) {
+    if (channels <= 1) convert_first_conv_to_gray(module);
+    if (num_classes > 0 && cls_head_classes(module) != num_classes) rebuild_class_heads(module, num_classes);
+}
+
+/// 訓練用 TorchScript 在 train 模式描跡，BatchNorm 的 training 旗標會被寫死。
+/// 推論必須改載 eval 模式描跡的 infer 產物，再把訓練後的參數與 running_mean 複製過去。
+torch::jit::script::Module load_infer_graph_with_weights(
+    const std::string& weights,
+    const std::string& architecture,
+    const torch::Device& device) {
+    auto ckpt = load_module(weights, device);
+    const int channels = first_conv_in_channels(ckpt);
+    const int classes = cls_head_classes(ckpt);
+    const std::string infer_path = resolve_infer_torchscript(architecture, weights);
+    if (infer_path.empty()) {
+        throw std::runtime_error(
+            "找不到 YOLO 推論用 TorchScript。請先執行 tools/convert_yolo_torchscript.py，"
+            "否則訓練用描跡在 eval() 後仍會用當批統計並改寫 running_mean。");
+    }
+    auto infer = load_module(infer_path, device);
+    adapt_module_layout(infer, channels, classes);
+    copy_module_state(infer, ckpt);
+    infer.eval();
+    return infer;
+}
+
+std::vector<std::pair<std::string, torch::Tensor>> snapshot_running_mean(torch::jit::Module& module) {
+    std::vector<std::pair<std::string, torch::Tensor>> out;
+    for (auto b : module.named_buffers()) {
+        if (b.name.size() >= 12 && b.name.compare(b.name.size() - 12, 12, "running_mean") == 0) {
+            out.emplace_back(b.name, b.value.detach().cpu().contiguous().clone());
+        }
+    }
+    return out;
+}
+
+double max_running_mean_delta(
+    const std::vector<std::pair<std::string, torch::Tensor>>& before,
+    torch::jit::Module& module) {
+    auto after = snapshot_running_mean(module);
+    if (before.size() != after.size() || before.empty()) {
+        throw std::runtime_error("YOLO running_mean 數量不符，無法檢查推論是否改寫統計。");
+    }
+    double worst = 0;
+    for (size_t i = 0; i < before.size(); ++i) {
+        worst = std::max(worst, (before[i].second - after[i].second).abs().max().item<double>());
+    }
+    return worst;
 }
 
 bool is_cls_last_weight(const std::string& name, const torch::Tensor& t) {
@@ -903,13 +1017,6 @@ std::string default_yolo_dir() {
     return "models/yolo";
 }
 
-std::string resolve_train_weights(const Json& cfgj, const std::string& architecture, bool resume, const std::string& weights_out) {
-    if (resume && fs::exists(utf8_to_path(weights_out))) return weights_out;
-    auto explicit_path = cfgj.get_string("yoloWeights");
-    if (!explicit_path.empty()) return explicit_path;
-    return path_to_utf8(utf8_to_path(default_yolo_dir()) / (architecture + ".train.torchscript.pt"));
-}
-
 std::vector<Pred> decode_predictions(
     const RawOut& raw,
     int num_classes,
@@ -1074,19 +1181,28 @@ EngineResult train_yolo_common(
         if (weights_out.empty()) {
             weights_out = path_to_utf8(utf8_to_path(output_dir) / (segment ? "model.vzseg.pt" : "model.vzdet.pt"));
         }
-        std::string load_path = resolve_train_weights(cfgj, architecture, resume || train_mode == "Incremental", weights_out);
-        if (load_path.empty() || !fs::exists(utf8_to_path(load_path))) {
+        const bool resume_or_incremental = resume || train_mode == "Incremental";
+        std::string train_path = cfgj.get_string("yoloWeights");
+        if (train_path.empty()) {
+            train_path = path_to_utf8(utf8_to_path(default_yolo_dir()) / (architecture + ".train.torchscript.pt"));
+        }
+        if (train_path.empty() || !fs::exists(utf8_to_path(train_path))) {
             result.code = 1;
             result.error = "找不到 YOLO 訓練用 TorchScript。請先把官方權重放到 %LOCALAPPDATA%\\VzAiStudio\\models\\yolo\\ 並執行 tools/convert_yolo_torchscript.py。";
             return result;
         }
 
-        auto module = load_module(load_path, choice.device);
-        const bool already_adapted = resume || train_mode == "Incremental";
+        // 續訓也從訓練用描跡重新載入，再複製檢查點權重。推論用圖的 BatchNorm 被寫死在 eval。
+        auto module = load_module(train_path, choice.device);
         if (channels <= 1) convert_first_conv_to_gray(module);
-        if (!already_adapted || cls_head_classes(module) != num_classes) rebuild_class_heads(module, num_classes);
+        if (cls_head_classes(module) != num_classes) rebuild_class_heads(module, num_classes);
         if (cls_head_classes(module) != num_classes) {
             throw std::runtime_error("YOLO 分類頭重建失敗，目前類別數=" + std::to_string(cls_head_classes(module)));
+        }
+        if (resume_or_incremental && fs::exists(utf8_to_path(weights_out))) {
+            auto ckpt = load_module(weights_out, choice.device);
+            adapt_module_layout(module, first_conv_in_channels(ckpt), cls_head_classes(ckpt));
+            copy_module_state(module, ckpt);
         }
         module.train();
         enable_grads(module);
@@ -1193,7 +1309,18 @@ EngineResult train_yolo_common(
         double total_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
         if (saved) {
             module.eval();
-            save_module(module, weights_out);
+            // 訓練圖的 BatchNorm training 旗標在描跡時被寫死，eval() 改不回來。
+            // 把訓練後權重載回推論用 TorchScript 再存，推論才會用 running_mean。
+            const std::string infer_path = resolve_infer_torchscript(architecture, train_path);
+            if (infer_path.empty()) {
+                throw std::runtime_error(
+                    "找不到 YOLO 推論用 TorchScript，無法在訓練後寫入可 eval 的檢查點。請先執行 tools/convert_yolo_torchscript.py。");
+            }
+            auto infer = load_module(infer_path, choice.device);
+            adapt_module_layout(infer, first_conv_in_channels(module), cls_head_classes(module));
+            copy_module_state(infer, module);
+            infer.eval();
+            save_module(infer, weights_out);
             {
                 std::ofstream out(utf8_to_path(optim_out), std::ios::binary);
                 if (!out) throw std::runtime_error("無法寫入 YOLO 優化器狀態。");
@@ -1298,9 +1425,9 @@ EngineResult infer_yolo_detect(
         auto choice = resolve_device(device_mode, device_mode != "cpu", false, cpu_threads);
         if (!choice.ok) { result.code = 1; result.error = choice.error; return result; }
         const int infer_channels = (channel_mode == "Gray" || channel_mode == "Grayscale" || channels == 1) ? 1 : 3;
-        auto module = load_module(weights, choice.device);
-        if (infer_channels <= 1) {
-            try { convert_first_conv_to_gray(module); } catch (...) {}
+        auto module = load_infer_graph_with_weights(weights, architecture, choice.device);
+        if (infer_channels <= 1 && first_conv_in_channels(module) > 1) {
+            convert_first_conv_to_gray(module);
         }
         module.eval();
         YoloSample s;
@@ -1379,9 +1506,9 @@ EngineResult infer_yolo_seg_batch(
         auto choice = resolve_device(device_mode, device_mode != "cpu", false, cpu_threads);
         if (!choice.ok) { result.code = 1; result.error = choice.error; return result; }
         const int infer_channels = (channel_mode == "Gray" || channel_mode == "Grayscale" || channels == 1) ? 1 : 3;
-        auto module = load_module(weights, choice.device);
-        if (infer_channels <= 1) {
-            try { convert_first_conv_to_gray(module); } catch (...) {}
+        auto module = load_infer_graph_with_weights(weights, architecture, choice.device);
+        if (infer_channels <= 1 && first_conv_in_channels(module) > 1) {
+            convert_first_conv_to_gray(module);
         }
         module.eval();
         torch::NoGradGuard no_grad;
@@ -1472,8 +1599,8 @@ EngineResult benchmark_yolo_speed(const std::string& config_json) {
         std::string raw_device = js.has("device") ? js.get_string("device", "auto") : js.get_string("deviceMode", "auto");
         auto dc = resolve_device(raw_device, raw_device != "cpu" && raw_device != "CPU", false, js.get_int("cpuThreads", 0));
         if (!dc.ok) { result.code = 2; result.error = dc.error; return result; }
-        auto module = load_module(weights, dc.device);
-        if (channels <= 1) convert_first_conv_to_gray(module);
+        auto module = load_infer_graph_with_weights(weights, architecture, dc.device);
+        if (channels <= 1 && first_conv_in_channels(module) > 1) convert_first_conv_to_gray(module);
         module.eval();
         torch::NoGradGuard ng;
         auto input = torch::rand({1, channels, kImgsz, kImgsz}).to(dc.device);
@@ -1505,18 +1632,100 @@ EngineResult benchmark_yolo_speed(const std::string& config_json) {
     }
 }
 
+EngineResult run_yolo_bn_eval_test(const std::string& dir, const std::string& device) {
+    EngineResult result;
+    fs::create_directories(utf8_to_path(dir));
+    const std::string models = default_yolo_dir();
+    const std::string train_ts = path_to_utf8(utf8_to_path(models) / "Yolo11n.train.torchscript.pt");
+    const std::string infer_ts = path_to_utf8(utf8_to_path(models) / "Yolo11n.infer.torchscript.pt");
+    if (!fs::exists(utf8_to_path(train_ts)) || !fs::exists(utf8_to_path(infer_ts))) {
+        result.code = 2;
+        result.error = "YOLO BatchNorm 測試需要已轉換的 Yolo11n TorchScript。請先執行 tools/convert_yolo_torchscript.py --variant n。";
+        return result;
+    }
+
+    const int W = 96, H = 96;
+    std::vector<uint8_t> img(W * H * 3, 0);
+    for (int y = 24; y < 72; ++y)
+        for (int x = 24; x < 72; ++x) {
+            img[(y * W + x) * 3 + 0] = 255;
+            img[(y * W + x) * 3 + 1] = 255;
+            img[(y * W + x) * 3 + 2] = 255;
+        }
+    auto img_path = path_to_utf8(utf8_to_path(dir) / "yolo-bn.rgb");
+    { std::ofstream f(utf8_to_path(img_path), std::ios::binary); f.write(reinterpret_cast<char*>(img.data()), static_cast<std::streamsize>(img.size())); }
+    std::ostringstream samples;
+    samples << "{\"samples\":[{\"width\":" << W << ",\"height\":" << H
+            << ",\"channels\":3,\"imagePath\":\"" << json_escape(img_path)
+            << "\",\"boxes\":[{\"classId\":1,\"x\":24,\"y\":24,\"w\":48,\"h\":48}]}]}";
+    auto weights = path_to_utf8(utf8_to_path(dir) / "model.vzdet.pt");
+    std::ostringstream cfg;
+    cfg << "{\"architecture\":\"Yolo11n\",\"channelMode\":\"Color\",\"epochs\":3,\"batchSize\":1,"
+        << "\"numClasses\":1,\"inputWidth\":640,\"inputHeight\":640,\"deviceMode\":\"" << json_escape(device)
+        << "\",\"cpuThreads\":0,\"learningRate\":0.002,\"yoloWeights\":\"" << json_escape(train_ts)
+        << "\",\"weightsOut\":\"" << json_escape(weights)
+        << "\",\"optimizerOut\":\"" << json_escape(path_to_utf8(utf8_to_path(dir) / "optim.vzdet.pt"))
+        << "\",\"mosaic\":false,\"geometry\":{\"flipHorizontal\":false,\"scale\":false}}";
+    auto trained = train_yolo_detect(cfg.str(), samples.str(), dir, nullptr, nullptr, nullptr);
+    if (trained.code != 0) return trained;
+
+    auto choice = resolve_device(device, device != "cpu", false, 0);
+    if (!choice.ok) { result.code = 1; result.error = choice.error; return result; }
+    auto module = load_infer_graph_with_weights(weights, "Yolo11n", choice.device);
+    module.eval();
+    YoloSample s;
+    s.width = W; s.height = H; s.channels = 3; s.image = img;
+    torch::Tensor chw;
+    letterbox_nchw(s, kImgsz, kImgsz, chw);
+    auto input1 = chw.unsqueeze(0).to(choice.device).to(torch::kFloat32);
+    auto input2 = torch::cat({input1, input1}, 0);
+    torch::NoGradGuard ng;
+    auto before = snapshot_running_mean(module);
+    auto y1 = forward_yolo(module, input1);
+    auto y1b = forward_yolo(module, input1);
+    auto y2 = forward_yolo(module, input2);
+    const double rm_delta = max_running_mean_delta(before, module);
+    const double score_diff = (y1.scores - y2.scores.narrow(0, 0, 1)).abs().max().item<double>();
+    const double box_diff = (y1.boxes - y2.boxes.narrow(0, 0, 1)).abs().max().item<double>();
+    const double repeat_diff = (y1.scores - y1b.scores).abs().max().item<double>();
+    const double logit_diff = std::max(score_diff, box_diff);
+    if (!(logit_diff < 1e-3)) {
+        result.code = 4;
+        result.error = "YOLO 同一張圖 batch 1 與 batch 2 的 logits 差超過 1e-3，BatchNorm 仍在用當批統計。";
+        return result;
+    }
+    if (!(rm_delta <= 0.0)) {
+        result.code = 4;
+        result.error = "YOLO 推論後 running_mean 被改寫，BatchNorm 仍停留在 training 行為。";
+        return result;
+    }
+    std::ostringstream os;
+    os << "{\"ok\":true,\"epochs\":3,\"batch1vsBatch2LogitDiff\":" << logit_diff
+       << ",\"scoreDiff\":" << score_diff << ",\"boxDiff\":" << box_diff
+       << ",\"repeatDiff\":" << repeat_diff
+       << ",\"runningMeanDelta\":" << rm_delta
+       << ",\"runningMeanCount\":" << before.size()
+       << ",\"device\":\"" << json_escape(device_name(choice.device)) << "\"}";
+    result.json = os.str();
+    result.code = 0;
+    return result;
+}
+
 EngineResult run_yolo_self_test(const std::string& work_dir) {
     EngineResult result;
     try {
         std::string dir = work_dir;
         std::string device = "cpu";
+        bool bn_only = false;
         if (!work_dir.empty() && work_dir.front() == '{') {
             std::string err;
             Json js = Json::parse(work_dir, err);
             dir = js.get_string("workDir", work_dir);
             device = js.get_string("device", "cpu");
+            bn_only = js.get_bool("bnEval", false);
         }
         fs::create_directories(utf8_to_path(dir));
+        if (bn_only) return run_yolo_bn_eval_test(dir, device);
         const std::string models = default_yolo_dir();
         const std::string train_ts = path_to_utf8(utf8_to_path(models) / "Yolo11n.train.torchscript.pt");
         const std::string infer_ts = path_to_utf8(utf8_to_path(models) / "Yolo11n.infer.torchscript.pt");
@@ -1596,6 +1805,9 @@ EngineResult run_yolo_self_test(const std::string& work_dir) {
         auto inf1 = infer_yolo_detect(icfg1.str(), gray.data(), W, H, 1);
         if (inf1.code != 0) return inf1;
 
+        auto bn = run_yolo_bn_eval_test(path_to_utf8(utf8_to_path(dir) / "bn-eval"), device);
+        if (bn.code != 0) return bn;
+
         std::ostringstream bcfg;
         bcfg << "{\"architecture\":\"Yolo11n\",\"weights\":\"" << json_escape(infer_ts)
              << "\",\"channels\":3,\"device\":\"cpu\",\"warmupRuns\":1,\"runs\":3,\"module\":\"detection\"}";
@@ -1657,6 +1869,7 @@ EngineResult run_yolo_self_test(const std::string& work_dir) {
            << ",\"firstLoss\":" << first_loss << ",\"lastLoss\":" << last_loss
            << ",\"infer3\":" << inf3.json << ",\"infer1\":" << inf1.json
            << ",\"cpuTiming\":" << bench.json
+           << ",\"bnEval\":" << bn.json
            << ",\"segFirstLoss\":" << seg_first << ",\"segLastLoss\":" << seg_last
            << ",\"note\":\"" << json_escape(seg_note) << "\"}";
         result.json = os.str();

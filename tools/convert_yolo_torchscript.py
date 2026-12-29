@@ -14,6 +14,7 @@
   - 推論用與訓練用都輸出未解碼的原始頭：boxes（DFL 分布）、scores；
     分割再加 mask_coefficient 與 proto。DFL 解碼、NMS 與 mask 組合在 LibTorch C++ 完成。
   - 訓練用模組關閉 in-place 激活，避免第一步更新權重後下一輪前向失敗。
+  - 訓練用模組在 train 模式描跡，BatchNorm 的 training 旗標會被寫死；推論必須用 eval 模式描跡的 infer 產物。
 
 授權：
   Ultralytics YOLO11 程式碼與權重為 AGPL-3.0。本倉庫也是 AGPL-3.0。
