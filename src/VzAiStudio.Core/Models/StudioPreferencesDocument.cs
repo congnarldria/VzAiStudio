@@ -23,9 +23,10 @@ public sealed class StudioPreferencesDocument
     public double AnnotationFillOpacity { get; set; } = Segmentation.AnnotationOverlayComposer.DefaultFillOpacity;
 
     /// <summary>
-    /// 上次使用的分割標注筆刷大小（px）。0 表示尚未選擇，沿用程式預設值。
+    /// 上次使用的分割標注筆刷大小（px）。預設為「中 25 px」；舊檔存 0 時改用預設值。
+    /// 舊的四檔值（15、30、60）會原樣保留，畫面上顯示為「自訂 N px」。
     /// </summary>
-    public int SegmentationBrushSize { get; set; }
+    public int SegmentationBrushSize { get; set; } = Segmentation.BrushSizePresets.DefaultSize;
 
     public void Clamp()
     {
@@ -36,8 +37,7 @@ public sealed class StudioPreferencesDocument
         DefaultWorkspaceFolder ??= "";
         DefaultProjectFolder ??= "";
         AnnotationFillOpacity = Segmentation.AnnotationOverlayComposer.ClampOpacity(AnnotationFillOpacity);
-        if (SegmentationBrushSize != 0)
-            SegmentationBrushSize = Segmentation.MaskLimits.ClampBrush(SegmentationBrushSize);
+        SegmentationBrushSize = Segmentation.BrushSizePresets.ResolveRemembered(SegmentationBrushSize);
     }
 }
 

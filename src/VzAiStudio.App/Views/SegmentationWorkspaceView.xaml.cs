@@ -39,6 +39,7 @@ public partial class SegmentationWorkspaceView : UserControl
         // 延遲建立訓練／推理 ViewModel：切到「訓練參數」或「推理參數」分頁時才載入，避免單擊分割節點時卡住。
         DataContext = _vm;
         _vm.RequestRefresh += RefreshCanvas;
+        InitBrushSizeCombo();
         _vm.RequestFit += () => Canvas.FitToWindow();
         _vm.RequestClose += () => RequestClose?.Invoke();
         _vm.RequestConfirm += (title, message) =>
@@ -254,6 +255,138 @@ public partial class SegmentationWorkspaceView : UserControl
 
     private void OnPreviewKeyDown(object sender, KeyEventArgs e) => HandleShortcut(e);
 
+    // ───────────── 可編輯的筆刷大小下拉選單 ─────────────
+    private bool _syncingBrushCombo;
+    private string _brushComboCommitted = "";
+
+    private void InitBrushSizeCombo()
+    {
+        _vm.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(SegmentationViewModel.BrushSizeEditText))
+                SyncBrushSizeCombo();
+            else if (args.PropertyName == nameof(SegmentationViewModel.HasBrushSizeHint))
+                BrushSizeHintText.Visibility = _vm.HasBrushSizeHint ? Visibility.Visible : Visibility.Collapsed;
+        };
+        Loaded += (_, _) => SyncBrushSizeCombo();
+        SyncBrushSizeCombo();
+    }
+
+    /// <summary>把 ViewModel 目前的筆刷大小寫回下拉選單的選取項目與輸入框。</summary>
+    private void SyncBrushSizeCombo()
+    {
+        bool previous = _syncingBrushCombo;
+        _syncingBrushCombo = true;
+        try
+        {
+            BrushSizePresetCombo.SelectedItem = _vm.SelectedBrushSizePreset;
+            _brushComboCommitted = _vm.BrushSizeEditText;
+            BrushSizePresetCombo.Text = _brushComboCommitted;
+        }
+        finally
+        {
+            _syncingBrushCombo = previous;
+        }
+    }
+
+    private TextBox? BrushSizeComboEditor() =>
+        BrushSizePresetCombo.Template?.FindName("PART_EditableTextBox", BrushSizePresetCombo) as TextBox;
+
+    /// <summary>套用框內輸入的文字。沒有改動時不處理。</summary>
+    private void CommitBrushSizeInput()
+    {
+        if (_vm is null || _syncingBrushCombo)
+            return;
+        string text = BrushSizePresetCombo.Text ?? "";
+        if (text == _brushComboCommitted)
+            return;
+        _syncingBrushCombo = true;
+        try
+        {
+            _vm.ApplyBrushSizeInput(text);
+        }
+        finally
+        {
+            _syncingBrushCombo = false;
+        }
+        SyncBrushSizeCombo();
+        RefreshCanvas();
+    }
+
+    private void OnBrushSizeComboSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_vm is null || _syncingBrushCombo || e.AddedItems.Count == 0)
+            return;
+        if (e.AddedItems[0] is not BrushSizePresetItem item)
+            return;
+        // 延後套用，避免在 SelectionChanged 進行中移除清單裡的「自訂」項目。
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            _vm.BrushSize = item.Size;
+            SyncBrushSizeCombo();
+            RefreshCanvas();
+        }));
+    }
+
+    private void OnBrushSizeComboDropDownClosed(object? sender, EventArgs e)
+    {
+        // 選完後把焦點交回畫布，A／D 快捷鍵才能繼續使用。排在套用選取之後執行。
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() =>
+        {
+            CommitBrushSizeInput();
+            ReleaseBrushSizeComboFocus();
+        }));
+    }
+
+    private void OnBrushSizeComboFocusChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (e.NewValue is true)
+        {
+            // 進入輸入框時全選，直接打數字就會取代原本的文字。
+            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, new Action(() =>
+            {
+                if (BrushSizePresetCombo.IsKeyboardFocusWithin && BrushSizePresetCombo.Text == _brushComboCommitted)
+                    BrushSizeComboEditor()?.SelectAll();
+            }));
+        }
+        else if (!BrushSizePresetCombo.IsDropDownOpen)
+        {
+            CommitBrushSizeInput();
+        }
+    }
+
+    private void ReleaseBrushSizeComboFocus()
+    {
+        if (!BrushSizePresetCombo.IsKeyboardFocusWithin)
+            return;
+        if (!Canvas.Focus())
+            Keyboard.ClearFocus();
+    }
+
+    /// <summary>在筆刷大小輸入框內：Enter 套用、Esc 還原，其餘按鍵交給輸入框。</summary>
+    private bool HandleBrushSizeComboKey(KeyEventArgs e, Key key)
+    {
+        if (!BrushSizePresetCombo.IsKeyboardFocusWithin)
+            return false;
+        bool edited = (BrushSizePresetCombo.Text ?? "") != _brushComboCommitted;
+        if (key == Key.Enter && (!BrushSizePresetCombo.IsDropDownOpen || edited))
+        {
+            e.Handled = true;
+            CommitBrushSizeInput();
+            BrushSizePresetCombo.IsDropDownOpen = false;
+            ReleaseBrushSizeComboFocus();
+            return true;
+        }
+        if (key == Key.Escape && !BrushSizePresetCombo.IsDropDownOpen)
+        {
+            e.Handled = true;
+            SyncBrushSizeCombo();
+            ReleaseBrushSizeComboFocus();
+            return true;
+        }
+        return false;
+    }
+
     /// <summary>
     /// 處理工作區快捷鍵：Ctrl+Z 復原、Ctrl+Y 重做、A／D 調整畫筆大小、Enter 套用貼邊或完成多邊形、Esc 取消預覽。
     /// 內嵌在主視窗時，由主視窗的 PreviewKeyDown 轉呼叫此方法，避免被主視窗的 Ctrl+Z（流程復原）等快捷鍵搶走。
@@ -264,6 +397,11 @@ public partial class SegmentationWorkspaceView : UserControl
             return false;
 
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (HandleBrushSizeComboKey(e, key))
+            return true;
+        // 焦點還在筆刷大小輸入區時，不觸發復原、A／D 調整等畫布快捷鍵。
+        if (BrushSizePresetCombo.IsKeyboardFocusWithin)
+            return false;
         if (Keyboard.Modifiers == ModifierKeys.Control && key == Key.Z)
         {
             _vm.UndoCommand.Execute(null);

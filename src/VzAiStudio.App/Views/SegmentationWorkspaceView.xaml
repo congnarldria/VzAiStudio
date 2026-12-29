@@ -364,7 +364,7 @@
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="230" MinWidth="180" />
                 <ColumnDefinition Width="4" />
-                <ColumnDefinition Width="86" />
+                <ColumnDefinition Width="102" />
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="4" />
                 <ColumnDefinition Width="330" MinWidth="280" />
@@ -385,12 +385,28 @@
             <Border Grid.Column="2" Background="{StaticResource BgPanelBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="0,0,1,0">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <StackPanel HorizontalAlignment="Center" Margin="0,4">
-                        <!-- 分組 1：手繪筆刷 -->
+                        <!-- 依常用程度由上而下排列；調整順序不影響任何快捷鍵。 -->
+                        <!-- 分組 1：瀏覽 -->
+                        <Button x:Name="ToolPanButton" Style="{StaticResource SegIconToolButtonStyle}" Command="{Binding ToolCommand}" CommandParameter="Pan"
+                                ToolTip="平移 — 拖曳移動畫布檢視位置，不會修改標注">
+                            <Path Style="{StaticResource SegIconPath}" Data="M9,2 V16 M2,9 H16 M9,2 L6.8,4.2 M9,2 L11.2,4.2 M9,16 L6.8,13.8 M9,16 L11.2,13.8 M2,9 L4.2,6.8 M2,9 L4.2,11.2 M16,9 L13.8,6.8 M16,9 L13.8,11.2" />
+                        </Button>
+
+                        <Border x:Name="ToolGroupSeparator1" Height="1" Width="26" Background="{StaticResource BorderStrongBrush}" Margin="0,5" />
+
+                        <!-- 分組 2：常用筆刷 -->
                         <Button x:Name="ToolCircleBrushButton" Style="{StaticResource SegIconToolButtonStyle}" Command="{Binding ToolCommand}" CommandParameter="CircleBrush"
                                 ToolTip="圓形筆 — 以圓形筆刷塗抹標注區域（A 放大／D 縮小畫筆）">
                             <Grid Width="18" Height="18">
                                 <Ellipse Width="14" Height="14" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.5" />
                                 <Ellipse Width="5" Height="5" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                            </Grid>
+                        </Button>
+                        <Button x:Name="ToolEraserButton" Style="{StaticResource SegIconToolButtonStyle}" Command="{Binding ToolCommand}" CommandParameter="Eraser"
+                                ToolTip="橡皮擦 — 擦除標注區域，可選圓形／方形與擦除範圍（A 放大／D 縮小）">
+                            <Grid Width="18" Height="18">
+                                <Path Style="{StaticResource SegIconPath}" Data="M2.5,11 L9.5,4 L15.5,9 L9,15.5 H6.5 Z" />
+                                <Path Style="{StaticResource SegIconPath}" Data="M6,7.5 L12,12.5" />
                             </Grid>
                         </Button>
                         <Button x:Name="ToolSquareBrushButton" Style="{StaticResource SegIconToolButtonStyle}" Command="{Binding ToolCommand}" CommandParameter="SquareBrush"
@@ -400,18 +416,30 @@
                                 <Rectangle Width="5" Height="5" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
                             </Grid>
                         </Button>
-                        <Button x:Name="ToolLineBrushButton" Style="{StaticResource SegIconToolButtonStyle}" Command="{Binding ToolCommand}" CommandParameter="LineBrush"
-                                ToolTip="線形筆 — 以圓頭線條拖曳描繪細長的標注（A 放大／D 縮小畫筆）">
-                            <Path Style="{StaticResource SegIconPath}" StrokeThickness="3" Data="M3.5,14.5 L14.5,3.5" />
-                        </Button>
-                        <!-- 筆刷預設大小：緊鄰筆刷 icon，四檔預設；不在四檔時顯示「自訂 N px」。 -->
+                        <!-- 筆刷大小：緊貼在筆刷群（圓形筆、橡皮擦、方形筆）下方 的可編輯下拉選單。可選四檔預設，也可直接輸入 1～512 的整數；不在四檔時顯示「自訂 N px」。 -->
                         <ComboBox x:Name="BrushSizePresetCombo"
-                                  Width="80" Height="24" Margin="0,2,0,3" Padding="2,0"
-                                  FontSize="10"
+                                  Width="96" Height="26" Margin="0,2,0,3" Padding="2,0"
+                                  FontSize="11"
+                                  IsEditable="True"
+                                  IsTextSearchEnabled="False"
+                                  InputMethod.IsInputMethodEnabled="False"
+                                  TextSearch.TextPath="DisplayText"
                                   ItemsSource="{Binding BrushSizePresetItems}"
-                                  SelectedItem="{Binding SelectedBrushSizePreset, Mode=TwoWay}"
+                                  SelectionChanged="OnBrushSizeComboSelectionChanged"
+                                  DropDownClosed="OnBrushSizeComboDropDownClosed"
+                                  IsKeyboardFocusWithinChanged="OnBrushSizeComboFocusChanged"
                                   ToolTipService.InitialShowDelay="150" ToolTipService.ShowDuration="8000"
-                                  ToolTip="筆刷預設大小 — 選擇小 5 px、中 15 px、大 30 px、特大 60 px。圓形筆、方形筆、線形筆、方形線筆與橡皮擦都會套用；也可以在上方 px 欄位輸入或按 A／D 調整，不在四檔時這裡會顯示「自訂」。">
+                                  ToolTip="筆刷大小 — 可選小 5 px、中 25 px、大 50 px、特大 100 px，也可以直接在框內輸入 1～512 的整數，按 Enter 或點到別處後生效。圓形筆、方形筆、線形筆、方形線筆與橡皮擦都會套用；與上方 px 欄位及 A／D 鍵同步，不在四檔時顯示「自訂 N px」。">
+                            <ComboBox.Resources>
+                                <!-- 內建輸入框沿用全域 TextBox 樣式會被內距擠掉文字，這裡改小內距。 -->
+                                <Style TargetType="TextBox">
+                                    <Setter Property="Background" Value="Transparent" />
+                                    <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+                                    <Setter Property="CaretBrush" Value="{StaticResource TextPrimaryBrush}" />
+                                    <Setter Property="BorderThickness" Value="0" />
+                                    <Setter Property="Padding" Value="0" />
+                                </Style>
+                            </ComboBox.Resources>
                             <ComboBox.ItemTemplate>
                                 <DataTemplate>
                                     <StackPanel Orientation="Horizontal" ToolTip="{Binding ToolTip}">
@@ -423,14 +451,14 @@
                                 </DataTemplate>
                             </ComboBox.ItemTemplate>
                         </ComboBox>
-                        <Button x:Name="ToolSquareLineBrushButton" Style="{StaticResource SegIconToolButtonStyle}" Command="{Binding ToolCommand}" CommandParameter="SquareLineBrush"
-                                ToolTip="方形線筆 — 以方頭線條拖曳描繪標注（A 放大／D 縮小畫筆）">
-                            <Grid Width="18" Height="18">
-                                <Path Style="{StaticResource SegIconPath}" StrokeThickness="3.2" Data="M5.5,12.5 L12.5,5.5" />
-                                <Rectangle Width="5" Height="5" HorizontalAlignment="Left" VerticalAlignment="Bottom" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.3" />
-                                <Rectangle Width="5" Height="5" HorizontalAlignment="Right" VerticalAlignment="Top" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.3" />
-                            </Grid>
-                        </Button>
+                        <TextBlock x:Name="BrushSizeHintText" Width="96" Margin="0,0,0,3" FontSize="10"
+                                   TextWrapping="Wrap" Visibility="Collapsed"
+                                   Foreground="{StaticResource StatusNgBrush}"
+                                   Text="{Binding BrushSizeHint}" />
+
+                        <Border x:Name="ToolGroupSeparator2" Height="1" Width="26" Background="{StaticResource BorderStrongBrush}" Margin="0,5" />
+
+                        <!-- 分組 3：形狀與線條 -->
                         <Button x:Name="ToolPenFillButton" Style="{StaticResource SegIconToolButtonStyle}" Command="{Binding ToolCommand}" CommandParameter="PenFill"
                                 ToolTip="鋼筆填充 — 逐點點出多邊形頂點，按 Enter 閉合並填充為標注（Esc 取消）">
                             <Grid Width="18" Height="18">
@@ -438,6 +466,18 @@
                                 <Path Style="{StaticResource SegIconPath}" Data="M15.5,2.5 L8,10 L6,8 Z" />
                                 <Path Style="{StaticResource SegIconPath}" Data="M6,8 L8,10 L4.5,13.5 L2.5,15.5 L3.5,12.5 Z" />
                                 <Path Style="{StaticResource SegIconPath}" Data="M4.2,13.8 L2.5,15.5" />
+                            </Grid>
+                        </Button>
+                        <Button x:Name="ToolLineBrushButton" Style="{StaticResource SegIconToolButtonStyle}" Command="{Binding ToolCommand}" CommandParameter="LineBrush"
+                                ToolTip="線形筆 — 以圓頭線條拖曳描繪細長的標注（A 放大／D 縮小畫筆）">
+                            <Path Style="{StaticResource SegIconPath}" StrokeThickness="3" Data="M3.5,14.5 L14.5,3.5" />
+                        </Button>
+                        <Button x:Name="ToolSquareLineBrushButton" Style="{StaticResource SegIconToolButtonStyle}" Command="{Binding ToolCommand}" CommandParameter="SquareLineBrush"
+                                ToolTip="方形線筆 — 以方頭線條拖曳描繪標注（A 放大／D 縮小畫筆）">
+                            <Grid Width="18" Height="18">
+                                <Path Style="{StaticResource SegIconPath}" StrokeThickness="3.2" Data="M5.5,12.5 L12.5,5.5" />
+                                <Rectangle Width="5" Height="5" HorizontalAlignment="Left" VerticalAlignment="Bottom" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.3" />
+                                <Rectangle Width="5" Height="5" HorizontalAlignment="Right" VerticalAlignment="Top" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.3" />
                             </Grid>
                         </Button>
                         <Button x:Name="ToolPencilFillButton" Style="{StaticResource SegIconToolButtonStyle}" Command="{Binding ToolCommand}" CommandParameter="PencilFill"
@@ -456,9 +496,9 @@
                             </Grid>
                         </Button>
 
-                        <Border Height="1" Width="26" Background="{StaticResource BorderSubtleBrush}" Margin="0,5" />
+                        <Border x:Name="ToolGroupSeparator3" Height="1" Width="26" Background="{StaticResource BorderStrongBrush}" Margin="0,5" />
 
-                        <!-- 分組 2：智慧輔助 -->
+                        <!-- 分組 4：智慧輔助 -->
                         <Button x:Name="ToolMagicWandButton" Style="{StaticResource SegIconToolButtonStyle}" Command="{Binding ToolCommand}" CommandParameter="MagicWand"
                                 ToolTip="魔術棒 — 點一下，依顏色容差自動選取相近顏色的連續區域作為標注">
                             <Grid Width="18" Height="18">
@@ -495,20 +535,9 @@
                             </Grid>
                         </Button>
 
-                        <Border Height="1" Width="26" Background="{StaticResource BorderSubtleBrush}" Margin="0,5" />
+                        <Border x:Name="ToolGroupSeparator4" Height="1" Width="26" Background="{StaticResource BorderStrongBrush}" Margin="0,5" />
 
-                        <!-- 分組 3：編修與瀏覽 -->
-                        <Button x:Name="ToolEraserButton" Style="{StaticResource SegIconToolButtonStyle}" Command="{Binding ToolCommand}" CommandParameter="Eraser"
-                                ToolTip="橡皮擦 — 擦除標注區域，可選圓形／方形與擦除範圍（A 放大／D 縮小）">
-                            <Grid Width="18" Height="18">
-                                <Path Style="{StaticResource SegIconPath}" Data="M2.5,11 L9.5,4 L15.5,9 L9,15.5 H6.5 Z" />
-                                <Path Style="{StaticResource SegIconPath}" Data="M6,7.5 L12,12.5" />
-                            </Grid>
-                        </Button>
-                        <Button x:Name="ToolPanButton" Style="{StaticResource SegIconToolButtonStyle}" Command="{Binding ToolCommand}" CommandParameter="Pan"
-                                ToolTip="平移 — 拖曳移動畫布檢視位置，不會修改標注">
-                            <Path Style="{StaticResource SegIconPath}" Data="M9,2 V16 M2,9 H16 M9,2 L6.8,4.2 M9,2 L11.2,4.2 M9,16 L6.8,13.8 M9,16 L11.2,13.8 M2,9 L4.2,6.8 M2,9 L4.2,11.2 M16,9 L13.8,6.8 M16,9 L13.8,11.2" />
-                        </Button>
+                        <!-- 分組 5：其他 -->
                         <Button x:Name="MorphPanelButton" Style="{StaticResource SegIconToolButtonStyle}" Click="OnMorphPanelClick"
                                 ToolTip="腐蝕膨脹 — 在上方屬性列顯示半徑與結構元素，對目前類別的標注做腐蝕（負值）或膨脹（正值）">
                             <Grid Width="18" Height="18">

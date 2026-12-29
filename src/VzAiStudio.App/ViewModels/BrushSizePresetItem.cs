@@ -12,7 +12,7 @@ public sealed class BrushSizePresetItem
         Size = size;
         IsCustom = isCustom;
         // 圓點示意：依大小等比縮放，限制在 3～14 px，避免超出圖示格。
-        DotDiameter = Math.Clamp(3 + size / 6.0, 3, 14);
+        DotDiameter = BrushSizePresets.DotDiameter(size);
         var brush = new SolidColorBrush(Color.FromRgb(0x3B, 0xD1, 0x6F));
         brush.Freeze();
         DotBrush = brush;

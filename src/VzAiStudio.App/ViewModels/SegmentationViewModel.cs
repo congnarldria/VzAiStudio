@@ -33,7 +33,7 @@ public sealed partial class SegmentationViewModel : ViewModelBase
     private string _statusText = "就緒";
     private SegmentationCanvasToolKind _currentToolKind = SegmentationCanvasToolKind.Pan;
     private string _nodeTitle = "分割標注";
-    private int _brushSize = 8;
+    private int _brushSize = BrushSizePresets.DefaultSize;
     private double _overlayOpacity = 0.45;
     private double _magicTolerance = 24;
     private bool _magicFillHoles;
@@ -368,6 +368,7 @@ public sealed partial class SegmentationViewModel : ViewModelBase
             if (SetProperty(ref _brushSize, clamped))
             {
                 _editor.BrushSize = clamped;
+                BrushSizeHint = "";
                 SyncBrushSizePresetItems();
                 RememberBrushSize(clamped);
                 RequestRefresh?.Invoke();
@@ -398,13 +399,13 @@ public sealed partial class SegmentationViewModel : ViewModelBase
     /// <summary>從使用者偏好設定還原上次的筆刷大小。</summary>
     private void LoadRememberedBrushSize()
     {
+        _editor.BrushSize = _brushSize;
         foreach (var preset in BrushSizePresets.All)
             BrushSizePresetItems.Add(new BrushSizePresetItem(preset.Name, preset.Size));
         try
         {
             int saved = _session.Preferences.LoadPreferences().SegmentationBrushSize;
-            if (saved > 0)
-                BrushSize = saved;
+            BrushSize = BrushSizePresets.ResolveRemembered(saved);
         }
         catch (Exception ex)
         {
@@ -430,6 +431,35 @@ public sealed partial class SegmentationViewModel : ViewModelBase
         {
             _session.Logs.Error("筆刷大小", "保存筆刷大小失敗：" + ex.Message, ex);
         }
+    }
+
+    private string _brushSizeHint = "";
+
+    /// <summary>手動輸入筆刷大小時的提示（超出範圍或不是整數）。空字串表示沒有提示。</summary>
+    public string BrushSizeHint
+    {
+        get => _brushSizeHint;
+        private set
+        {
+            if (SetProperty(ref _brushSizeHint, value))
+                OnPropertyChanged(nameof(HasBrushSizeHint));
+        }
+    }
+
+    public bool HasBrushSizeHint => _brushSizeHint.Length > 0;
+
+    /// <summary>可編輯下拉選單框內應顯示的文字，例如「中 25 px」或「自訂 40 px」。</summary>
+    public string BrushSizeEditText => BrushSizePresets.DisplayText(_brushSize);
+
+    /// <summary>套用在下拉選單框內手動輸入的大小；超出範圍夾到邊界，非整數則還原。</summary>
+    public BrushSizeInputResult ApplyBrushSizeInput(string? text)
+    {
+        var result = BrushSizePresets.ParseInput(text, _brushSize);
+        BrushSize = result.Size;
+        BrushSizeHint = result.Hint;
+        if (result.Hint.Length > 0)
+            StatusText = result.Hint;
+        return result;
     }
 
     /// <summary>讓下拉選單與目前筆刷大小同步；不在四檔時顯示「自訂 N px」。</summary>
@@ -458,6 +488,7 @@ public sealed partial class SegmentationViewModel : ViewModelBase
             _selectedBrushSizePreset = target;
             OnPropertyChanged(nameof(SelectedBrushSizePreset));
         }
+        OnPropertyChanged(nameof(BrushSizeEditText));
     }
 
     /// <summary>標注填色不透明度（0.0～1.0）。0 代表透明（純外框），仍保留彩色輪廓。</summary>
