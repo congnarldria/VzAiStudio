@@ -1487,7 +1487,7 @@ public sealed class SegmentationTrainingService
               "minDefectArea": {{Math.Max(1, infer.MinDefectArea)}},
               "stableTransform": {{(infer.StableTransform || infer.InferMode == InferMode.UltraFastHighPrecision ? "true" : "false")}},
               "preferCuda": {{(device.UseCuda ? "true" : "false")}},
-              "deviceMode": "{{DeviceModeName(infer.DeviceMode)}}",
+              "deviceMode": "{{DeviceModeName(device.Resolved)}}",
               "cpuThreads": {{device.CpuThreads}}
             }
             """;

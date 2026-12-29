@@ -275,7 +275,7 @@ public sealed class VlmTrainingService
         {
             Success = local.Success,
             Message = local.Message,
-            Json = JsonSerializer.Serialize(local.Boxes)
+            Json = JsonSerializer.Serialize(local.Boxes, JsonFinite.Compact)
         };
     }
 

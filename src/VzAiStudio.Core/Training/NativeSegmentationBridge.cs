@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using VzAiStudio.Runtime.Pipeline;
 
 namespace VzAiStudio.Core.Training;
 
@@ -204,7 +205,7 @@ public sealed class NativeSegmentationBridge
         try
         {
             int rc = Native.vz_infer_segmentation(configJson, image, width, height, channels, outProb, outProb.Length, out var ptr);
-            var json = PtrToStringAndFree(ptr);
+            var json = VzJsonSafe.Sanitize(PtrToStringAndFree(ptr));
             if (rc != 0)
                 return new NativeCallResult { Success = false, Message = ReadLastError() ?? "推理失敗。", Json = json ?? "" };
             return new NativeCallResult { Success = true, Message = "推理完成。", Json = json ?? "" };
@@ -236,7 +237,7 @@ public sealed class NativeSegmentationBridge
                 outProbs,
                 outProbs?.Length ?? 0,
                 out var ptr);
-            var json = PtrToStringAndFree(ptr);
+            var json = VzJsonSafe.Sanitize(PtrToStringAndFree(ptr));
             if (rc != 0)
                 return new NativeCallResult { Success = false, Message = ReadLastError() ?? "批次推理失敗。", Json = json ?? "" };
             return new NativeCallResult { Success = true, Message = "批次推理完成。", Json = json ?? "" };
@@ -258,7 +259,7 @@ public sealed class NativeSegmentationBridge
         try
         {
             int rc = Native.vz_infer_segmentation_fast(configJson, image, width, height, channels, out var ptr);
-            var json = PtrToStringAndFree(ptr);
+            var json = VzJsonSafe.Sanitize(PtrToStringAndFree(ptr));
             if (rc != 0)
                 return new NativeCallResult { Success = false, Message = ReadLastError() ?? "極速判定推理失敗。", Json = json ?? "" };
             return new NativeCallResult { Success = true, Message = "極速判定推理完成。", Json = json ?? "" };
@@ -342,7 +343,7 @@ public sealed class NativeSegmentationBridge
         try
         {
             int rc = Native.vz_infer_detection(configJson, image, width, height, channels, out var ptr);
-            var json = PtrToStringAndFree(ptr);
+            var json = VzJsonSafe.Sanitize(PtrToStringAndFree(ptr));
             if (rc != 0)
                 return new NativeCallResult { Success = false, Message = ReadLastError() ?? "檢測推理失敗。", Json = json ?? "" };
             return new NativeCallResult { Success = true, Message = "檢測推理完成。", Json = json ?? "" };
@@ -424,7 +425,7 @@ public sealed class NativeSegmentationBridge
         try
         {
             int rc = Native.vz_infer_classification(configJson, image, width, height, channels, cam, cam.Length, out var ptr);
-            var json = PtrToStringAndFree(ptr);
+            var json = VzJsonSafe.Sanitize(PtrToStringAndFree(ptr));
             if (rc != 0)
                 return new NativeCallResult { Success = false, Message = ReadLastError() ?? "分類推理失敗。", Json = json ?? "" };
             return new NativeCallResult { Success = true, Message = "分類推理完成。", Json = json ?? "" };
@@ -446,7 +447,7 @@ public sealed class NativeSegmentationBridge
             EnsureResolver();
             var config = BuildGeomMatchJson(document);
             int rc = Native.vz_geom_match_find(config, image, width, height, channels, out var ptr);
-            var json = PtrToStringAndFree(ptr);
+            var json = VzJsonSafe.Sanitize(PtrToStringAndFree(ptr));
             if (rc != 0)
                 return new NativeCallResult { Success = false, Message = ReadLastError() ?? "幾何匹配失敗。", Json = json ?? "" };
             return new NativeCallResult { Success = true, Message = "幾何匹配完成。", Json = json ?? "" };
@@ -468,7 +469,7 @@ public sealed class NativeSegmentationBridge
         try
         {
             int rc = Native.vz_infer_location(configJson, image, width, height, channels, out var ptr);
-            var json = PtrToStringAndFree(ptr);
+            var json = VzJsonSafe.Sanitize(PtrToStringAndFree(ptr));
             if (rc != 0)
                 return new NativeCallResult { Success = false, Message = ReadLastError() ?? "定位推理失敗。", Json = json ?? "" };
             return new NativeCallResult { Success = true, Message = "定位推理完成。", Json = json ?? "" };
@@ -493,7 +494,7 @@ public sealed class NativeSegmentationBridge
         try
         {
             int rc = Native.vz_infer_ocr(configJson, image, width, height, channels, out var ptr);
-            var json = PtrToStringAndFree(ptr);
+            var json = VzJsonSafe.Sanitize(PtrToStringAndFree(ptr));
             if (rc != 0)
                 return new NativeCallResult { Success = false, Message = ReadLastError() ?? "OCR 推理失敗。", Json = json ?? "" };
             return new NativeCallResult { Success = true, Message = "OCR 推理完成。", Json = json ?? "" };
@@ -518,7 +519,7 @@ public sealed class NativeSegmentationBridge
         try
         {
             int rc = Native.vz_infer_unsuper_seg(configJson, image, width, height, channels, scores, scores.Length, out var ptr);
-            var json = PtrToStringAndFree(ptr);
+            var json = VzJsonSafe.Sanitize(PtrToStringAndFree(ptr));
             if (rc != 0)
                 return new NativeCallResult { Success = false, Message = ReadLastError() ?? "非監督分割推理失敗。", Json = json ?? "" };
             return new NativeCallResult { Success = true, Message = "非監督分割推理完成。", Json = json ?? "" };
@@ -544,7 +545,7 @@ public sealed class NativeSegmentationBridge
         {
             var buf = scores ?? [];
             int rc = Native.vz_infer_unsuper_cls(configJson, image, width, height, channels, buf.Length == 0 ? null : buf, buf.Length, out var ptr);
-            var json = PtrToStringAndFree(ptr);
+            var json = VzJsonSafe.Sanitize(PtrToStringAndFree(ptr));
             if (rc != 0)
                 return new NativeCallResult { Success = false, Message = ReadLastError() ?? "非監督分類推理失敗。", Json = json ?? "" };
             return new NativeCallResult { Success = true, Message = "非監督分類推理完成。", Json = json ?? "" };
@@ -574,7 +575,7 @@ public sealed class NativeSegmentationBridge
         try
         {
             int rc = Native.vz_infer_vlm_adapter(configJson, image, width, height, channels, out var ptr);
-            var json = PtrToStringAndFree(ptr);
+            var json = VzJsonSafe.Sanitize(PtrToStringAndFree(ptr));
             if (rc != 0)
                 return new NativeCallResult { Success = false, Message = ReadLastError() ?? "本機輕量視覺提示微調推理失敗。", Json = json ?? "" };
             return new NativeCallResult { Success = true, Message = "本機輕量視覺提示微調推理完成。", Json = json ?? "" };

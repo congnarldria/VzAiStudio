@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using VzAiStudio.Core.Decision;
+using VzAiStudio.Core.IO;
 
 namespace VzAiStudio.Core.Deployment;
 
@@ -48,6 +49,6 @@ public static class VzModelJson
         };
         options.Converters.Add(new FilterRuleOperatorConverter());
         options.Converters.Add(new JsonStringEnumConverter());
-        return options;
+        return options.WithFiniteNumbers();
     }
 }

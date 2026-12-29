@@ -474,7 +474,7 @@ public static class VzFlowModelExporter
         f.TrainInputHeight = obj["inputHeight"]!.GetValue<int>();
         cfg.InputWidth = f.TrainInputWidth;
         cfg.InputHeight = f.TrainInputHeight;
-        f.NativeConfig = new VzJsonBlock(obj.ToJsonString());
+        f.NativeConfig = new VzJsonBlock(obj.ToFiniteJsonString());
     }
 
     private static void BuildJudgment(OpenProjectState project, FlowNodeRecord node, Dictionary<string, Rt.VzPipelineStageSpec> stages, VzFlowExportPlan plan)

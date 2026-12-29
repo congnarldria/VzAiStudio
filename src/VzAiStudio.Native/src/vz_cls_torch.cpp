@@ -710,13 +710,13 @@ EngineResult train_classification(
                    << ",\"seed\":" << seed << ",\"device\":\"" << json_escape(device_name(choice.device))
                    << "\",\"architecture\":\"" << json_escape(cfg.architecture)
                    << "\",\"weightsFile\":\"model.vzcls.pt\",\"optimizerFile\":\"optim.vzcls.pt\",\"curves\":" << curve.str() << "}";
-            { std::ofstream rf(utf8_to_path(output_dir) / "resume-meta.json"); rf << resume.str(); }
+            { std::ofstream rf(utf8_to_path(output_dir) / "resume-meta.json"); rf << json_finite(resume.str()); }
             std::ostringstream meta;
             meta << "{\"format\":\"vzmodel\",\"architecture\":\"" << json_escape(cfg.architecture)
                  << "\",\"channelMode\":\"" << json_escape(cfg.channel_mode)
                  << "\",\"numClasses\":" << cfg.num_classes << ",\"inputWidth\":" << cfg.input_w
                  << ",\"inputHeight\":" << cfg.input_h << ",\"weightsFile\":\"model.vzcls.pt\"}";
-            { std::ofstream mf(utf8_to_path(output_dir) / "model-meta.json"); mf << meta.str(); }
+            { std::ofstream mf(utf8_to_path(output_dir) / "model-meta.json"); mf << json_finite(meta.str()); }
         }
 
         std::ostringstream os;

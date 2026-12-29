@@ -50,10 +50,10 @@ public static class FlowCompareMath
         int imageWidth,
         int imageHeight)
     {
-        var wsInst = workstation.Instances.OrderBy(b => b.Y).ThenBy(b => b.X).ToList();
-        var sdkInst = sdk.Instances.OrderBy(i => i.Rect.Y).ThenBy(i => i.Rect.X).ToList();
-        var wsDef = workstation.Defects.OrderBy(b => b.Y).ThenBy(b => b.X).ToList();
-        var sdkDef = sdk.Defects.OrderBy(d => d.Y).ThenBy(d => d.X).ToList();
+        var wsInst = workstation.Instances.OrderBy(b => b.Y).ThenBy(b => b.X).ThenBy(b => b.Width).ThenBy(b => b.Height).ToList();
+        var sdkInst = sdk.Instances.OrderBy(i => i.Rect.Y).ThenBy(i => i.Rect.X).ThenBy(i => i.Rect.Width).ThenBy(i => i.Rect.Height).ToList();
+        var wsDef = workstation.Defects.OrderBy(b => b.Y).ThenBy(b => b.X).ThenBy(b => b.Width).ThenBy(b => b.Height).ToList();
+        var sdkDef = sdk.Defects.OrderBy(d => d.Y).ThenBy(d => d.X).ThenBy(d => d.Width).ThenBy(d => d.Height).ToList();
 
         double maxInst = MaxPairedRectDiff(wsInst, sdkInst.Select(ToBox).ToList());
         double maxDef = MaxPairedRectDiff(wsDef, sdkDef.Select(ToBox).ToList());
@@ -68,7 +68,9 @@ public static class FlowCompareMath
         string note = "";
         if (!workstation.Success) note = workstation.Message;
         else if (!decisionMatch) note = "OK/NG 不一致";
-        else if (!countMatch) note = "個體或缺陷數量不一致";
+        else if (!countMatch) note = "個體或缺陷數量不一致" +
+            StageCounts("個體", wsInst.Select(b => b.StageId), sdkInst.Select(i => i.StageId)) +
+            StageCounts("缺陷", wsDef.Select(b => b.StageId), sdkDef.Select(d => d.StageId));
         else if (!rectMatch) note = "矩形差異超過 1 px";
         else if (!maskMatch) note = "缺陷遮罩 IoU 低於 0.99";
 
@@ -87,6 +89,16 @@ public static class FlowCompareMath
             MinMaskIoU = minIou,
             Note = note
         };
+    }
+
+    /// <summary>列出數量不同的階段，方便直接看出是哪個節點多或少。</summary>
+    private static string StageCounts(string label, IEnumerable<string?> workstation, IEnumerable<string?> sdk)
+    {
+        var ws = workstation.ToLookup(id => id ?? "", StringComparer.OrdinalIgnoreCase);
+        var rt = sdk.ToLookup(id => id ?? "", StringComparer.OrdinalIgnoreCase);
+        return string.Concat(ws.Select(g => g.Key).Union(rt.Select(g => g.Key), StringComparer.OrdinalIgnoreCase)
+            .Where(id => ws[id].Count() != rt[id].Count())
+            .Select(id => $"；{label} {(id.Length == 0 ? "（未標示階段）" : id)} 工作站 {ws[id].Count()}／SDK {rt[id].Count()}"));
     }
 
     public static double RectDiff(int ax, int ay, int aw, int ah, int bx, int by, int bw, int bh) =>

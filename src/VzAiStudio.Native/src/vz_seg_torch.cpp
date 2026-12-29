@@ -2597,7 +2597,7 @@ EngineResult train_segmentation(
             meta << "}";
             {
                 std::ofstream mf(utf8_to_path(output_dir) / "model-meta.json", std::ios::binary);
-                mf << meta.str();
+                mf << json_finite(meta.str());
             }
             std::ostringstream resume;
             resume << "{\"format\":\"vzresume\",\"completedEpochs\":" << finished
@@ -2626,7 +2626,7 @@ EngineResult train_segmentation(
             resume << ",\"curves\":" << curve.str() << "}";
             {
                 std::ofstream rf(utf8_to_path(output_dir) / "resume-meta.json", std::ios::binary);
-                rf << resume.str();
+                rf << json_finite(resume.str());
             }
         }
 

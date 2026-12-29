@@ -1,3 +1,5 @@
+using VzAiStudio.Core.Imaging;
+
 namespace VzAiStudio.Sdk;
 
 /// <summary>
@@ -42,7 +44,7 @@ public sealed class VzImageInput
     /// </summary>
     public static VzImageInput FromFile(string path)
     {
-        var decoded = SdkImageCodec.DecodeFile(path);
+        var decoded = StudioImageCodec.DecodeFile(path);
         return new VzImageInput(decoded, path);
     }
 
@@ -53,7 +55,7 @@ public sealed class VzImageInput
     /// </summary>
     public static VzImageInput FromRawPixels(byte[] data, int width, int height, int channels, int stride = 0)
     {
-        var decoded = SdkImageCodec.FromRaw(data, width, height, channels, stride);
+        var decoded = StudioImageCodec.FromRaw(data, width, height, channels, stride);
         return new VzImageInput(decoded, "raw-pixels");
     }
 
@@ -62,7 +64,7 @@ public sealed class VzImageInput
     /// </summary>
     public static VzImageInput FromEncodedBytes(byte[] bytes, string? hintName = null)
     {
-        var decoded = SdkImageCodec.DecodeBytes(bytes, hintName);
+        var decoded = StudioImageCodec.DecodeBytes(bytes, hintName);
         return new VzImageInput(decoded, hintName ?? "encoded-bytes");
     }
 }

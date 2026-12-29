@@ -1,3 +1,4 @@
+using VzAiStudio.Core.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -250,11 +251,11 @@ public sealed class AiGatewaySettingsDocument
 /// </summary>
 public static class AiGatewaySettingsStore
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
+    private static readonly JsonSerializerOptions JsonOptions = new JsonSerializerOptions
     {
         WriteIndented = true,
         PropertyNameCaseInsensitive = true
-    };
+    }.WithFiniteNumbers();
 
     public static string DefaultSettingsPath()
     {

@@ -554,7 +554,7 @@ namespace VzAiStudio.Runtime
             if (ptr == IntPtr.Zero) return "";
             try
             {
-                return PtrToUtf8String(ptr);
+                return Pipeline.VzJsonSafe.Sanitize(PtrToUtf8String(ptr));
             }
             finally
             {

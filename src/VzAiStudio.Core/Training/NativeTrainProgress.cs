@@ -1,4 +1,5 @@
 using System.Text.Json;
+using VzAiStudio.Runtime.Pipeline;
 
 namespace VzAiStudio.Core.Training;
 
@@ -52,7 +53,7 @@ public sealed class NativeTrainProgress
         {
             try
             {
-                using var doc = JsonDocument.Parse(json);
+                using var doc = JsonDocument.Parse(VzJsonSafe.Sanitize(json, "null"));
                 var root = doc.RootElement;
                 if (root.TryGetProperty("kind", out var kind) && kind.ValueKind == JsonValueKind.String &&
                     string.Equals(kind.GetString(), "batch", StringComparison.Ordinal))

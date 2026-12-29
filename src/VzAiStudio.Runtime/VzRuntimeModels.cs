@@ -428,7 +428,7 @@ namespace VzAiStudio.Runtime
         internal static readonly JsonSerializerSettings Settings = new JsonSerializerSettings
         {
             ContractResolver = new CamelCasePropertyNamesContractResolver(),
-            Converters = { new VzJsonBlockConverter(), new StringEnumConverter() },
+            Converters = { new VzJsonBlockConverter(), new StringEnumConverter(), new Pipeline.VzFiniteNumberConverter() },
             Formatting = Formatting.Indented,
             NullValueHandling = NullValueHandling.Ignore,
             MissingMemberHandling = MissingMemberHandling.Ignore
@@ -462,7 +462,7 @@ namespace VzAiStudio.Runtime
         internal static readonly JsonSerializerSettings SharedSettings = new JsonSerializerSettings
         {
             ContractResolver = new CamelCasePropertyNamesContractResolver(),
-            Converters = { new StringEnumConverter() },
+            Converters = { new StringEnumConverter(), new Pipeline.VzFiniteNumberConverter() },
             NullValueHandling = NullValueHandling.Ignore,
             MissingMemberHandling = MissingMemberHandling.Ignore,
             ObjectCreationHandling = ObjectCreationHandling.Replace

@@ -492,7 +492,7 @@ EngineResult train_ocr(
             resume << "{\"format\":\"vzresume\",\"completedEpochs\":" << finished
                    << ",\"targetEpochs\":" << target << ",\"seed\":" << seed
                    << ",\"weightsFile\":\"model.vzocr.pt\",\"optimizerFile\":\"optim.vzocr.pt\",\"curves\":" << curve.str() << "}";
-            { std::ofstream rf(utf8_to_path(output_dir) / "resume-meta.json"); rf << resume.str(); }
+            { std::ofstream rf(utf8_to_path(output_dir) / "resume-meta.json"); rf << json_finite(resume.str()); }
         }
         std::ostringstream os;
         os << "{\"ok\":true,\"stopped\":" << ((stop_flag && *stop_flag) ? "true" : "false")

@@ -38,6 +38,8 @@ public sealed class WorkstationBox
 {
     public int Index { get; init; }
     public int InstanceIndex { get; init; } = -1;
+    /// <summary>產生此框的流程節點。</summary>
+    public string StageId { get; init; } = "";
     public string ClassName { get; init; } = "";
     public int X { get; init; }
     public int Y { get; init; }
@@ -97,11 +99,13 @@ public sealed class WorkstationFlowRunner
             if (!ok)
                 return Fail(sortMsg, status, actual);
 
+            // 停用或沒有接到影像輸入的節點不會匯出，工作站端也不執行、不列入比對。
+            var active = ExportedNodeIds(project.Flow);
             JudgmentEvaluationResult? verdict = null;
             foreach (var nodeId in order)
             {
                 var node = FlowGraph.FindNode(project.Flow, nodeId);
-                if (node is null)
+                if (node is null || !active.Contains(node.Id))
                     continue;
                 if (string.Equals(node.TypeId, ToolRegistry.InputTypeId, StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(node.TypeId, ToolRegistry.ViewConverterTypeId, StringComparison.OrdinalIgnoreCase))
@@ -137,9 +141,11 @@ public sealed class WorkstationFlowRunner
                 });
             }
 
-            var sample = BuildSample(project, imageId, image);
+            // 列出所有階段的檢出，不能只取綜合判定的參與節點：SDK 會回報每一段的結果，
+            // 只列參與節點時，前段分割的區塊會變成「SDK 多出來的缺陷」，每張都不一致。
+            var sample = JudgmentSampleBuilder.Build(project, project.Flow, imageId, JudgmentImage.FromRgb(image));
             var instances = CollectInstances(sample);
-            var defects = CollectDefects(project, sample, image.Width, image.Height);
+            var defects = CollectDefects(project, active, sample, image.Width, image.Height);
             bool isOk;
             string decision;
             if (verdict is not null)
@@ -169,17 +175,13 @@ public sealed class WorkstationFlowRunner
         }
     }
 
-    private JudgmentSample BuildSample(OpenProjectState project, string imageId, RgbImageBuffer image)
+    private static HashSet<string> ExportedNodeIds(FlowDocument flow)
     {
-        var integration = project.Flow.Nodes.FirstOrDefault(n =>
-            string.Equals(n.TypeId, ToolRegistry.IntegrationTypeId, StringComparison.OrdinalIgnoreCase));
-        if (integration is not null)
-        {
-            var doc = _session.Judgments.LoadOrCreate(project, integration.Id);
-            return _session.Judgments.BuildSample(project, doc, imageId, JudgmentImage.FromRgb(image));
-        }
-
-        return JudgmentSampleBuilder.Build(project, project.Flow, imageId, JudgmentImage.FromRgb(image));
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var input in flow.Nodes.Where(n => string.Equals(n.TypeId, ToolRegistry.InputTypeId, StringComparison.OrdinalIgnoreCase)))
+            ids.UnionWith(FlowGraph.CollectDescendants(flow, input.Id));
+        ids.RemoveWhere(id => FlowGraph.FindNode(flow, id) is not { Enabled: true });
+        return ids;
     }
 
     private static List<WorkstationBox> CollectInstances(JudgmentSample sample)
@@ -192,6 +194,7 @@ public sealed class WorkstationFlowRunner
                 list.Add(new WorkstationBox
                 {
                     Index = inst.Index,
+                    StageId = inst.SourceNodeId,
                     ClassName = inst.FinalClass,
                     X = (int)Math.Round(inst.X),
                     Y = (int)Math.Round(inst.Y),
@@ -205,7 +208,7 @@ public sealed class WorkstationFlowRunner
         return list;
     }
 
-    private static List<WorkstationBox> CollectDefects(OpenProjectState project, JudgmentSample sample, int width, int height)
+    private static List<WorkstationBox> CollectDefects(OpenProjectState project, HashSet<string> active, JudgmentSample sample, int width, int height)
     {
         var list = new List<WorkstationBox>();
         int index = 0;
@@ -213,7 +216,7 @@ public sealed class WorkstationFlowRunner
         {
             if (node.TypeId is not ("segment" or "unsuper-segment" or "el-unsuper-segment" or "detection" or "vlm-detection"))
                 continue;
-            if (FlowNodeRoles.IsLocateTarget(project.RootPath, project.Flow, node))
+            if (!active.Contains(node.Id) || FlowNodeRoles.IsLocateTarget(project.RootPath, project.Flow, node))
                 continue;
             var built = sample.Resolve(node.Id);
             if (built is null)
@@ -224,6 +227,7 @@ public sealed class WorkstationFlowRunner
                 {
                     Index = index++,
                     InstanceIndex = region.InstanceIndex,
+                    StageId = node.Id,
                     ClassName = region.ClassName,
                     X = (int)Math.Round(region.X),
                     Y = (int)Math.Round(region.Y),

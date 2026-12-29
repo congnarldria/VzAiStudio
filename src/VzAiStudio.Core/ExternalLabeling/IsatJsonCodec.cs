@@ -1,3 +1,4 @@
+using VzAiStudio.Core.IO;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -285,18 +286,18 @@ public static class IsatJsonCodec
         foreach (var (x, y) in obj.Segmentation)
         {
             writer.WriteStartArray();
-            writer.WriteNumberValue(x);
-            writer.WriteNumberValue(y);
+            writer.WriteNumberValue(JsonFinite.OrZero(x));
+            writer.WriteNumberValue(JsonFinite.OrZero(y));
             writer.WriteEndArray();
         }
 
         writer.WriteEndArray();
-        writer.WriteNumber("area", obj.Area);
+        writer.WriteNumber("area", JsonFinite.OrZero(obj.Area));
         writer.WriteNumber("layer", obj.Layer);
         writer.WritePropertyName("bbox");
         writer.WriteStartArray();
         foreach (var v in obj.Bbox)
-            writer.WriteNumberValue(v);
+            writer.WriteNumberValue(JsonFinite.OrZero(v));
         writer.WriteEndArray();
         writer.WriteBoolean("iscrowd", obj.IsCrowd);
         writer.WriteString("note", obj.Note ?? "");

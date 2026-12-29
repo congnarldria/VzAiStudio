@@ -1,3 +1,4 @@
+using VzAiStudio.Core.IO;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -308,7 +309,7 @@ public sealed class InferenceSpeedEstimatorService
     }
 
     private static string BuildJson(Dictionary<string, object> fields) =>
-        JsonSerializer.Serialize(fields);
+        JsonSerializer.Serialize(fields, JsonFinite.Compact);
 
     private static InferenceSpeedEstimateResult Fail(string message) =>
         new()

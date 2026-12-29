@@ -855,7 +855,7 @@ EngineResult train(const Json& cfg, const Json& samples_json, const std::string&
         if (classification) fs::remove(utf8_to_path(output_dir) / "latent-center.json", ec);
         {
             std::ofstream mf(utf8_to_path(output_dir) / "model-meta.json");
-            mf << "{\"format\":\"vzmodel\",\"architecture\":\"efficientad\"," << meta.str().substr(meta.str().find("\"modelSize\""))
+            mf << "{\"format\":\"vzmodel\",\"architecture\":\"efficientad\"," << json_finite(meta.str().substr(meta.str().find("\"modelSize\"")))
                << ",\"logicDefect\":false,\"maxPrecision\":1,\"scoreMax\":1,\"weightsFile\":\""
                << json_escape(path_to_utf8(utf8_to_path(out_file).filename())) << "\"}";
         }
