@@ -26,30 +26,38 @@
 
 缺檔、SHA256 不符、或尚未轉成 TorchScript 時，訓練與速度預估會停用，並顯示原因。不會假裝已載入。
 
+舊版 `{Architecture}_c{類別數}_ch{通道}.torchscript.pt` 已不再使用。請用新指令重新轉檔。
+
 ## 一次性轉換
 
 轉換需要官方原始碼（腳本可自動 clone 到使用者快取，不進入本倉庫）以及與產品相同的 PyTorch 2.9.1：
 
 ```
 pip install -r tools/requirements-detr-convert.txt
-python tools/convert_detr_torchscript.py --family dfine --variant n --channels 3 --num-classes 1
-python tools/convert_detr_torchscript.py --family dfine --variant n --channels 1 --num-classes 1
-python tools/convert_detr_torchscript.py --family rtdetr --variant r18vd --channels 3 --num-classes 1
+python tools/convert_detr_torchscript.py --family dfine --variant n
+python tools/convert_detr_torchscript.py --family rtdetr --variant r18vd
 ```
 
-`--num-classes` 必須等於該檢測節點的類別數。灰階請加 `--channels 1`：轉換時把第一層 3 通道卷積權重沿輸入通道平均成 1 通道。
+轉檔保留官方 COCO 80 類與 3 通道，不必依檢測節點類別數或灰階重複轉檔。
 
-轉換產物檔名：`{Architecture}_c{類別數}_ch{通道}.torchscript.pt`。
+轉換產物：
+
+- `{Architecture}.infer.torchscript.pt`：推論用，只輸出最終分類與框
+- `{Architecture}.train.torchscript.pt`：訓練用，另外輸出各 decoder 層、D-FINE pre 層與編碼器 top-k 的分類／框。描跡前會關閉 in-place 激活，並把 D-FINE 積分投影固定成 buffer，避免第二次反向傳播失敗。
 
 ## 訓練與推論
 
 - 輸入固定 640×640，與官方 `eval_spatial_size` 及 TorchScript 描跡尺寸一致。自訂寬高不會套用到 DETR。
-- 微調在 LibTorch 進行：可選只微調偵測頭，或微調全網。官方完整訓練流程（多尺度、denoising、EMA 等）尚未移植。
+- 訓練開始時，LibTorch 依檢測節點類別數重建 `enc_score_head`、各層 `dec_score_head` 與 `denoising_class_embed`，並固定亂數種子。
+- 灰階在載入時把第一層 3 通道卷積權重沿輸入通道平均成 1 通道。
+- 微調損失包含最終層、各 decoder 輔助層、D-FINE pre 層與編碼器輸出；每一組都做匈牙利匹配，以及 focal／L1／GIoU。這樣 `enc_score_head` 才會有梯度，top-k 查詢挑選才會跟著學。
+- 載入訓練用模組後會先做一次無梯度前向，避免 D-FINE TorchScript 在連續反向傳播時尺寸不符。
+- 可選只微調偵測頭，或微調全網。官方完整訓練流程（多尺度、denoising、EMA 等）尚未移植。
 - 輸出框與分數走既有檢測結果顯示、NMS、mAP／檢出／過殺評估、`.vzmodel` 整條流程匯出，以及 SDK `Run` 回傳的每個框 `rect`。
 - CPU 使用 FP32。Auto 在沒有 CUDA 時回退 CPU。
 
 ## 完成度
 
-已完成：官方權重轉換、LibTorch 推論、LibTorch 微調偵測頭／全網、灰階 1 通道、既有檢測後處理與匯出接線。
+已完成：官方權重轉換、訓練用輔助輸出、LibTorch 推論、載入時重建分類頭與灰階、含編碼器輔助損失的微調、既有檢測後處理與匯出接線。
 
-未完成：把官方 Python 訓練器整份移植成 C++；更大的 R34／R50／D-FINE-S 以上變體。
+未完成：把官方 Python 訓練器整份移植成 C++（含 denoising 與多尺度）；更大的 R34／R50／D-FINE-S 以上變體。

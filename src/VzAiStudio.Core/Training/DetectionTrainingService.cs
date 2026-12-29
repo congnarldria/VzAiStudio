@@ -465,7 +465,7 @@ public sealed class DetectionTrainingService
         return status.TorchScriptPath ?? "";
     }
 
-    /// <summary>DETR TorchScript 的類別數在轉換時固定，必須與調色盤及標註框一致。</summary>
+    /// <summary>DETR 轉檔保留 COCO 80 類；訓練開始時由 LibTorch 依調色盤與標註框重建分類頭。</summary>
     private static int ResolveDetrClassCount(OpenProjectState project, string nodeId, IReadOnlyList<DetectionTrainSample>? samples)
     {
         int n = 1;

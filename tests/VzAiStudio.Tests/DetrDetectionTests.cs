@@ -42,6 +42,8 @@ public sealed class DetrDetectionTests
             Assert.False(status.Ready);
             Assert.Contains("已停用", status.Message);
             Assert.Contains("convert_detr_torchscript.py", status.Message);
+            Assert.Contains("--family dfine --variant n", status.Message);
+            Assert.DoesNotContain("--num-classes", status.Message);
             Assert.Contains(DetrWeightCatalog.DFineN.Url, status.Message);
         }
         finally
@@ -84,7 +86,32 @@ public sealed class DetrDetectionTests
         Assert.Contains("Ultralytics", text);
         Assert.Contains(DetrWeightCatalog.RtDetrR18.Sha256, text);
         Assert.Contains(DetrWeightCatalog.DFineN.Sha256, text);
+        Assert.Contains("train.torchscript.pt", text);
+        Assert.Contains("enc_aux_outputs", text);
+        Assert.Contains("disable_inplace_activations", text);
+        Assert.Contains("freeze_dfine_project", text);
+        Assert.DoesNotContain("--num-classes", text);
+        Assert.DoesNotContain("--channels", text);
         Assert.DoesNotContain("ultralytics.com", text, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("DFineN.train.torchscript.pt", DetrWeightCatalog.TrainTorchScriptFileName("DFineN"));
+        Assert.Equal("RtDetrR18.infer.torchscript.pt", DetrWeightCatalog.InferTorchScriptFileName("RtDetrR18"));
+    }
+
+    [Fact]
+    public void 微調實作包含編碼器輔助損失與分類頭重建()
+    {
+        var cpp = File.ReadAllText(FindRepoFile("src", "VzAiStudio.Native", "src", "vz_detr_torch.cpp"));
+        Assert.Contains("rebuild_class_heads", cpp);
+        Assert.Contains("detr_total_loss", cpp);
+        Assert.Contains("enc_score_head", cpp);
+        Assert.Contains("gradCheck", cpp);
+        Assert.Contains("convert_first_conv_to_gray", cpp);
+        Assert.Contains("denoising_class_embed", cpp);
+        var docs = File.ReadAllText(FindRepoFile("docs", "DETR_DETECTION.md"));
+        Assert.Contains("python tools/convert_detr_torchscript.py --family dfine --variant n", docs);
+        Assert.Contains("python tools/convert_detr_torchscript.py --family rtdetr --variant r18vd", docs);
+        Assert.DoesNotContain("--num-classes", docs);
+        Assert.DoesNotContain("--channels", docs);
     }
 
     private static string FindRepoFile(params string[] relative)

@@ -211,7 +211,7 @@ public sealed class InferenceSpeedEstimatorService
             var probe = DetrWeightCatalog.Probe(config.Architecture, numClasses, channels);
             if (!probe.Ready)
                 return Fail(probe.Message);
-            detrWeights = probe.TorchScriptPath ?? "";
+            detrWeights = probe.InferTorchScriptPath ?? probe.TorchScriptPath ?? "";
         }
 
         var json = BuildJson(new Dictionary<string, object>

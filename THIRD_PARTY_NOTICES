@@ -192,7 +192,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## 13. RT-DETR 與 D-FINE 權重（不在本倉庫）
 
-檢測節點可選 RT-DETR-R18 與 D-FINE-N。本倉庫**不含**這些 `.pth`／TorchScript 權重，也不內嵌官方訓練原始碼。使用者須自行下載官方 Apache-2.0 COCO 權重，再用 `tools/convert_detr_torchscript.py` 轉成 TorchScript。產品執行時只以 LibTorch 載入轉換結果。
+檢測節點可選 RT-DETR-R18 與 D-FINE-N。本倉庫**不含**這些 `.pth`／TorchScript 權重，也不內嵌官方訓練原始碼。使用者須自行下載官方 Apache-2.0 COCO 權重，再用 `tools/convert_detr_torchscript.py` 轉成保留 80 類的推論用與訓練用 TorchScript。類別數與灰階由 LibTorch 載入時處理。產品執行時只以 LibTorch 載入轉換結果。
 
 | 項目 | 來源 URL | 授權 | SHA256 |
 |---|---|---|---|

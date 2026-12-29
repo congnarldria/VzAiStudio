@@ -24,6 +24,7 @@ public sealed class DetrWeightStatus
     public string Directory { get; init; } = "";
     public string? OfficialWeightsPath { get; init; }
     public string? TorchScriptPath { get; init; }
+    public string? InferTorchScriptPath { get; init; }
     public DetrWeightSpec? Spec { get; init; }
 }
 
@@ -86,8 +87,15 @@ public static class DetrWeightCatalog
             "VzAiStudio", "models", "detr");
     }
 
+    public static string TrainTorchScriptFileName(string architecture) =>
+        $"{architecture}.train.torchscript.pt";
+
+    public static string InferTorchScriptFileName(string architecture) =>
+        $"{architecture}.infer.torchscript.pt";
+
+    /// <summary>舊版依類別數與通道命名的產物已不再使用；保留此方法只為測試與提示舊檔。</summary>
     public static string TorchScriptFileName(string architecture, int numClasses, int channels) =>
-        $"{architecture}_c{Math.Max(1, numClasses)}_ch{(channels <= 1 ? 1 : 3)}.torchscript.pt";
+        TrainTorchScriptFileName(architecture);
 
     public static DetrWeightStatus Probe(
         DetectionArchitecture architecture,
@@ -109,17 +117,18 @@ public static class DetrWeightCatalog
 
         Directory.CreateDirectory(dir);
         string official = Path.Combine(dir, spec.FileName);
-        string ts = Path.Combine(dir, TorchScriptFileName(spec.Architecture, numClasses, channels));
+        string trainTs = Path.Combine(dir, TrainTorchScriptFileName(spec.Architecture));
+        string inferTs = Path.Combine(dir, InferTorchScriptFileName(spec.Architecture));
         string convertHint =
             $"請自行下載官方權重到：{dir}\n" +
             $"  {spec.FileName}\n  來源：{spec.Url}\n  授權：{spec.License}\n  SHA256：{spec.Sha256}\n" +
-            $"再用一次性腳本轉換（產品執行時不呼叫 Python）：\n" +
-            $"  python tools/convert_detr_torchscript.py --family {spec.Family} --variant {spec.Variant} --channels {(channels <= 1 ? 1 : 3)} --num-classes {Math.Max(1, numClasses)}\n" +
-            $"轉換後應出現：{Path.GetFileName(ts)}";
+            $"再用一次性腳本轉換（產品執行時不呼叫 Python；不必依類別數或灰階重複轉檔）：\n" +
+            $"  python tools/convert_detr_torchscript.py --family {spec.Family} --variant {spec.Variant}\n" +
+            $"轉換後應出現：{Path.GetFileName(trainTs)} 與 {Path.GetFileName(inferTs)}";
 
-        if (!File.Exists(official) && !File.Exists(ts))
+        if (!File.Exists(official) && !File.Exists(trainTs) && !File.Exists(inferTs))
         {
-            return Fail(dir, spec, official, ts,
+            return Fail(dir, spec, official, trainTs, inferTs,
                 $"尚未找到 {spec.Architecture} 權重，已停用訓練／推理。\n{convertHint}");
         }
 
@@ -128,15 +137,15 @@ public static class DetrWeightCatalog
             var hash = Sha256File(official);
             if (!string.Equals(hash, spec.Sha256, StringComparison.OrdinalIgnoreCase))
             {
-                return Fail(dir, spec, official, ts,
+                return Fail(dir, spec, official, trainTs, inferTs,
                     $"{spec.FileName} 的 SHA256 不符（實際 {hash}）。已拒絕載入，避免誤用非官方或遭竄改的權重。");
             }
         }
 
-        if (!File.Exists(ts))
+        if (!File.Exists(trainTs) || !File.Exists(inferTs))
         {
-            return Fail(dir, spec, official, ts,
-                $"已找到官方權重，但尚未轉成 TorchScript，已停用訓練／推理。\n{convertHint}");
+            return Fail(dir, spec, official, trainTs, inferTs,
+                $"已找到官方權重，但尚未轉成訓練用與推論用 TorchScript，已停用訓練／推理。\n{convertHint}");
         }
 
         return new DetrWeightStatus
@@ -144,9 +153,10 @@ public static class DetrWeightCatalog
             Ready = true,
             Directory = dir,
             OfficialWeightsPath = File.Exists(official) ? official : null,
-            TorchScriptPath = ts,
+            TorchScriptPath = trainTs,
+            InferTorchScriptPath = inferTs,
             Spec = spec,
-            Message = $"{spec.Architecture} TorchScript 已就緒：{ts}"
+            Message = $"{spec.Architecture} TorchScript 已就緒。訓練：{trainTs}；推論：{inferTs}。類別數與灰階在載入時處理。"
         };
     }
 
@@ -160,13 +170,14 @@ public static class DetrWeightCatalog
         return sb.ToString();
     }
 
-    private static DetrWeightStatus Fail(string dir, DetrWeightSpec spec, string official, string ts, string message) =>
+    private static DetrWeightStatus Fail(string dir, DetrWeightSpec spec, string official, string trainTs, string inferTs, string message) =>
         new()
         {
             Ready = false,
             Directory = dir,
             OfficialWeightsPath = File.Exists(official) ? official : null,
-            TorchScriptPath = File.Exists(ts) ? ts : null,
+            TorchScriptPath = File.Exists(trainTs) ? trainTs : null,
+            InferTorchScriptPath = File.Exists(inferTs) ? inferTs : null,
             Spec = spec,
             Message = message
         };

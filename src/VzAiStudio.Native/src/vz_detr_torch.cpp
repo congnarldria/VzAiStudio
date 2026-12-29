@@ -25,6 +25,8 @@ namespace fs = std::filesystem;
 
 namespace {
 
+constexpr double kScoreBias = -4.59511985013459;  // bias_init_with_prob(0.01)
+
 struct DetrBox {
     int class_id = 1;
     float x = 0, y = 0, w = 0, h = 0;
@@ -37,6 +39,12 @@ struct DetrSample {
     std::vector<DetrBox> boxes;
 };
 
+struct DetrOutputs {
+    torch::Tensor logits;
+    torch::Tensor boxes;
+    std::vector<std::pair<torch::Tensor, torch::Tensor>> aux;
+};
+
 std::string lower_copy(std::string s) {
     for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     return s;
@@ -47,7 +55,14 @@ bool is_head_param(const std::string& name) {
     return n.find("score_head") != std::string::npos ||
            n.find("bbox_head") != std::string::npos ||
            n.find("enc_score") != std::string::npos ||
-           n.find("enc_bbox") != std::string::npos;
+           n.find("enc_bbox") != std::string::npos ||
+           n.find("denoising_class_embed") != std::string::npos;
+}
+
+bool is_score_head_param(const std::string& name) {
+    const std::string n = lower_copy(name);
+    return n.find("enc_score_head") != std::string::npos ||
+           n.find("dec_score_head") != std::string::npos;
 }
 
 void to_gray(DetrSample& s) {
@@ -122,18 +137,118 @@ torch::jit::script::Module load_module(const std::string& path, const torch::Dev
     if (path.empty() || !fs::exists(utf8_to_path(path))) {
         throw std::runtime_error("找不到 DETR TorchScript 權重：" + path);
     }
-    torch::jit::script::Module m = torch::jit::load(path, device);
-    return m;
+    return torch::jit::load(path, device);
 }
 
-std::pair<torch::Tensor, torch::Tensor> forward_detr(torch::jit::script::Module& module, const torch::Tensor& input) {
-    auto out = module.forward({input});
-    if (out.isTuple()) {
-        auto tup = out.toTuple();
-        if (tup->elements().size() < 2) throw std::runtime_error("DETR TorchScript 輸出不足兩個張量。");
-        return {tup->elements()[0].toTensor(), tup->elements()[1].toTensor()};
+std::vector<std::string> split_dotted(const std::string& name) {
+    std::vector<std::string> parts;
+    std::string cur;
+    for (char c : name) {
+        if (c == '.') {
+            if (!cur.empty()) parts.push_back(cur);
+            cur.clear();
+        } else {
+            cur.push_back(c);
+        }
     }
-    throw std::runtime_error("DETR TorchScript 輸出不是 (logits, boxes) 元組。");
+    if (!cur.empty()) parts.push_back(cur);
+    return parts;
+}
+
+void setattr_tensor(torch::jit::Module& root, const std::string& dotted, const torch::Tensor& value) {
+    auto parts = split_dotted(dotted);
+    if (parts.empty()) throw std::runtime_error("DETR 參數名稱是空的。");
+    torch::jit::Module cur = root;
+    for (size_t i = 0; i + 1 < parts.size(); ++i) {
+        cur = cur.attr(parts[i]).toModule();
+    }
+    cur.setattr(parts.back(), value);
+}
+
+int score_head_classes(torch::jit::Module& module) {
+    for (auto p : module.named_parameters()) {
+        const std::string n = lower_copy(p.name);
+        if (n.find("dec_score_head") != std::string::npos && n.find("weight") != std::string::npos && p.value.dim() == 2) {
+            return static_cast<int>(p.value.size(0));
+        }
+    }
+    return 0;
+}
+
+void convert_first_conv_to_gray(torch::jit::Module& module) {
+    // D-FINE 骨幹含大量 1 通道 depthwise 卷積，不可把第一個 1ch 權重誤判成已轉灰階。
+    // 只改第一層輸入通道為 3 的卷積；若已是 1 通道則略過。
+    bool saw_stem_gray = false;
+    for (auto p : module.named_parameters()) {
+        if (p.value.dim() != 4) continue;
+        if (p.value.size(1) == 3) {
+            // mean 會留下非葉張量，Adam 無法最佳化；先 detach 再設回可訓練。
+            auto gray = p.value.detach().mean(1, true).contiguous();
+            gray.set_requires_grad(p.value.requires_grad());
+            setattr_tensor(module, p.name, gray);
+            return;
+        }
+        if (p.value.size(1) == 1) {
+            const std::string n = lower_copy(p.name);
+            if (n.find("stem") != std::string::npos || n.find("conv1") != std::string::npos) {
+                saw_stem_gray = true;
+            }
+        }
+    }
+    if (saw_stem_gray) return;
+    throw std::runtime_error("找不到可改成灰階的第一層 3 通道卷積。");
+}
+
+void rebuild_class_heads(torch::jit::Module& module, int num_classes) {
+    const int current = score_head_classes(module);
+    if (current == num_classes) return;
+    if (current <= 0) throw std::runtime_error("找不到 DETR 分類頭，無法依節點類別數重建。");
+
+    for (auto p : module.named_parameters()) {
+        const std::string n = lower_copy(p.name);
+        if ((n.find("enc_score_head") != std::string::npos || n.find("dec_score_head") != std::string::npos) &&
+            n.find("weight") != std::string::npos && p.value.dim() == 2) {
+            auto w = torch::empty({num_classes, p.value.size(1)}, p.value.options());
+            torch::nn::init::xavier_uniform_(w);
+            setattr_tensor(module, p.name, w);
+        } else if ((n.find("enc_score_head") != std::string::npos || n.find("dec_score_head") != std::string::npos) &&
+                   n.find("bias") != std::string::npos && p.value.dim() == 1) {
+            auto b = torch::full({num_classes}, kScoreBias, p.value.options());
+            setattr_tensor(module, p.name, b);
+        } else if (n.find("denoising_class_embed") != std::string::npos && p.value.dim() == 2) {
+            auto e = torch::zeros({num_classes + 1, p.value.size(1)}, p.value.options());
+            if (num_classes > 0) {
+                torch::nn::init::normal_(e.narrow(0, 0, num_classes));
+            }
+            setattr_tensor(module, p.name, e);
+        }
+    }
+    if (score_head_classes(module) != num_classes) {
+        throw std::runtime_error("重建 DETR 分類頭後類別數仍不符。");
+    }
+}
+
+void adapt_loaded_module(torch::jit::Module& module, int channels, int num_classes, bool rebuild_heads) {
+    if (channels <= 1) convert_first_conv_to_gray(module);
+    if (rebuild_heads) rebuild_class_heads(module, num_classes);
+}
+
+DetrOutputs parse_outputs(const torch::jit::IValue& out) {
+    if (!out.isTuple()) throw std::runtime_error("DETR TorchScript 輸出不是張量元組。");
+    auto tup = out.toTuple();
+    const auto n = tup->elements().size();
+    if (n < 2 || n % 2 != 0) throw std::runtime_error("DETR TorchScript 輸出個數無效。");
+    DetrOutputs parsed;
+    parsed.logits = tup->elements()[0].toTensor();
+    parsed.boxes = tup->elements()[1].toTensor();
+    for (size_t i = 2; i < n; i += 2) {
+        parsed.aux.emplace_back(tup->elements()[i].toTensor(), tup->elements()[i + 1].toTensor());
+    }
+    return parsed;
+}
+
+DetrOutputs forward_detr(torch::jit::script::Module& module, const torch::Tensor& input) {
+    return parse_outputs(module.forward({input}));
 }
 
 // 最小成本指派（Hungarian）。queries 通常 300，CPU 可接受。
@@ -226,8 +341,9 @@ torch::Tensor detr_loss(
     const DetrSample& sample,
     int num_classes) {
     const int queries = static_cast<int>(logits.size(1));
-    auto prob = logits.sigmoid().squeeze(0);  // [Q, C]
-    auto pred = boxes.squeeze(0);             // [Q, 4]
+    const int cls = std::min(num_classes, static_cast<int>(logits.size(2)));
+    auto prob = logits.sigmoid().squeeze(0);
+    auto pred = boxes.squeeze(0);
     std::vector<DetrBox> gts;
     for (const auto& box : sample.boxes) {
         int cx = std::clamp(static_cast<int>(box.x + box.w * 0.5f), 0, std::max(0, sample.width - 1));
@@ -236,7 +352,7 @@ torch::Tensor detr_loss(
         gts.push_back(box);
     }
 
-    auto cls_target = torch::zeros({queries, num_classes}, logits.options());
+    auto cls_target = torch::zeros({queries, cls}, logits.options());
     torch::Tensor l1 = torch::zeros({}, logits.options());
     torch::Tensor giou = torch::zeros({}, logits.options());
     int matched = 0;
@@ -247,7 +363,7 @@ torch::Tensor detr_loss(
         auto pa = prob_cpu.accessor<float, 2>();
         auto ba = pred_cpu.accessor<float, 2>();
         for (size_t gi = 0; gi < gts.size(); ++gi) {
-            int cid = std::clamp(gts[gi].class_id, 1, num_classes) - 1;
+            int cid = std::clamp(gts[gi].class_id, 1, cls) - 1;
             float tcx = (gts[gi].x + gts[gi].w * 0.5f) / std::max(1, sample.width);
             float tcy = (gts[gi].y + gts[gi].h * 0.5f) / std::max(1, sample.height);
             float tw = gts[gi].w / std::max(1, sample.width);
@@ -264,7 +380,7 @@ torch::Tensor detr_loss(
         for (size_t gi = 0; gi < gts.size(); ++gi) {
             int q = assign[gi];
             if (q < 0 || q >= queries) continue;
-            int cid = std::clamp(gts[gi].class_id, 1, num_classes) - 1;
+            int cid = std::clamp(gts[gi].class_id, 1, cls) - 1;
             cls_target[q][cid] = 1.0;
             float tcx = (gts[gi].x + gts[gi].w * 0.5f) / std::max(1, sample.width);
             float tcy = (gts[gi].y + gts[gi].h * 0.5f) / std::max(1, sample.height);
@@ -282,8 +398,8 @@ torch::Tensor detr_loss(
         }
     }
 
-    // sigmoid focal loss
     auto p = logits.squeeze(0).sigmoid();
+    if (p.size(1) > cls) p = p.narrow(1, 0, cls);
     auto alpha = 0.25;
     auto gamma = 2.0;
     auto pos = cls_target;
@@ -294,10 +410,18 @@ torch::Tensor detr_loss(
     return focal + 5.0 * l1 + 2.0 * giou;
 }
 
+torch::Tensor detr_total_loss(const DetrOutputs& outs, const DetrSample& sample, int num_classes) {
+    auto loss = detr_loss(outs.logits, outs.boxes, sample, num_classes);
+    for (const auto& aux : outs.aux) {
+        loss = loss + detr_loss(aux.first, aux.second, sample, num_classes);
+    }
+    return loss;
+}
+
 void set_train_scope(torch::jit::script::Module& module, bool head_only) {
     for (auto p : module.named_parameters()) {
         bool train = !head_only || is_head_param(p.name);
-        p.value.set_requires_grad(train);
+        if (p.value.is_floating_point()) p.value.set_requires_grad(train);
     }
 }
 
@@ -309,21 +433,49 @@ std::vector<torch::Tensor> trainable_params(torch::jit::script::Module& module) 
     return ps;
 }
 
+std::string score_head_grad_json(torch::jit::script::Module& module) {
+    std::ostringstream os;
+    os << "[";
+    bool first = true;
+    bool all_nonzero = true;
+    int count = 0;
+    for (auto p : module.named_parameters()) {
+        if (!is_score_head_param(p.name)) continue;
+        ++count;
+        double g = 0;
+        bool has = p.value.grad().defined();
+        if (has) g = p.value.grad().abs().sum().item<double>();
+        if (!has || !(g > 0)) all_nonzero = false;
+        if (!first) os << ",";
+        first = false;
+        os << "{\"name\":\"" << json_escape(p.name) << "\",\"gradAbsSum\":" << g
+           << ",\"nonzero\":" << ((has && g > 0) ? "true" : "false") << "}";
+    }
+    os << "]";
+    std::ostringstream wrap;
+    wrap << "{\"ok\":" << (all_nonzero && count > 0 ? "true" : "false")
+         << ",\"scoreHeadCount\":" << count
+         << ",\"allNonzero\":" << (all_nonzero && count > 0 ? "true" : "false")
+         << ",\"heads\":" << os.str() << "}";
+    return wrap.str();
+}
+
 std::mutex g_detr_cache_mutex;
 std::string g_detr_cache_key;
 torch::jit::script::Module g_detr_cache_module;
 bool g_detr_cache_ready = false;
 
-torch::jit::script::Module cached_infer_module(const std::string& weights, const torch::Device& device) {
+torch::jit::script::Module cached_infer_module(const std::string& weights, const torch::Device& device, int channels) {
     std::error_code ec;
     auto wpath = utf8_to_path(weights);
     auto fsize = fs::file_size(wpath, ec);
     auto fmtime = fs::last_write_time(wpath, ec).time_since_epoch().count();
     std::ostringstream ks;
-    ks << weights << "|" << fsize << "|" << fmtime << "|" << device_name(device);
+    ks << weights << "|" << fsize << "|" << fmtime << "|" << device_name(device) << "|ch" << channels;
     std::lock_guard<std::mutex> lock(g_detr_cache_mutex);
     if (g_detr_cache_ready && g_detr_cache_key == ks.str()) return g_detr_cache_module;
     auto module = load_module(weights, device);
+    if (channels <= 1) convert_first_conv_to_gray(module);
     module.eval();
     g_detr_cache_module = module;
     g_detr_cache_key = ks.str();
@@ -361,40 +513,53 @@ EngineResult train_detr(
     const std::string train_mode = cfgj.get_string("trainMode", "Regular");
     const bool resume = cfgj.get_bool("resume", false) || train_mode == "Resume";
     const bool head_only = lower_copy(cfgj.get_string("fineTuneScope", "full")) == "head";
+    const bool grad_check = cfgj.get_bool("gradCheck", false);
     const int epochs = std::clamp(cfgj.get_int("epochs", 10), 1, 20000);
     const int batch_size = std::clamp(cfgj.get_int("batchSize", 1), 1, 512);
     const int input_w = std::max(32, cfgj.get_int("inputWidth", 640));
     const int input_h = std::max(32, cfgj.get_int("inputHeight", 640));
     const int num_classes = std::clamp(cfgj.get_int("numClasses", 1), 1, 254);
     const int cpu_threads = cfgj.get_int("cpuThreads", 0);
+    const int seed = cfgj.get_int("seed", 0);
     const std::string device_mode = cfgj.get_string("deviceMode", "auto");
     std::string weights_out = cfgj.get_string("weightsOut");
     std::string detr_weights = cfgj.get_string("detrWeights");
     const double lr = std::max(1e-6, cfgj.get_number("learningRate", head_only ? 1e-4 : 5e-5));
+    const int channels = (channel_mode == "Gray" || channel_mode == "Grayscale") ? 1 : 3;
 
     std::vector<DetrSample> samples;
     for (const auto& item : smpj.get("samples").a) {
         DetrSample s;
         if (!load_sample(item, s, err)) { result.code = 1; result.error = err; return result; }
-        if (channel_mode == "Gray" || channel_mode == "Grayscale") to_gray(s);
+        if (channels == 1) to_gray(s);
         samples.push_back(std::move(s));
     }
 
     try {
         fs::create_directories(utf8_to_path(output_dir));
+        apply_training_seed(static_cast<uint64_t>(seed != 0 ? seed : 20261229));
         auto choice = resolve_device(device_mode, device_mode != "cpu", false, cpu_threads);
         if (!choice.ok) { result.code = 1; result.error = choice.error; return result; }
         if (weights_out.empty()) weights_out = path_to_utf8(utf8_to_path(output_dir) / "model.vzdet.pt");
         std::string load_path = resume || train_mode == "Incremental" ? weights_out : detr_weights;
         if (load_path.empty() || !fs::exists(utf8_to_path(load_path))) {
             result.code = 1;
-            result.error = "找不到 DETR 預訓練 TorchScript。請先把官方權重放到模型目錄並執行 tools/convert_detr_torchscript.py。";
+            result.error = "找不到 DETR 訓練用 TorchScript。請先把官方權重放到模型目錄並執行 tools/convert_detr_torchscript.py。";
             return result;
         }
 
         auto module = load_module(load_path, choice.device);
+        const bool already_adapted = resume || train_mode == "Incremental";
+        adapt_loaded_module(module, channels, num_classes, !already_adapted || score_head_classes(module) != num_classes);
         module.train();
         set_train_scope(module, head_only);
+        {
+            // D-FINE 訓練用 TorchScript 在載入後第一次前向若啟用梯度，下一輪反向會尺寸不符。
+            // 先做一次無梯度前向，讓後續微調可以連續反向傳播。
+            torch::NoGradGuard warmup_guard;
+            auto warm = torch::zeros({1, channels, input_h, input_w}, torch::TensorOptions().dtype(torch::kFloat32).device(choice.device));
+            module.forward({warm});
+        }
         auto params = trainable_params(module);
         if (params.empty()) {
             result.code = 1; result.error = "DETR 沒有可訓練參數。"; return result;
@@ -405,6 +570,22 @@ EngineResult train_detr(
         if (resume && fs::exists(utf8_to_path(optim_out))) {
             std::ifstream in(utf8_to_path(optim_out), std::ios::binary);
             if (in) torch::load(optimizer, in);
+        }
+
+        if (grad_check) {
+            optimizer.zero_grad();
+            auto input = sample_to_nchw(samples[0], input_w, input_h).unsqueeze(0).to(choice.device);
+            auto outs = forward_detr(module, input);
+            if (outs.aux.empty()) {
+                result.code = 1;
+                result.error = "訓練用 TorchScript 沒有輔助輸出，無法把梯度傳到 enc_score_head。請重新轉檔。";
+                return result;
+            }
+            auto loss = detr_total_loss(outs, samples[0], num_classes);
+            loss.backward();
+            result.json = score_head_grad_json(module);
+            result.code = 0;
+            return result;
         }
 
         auto t0 = std::chrono::steady_clock::now();
@@ -428,9 +609,12 @@ EngineResult train_detr(
                 for (size_t i = begin; i < end; ++i) {
                     auto input = sample_to_nchw(samples[i], input_w, input_h).unsqueeze(0).to(choice.device);
                     auto outs = forward_detr(module, input);
-                    auto loss = detr_loss(outs.first, outs.second, samples[i], num_classes);
+                    if (outs.aux.empty()) {
+                        throw std::runtime_error("訓練用 TorchScript 沒有輔助輸出，無法把梯度傳到 enc_score_head。請重新轉檔。");
+                    }
+                    auto loss = detr_total_loss(outs, samples[i], num_classes);
                     batch_loss = batch_loss.defined() ? batch_loss + loss : loss;
-                    auto scores = outs.first.sigmoid().amax(-1);
+                    auto scores = outs.logits.sigmoid().amax(-1);
                     hit += (scores > 0.3).any().item<bool>() && !samples[i].boxes.empty() ? 1 : 0;
                     gt += static_cast<int>(samples[i].boxes.size());
                 }
@@ -533,7 +717,8 @@ EngineResult infer_detr(
         auto t0 = std::chrono::steady_clock::now();
         auto choice = resolve_device(device_mode, device_mode != "cpu", false, cpu_threads);
         if (!choice.ok) { result.code = 1; result.error = choice.error; return result; }
-        auto module = cached_infer_module(weights, choice.device);
+        const int infer_channels = (channel_mode == "Gray" || channel_mode == "Grayscale" || channels == 1) ? 1 : 3;
+        auto module = cached_infer_module(weights, choice.device, infer_channels);
 
         DetrSample s;
         s.width = width; s.height = height; s.channels = channels;
@@ -544,8 +729,8 @@ EngineResult infer_detr(
         torch::NoGradGuard no_grad;
         auto input = sample_to_nchw(s, input_w, input_h).unsqueeze(0).to(choice.device).to(torch::kFloat32);
         auto outs = forward_detr(module, input);
-        auto logits = outs.first.to(torch::kCPU).contiguous();
-        auto boxes = outs.second.to(torch::kCPU).contiguous();
+        auto logits = outs.logits.to(torch::kCPU).contiguous();
+        auto boxes = outs.boxes.to(torch::kCPU).contiguous();
         if (logits.dim() != 3 || boxes.dim() != 3) {
             result.code = 3; result.error = "DETR 輸出維度不正確。"; return result;
         }
@@ -621,6 +806,7 @@ EngineResult benchmark_detr_speed(const std::string& config_json) {
         auto dc = resolve_device(raw_device, prefer_cuda, false, js.get_int("cpuThreads", 0));
         if (!dc.ok) { result.code = 2; result.error = dc.error; return result; }
         auto module = load_module(weights, dc.device);
+        if (channels <= 1) convert_first_conv_to_gray(module);
         module.eval();
         torch::NoGradGuard ng;
         auto input = torch::rand({1, channels, input_h, input_w}).to(dc.device);

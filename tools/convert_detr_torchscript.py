@@ -8,6 +8,13 @@
   使用者自行下載官方 Apache-2.0 權重後，用本腳本轉成 TorchScript，
   放到 %LOCALAPPDATA%\\VzAiStudio\\models\\detr\\。
 
+轉檔策略：
+  - 保留官方 COCO 80 類原始分類頭，不在轉檔時改類別數。
+  - 保留 3 通道輸入；灰階 1ch（第一層 3→1 平均）改由 LibTorch 載入時處理。
+  - 另外匯出訓練用模組：輸出最終層、各 decoder 層、D-FINE pre 層與編碼器
+    top-k 的分類／框，供 LibTorch 計算含匈牙利匹配的輔助損失。
+  - 訓練用模組關閉 denoising 與多尺度，避免描跡時需要標註 targets。
+
 限制：
   - 只接受官方發布的 COCO 權重（見 WEIGHTS 表）。
   - 拒絕 Ultralytics 權重與程式。
@@ -15,8 +22,8 @@
   - Objects365 權重不在允許清單（資料集條款另計）。
 
 範例：
-  python tools/convert_detr_torchscript.py --family rtdetr --variant r18vd --channels 3 --num-classes 1
-  python tools/convert_detr_torchscript.py --family dfine --variant n --channels 1 --num-classes 2
+  python tools/convert_detr_torchscript.py --family rtdetr --variant r18vd
+  python tools/convert_detr_torchscript.py --family dfine --variant n
 """
 
 from __future__ import annotations
@@ -108,7 +115,7 @@ def _ns(name: str, path: Path) -> None:
     sys.modules[name] = m
 
 
-def load_rtdetr(repo: Path, config_rel: str, weights: Path):
+def load_rtdetr(repo: Path, weights: Path):
     import torch
 
     src_parent = repo / "rtdetr_pytorch"
@@ -164,67 +171,17 @@ def load_dfine(repo: Path, weights: Path):
     return cfg.model
 
 
-def replace_class_heads(model, num_classes: int) -> None:
-    import torch.nn as nn
-
-    decoder = model.decoder
-    hidden = decoder.enc_score_head.in_features
-    decoder.num_classes = num_classes
-    decoder.enc_score_head = nn.Linear(hidden, num_classes)
-    new_heads = []
-    for head in decoder.dec_score_head:
-        if isinstance(head, nn.Linear):
-            new_heads.append(nn.Linear(head.in_features, num_classes))
-        else:
-            new_heads.append(head)
-    decoder.dec_score_head = nn.ModuleList(new_heads)
-    if hasattr(decoder, "denoising_class_embed") and isinstance(decoder.denoising_class_embed, nn.Embedding):
-        decoder.denoising_class_embed = nn.Embedding(num_classes + 1, hidden, padding_idx=num_classes)
-    bias = -4.595  # 約等於先驗機率 0.01 的 logit
-    nn.init.constant_(decoder.enc_score_head.bias, bias)
-    for head in decoder.dec_score_head:
-        if isinstance(head, nn.Linear):
-            nn.init.constant_(head.bias, bias)
+def _check_pair(eager, traced, label: str) -> None:
+    if len(eager) != len(traced):
+        raise SystemExit(f"{label} 輸出個數不符：eager={len(eager)} trace={len(traced)}")
+    worst = 0.0
+    for a, b in zip(eager, traced):
+        worst = max(worst, float((a - b).abs().max()))
+    if worst > 1e-4:
+        raise SystemExit(f"{label} 與原模型輸出差距過大：{worst}")
 
 
-def convert_first_conv_to_gray(model) -> None:
-    import torch
-    import torch.nn as nn
-
-    for module in model.modules():
-        if isinstance(module, nn.Conv2d) and module.in_channels == 3:
-            weight = module.weight.data.mean(dim=1, keepdim=True)
-            new = nn.Conv2d(
-                1,
-                module.out_channels,
-                kernel_size=module.kernel_size,
-                stride=module.stride,
-                padding=module.padding,
-                dilation=module.dilation,
-                groups=module.groups,
-                bias=module.bias is not None,
-                padding_mode=module.padding_mode,
-            )
-            new.weight.data.copy_(weight)
-            if module.bias is not None:
-                new.bias.data.copy_(module.bias.data)
-            # 以模組樹搜尋並替換第一個 3 通道卷積
-            _replace_module(model, module, new)
-            return
-    raise SystemExit("找不到輸入通道為 3 的第一層卷積，無法改成灰階。")
-
-
-def _replace_module(root, target, replacement) -> bool:
-    for name, child in root.named_children():
-        if child is target:
-            setattr(root, name, replacement)
-            return True
-        if _replace_module(child, target, replacement):
-            return True
-    return False
-
-
-def export_torchscript(model, channels: int, out_path: Path) -> None:
+def export_infer(model, out_path: Path) -> None:
     import torch
     import torch.nn as nn
 
@@ -237,18 +194,76 @@ def export_torchscript(model, channels: int, out_path: Path) -> None:
             out = self.m(images)
             return out["pred_logits"], out["pred_boxes"]
 
-    model = model.deploy().eval()
-    wrap = Wrap(model).eval()
-    example = torch.rand(1, channels, 640, 640)
+    deployed = model.deploy().eval()
+    wrap = Wrap(deployed).eval()
+    example = torch.rand(1, 3, 640, 640)
     with torch.no_grad():
         traced = torch.jit.trace(wrap, example, strict=False)
-        eager = wrap(example)
-        got = traced(example)
-        diff = max(float((got[0] - eager[0]).abs().max()), float((got[1] - eager[1]).abs().max()))
-        if diff > 1e-4:
-            raise SystemExit(f"TorchScript 與原模型輸出差距過大：{diff}")
+        _check_pair(wrap(example), traced(example), "推論 TorchScript")
     out_path.parent.mkdir(parents=True, exist_ok=True)
     traced.save(str(out_path))
+
+
+def disable_inplace_activations(model) -> None:
+    """訓練描跡若留下 in-place 激活，第一步更新權重後下一輪前向會失敗。"""
+    for module in model.modules():
+        if hasattr(module, "inplace"):
+            module.inplace = False
+
+
+def freeze_dfine_project(model) -> None:
+    """把 D-FINE 積分投影固定成 buffer。訓練前向若每次重算 project，TorchScript 第二次反向會尺寸不符。"""
+    decoder = getattr(model, "decoder", None)
+    inner = getattr(decoder, "decoder", None)
+    if inner is None or hasattr(inner, "project"):
+        return
+    if not hasattr(inner, "reg_max") or not hasattr(inner, "up") or not hasattr(inner, "reg_scale"):
+        return
+    from src.zoo.dfine.dfine_utils import weighting_function  # type: ignore
+
+    project = weighting_function(inner.reg_max, inner.up, inner.reg_scale, deploy=True)
+    inner.register_buffer("project", project)
+
+
+def export_train(model, out_path: Path) -> int:
+    import torch
+    import torch.nn as nn
+
+    class Wrap(nn.Module):
+        def __init__(self, inner):
+            super().__init__()
+            self.m = inner
+
+        def forward(self, images):
+            out = self.m(images)
+            tensors = [out["pred_logits"], out["pred_boxes"]]
+            for aux in out.get("aux_outputs", []):
+                tensors.extend([aux["pred_logits"], aux["pred_boxes"]])
+            if "pre_outputs" in out:
+                tensors.extend([out["pre_outputs"]["pred_logits"], out["pre_outputs"]["pred_boxes"]])
+            for aux in out.get("enc_aux_outputs", []):
+                tensors.extend([aux["pred_logits"], aux["pred_boxes"]])
+            return tuple(tensors)
+
+    # 關閉 denoising／多尺度，讓訓練前向只需影像、不必傳 targets。
+    if hasattr(model, "multi_scale"):
+        model.multi_scale = None
+    if hasattr(model, "decoder") and hasattr(model.decoder, "num_denoising"):
+        model.decoder.num_denoising = 0
+    disable_inplace_activations(model)
+    freeze_dfine_project(model)
+    model.train()
+    wrap = Wrap(model).train()
+    example = torch.rand(1, 3, 640, 640)
+    with torch.no_grad():
+        eager = wrap(example)
+        traced = torch.jit.trace(wrap, example, strict=False)
+        _check_pair(eager, traced(example), "訓練 TorchScript")
+    if len(eager) < 4 or len(eager) % 2 != 0:
+        raise SystemExit(f"訓練輸出不足，沒有輔助層：{len(eager)}")
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    traced.save(str(out_path))
+    return len(eager) // 2
 
 
 def main() -> None:
@@ -257,8 +272,6 @@ def main() -> None:
     parser.add_argument("--variant", required=True, help="rtdetr 用 r18vd；dfine 用 n")
     parser.add_argument("--weights", help="官方 .pth 路徑；省略則到模型目錄尋找")
     parser.add_argument("--repo", help="官方原始碼目錄；省略則使用快取或自動 clone")
-    parser.add_argument("--channels", type=int, default=3, choices=[1, 3])
-    parser.add_argument("--num-classes", type=int, default=80)
     parser.add_argument("--out-dir", help="輸出目錄，預設為 VzAiStudio detr 模型目錄")
     parser.add_argument("--skip-hash", action="store_true", help="僅供除錯；正式轉換不可略過 SHA256")
     args = parser.parse_args()
@@ -267,8 +280,6 @@ def main() -> None:
     if key not in WEIGHTS:
         raise SystemExit("目前轉換腳本只支援官方最小模型：RT-DETR r18vd、D-FINE n。")
     meta = WEIGHTS[key]
-    if args.num_classes < 1 or args.num_classes > 254:
-        raise SystemExit("類別數須介於 1～254。")
 
     models_dir = Path(args.out_dir) if args.out_dir else default_models_dir()
     models_dir.mkdir(parents=True, exist_ok=True)
@@ -284,24 +295,24 @@ def main() -> None:
 
     repo = ensure_repo(args.family, args.repo)
     if args.family == "rtdetr":
-        model = load_rtdetr(repo, meta["config"], weights)
+        train_model = load_rtdetr(repo, weights)
+        infer_model = load_rtdetr(repo, weights)
     else:
-        model = load_dfine(repo, weights)
+        train_model = load_dfine(repo, weights)
+        infer_model = load_dfine(repo, weights)
 
-    if args.num_classes != 80:
-        replace_class_heads(model, args.num_classes)
-    if args.channels == 1:
-        convert_first_conv_to_gray(model)
-
-    out_name = f"{meta['arch']}_c{args.num_classes}_ch{args.channels}.torchscript.pt"
-    out_path = models_dir / out_name
-    export_torchscript(model, args.channels, out_path)
+    infer_name = f"{meta['arch']}.infer.torchscript.pt"
+    train_name = f"{meta['arch']}.train.torchscript.pt"
+    infer_path = models_dir / infer_name
+    train_path = models_dir / train_name
+    export_infer(infer_model, infer_path)
+    groups = export_train(train_model, train_path)
     sidecar = {
         "architecture": meta["arch"],
         "family": args.family,
         "variant": args.variant,
-        "channels": args.channels,
-        "numClasses": args.num_classes,
+        "channels": 3,
+        "numClasses": 80,
         "inputWidth": 640,
         "inputHeight": 640,
         "sourceWeights": meta["file"],
@@ -309,11 +320,15 @@ def main() -> None:
         "sourceSha256": digest,
         "license": meta["license"],
         "repo": meta["repo"],
-        "torchscript": out_name,
-        "note": "一次性轉換產物。產品執行時只以 LibTorch 載入此 TorchScript，不呼叫 Python。",
+        "inferTorchscript": infer_name,
+        "trainTorchscript": train_name,
+        "trainOutputGroups": groups,
+        "note": "保留 COCO 80 類與 3 通道。類別數與灰階由 LibTorch 載入時處理。產品執行時不呼叫 Python。",
     }
-    (models_dir / (out_name + ".json")).write_text(json.dumps(sidecar, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"已寫入 {out_path}")
+    (models_dir / (infer_name + ".json")).write_text(json.dumps(sidecar, ensure_ascii=False, indent=2), encoding="utf-8")
+    (models_dir / (train_name + ".json")).write_text(json.dumps(sidecar, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"已寫入 {infer_path}")
+    print(f"已寫入 {train_path}")
     print(f"來源 {meta['url']}")
     print(f"授權 {meta['license']}  SHA256 {digest}")
 

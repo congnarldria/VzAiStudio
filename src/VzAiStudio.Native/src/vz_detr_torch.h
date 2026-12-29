@@ -9,7 +9,7 @@ namespace vz {
 /// 是否為 RT-DETR／D-FINE 架構名稱。
 bool is_detr_architecture(const std::string& architecture);
 
-/// 以官方轉換後的 TorchScript 做 DETR 系微調。完整官方訓練流程未移植，此處微調偵測頭或全網。
+/// 以官方轉換後的訓練用 TorchScript 做 DETR 系微調。載入時依類別數重建分類頭，並加上編碼器與各 decoder 層輔助損失。
 EngineResult train_detr(
     const std::string& config_json,
     const std::string& samples_json,
