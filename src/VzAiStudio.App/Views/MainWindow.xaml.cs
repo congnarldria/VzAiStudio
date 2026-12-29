@@ -89,8 +89,6 @@ public partial class MainWindow : Window
         hub.OperationFinished -= OnLongOperationFinishedBeforeClose;
         Dispatcher.BeginInvoke(() => { _closeAfterLongOperation = true; Close(); });
     }
-    private const string LocalAidiDocsDir = @"C:\Program Files (x86)\AIDI-3.1.0-stable-20231208\documents\usage_doc\aidi_zh_TW";
-    private const string LocalDevelopDocsDir = @"C:\Program Files (x86)\AIDI-3.1.0-stable-20231208\documents\develop_doc";
     private const string HandoverPlanPath = @"D:\VzAiStudio\BOT交接計劃.md";
 
     private readonly MainViewModel _vm;
@@ -248,22 +246,16 @@ public partial class MainWindow : Window
 
     private void OpenOperationManual()
     {
-        const string sources = @"C:\Program Files (x86)\AIDI-3.1.0-stable-20231208\documents\usage_doc\aidi_zh_TW\_sources";
-        if (Directory.Exists(sources))
-        {
-            OpenLocalPath(sources, "本機 AIDI 3.1.0 操作手冊 _sources");
-            return;
-        }
-
         var localHelp = FindLocalHelpPage();
         if (localHelp is not null)
         {
-            OpenLocalPath(localHelp, "本機說明頁");
-            new NoticeDialog("操作手冊", $"找不到本機 AIDI 3.1.0 `_sources` 路徑：\n{sources}\n\n已改開本機說明頁：\n{localHelp}", isError: false) { Owner = this }.ShowDialog();
+            OpenLocalPath(localHelp, "操作手冊");
             return;
         }
 
-        new NoticeDialog("操作手冊", $"找不到本機 AIDI 3.1.0 `_sources` 路徑：\n{sources}\n也找不到本機說明頁 docs/help/index.html。", isError: true) { Owner = this }.ShowDialog();
+        const string missing = "找不到內建說明頁 docs/help/index.html。請確認程式輸出目錄已包含該檔。";
+        VzAiStudio.Core.Services.StudioLogService.Default.Warn("操作手冊：" + missing);
+        new NoticeDialog("操作手冊", missing, isError: true) { Owner = this }.ShowDialog();
     }
 
     private void OpenSampleProject()
@@ -291,6 +283,7 @@ public partial class MainWindow : Window
         var candidates = new[]
         {
             System.IO.Path.Combine(AppContext.BaseDirectory, "docs", "help", "index.html"),
+            System.IO.Path.GetFullPath(System.IO.Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "docs", "help", "index.html")),
             System.IO.Path.GetFullPath(System.IO.Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "docs", "help", "index.html")),
             @"D:\VzAiStudio\docs\help\index.html"
         };
@@ -1515,20 +1508,24 @@ public partial class MainWindow : Window
         }
     }
 
-    private void OnOpenLocalAidiDocsClick(object sender, RoutedEventArgs e)
-    {
-        OpenOperationManual();
-    }
-
     private void OnOpenLocalDevelopDocsClick(object sender, RoutedEventArgs e)
     {
-        if (!Directory.Exists(LocalDevelopDocsDir))
+        var candidates = new[]
         {
-            new NoticeDialog("開發文件", $"本機尚未安裝開發文件。\n找不到路徑：\n{LocalDevelopDocsDir}", isError: false) { Owner = this }.ShowDialog();
+            System.IO.Path.Combine(AppContext.BaseDirectory, "docs", "SECONDARY_DEVELOPMENT.md"),
+            System.IO.Path.GetFullPath(System.IO.Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "docs", "SECONDARY_DEVELOPMENT.md")),
+            @"D:\VzAiStudio\docs\SECONDARY_DEVELOPMENT.md"
+        };
+        var path = candidates.FirstOrDefault(File.Exists);
+        if (path is null)
+        {
+            const string missing = "找不到內建開發文件 docs/SECONDARY_DEVELOPMENT.md。";
+            VzAiStudio.Core.Services.StudioLogService.Default.Warn("開發文件：" + missing);
+            new NoticeDialog("開發文件", missing, isError: true) { Owner = this }.ShowDialog();
             return;
         }
 
-        OpenLocalPath(LocalDevelopDocsDir, "本機開發文件資料夾");
+        OpenLocalPath(path, "開發文件");
     }
 
     private void OnOpenHandoverPlanClick(object sender, RoutedEventArgs e)
