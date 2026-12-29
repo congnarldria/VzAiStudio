@@ -44,6 +44,7 @@ EngineResult infer_detection(
     int height,
     int channels);
 EngineResult run_detection_self_test(const std::string& work_dir);
+EngineResult run_detr_self_test(const std::string& work_dir);
 
 EngineResult train_classification(
     const std::string& config_json,

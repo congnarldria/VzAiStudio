@@ -16,6 +16,8 @@ VzAiStudio 本身以 AGPL-3.0 授權。下列第三方元件**沒有**以原始�
 | Anomalib（僅參考演算法） | Apache-2.0 | 相容 | PatchCore 的 C++ 自行實作 |
 | torchvision（ResNet 結構；權重不在倉庫） | BSD-3-Clause | 相容 | PatchCore 骨幹 |
 | Ultralytics YOLO11 程式碼與官方權重（不在倉庫） | AGPL-3.0 | 相容（本倉庫亦為 AGPL-3.0） | 使用者自行下載後以一次性腳本轉成 TorchScript；產品執行時不呼叫 Python／ultralytics |
+| RT-DETR（lyuwenyu/RT-DETR） | Apache-2.0 | 相容 | 檢測可選架構；原始碼與權重不進倉庫 |
+| D-FINE（Peterande/D-FINE） | Apache-2.0 | 相容 | 檢測可選架構；原始碼與權重不進倉庫 |
 | .NET 10 / WPF / Windows Desktop | MIT | 相容 | 執行與建置框架，未 vendored |
 | xunit 2.9.3 | Apache-2.0 | 相容 | 僅測試 |
 | xunit.runner.visualstudio 3.1.4 | Apache-2.0 | 相容 | 僅測試 |
@@ -229,5 +231,18 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 - 權重：<https://github.com/ultralytics/assets/releases/tag/v8.3.0>
 - 放置位置、SHA256 與轉檔指令見 [`docs/YOLO11.md`](docs/YOLO11.md)。
 - 轉檔腳本 `tools/convert_yolo_torchscript.py` 可在開發機安裝 ultralytics；產品執行期不得依賴 Python 或 ultralytics。
+
+## 15. RT-DETR 與 D-FINE 權重（不在本倉庫）
+
+檢測節點可選 RT-DETR-R18 與 D-FINE-N。本倉庫**不含**這些 `.pth`／TorchScript 權重，也不內嵌官方訓練原始碼。使用者須自行下載官方 Apache-2.0 COCO 權重，再用 `tools/convert_detr_torchscript.py` 轉成保留 80 類的推論用與訓練用 TorchScript。類別數與灰階由 LibTorch 載入時處理。產品執行時只以 LibTorch 載入轉換結果。
+
+| 項目 | 來源 URL | 授權 | SHA256 |
+|---|---|---|---|
+| RT-DETR 原始碼 | https://github.com/lyuwenyu/RT-DETR | Apache-2.0 | （原始碼不進倉庫） |
+| RT-DETR-R18 COCO 權重 | https://github.com/lyuwenyu/storage/releases/download/v0.1/rtdetr_r18vd_dec3_6x_coco_from_paddle.pth | Apache-2.0 | `3ba8b5c909c9a1c4f21e96d0a7251ab1a485093955ca327d0061fef8d33c66f0` |
+| D-FINE 原始碼 | https://github.com/Peterande/D-FINE | Apache-2.0 | （原始碼不進倉庫） |
+| D-FINE-N COCO 權重 | https://github.com/Peterande/storage/releases/download/dfinev1.0/dfine_n_coco.pth | Apache-2.0 | `41973938d2784d38a9836990d805b8392855ebf611aba55f0f7add90e110744c` |
+
+Objects365 預訓練權重不列入允許清單。放置位置見 `docs/DETR_DETECTION.md`。
 
 若之後新增 NuGet 套件、改為內嵌第三方原始碼，或開始散布 LibTorch／CUDA／cuDNN 二進位，請更新本檔。

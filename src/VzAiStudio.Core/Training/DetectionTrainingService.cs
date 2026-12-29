@@ -117,6 +117,20 @@ public sealed class DetectionTrainingService
     {
         config.Clamp();
         RequireNode(project, nodeId);
+        if (DetectionArchitectureHelper.IsDetrFamily(config.Architecture) &&
+            config.TrainMode != TrainMode.Resume)
+        {
+            bool incrementalHasWeights = config.TrainMode == TrainMode.Incremental &&
+                File.Exists(Path.Combine(NodeDir(project.RootPath, nodeId), StudioFormat.DetectionWeightsFileName));
+            if (!incrementalHasWeights)
+            {
+                int classGuess = ResolveDetrClassCount(project, nodeId, samples);
+                int channels = config.ChannelMode == ChannelMode.Grayscale ? 1 : 3;
+                var detr = DetrWeightCatalog.Probe(config.Architecture, classGuess, channels);
+                if (!detr.Ready)
+                    return new NativeCallResult { Success = false, Message = detr.Message };
+            }
+        }
         var ready = _native.EnsureReadyForCompute();
         if (!ready.Success)
             return ready;
@@ -156,6 +170,12 @@ public sealed class DetectionTrainingService
                 ? (w: 640, h: 640)
                 : ResolveInput(config!, first.Width, first.Height);
             int numClasses = Math.Max(1, samples.SelectMany(s => s.Boxes).Select(b => (int)b.ClassId).DefaultIfEmpty(1).Max());
+            if (DetectionArchitectureHelper.IsDetrFamily(config!.Architecture))
+            {
+                // 官方 RT-DETR／D-FINE 以 640×640 描跡 TorchScript，訓練與推理都固定這個尺寸。
+                size = (640, 640);
+                numClasses = Math.Max(numClasses, ResolveDetrClassCount(project, nodeId, samples));
+            }
             var json = BuildTrainJson(config!, numClasses, size.w, size.h, dir, device, pretrained.UsedPretrained);
             var result = NativeProgressLog.RunTrain(project, nodeId, "檢測訓練", device, shouldStop,
                 () => _native.TrainDetection(json, sampleJson, dir, shouldStop, progress));
@@ -444,6 +464,35 @@ public sealed class DetectionTrainingService
         return cache;
     }
 
+    private static string ResolveDetrTorchScript(DetectionTrainConfig config, int numClasses)
+    {
+        if (!DetectionArchitectureHelper.IsDetrFamily(config.Architecture))
+            return "";
+        int channels = config.ChannelMode == ChannelMode.Grayscale ? 1 : 3;
+        var status = DetrWeightCatalog.Probe(config.Architecture, numClasses, channels);
+        return status.TorchScriptPath ?? "";
+    }
+
+    /// <summary>DETR 轉檔保留 COCO 80 類；訓練開始時由 LibTorch 依調色盤與標註框重建分類頭。</summary>
+    private static int ResolveDetrClassCount(OpenProjectState project, string nodeId, IReadOnlyList<DetectionTrainSample>? samples)
+    {
+        int n = 1;
+        if (samples is not null)
+            n = Math.Max(n, samples.SelectMany(s => s.Boxes).Select(b => (int)b.ClassId).DefaultIfEmpty(1).Max());
+        try
+        {
+            var palette = new DetectionService().LoadOrCreate(project, nodeId).Palette;
+            n = Math.Max(n, palette.Classes.Count);
+            foreach (var c in palette.Classes)
+                n = Math.Max(n, c.Id);
+        }
+        catch
+        {
+            // 尚無調色盤時沿用標註框的最大類別編號。
+        }
+        return n;
+    }
+
     private static (int w, int h) ResolveInput(DetectionTrainConfig config, int imageW, int imageH)
     {
         if (config.CustomInputWidth is > 0 && config.CustomInputHeight is > 0)
@@ -542,6 +591,9 @@ public sealed class DetectionTrainingService
               "optimizerOut": "{{Escape(Path.Combine(dir, StudioFormat.DetectionOptimizerFileName))}}",
               "yoloWeights": "{{Escape(YoloArchitectureHelper.IsYoloDetect(config.Architecture) ? (YoloWeightCatalog.Probe(config.Architecture).TorchScriptPath ?? "") : "")}}",
               "mosaic": true,
+              "fineTuneScope": "{{(config.FineTuneHeadOnly ? "head" : "full")}}",
+              "learningRate": {{(DetectionArchitectureHelper.IsDetrFamily(config.Architecture) ? (config.FineTuneHeadOnly ? 0.0002 : 0.0001) : 0.001).ToString(System.Globalization.CultureInfo.InvariantCulture)}},
+              "detrWeights": "{{Escape(ResolveDetrTorchScript(config, numClasses))}}",
               "geometry": {
                 "flipVertical": {{(g.FlipVertical ? "true" : "false")}},
                 "flipHorizontal": {{(g.FlipHorizontal ? "true" : "false")}},

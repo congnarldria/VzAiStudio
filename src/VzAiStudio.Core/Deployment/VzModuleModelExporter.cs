@@ -34,6 +34,7 @@ public static class VzModuleModelExporter
             throw new VzModelException($"節點「{node.DisplayName}」不是八大原生 AI 模組，無法匯出產線 .vzmodel。");
 
         var (kind, weightsName, backbone) = ResolveModule(node.TypeId);
+        // backbone 稍後若 model-meta 有 architecture 會覆寫，讓 RT-DETR／D-FINE 匯出後仍走 TorchScript。
         string nodeDir = Path.Combine(project.RootPath, StudioFormat.ModelsFolderName, node.Id);
         string weightsPath = BestCheckpointStore.ResolveInferWeights(nodeDir, weightsName);
         if (!File.Exists(weightsPath) || new FileInfo(weightsPath).Length <= 0)

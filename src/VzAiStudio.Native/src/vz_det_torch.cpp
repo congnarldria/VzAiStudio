@@ -3,6 +3,7 @@
 #include "vz_torch_runtime.h"
 #include "vz_conv_bn_fusion.h"
 #include "vz_yolo_torch.h"
+#include "vz_detr_torch.h"
 
 #include <torch/torch.h>
 
@@ -749,6 +750,9 @@ EngineResult train_detection(
     if (is_yolo_architecture(cfgj.get_string("architecture", "Simple"))) {
         return train_yolo_detect(config_json, samples_json, output_dir, stop_flag, progress, user);
     }
+    if (is_detr_architecture(cfgj.get_string("architecture", "Simple"))) {
+        return train_detr(config_json, samples_json, output_dir, stop_flag, progress, user);
+    }
     Json smpj = Json::parse(samples_json, err);
     if (!err.empty()) { result.code = 1; result.error = "檢測樣本清單 JSON 無效：" + err; return result; }
     TrainConfig cfg = parse_train(cfgj);
@@ -991,6 +995,9 @@ EngineResult infer_detection(
     if (is_yolo_architecture(cfgj.get_string("architecture", "Simple"))) {
         return infer_yolo_detect(config_json, image, width, height, channels);
     }
+    if (is_detr_architecture(cfgj.get_string("architecture", "Simple"))) {
+        return infer_detr(config_json, image, width, height, channels);
+    }
     InferConfig cfg;
     cfg.weights = cfgj.get_string("weights");
     cfg.architecture = cfgj.get_string("architecture", "Simple");
@@ -1214,6 +1221,9 @@ EngineResult benchmark_detection_speed(const std::string& config_json) {
         const std::string arch = js.get_string("architecture", "Simple");
         if (is_yolo_architecture(arch)) {
             return benchmark_yolo_speed(config_json);
+        }
+        if (is_detr_architecture(arch)) {
+            return benchmark_detr_speed(config_json);
         }
         const std::string raw_preset = js.has("speedPreset")
             ? js.get_string("speedPreset", "balanced")

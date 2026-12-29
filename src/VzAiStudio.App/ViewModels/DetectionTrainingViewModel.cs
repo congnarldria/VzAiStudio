@@ -123,7 +123,17 @@ public sealed class DetectionTrainingViewModel : ViewModelBase
     public int ExtraEpochs { get => _train.ExtraEpochs; set { _train.ExtraEpochs = value; OnPropertyChanged(); } }
     public int DeviceModeIndex { get => (int)_train.DeviceMode; set { _train.DeviceMode = (ComputeDeviceMode)Math.Clamp(value, 0, 2); _infer.DeviceMode = _train.DeviceMode; OnPropertyChanged(); } }
     public int CpuThreads { get => _train.CpuThreads; set { _train.CpuThreads = value; _infer.CpuThreads = value; OnPropertyChanged(); } }
-    public bool ChannelGray { get => _train.ChannelMode == ChannelMode.Grayscale; set { _train.ChannelMode = value ? ChannelMode.Grayscale : ChannelMode.Color; OnPropertyChanged(); } }
+    public bool ChannelGray
+    {
+        get => _train.ChannelMode == ChannelMode.Grayscale;
+        set
+        {
+            _train.ChannelMode = value ? ChannelMode.Grayscale : ChannelMode.Color;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(DetrHint));
+            System.Windows.Input.CommandManager.InvalidateRequerySuggested();
+        }
+    }
     public string PretrainedModelPath
     {
         get => _train.PretrainedModelPath ?? "";
@@ -165,7 +175,22 @@ public sealed class DetectionTrainingViewModel : ViewModelBase
 
     public string SpeedPresetDescription => DetectionSpeedPresetHelper.Description(_train.SpeedPreset);
 
-    public int ArchitectureIndex { get => (int)_train.Architecture; set { _train.Architecture = (DetectionArchitecture)Math.Clamp(value, 0, 4); OnPropertyChanged(); OnPropertyChanged(nameof(YoloHint)); OnPropertyChanged(nameof(YoloHintVisible)); NotifyModelUiChanged(); } }
+    public int ArchitectureIndex
+    {
+        get => (int)_train.Architecture;
+        set
+        {
+            _train.Architecture = (DetectionArchitecture)Math.Clamp(value, 0, 6);
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(YoloHint));
+            OnPropertyChanged(nameof(YoloHintVisible));
+            OnPropertyChanged(nameof(DetrHint));
+            OnPropertyChanged(nameof(DetrPanelVisibility));
+            OnPropertyChanged(nameof(FineTuneHeadOnly));
+            NotifyModelUiChanged();
+            System.Windows.Input.CommandManager.InvalidateRequerySuggested();
+        }
+    }
     public bool YoloHintVisible => YoloArchitectureHelper.IsYoloDetect(_train.Architecture);
     public string YoloHint
     {
@@ -174,6 +199,20 @@ public sealed class DetectionTrainingViewModel : ViewModelBase
             if (!YoloArchitectureHelper.IsYoloDetect(_train.Architecture))
                 return "";
             return YoloWeightCatalog.Probe(_train.Architecture).Message;
+        }
+    }
+    public bool FineTuneHeadOnly { get => _train.FineTuneHeadOnly; set { _train.FineTuneHeadOnly = value; OnPropertyChanged(); } }
+    public System.Windows.Visibility DetrPanelVisibility =>
+        DetectionArchitectureHelper.IsDetrFamily(_train.Architecture) ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+    public string DetrHint
+    {
+        get
+        {
+            if (!DetectionArchitectureHelper.IsDetrFamily(_train.Architecture))
+                return "";
+            int classes = ResolveDetrUiClassCount();
+            int channels = _train.ChannelMode == ChannelMode.Grayscale ? 1 : 3;
+            return DetrWeightCatalog.Probe(_train.Architecture, classes, channels).Message;
         }
     }
     public bool FlipV { get => _train.Geometry.FlipVertical; set { _train.Geometry.FlipVertical = value; OnPropertyChanged(); } }
@@ -211,7 +250,9 @@ public sealed class DetectionTrainingViewModel : ViewModelBase
         "中等（Medium，雙尺度）",
         "複雜（Complex，多尺度 FPN）",
         "YOLO11n（官方預訓練，LibTorch 微調）",
-        "YOLO11s（官方預訓練，LibTorch 微調）"
+        "YOLO11s（官方預訓練，LibTorch 微調）",
+        "RT-DETR-R18（官方 COCO 預訓練，TorchScript）",
+        "D-FINE-N（官方 COCO 預訓練，TorchScript）"
     ];
     public IReadOnlyList<string> InferModeNames { get; } = ["快速啟動", "極速推理（高精度）", "極速推理"];
     public IReadOnlyList<string> ScopeNames { get; } = ["所有", "名稱檢索", "視圖 Tag", "圖像 Tag", "訓練集", "測試集"];
@@ -774,15 +815,18 @@ public sealed class DetectionTrainingViewModel : ViewModelBase
     {
         if (_busy)
             return false;
-        if (!YoloArchitectureHelper.IsYoloDetect(_train.Architecture))
-            return true;
-        return YoloWeightCatalog.Probe(_train.Architecture).Ready;
+        if (YoloArchitectureHelper.IsYoloDetect(_train.Architecture))
+            return YoloWeightCatalog.Probe(_train.Architecture).Ready;
+        return CanUseSelectedDetrWeights();
     }
 
     private void NotifyModelUiChanged()
     {
         OnPropertyChanged(nameof(YoloHint));
         OnPropertyChanged(nameof(YoloHintVisible));
+        OnPropertyChanged(nameof(DetrHint));
+        OnPropertyChanged(nameof(DetrPanelVisibility));
+        OnPropertyChanged(nameof(FineTuneHeadOnly));
         System.Windows.Input.CommandManager.InvalidateRequerySuggested();
         var project = _session.ActiveProject;
         if (project is null)
@@ -792,6 +836,24 @@ public sealed class DetectionTrainingViewModel : ViewModelBase
         _session.DetectionTraining.SaveSplit(project.RootPath, _split);
         RefreshSplitSummary();
         StatusText = "模型設定已變更，訓練推薦集已自動清空。";
+        System.Windows.Input.CommandManager.InvalidateRequerySuggested();
+    }
+
+    private bool CanUseSelectedDetrWeights()
+    {
+        if (!DetectionArchitectureHelper.IsDetrFamily(_train.Architecture))
+            return true;
+        int classes = ResolveDetrUiClassCount();
+        int channels = _train.ChannelMode == ChannelMode.Grayscale ? 1 : 3;
+        return DetrWeightCatalog.Probe(_train.Architecture, classes, channels).Ready;
+    }
+
+    private int ResolveDetrUiClassCount()
+    {
+        int n = Math.Max(1, _labels.Palette.Classes.Count);
+        foreach (var c in _labels.Palette.Classes)
+            n = Math.Max(n, c.Id);
+        return n;
     }
 
     private OpenProjectState RequireProject() =>

@@ -67,7 +67,7 @@ VZ_NATIVE_API int vz_infer_segmentation(
 /// work_dir 可為目錄路徑，或 JSON：{"workDir":"...","device":"auto|cpu|cuda"}。
 VZ_NATIVE_API int vz_run_self_test(const char* work_dir, char** out_json);
 
-/// 檢測訓練。支援 Simple／Medium／Complex、highPrecision、resume=true 續訓、device=auto|cpu|cuda。
+/// 檢測訓練。支援 Simple／Medium／Complex、RT-DETR-R18、D-FINE-N、highPrecision、resume=true 續訓、device=auto|cpu|cuda。
 VZ_NATIVE_API int vz_train_detection(
     const char* config_json,
     const char* samples_json,
@@ -88,6 +88,9 @@ VZ_NATIVE_API int vz_infer_detection(
 
 /// 檢測自我測試（含續訓與 CPU 重載）。
 VZ_NATIVE_API int vz_run_detection_self_test(const char* work_dir, char** out_json);
+
+/// DETR 自我測試：gradCheck、合成資料收斂、訓練後 BatchNorm 推論一致性。缺權重時誠實失敗。
+VZ_NATIVE_API int vz_run_detr_self_test(const char* work_dir, char** out_json);
 
 /// 分類訓練。支援 Fast／HighPrecision／FineGrained、resume=true、device=auto|cpu|cuda。
 VZ_NATIVE_API int vz_train_classification(

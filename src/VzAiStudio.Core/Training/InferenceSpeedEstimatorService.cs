@@ -205,7 +205,7 @@ public sealed class InferenceSpeedEstimatorService
         if (numClasses < 1 || numClasses > 1024)
             return Fail("類別數無效（須介於 1～1024）。");
 
-        var (inputW, inputH) = YoloArchitectureHelper.IsYoloDetect(config.Architecture)
+        var (inputW, inputH) = YoloArchitectureHelper.IsYoloDetect(config.Architecture) || DetectionArchitectureHelper.IsDetrFamily(config.Architecture)
             ? (640, 640)
             : ResolveDetectionInputSize(config, sampleImageWidth, sampleImageHeight);
         string arch = config.Architecture.ToString();
@@ -224,11 +224,20 @@ public sealed class InferenceSpeedEstimatorService
         string deviceWire = ToDeviceWire(config.DeviceMode, preferCuda: true);
         int cpuThreads = config.CpuThreads <= 0 ? 0 : Math.Clamp(config.CpuThreads, 1, 256);
 
+        string detrWeights = "";
+        if (DetectionArchitectureHelper.IsDetrFamily(config.Architecture))
+        {
+            var probe = DetrWeightCatalog.Probe(config.Architecture, numClasses, channels);
+            if (!probe.Ready)
+                return Fail(probe.Message);
+            detrWeights = probe.InferTorchScriptPath ?? probe.TorchScriptPath ?? "";
+        }
+
         var json = BuildJson(new Dictionary<string, object>
         {
             ["module"] = "detection",
             ["architecture"] = arch,
-            ["weights"] = yoloWeights,
+            ["weights"] = !string.IsNullOrWhiteSpace(detrWeights) ? detrWeights : yoloWeights,
             ["speedPreset"] = presetWire,
             ["highPrecision"] = config.HighPrecision,
             ["channelMode"] = channelMode,
