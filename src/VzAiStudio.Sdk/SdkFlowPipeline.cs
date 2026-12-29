@@ -448,7 +448,7 @@ internal sealed class SdkFlowPipeline
 
             var merged = ViewPredictionMapper.MapProbabilityMapsToOriginal(maps, w, h);
             if (_writeProbCache)
-                _segment.SavePrediction(project.RootPath, node.Id, imageId, merged);
+                { _segment.SavePrediction(project.RootPath, node.Id, imageId, merged);                 VzAiStudio.Core.Viewing.InstancePredictionStore.Clear(project.RootPath, node.Id, imageId); }
             else
                 _segment.StoreMemoryPrediction(project.RootPath, node.Id, imageId, merged);
             call = new NativeCallResult { Success = true, Message = $"推理完成，已套用 {maps.Count} 個對齊視圖並反投影回原圖。" };

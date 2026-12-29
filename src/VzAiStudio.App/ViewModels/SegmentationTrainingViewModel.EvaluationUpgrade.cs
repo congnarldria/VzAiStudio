@@ -58,6 +58,7 @@ public sealed partial class SegmentationTrainingViewModel
         VzAiStudio.App.Services.LongOperationHub? hub = null)
     {
         var samples = new List<EvaluationImageSample>();
+        var evalCrop = VzAiStudio.Core.Viewing.DynamicCropResolver.FindActive(project, _nodeId);
         var images = project.Catalog.Images;
         int done = 0;
         foreach (var image in images)
@@ -65,6 +66,12 @@ public sealed partial class SegmentationTrainingViewModel
             token.ThrowIfCancellationRequested();
             done++;
             hub?.Report($"正在讀取詳細評估資料 影像 {done}/{images.Count}：{image.FileName}", done, Math.Max(1, images.Count), $"影像 {done}/{images.Count}");
+            if (evalCrop is { } ec)
+            {
+                samples.AddRange(VzAiStudio.Core.Viewing.InstanceSampleBuilder.BuildEval(project, _session.Training, _nodeId, ec, image,
+                    (w, h) => LoadTrainingCanvas(project, image.Id, w, h), _split, _infer, true));
+                continue;
+            }
             if (image.Width <= 0 || image.Height <= 0)
                 continue;
             var canvas = LoadTrainingCanvas(project, image.Id, image.Width, image.Height);
@@ -206,7 +213,7 @@ public sealed partial class SegmentationTrainingViewModel
     private void AddSelectedCasesToTrainSet()
     {
         var project = RequireProject();
-        var ids = EvalCases.Where(c => c.IsSelected).Select(c => c.ImageId).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var ids = EvalCases.Where(c => c.IsSelected).Select(c => VzAiStudio.Core.Viewing.InstancePredictionStore.OriginId(c.ImageId)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if (ids.Count == 0)
         {
             AddToTrainResult = "尚未勾選任何樣本。";

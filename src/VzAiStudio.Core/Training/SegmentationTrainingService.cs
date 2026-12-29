@@ -239,6 +239,7 @@ public sealed class SegmentationTrainingService
     /// <summary>P1-7：清除指定節點的記憶體與磁碟推理機率圖快取（還原歷史模型快照或切換版本時使用）。</summary>
     public void ClearNodePredictionCache(string projectRoot, string nodeId)
     {
+        Viewing.InstancePredictionStore.ClearNode(projectRoot, nodeId);
         var prefix = Path.GetFullPath(projectRoot) + "|" + nodeId + "|";
         lock (MemoryPredictionLock)
         {
@@ -664,6 +665,17 @@ public sealed class SegmentationTrainingService
         SegmentationTrainConfig? trainHint = null,
         bool writeProbCache = true)
     {
+        var call = InferImageCore(project, nodeId, imageId, image, width, height, channels, infer, trainHint, writeProbCache);
+        // 整張圖重新推理後，先前的個體推理紀錄就過期了。
+        if (call.Success)
+            Viewing.InstancePredictionStore.Clear(project.RootPath, nodeId, imageId);
+        return call;
+    }
+
+    private NativeCallResult InferImageCore(
+        OpenProjectState project, string nodeId, string imageId, byte[] image, int width, int height, int channels,
+        SegmentationInferConfig infer, SegmentationTrainConfig? trainHint, bool writeProbCache)
+    {
         // writeProbCache 預設 true：維持 UI 互動式拉閾值條所需的 predictions 磁碟快取。
         // 產線／工廠／SDK 可傳 false：不寫入磁碟機率圖，結果改放記憶體，可由 TryLoadPrediction／RecalcFromCache 讀回。
         RequireSegmentNode(project, nodeId);
@@ -758,6 +770,9 @@ public sealed class SegmentationTrainingService
     {
         var map = TryLoadPrediction(projectRoot, nodeId, imageId)
                   ?? throw new StudioException("沒有推理快取，無法只改閾值重算。請先執行推理。");
+        // 下游分割在每個個體的裁切圖內各自後處理。
+        if (Viewing.InstancePredictionStore.TryApply(this, projectRoot, nodeId, imageId, infer) is { } perInstance)
+            return perInstance;
         // P0-1：啟用背景灰階差時才讀原圖灰階；讀不到就略過該條件，不崩潰。
         byte[]? gray = infer.MinBackgroundGrayDiff > 0
             ? SegmentationPostProcessor.TryLoadGray(projectRoot, imageId, map.Width, map.Height)

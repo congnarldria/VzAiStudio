@@ -153,6 +153,24 @@ public static class DynamicCropResolver
         return IsActive(project.RootPath, project.Flow, id, doc) ? (id, doc) : null;
     }
 
+    /// <summary>
+    /// 分割標注畫面用的即時動態裁切視圖。未啟用回傳 null；上游沒有結果時視圖清單為空。
+    /// </summary>
+    public static UpstreamViewResolution? ResolveForEditor(OpenProjectState project, string nodeId, string imageId, int width, int height)
+    {
+        if (FindActive(project, nodeId) is not { } dc) return null;
+        var res = new UpstreamViewResolution { HasUpstream = true };
+        try
+        {
+            var crop = ResolveCached(project, dc.Id, dc.Doc, imageId, width, height);
+            res.Applied = crop.HasUpstreamResult;
+            res.AppliedViews.AddRange(crop.Views);
+            res.StatusNote = crop.HasUpstreamResult ? crop.StatusNote : crop.StatusNote + "（可在視圖轉換「動態裁切」分頁產生全部視圖）";
+        }
+        catch (StudioException ex) { res.StatusNote = ex.Message; }
+        return res;
+    }
+
     internal static VzCropSpec ToSpec(ViewDynamicCropSettings s) =>
         new() { Mode = VzCropMode.Components, ClassIds = s.ClassId > 0 ? [s.ClassId] : [] };
 

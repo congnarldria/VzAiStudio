@@ -171,7 +171,8 @@ public static class FactoryResultMapper
         byte[]? gray = infer.MinBackgroundGrayDiff > 0
             ? SegmentationPostProcessor.TryLoadGray(project.RootPath, imageId, map.Width, map.Height)
             : null;
-        var applied = SegmentationThresholdEngine.Apply(map, infer, gray);
+        var applied = VzAiStudio.Core.Viewing.InstancePredictionStore.TryApply(session.Training, project.RootPath, nodeId, imageId, infer, gray)
+            ?? SegmentationThresholdEngine.Apply(map, infer, gray);
         var palette = session.Segmentations.LoadOrCreate(project, nodeId).Palette;
         foreach (var region in applied.Regions)
         {

@@ -546,8 +546,7 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
         JumpImages.Clear();
         foreach (var id in item.ImageIds)
         {
-            var img = _session.ActiveProject?.Catalog.Images.FirstOrDefault(i => i.Id == id);
-            JumpImages.Add(img is null ? id : img.FileName + "  (" + id + ")");
+            JumpImages.Add(DescribeSample(id));
         }
 
         JumpHint = $"已篩選：人工「{item.GroundTruth}」／推理「{item.Prediction}」，共 {item.ImageIds.Count} 張。";
@@ -1053,12 +1052,19 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
             var computed = await Task.Run(() =>
             {
                 var samples = new List<EvaluationImageSample>();
+                var evalCrop = VzAiStudio.Core.Viewing.DynamicCropResolver.FindActive(project, _nodeId);
                 int done = 0;
                 foreach (var image in images)
                 {
                     token.ThrowIfCancellationRequested();
                     done++;
                     hub.Report($"正在評估 影像 {done}/{total}：{image.FileName}", done - 1, total, $"影像 {done}/{total}");
+                    if (evalCrop is { } ec)
+                    {
+                        samples.AddRange(VzAiStudio.Core.Viewing.InstanceSampleBuilder.BuildEval(project, _session.Training, _nodeId, ec, image,
+                            (w, h) => LoadTrainingCanvas(project, image.Id, w, h), _split, infer, false));
+                        continue;
+                    }
                     if (image.Width <= 0 || image.Height <= 0)
                         continue;
                     var canvas = LoadTrainingCanvas(project, image.Id, image.Width, image.Height);
@@ -1094,7 +1100,7 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
                 token.ThrowIfCancellationRequested();
                 var detailed = SegmentationEvaluationEngine.EvaluateDetailed(detailedSamples, infer);
                 token.ThrowIfCancellationRequested();
-                return (report, detailed);
+                return (report, detailed, count: evalCrop is null ? -1 : samples.Count);
             }, token);
 
             _eval = computed.report;
@@ -1112,7 +1118,7 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
             TimingText = $"總耗時 {_eval.Timing.TotalMs:0} ms；單圖平均 {_eval.Timing.ImageAvgMs:0}／最大 {_eval.Timing.ImageMaxMs:0} ms；單輪平均 {_eval.Timing.EpochAvgMs:0}／最大 {_eval.Timing.EpochMaxMs:0} ms";
             RebuildMatrix();
             ApplyDetailedEvaluation(computed.detailed);
-            StatusText = "已更新評估。";
+            StatusText = computed.count < 0 ? "已更新評估。" : $"已更新評估：以個體為單位，共 {computed.count} 個樣本。";
             finalStatus = StatusText;
         }
         catch (OperationCanceledException)
@@ -1146,8 +1152,15 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
         if (project is null)
             return;
         var samples = new List<EvaluationImageSample>();
+        var evalCrop = VzAiStudio.Core.Viewing.DynamicCropResolver.FindActive(project, _nodeId);
         foreach (var image in project.Catalog.Images)
         {
+            if (evalCrop is { } ec)
+            {
+                samples.AddRange(VzAiStudio.Core.Viewing.InstanceSampleBuilder.BuildEval(project, _session.Training, _nodeId, ec, image,
+                    (w, h) => LoadTrainingCanvas(project, image.Id, w, h), _split, _infer, false));
+                continue;
+            }
             if (image.Width <= 0 || image.Height <= 0)
                 continue;
             var canvas = LoadTrainingCanvas(project, image.Id, image.Width, image.Height);
@@ -1192,8 +1205,7 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
         JumpImages.Clear();
         foreach (var id in ids ?? [])
         {
-            var img = _session.ActiveProject?.Catalog.Images.FirstOrDefault(i => i.Id == id);
-            JumpImages.Add(img is null ? id : img.FileName + "  (" + id + ")");
+            JumpImages.Add(DescribeSample(id));
         }
 
         JumpHint = title + " 對應影像清單。";
@@ -1264,6 +1276,14 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
             catch { continue; }
             var rgb = RgbImageBufferConverter.FromBitmap(bmp);
             var canvas = LoadTrainingCanvas(project, image.Id, rgb.Width, rgb.Height);
+            if (dynamicCrop is { } dc && dynamicCore is not null)
+            {
+                // 第二段分割以「原圖＋視圖 id」為單位，每個個體是獨立樣本。
+                var crop = VzAiStudio.Core.Viewing.DynamicCropResolver.Resolve(project, dc.Id, dc.Doc, image.Id, rgb,
+                    src => dynamicCore.InferDecoded(project, src, image.Id, image.Id, image.Id, rgb));
+                list.AddRange(VzAiStudio.Core.Viewing.InstanceSampleBuilder.BuildTrain(image.Id, rgb, canvas, crop.Views));
+                continue;
+            }
             var sample = new SegmentationTrainSample
             {
                 ImageId = image.Id,
@@ -1275,15 +1295,7 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
                 Focus = canvas.Focus,
                 Ignore = canvas.Ignore
             };
-            if (dynamicCrop is { } dc && dynamicCore is not null)
-            {
-                // 第二段分割只用上游裁出的個體訓練，和推論時的輸入一致。
-                var crop = VzAiStudio.Core.Viewing.DynamicCropResolver.Resolve(project, dc.Id, dc.Doc, image.Id, rgb,
-                    src => dynamicCore.InferDecoded(project, src, image.Id, image.Id, image.Id, rgb));
-                list.AddRange(VzAiStudio.Core.Viewing.DynamicCropResolver.CropSamples(sample, crop.Views));
-            }
-            else
-                list.Add(sample);
+            list.Add(sample);            list.Add(sample);
         }
 
         return list;

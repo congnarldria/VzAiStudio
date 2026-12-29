@@ -43,6 +43,8 @@ public sealed class OneClickPreparedImage
     public bool AlignmentActive { get; init; }
     /// <summary>上游定位／幾何匹配命中的目標數量。</summary>
     public int MatchedTargetCount { get; init; }
+    /// <summary>動態裁切的個體；非動態裁切時為 null。</summary>
+    public List<DynamicCropInstance>? Instances { get; init; }
     /// <summary>定位對齊狀態說明（供日誌與無目標回報使用）。</summary>
     public string AlignmentNote { get; init; } = "";
 }
@@ -99,6 +101,7 @@ public sealed class OneClickInferenceService
                         Image = ViewImageCropper.Crop(decoded, v)
                     }).ToList(),
                     UsedUpstreamViews = dyn.Views.Count > 0,
+                    Instances = dyn.Instances,
                     AlignmentActive = true,
                     MatchedTargetCount = dyn.Views.Count,
                     AlignmentNote = dyn.StatusNote
@@ -487,6 +490,13 @@ public sealed class OneClickInferenceService
     private NativeCallResult InferSegmentation(OpenProjectState project, FlowNodeRecord node, string imageId, OneClickPreparedImage prepared, bool writeProbCache, SegmentationInferConfig? inferOverride = null)
     {
         var infer = inferOverride ?? _session.Training.LoadThresholdsOrDefault(project.RootPath, node.Id);
+        void KeepInstances(List<ProbabilityMap> each)
+        {
+            if (prepared.Instances is null) { InstancePredictionStore.Clear(project.RootPath, node.Id, imageId); return; }
+            InstancePredictionStore.Save(_session.Training, project.RootPath, node.Id,
+                new InstancePredictionRecord { ImageId = imageId, Width = prepared.Original.Width, Height = prepared.Original.Height, Instances = prepared.Instances },
+                each, writeProbCache);
+        }
         if (prepared.AlignmentActive && prepared.Views.Count == 0)
         {
             int numClasses = Math.Max(2, _session.Segmentations.LoadOrCreate(project, node.Id).Palette.Classes.Count + 1);
@@ -498,6 +508,7 @@ public sealed class OneClickInferenceService
                 _session.Training.SavePrediction(project.RootPath, node.Id, imageId, empty);
             else
                 _session.Training.StoreMemoryPrediction(project.RootPath, node.Id, imageId, empty);
+            KeepInstances([]);
             return new NativeCallResult
             {
                 Success = true,
@@ -511,7 +522,9 @@ public sealed class OneClickInferenceService
         {
             var full = prepared.Original;
             var (segBytes, segCh) = full.GetModelInput(targetSegCh);
-            return _session.Training.InferImage(project, node.Id, imageId, segBytes, full.Width, full.Height, segCh, infer, writeProbCache: writeProbCache);
+            var whole = _session.Training.InferImage(project, node.Id, imageId, segBytes, full.Width, full.Height, segCh, infer, writeProbCache: writeProbCache);
+            if (whole.Success) KeepInstances([]);
+            return whole;
         }
 
         var maps = new List<(ViewItem View, ProbabilityMap Map)>();
@@ -542,6 +555,7 @@ public sealed class OneClickInferenceService
             _session.Training.SavePrediction(project.RootPath, node.Id, imageId, merged);
         else
             _session.Training.StoreMemoryPrediction(project.RootPath, node.Id, imageId, merged);
+        KeepInstances(maps.Select(m => m.Map).ToList());
         DeleteSegmentationTemp(project.RootPath, node.Id, prepared, imageId);
         return new NativeCallResult
         {

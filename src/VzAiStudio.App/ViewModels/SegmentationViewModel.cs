@@ -953,7 +953,8 @@ public sealed partial class SegmentationViewModel : ViewModelBase
         Views.Clear();
         Views.Add(new SegmentationViewChoice { ViewId = ViewClipBuilder.FullViewId, DisplayText = "整張圖" });
         var project = _session.ActiveProject!;
-        var resolution = SegmentationUpstreamViews.Resolve(
+        var dynamicViews = VzAiStudio.Core.Viewing.DynamicCropResolver.ResolveForEditor(project, _nodeId, imageId, width, height);
+        var resolution = dynamicViews ?? SegmentationUpstreamViews.Resolve(
             project.Flow,
             _nodeId,
             imageId,
@@ -966,7 +967,7 @@ public sealed partial class SegmentationViewModel : ViewModelBase
             Views.Add(new SegmentationViewChoice
             {
                 ViewId = view.ViewId,
-                DisplayText = $"已套用視圖 {i++}（{view.Width:0}×{view.Height:0}）",
+                DisplayText = $"{(dynamicViews is null ? "已套用視圖" : "個體")} {i++}（{view.Width:0}×{view.Height:0}）",
                 View = view
             });
         }
