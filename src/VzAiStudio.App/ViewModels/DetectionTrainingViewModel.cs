@@ -244,7 +244,7 @@ public sealed class DetectionTrainingViewModel : ViewModelBase
         EstimateSpeedCommand = new RelayCommand(() => _ = EstimateSpeedAsync(), () => !_busy);
         StartTrainCommand = new RelayCommand(() => _ = StartTrainAsync(false), () => !_busy);
         ResumeTrainCommand = new RelayCommand(() => _ = StartTrainAsync(true), () => !_busy);
-        StopTrainCommand = new RelayCommand(() => _stopRequested = true);
+        StopTrainCommand = new RelayCommand(() => { _stopRequested = true; VzAiStudio.App.Services.LongOperationHub.Shared.RequestStop(); });
         InferCommand = new RelayCommand(() => _ = InferAsync(), () => !_busy);
         RecalcCommand = new RelayCommand(Recalc);
         EvaluateCommand = new RelayCommand(Evaluate);
@@ -329,104 +329,210 @@ public sealed class DetectionTrainingViewModel : ViewModelBase
         }
     }
 
+    private const string BusyMessage = "已有長時間作業執行中，請等待完成或先按底部進度區塊旁的「停止」。";
+
+    private static void OnUi(Action action)
+    {
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher is null || dispatcher.CheckAccess())
+            action();
+        else
+            dispatcher.BeginInvoke(action);
+    }
+
     private async Task StartTrainAsync(bool resume)
     {
-        _session.Logs.Info("開始訓練：檢測節點 " + _nodeId);
         var project = RequireProject();
+        var hub = VzAiStudio.App.Services.LongOperationHub.Shared;
+        if (_busy || !hub.TryBegin("檢測訓練", "正在準備檢測訓練樣本…", out var token))
+        {
+            StatusText = BusyMessage;
+            return;
+        }
+
+        _session.Logs.Info("開始訓練：檢測節點 " + _nodeId);
         _busy = true;
         _stopRequested = false;
+        System.Windows.Input.CommandManager.InvalidateRequerySuggested();
         _train.TrainMode = resume ? TrainMode.Resume : TrainMode.Regular;
         if (resume && ExtraEpochs <= 0)
             _train.ExtraEpochs = Math.Max(1, Epochs);
         StatusText = resume ? "正在從續訓檢查點接續訓練…" : "正在準備檢測訓練樣本…";
+        string outcome = "完成";
+        string finalStatus = StatusText;
         try
         {
-            var samples = await Task.Run(() => BuildTrainSamples(project));
+            var samples = await Task.Run(() => BuildTrainSamples(project), token);
             if (samples.Count == 0)
             {
                 RequestNotice?.Invoke("訓練", "沒有可用的檢測訓練樣本。請先完成資料劃分與標注。");
+                outcome = "失敗";
+                finalStatus = "沒有可用的檢測訓練樣本。";
+                StatusText = finalStatus;
                 return;
             }
 
             CurvePoints.Clear();
+            hub.Report($"正在訓練 準備中（訓練樣本 {samples.Count} 個）…", 0, 0, "", force: true);
             var result = await Task.Run(() => _session.DetectionTraining.Train(
                 project, _nodeId, _train, samples,
-                () => _stopRequested,
+                () => _stopRequested || token.IsCancellationRequested,
                 (epoch, total, loss, recall, precision) =>
                 {
-                    System.Windows.Application.Current?.Dispatcher.Invoke(() =>
+                    hub.Report($"正在訓練 第 {epoch}/{total} 輪  Loss={loss:0.####}", epoch, Math.Max(1, total), $"第 {epoch}/{total} 輪");
+                    OnUi(() =>
                     {
                         StatusText = $"Epoch {epoch}/{total}  Loss={loss:0.####}";
                         CurvePoints.Add(new TrainingCurvePoint { Epoch = epoch, Loss = loss, PixelRecall = recall, PixelPrecision = precision });
                         CurveSummary = $"即時曲線：第 {epoch}/{total} 輪  Loss={loss:0.####}";
                         RequestRefreshCurves?.Invoke();
                     });
-                }));
+                }), token);
             if (!result.Success)
             {
                 RequestNotice?.Invoke("訓練失敗", result.Message);
                 StatusText = result.Message;
+                outcome = "失敗";
+                finalStatus = result.Message;
+                _session.Logs.Error("檢測訓練", "訓練失敗：" + result.Message);
                 return;
             }
 
+            hub.Report("正在整理訓練結果…", 1, 1, "", force: true);
             LoadCurves();
             RefreshModelPresetSummary();
             _split = _session.DetectionTraining.LoadSplitOrDefault(project.RootPath, _nodeId);
             RecommendHint = "模型已更新，訓練推薦集已自動清空。";
-            StatusText = resume ? "續訓完成，曲線已串接。" : "訓練完成，已寫入真實曲線與權重。";
+            bool stopped = token.IsCancellationRequested || _stopRequested ||
+                           (result.Json?.Contains("\"stopped\":true", StringComparison.Ordinal) ?? false);
+            if (stopped)
+            {
+                bool saved = NativeSegmentationBridge.DidSaveCheckpoint(result.Json);
+                StatusText = saved
+                    ? "檢測訓練已停止。已保留最後一個完整輪次的檢查點，可稍後用「繼續訓練」接續。"
+                    : "檢測訓練已停止。尚未完成任何新的完整輪次，既有模型與檢查點未被覆寫。";
+                outcome = "已停止";
+            }
+            else
+            {
+                StatusText = resume ? "續訓完成，曲線已串接。" : "訓練完成，已寫入真實曲線與權重。";
+            }
+            finalStatus = StatusText;
+        }
+        catch (OperationCanceledException)
+        {
+            StatusText = "檢測訓練已停止。尚未進入原生訓練，既有模型未被修改。";
+            outcome = "已停止";
+            finalStatus = StatusText;
         }
         catch (Exception ex)
         {
+            _session.Logs.Error("檢測訓練", "訓練發生例外：" + ex.Message, ex);
             RequestNotice?.Invoke("訓練失敗", ex.Message);
+            StatusText = "訓練失敗：" + ex.Message;
+            outcome = "失敗";
+            finalStatus = StatusText;
         }
         finally
         {
             _busy = false;
+            System.Windows.Input.CommandManager.InvalidateRequerySuggested();
+            hub.Finish(outcome, finalStatus);
         }
         _session.Logs.Info("結束訓練：檢測節點 " + _nodeId + "，狀態：" + StatusText);
     }
 
     private async Task InferAsync()
     {
-        _session.Logs.Info("開始推論：檢測節點 " + _nodeId);
         var project = RequireProject();
+        var hub = VzAiStudio.App.Services.LongOperationHub.Shared;
+        if (_busy || !hub.TryBegin("檢測全資料夾推論", "正在準備推理…", out var token))
+        {
+            StatusText = BusyMessage;
+            return;
+        }
+
+        _session.Logs.Info("開始推論：檢測節點 " + _nodeId);
         _busy = true;
+        System.Windows.Input.CommandManager.InvalidateRequerySuggested();
+        string outcome = "完成";
+        string finalStatus = "推理完成。";
         try
         {
             _infer.ClassThresholds = ClassThresholds.ToList();
             _session.DetectionTraining.SaveThresholds(project.RootPath, _nodeId, _infer);
-            foreach (var image in project.Catalog.Images)
+            var images = project.Catalog.Images.ToList();
+            int total = images.Count;
+            int done = 0;
+            foreach (var image in images)
             {
+                if (token.IsCancellationRequested)
+                {
+                    outcome = "已停止";
+                    StatusText = $"檢測推理已停止：已處理 {done}/{total} 張。已完成的推理結果都已保存。";
+                    finalStatus = StatusText;
+                    return;
+                }
+
+                done++;
+                hub.Report($"正在推理 影像 {done}/{total}：{image.FileName}", done - 1, total, $"影像 {done}/{total}");
                 var path = ProjectService.ResolveImagePath(project.RootPath, image);
                 if (!File.Exists(path))
                     continue;
-                BitmapSource bmp;
-                try { bmp = _loader.LoadFullImage(path); }
-                catch { continue; }
-                var rgb = RgbImageBufferConverter.FromBitmap(bmp);
-                var targets = UpstreamViewResolver.ResolveExecutionTargets(
-                    project.Flow, _nodeId, image.Id, vcId => _session.ViewConverters.PeekOrDefault(project.RootPath, vcId));
-                foreach (var target in targets)
+                var error = await Task.Run(() =>
                 {
-                    var cropped = ViewImageCropper.Crop(rgb, target.View);
-                    var cacheId = targets.Count == 1 ? image.Id : UpstreamViewResolver.MakeSampleId(image.Id, target.ViewId);
-                    var result = await Task.Run(() => _session.DetectionTraining.InferImage(
-                        project, _nodeId, cacheId, cropped.Rgb, cropped.Width, cropped.Height, 3, _infer, _train));
-                    if (!result.Success)
+                    BitmapSource bmp;
+                    try { bmp = _loader.LoadFullImage(path); }
+                    catch { return null; }
+                    var rgb = RgbImageBufferConverter.FromBitmap(bmp);
+                    var targets = UpstreamViewResolver.ResolveExecutionTargets(
+                        project.Flow, _nodeId, image.Id, vcId => _session.ViewConverters.PeekOrDefault(project.RootPath, vcId));
+                    foreach (var target in targets)
                     {
-                        RequestNotice?.Invoke("推理失敗", result.Message);
-                        StatusText = result.Message;
-                        return;
+                        var cropped = ViewImageCropper.Crop(rgb, target.View);
+                        var cacheId = targets.Count == 1 ? image.Id : UpstreamViewResolver.MakeSampleId(image.Id, target.ViewId);
+                        var result = _session.DetectionTraining.InferImage(
+                            project, _nodeId, cacheId, cropped.Rgb, cropped.Width, cropped.Height, 3, _infer, _train);
+                        if (!result.Success)
+                            return result.Message;
                     }
+                    return null;
+                }, token);
+                if (error is not null)
+                {
+                    RequestNotice?.Invoke("推理失敗", error);
+                    StatusText = error;
+                    outcome = "失敗";
+                    finalStatus = error;
+                    return;
                 }
+                hub.Report($"正在推理 影像 {done}/{total}：{image.FileName}", done, total, $"影像 {done}/{total}");
             }
 
+            hub.Report("正在整理推理結果並評估…", total, Math.Max(1, total), $"影像 {total}/{total}", force: true);
+            await Task.Run(() => EvaluateCore(project), token);
             StatusText = "推理完成。變更閾值可即時重算，不必重跑 GPU。";
-            Evaluate();
+            finalStatus = StatusText;
+        }
+        catch (OperationCanceledException)
+        {
+            StatusText = "檢測推理已停止。已完成的推理結果都已保存，可再次啟動。";
+            outcome = "已停止";
+            finalStatus = StatusText;
+        }
+        catch (Exception ex)
+        {
+            _session.Logs.Error("檢測推論", "推理發生例外：" + ex.Message, ex);
+            RequestNotice?.Invoke("推理失敗", ex.Message);
+            StatusText = "推理失敗：" + ex.Message;
+            outcome = "失敗";
+            finalStatus = StatusText;
         }
         finally
         {
             _busy = false;
+            System.Windows.Input.CommandManager.InvalidateRequerySuggested();
+            hub.Finish(outcome, finalStatus);
         }
         _session.Logs.Info("結束推論：檢測節點 " + _nodeId + "，狀態：" + StatusText);
     }
@@ -440,21 +546,68 @@ public sealed class DetectionTrainingViewModel : ViewModelBase
         StatusText = "已依新閾值重算結果與指標，未重跑 GPU。";
     }
 
-    private void Evaluate()
+    private async void Evaluate()
     {
         var project = RequireProject();
+        var hub = VzAiStudio.App.Services.LongOperationHub.Shared;
+        if (_busy || !hub.TryBegin("檢測評估", "正在準備評估…", out var token))
+        {
+            StatusText = BusyMessage;
+            return;
+        }
+
+        _busy = true;
+        System.Windows.Input.CommandManager.InvalidateRequerySuggested();
+        _session.Logs.Info("開始評估：檢測節點 " + _nodeId);
+        string outcome = "完成";
+        string finalStatus = "已更新評估。";
+        try
+        {
+            hub.Report("正在評估檢測結果…", 0, 0, "", force: true);
+            await Task.Run(() => EvaluateCore(project), token);
+            StatusText = "已更新評估。";
+        }
+        catch (OperationCanceledException)
+        {
+            StatusText = "檢測評估已停止。";
+            outcome = "已停止";
+            finalStatus = StatusText;
+        }
+        catch (Exception ex)
+        {
+            _session.Logs.Error("檢測評估", "評估發生例外：" + ex.Message, ex);
+            StatusText = "評估失敗：" + ex.Message;
+            outcome = "失敗";
+            finalStatus = StatusText;
+        }
+        finally
+        {
+            _busy = false;
+            System.Windows.Input.CommandManager.InvalidateRequerySuggested();
+            hub.Finish(outcome, finalStatus);
+        }
+        _session.Logs.Info("結束評估：檢測節點 " + _nodeId + "，狀態：" + StatusText);
+    }
+
+    /// <summary>計算檢測評估，並回到 UI 執行緒更新表格。可在背景執行緒呼叫。</summary>
+    private void EvaluateCore(OpenProjectState project)
+    {
         var images = BuildEvalImages(project);
         var names = _labels.Palette.Classes.ToDictionary(c => c.Id, c => c.Name);
-        _eval = DetectionEvaluationEngine.Evaluate(_nodeId, images, names);
+        var eval = DetectionEvaluationEngine.Evaluate(_nodeId, images, names);
         double map = DetectionEvaluationEngine.MeanAveragePrecision(images, names.Keys);
-        EvalSummary =
-            $"精確率（測試）={_eval.Aggregate.TestPrecision:0.###}  召回率（測試）={_eval.Aggregate.TestRecall:0.###}  " +
-            $"mAP@0.5（IoU=0.5 區域指標）={map:0.###}  圖像正確={_eval.Aggregate.ImageCorrect}  錯誤={_eval.Aggregate.ImageWrong}  " +
-            $"漏檢={_eval.Aggregate.RegionMiss}  過檢={_eval.Aggregate.RegionOver}";
-        ClassRows.Clear();
-        foreach (var row in _eval.ClassOverview)
-            ClassRows.Add(row);
-        RebuildMatrix();
+        OnUi(() =>
+        {
+            _eval = eval;
+            EvalSummary =
+                $"精確率（測試）={_eval.Aggregate.TestPrecision:0.###}  召回率（測試）={_eval.Aggregate.TestRecall:0.###}  " +
+                $"mAP@0.5（IoU=0.5 區域指標）={map:0.###}  圖像正確={_eval.Aggregate.ImageCorrect}  錯誤={_eval.Aggregate.ImageWrong}  " +
+                $"漏檢={_eval.Aggregate.RegionMiss}  過檢={_eval.Aggregate.RegionOver}";
+            ClassRows.Clear();
+            foreach (var row in _eval.ClassOverview)
+                ClassRows.Add(row);
+            RebuildMatrix();
+        });
     }
 
     private void RebuildMatrix()

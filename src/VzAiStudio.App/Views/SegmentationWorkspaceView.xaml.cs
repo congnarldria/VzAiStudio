@@ -458,7 +458,7 @@ public partial class SegmentationWorkspaceView : UserControl
                 await Task.Run(() =>
                 {
                     token.ThrowIfCancellationRequested();
-                    VzAiStudio.Core.Deployment.VzModuleModelExporter.ExportNode(project, _nodeId, dest);
+                    VzAiStudio.Core.Deployment.VzModuleModelExporter.ExportNode(project, _nodeId, dest, token);
                 });
                 if (token.IsCancellationRequested)
                 {

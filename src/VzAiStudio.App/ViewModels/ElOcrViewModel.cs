@@ -30,8 +30,8 @@ public sealed class ElOcrViewModel : ViewModelBase
         _document = session.Ocrs.LoadOrCreateEl(project, nodeId);
         NodeTitle = (FlowGraph.FindNode(project.Flow, nodeId)?.DisplayName ?? "EL 字元識別") + " — 輕量字元識別";
         AddSampleCommand = new RelayCommand(AddSample);
-        TrainCommand = new RelayCommand(Train);
-        InferCommand = new RelayCommand(Infer);
+        TrainCommand = new RelayCommand(() => _ = TrainAsync(), () => !_busy);
+        InferCommand = new RelayCommand(() => _ = InferAsync(), () => !_busy);
         SaveCommand = new RelayCommand(() => { _session.Ocrs.SaveEl(project.RootPath, _document); StatusText = "已保存。"; });
         BackCommand = new RelayCommand(() => RequestClose?.Invoke());
         foreach (var img in project.Catalog.Images)
@@ -82,7 +82,9 @@ public sealed class ElOcrViewModel : ViewModelBase
         StatusText = $"已加入樣本字元 {SampleText}。";
     }
 
-    private void Train()
+    private bool _busy;
+
+    private async Task TrainAsync()
     {
         var samples = new List<(byte[] Image, int Width, int Height, int Channels, IReadOnlyList<OcrCharBox> Boxes)>();
         var project = _session.ActiveProject!;
@@ -101,14 +103,50 @@ public sealed class ElOcrViewModel : ViewModelBase
             return;
         }
 
-        var model = ElOcrEngine.Build(samples, _document.Polarity, _document.RotationAugment);
+        var hub = VzAiStudio.App.Services.LongOperationHub.Shared;
+        if (_busy || !hub.TryBegin("EL 字元識別建模", "正在建模…", out var token))
+        {
+            StatusText = "已有長時間作業執行中，請等待完成或先按底部進度區塊旁的「停止」。";
+            return;
+        }
+        _busy = true;
+        string outcome = "完成";
+        string finalStatus = "建模完成。";
+        _session.Logs.Info("開始建模：EL 字元識別節點 " + _nodeId);
+        try
+        {
+        hub.Report("正在建模（純 CPU）…", 0, 0, "", force: true);
+        var polarity = _document.Polarity;
+        var rotation = _document.RotationAugment;
+        var model = await Task.Run(() => ElOcrEngine.Build(samples, polarity, rotation), token);
         _document.RecommendedThreshold = model.RecommendedThreshold;
         RecommendedThreshold = model.RecommendedThreshold;
         _session.Ocrs.SaveElModel(project.RootPath, _nodeId, model);
         StatusText = $"輕量建模完成。自動推薦閾值 {model.RecommendedThreshold:0.000}。";
+        finalStatus = StatusText;
+        }
+        catch (OperationCanceledException)
+        {
+            StatusText = "EL 字元識別建模已停止。既有模型未被修改。";
+            outcome = "已停止";
+            finalStatus = StatusText;
+        }
+        catch (Exception ex)
+        {
+            _session.Logs.Error("EL 字元識別", "建模發生例外：" + ex.Message, ex);
+            StatusText = "建模失敗：" + ex.Message;
+            outcome = "失敗";
+            finalStatus = StatusText;
+        }
+        finally
+        {
+            _busy = false;
+            hub.Finish(outcome, finalStatus);
+        }
+        _session.Logs.Info("結束建模：EL 字元識別節點 " + _nodeId + "，狀態：" + StatusText);
     }
 
-    private void Infer()
+    private async Task InferAsync()
     {
         var model = _session.Ocrs.TryLoadElModel(_session.ActiveProject!.RootPath, _nodeId);
         if (model is null || CurrentBitmap is null)
@@ -118,7 +156,20 @@ public sealed class ElOcrViewModel : ViewModelBase
         }
 
         var rgb = RgbImageBufferConverter.FromBitmap(CurrentBitmap);
-        var hits = ElOcrEngine.Infer(model, _document, rgb.Rgb, rgb.Width, rgb.Height, 3);
+        var hub = VzAiStudio.App.Services.LongOperationHub.Shared;
+        if (_busy || !hub.TryBegin("EL 字元識別推理", "正在推理目前影像…", out var token))
+        {
+            StatusText = "已有長時間作業執行中，請等待完成或先按底部進度區塊旁的「停止」。";
+            return;
+        }
+        _busy = true;
+        string outcome = "完成";
+        string finalStatus = "推理完成。";
+        try
+        {
+        hub.Report("正在推理目前影像…", 0, 0, "", force: true);
+        var document = _document;
+        var hits = await Task.Run(() => ElOcrEngine.Infer(model, document, rgb.Rgb, rgb.Width, rgb.Height, 3), token);
         var text = OcrTemplateEngine.BuildString(hits);
         if (_document.StringTemplates.Count > 0)
         {
@@ -128,5 +179,25 @@ public sealed class ElOcrViewModel : ViewModelBase
 
         ResultText = $"檢出 {hits.Count} 字：{text}";
         StatusText = ResultText;
+        finalStatus = StatusText;
+        }
+        catch (OperationCanceledException)
+        {
+            StatusText = "EL 字元識別推理已停止。";
+            outcome = "已停止";
+            finalStatus = StatusText;
+        }
+        catch (Exception ex)
+        {
+            _session.Logs.Error("EL 字元識別", "推理發生例外：" + ex.Message, ex);
+            StatusText = "推理失敗：" + ex.Message;
+            outcome = "失敗";
+            finalStatus = StatusText;
+        }
+        finally
+        {
+            _busy = false;
+            hub.Finish(outcome, finalStatus);
+        }
     }
 }

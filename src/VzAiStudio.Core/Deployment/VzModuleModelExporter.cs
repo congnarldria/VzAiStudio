@@ -19,7 +19,11 @@ public static class VzModuleModelExporter
     ];
 
     /// <summary>依節點類型匯出單一階段 .vzmodel。</summary>
-    public static void ExportNode(OpenProjectState project, string nodeId, string destinationPath)
+    public static void ExportNode(OpenProjectState project, string nodeId, string destinationPath) =>
+        ExportNode(project, nodeId, destinationPath, CancellationToken.None);
+
+    /// <summary>匯出節點產線模型；<paramref name="cancellationToken"/> 會傳到封裝寫入的各段之間。</summary>
+    public static void ExportNode(OpenProjectState project, string nodeId, string destinationPath, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(project);
         var node = project.Flow.Nodes.FirstOrDefault(n => string.Equals(n.Id, nodeId, StringComparison.OrdinalIgnoreCase))
@@ -92,7 +96,7 @@ public static class VzModuleModelExporter
             }
         };
 
-        VzModelPackager.Export(request, destinationPath);
+        VzModelPackager.Export(request, destinationPath, cancellationToken);
     }
 
     /// <summary>對應模組種類、權重檔名與骨幹名稱。</summary>

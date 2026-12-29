@@ -27,10 +27,10 @@ public sealed class OcrTrainingViewModel : ViewModelBase
         _nodeId = nodeId;
         NodeTitle = "字元識別 — 訓練／測試／評估";
         ProbeCommand = new RelayCommand(RefreshDevice);
-        StartTrainCommand = new RelayCommand(() => _ = TrainAsync(false));
-        ResumeTrainCommand = new RelayCommand(() => _ = TrainAsync(true));
-        StopTrainCommand = new RelayCommand(() => _stopRequested = true);
-        InferCommand = new RelayCommand(() => _ = InferAsync());
+        StartTrainCommand = new RelayCommand(() => _ = TrainAsync(false), () => !_busy);
+        ResumeTrainCommand = new RelayCommand(() => _ = TrainAsync(true), () => !_busy);
+        StopTrainCommand = new RelayCommand(() => { _stopRequested = true; VzAiStudio.App.Services.LongOperationHub.Shared.RequestStop(); });
+        InferCommand = new RelayCommand(() => _ = InferAsync(), () => !_busy);
         ResetModelCommand = new RelayCommand(() => RequestNotice?.Invoke("重置為預設字元模型", _session.OcrTraining.ResetDefaultModelMessage()));
         MountWeightsCommand = new RelayCommand(Mount);
         SelfTestCpuCommand = new RelayCommand(() => SelfTest("cpu"));
@@ -99,56 +99,168 @@ public sealed class OcrTrainingViewModel : ViewModelBase
         DeviceText = $"API={_session.OcrTraining.Native.GetApiVersion()}  LibTorch={(probe.HasLibTorch ? "是" : "否")}  CUDA={(probe.CudaAvailable ? "可用" : "不可用")}  {probe.Message}";
     }
 
+    private bool _busy;
+    private const string BusyMessage = "已有長時間作業執行中，請等待完成或先按底部進度區塊旁的「停止」。";
+
     private async Task TrainAsync(bool resume)
     {
-        _session.Logs.Info("開始訓練：OCR 節點 " + _nodeId);
         var project = _session.ActiveProject;
         if (project is null) return;
-        _train.TrainMode = resume ? TrainMode.Resume : TrainMode.Regular;
-        var samples = ModuleViewSampleBuilder.BuildOcrSamples(
-            project,
-            _nodeId,
-            project.Catalog.Images.Select(i => i.Id),
-            id =>
-            {
-                var img = project.Catalog.Images.FirstOrDefault(x => x.Id == id);
-                if (img is null) return null;
-                var path = ProjectService.ResolveImagePath(project.RootPath, img);
-                if (!File.Exists(path)) return null;
-                try { return RgbImageBufferConverter.FromBitmap(_loader.LoadFullImage(path)); }
-                catch { return null; }
-            },
-            _session.Ocrs,
-            _session.ViewConverters);
+        var hub = VzAiStudio.App.Services.LongOperationHub.Shared;
+        if (_busy || !hub.TryBegin("OCR 訓練", "正在準備 OCR 訓練樣本…", out var token))
+        {
+            StatusText = BusyMessage;
+            return;
+        }
 
-        _stopRequested = false;
-        var result = await Task.Run(() => _session.OcrTraining.Train(project, _nodeId, _train, samples, () => _stopRequested));
-        StatusText = result.Success ? "訓練完成。" : result.Message;
-        if (!result.Success) RequestNotice?.Invoke("OCR 訓練", result.Message);
+        _session.Logs.Info("開始訓練：OCR 節點 " + _nodeId);
+        _busy = true;
+        System.Windows.Input.CommandManager.InvalidateRequerySuggested();
+        string outcome = "完成";
+        string finalStatus = "訓練完成。";
+        try
+        {
+            _train.TrainMode = resume ? TrainMode.Resume : TrainMode.Regular;
+            var samples = await Task.Run(() => ModuleViewSampleBuilder.BuildOcrSamples(
+                project,
+                _nodeId,
+                project.Catalog.Images.Select(i => i.Id),
+                id =>
+                {
+                    var img = project.Catalog.Images.FirstOrDefault(x => x.Id == id);
+                    if (img is null) return null;
+                    var path = ProjectService.ResolveImagePath(project.RootPath, img);
+                    if (!File.Exists(path)) return null;
+                    try { return RgbImageBufferConverter.FromBitmap(_loader.LoadFullImage(path)); }
+                    catch { return null; }
+                },
+                _session.Ocrs,
+                _session.ViewConverters), token);
+
+            _stopRequested = false;
+            hub.Report($"正在訓練 準備中（訓練樣本 {samples.Count} 個）…", 0, 0, "", force: true);
+            var result = await Task.Run(() => _session.OcrTraining.Train(project, _nodeId, _train, samples,
+                () => _stopRequested || token.IsCancellationRequested,
+                (epoch, total, loss, rec, prec) =>
+                    hub.Report($"正在訓練 第 {epoch}/{total} 輪  Loss={loss:0.####}", epoch, Math.Max(1, total), $"第 {epoch}/{total} 輪")), token);
+            if (!result.Success)
+            {
+                StatusText = result.Message;
+                outcome = "失敗";
+                finalStatus = result.Message;
+                _session.Logs.Error("OCR 訓練", "訓練失敗：" + result.Message);
+                RequestNotice?.Invoke("OCR 訓練", result.Message);
+                return;
+            }
+
+            bool stopped = token.IsCancellationRequested || _stopRequested ||
+                           (result.Json?.Contains("\"stopped\":true", StringComparison.Ordinal) ?? false);
+            if (stopped)
+            {
+                bool saved = NativeSegmentationBridge.DidSaveCheckpoint(result.Json);
+                StatusText = saved
+                    ? "OCR 訓練已停止。已保留最後一個完整輪次的檢查點，可稍後用「繼續訓練」接續。"
+                    : "OCR 訓練已停止。尚未完成任何新的完整輪次，既有模型與檢查點未被覆寫。";
+                outcome = "已停止";
+            }
+            else
+            {
+                StatusText = "訓練完成。";
+            }
+            finalStatus = StatusText;
+        }
+        catch (OperationCanceledException)
+        {
+            StatusText = "OCR 訓練已停止。尚未進入原生訓練，既有模型未被修改。";
+            outcome = "已停止";
+            finalStatus = StatusText;
+        }
+        catch (Exception ex)
+        {
+            _session.Logs.Error("OCR 訓練", "訓練發生例外：" + ex.Message, ex);
+            StatusText = "訓練失敗：" + ex.Message;
+            outcome = "失敗";
+            finalStatus = StatusText;
+            RequestNotice?.Invoke("OCR 訓練", ex.Message);
+        }
+        finally
+        {
+            _busy = false;
+            System.Windows.Input.CommandManager.InvalidateRequerySuggested();
+            hub.Finish(outcome, finalStatus);
+        }
         _session.Logs.Info("結束訓練：OCR 節點 " + _nodeId + "，狀態：" + StatusText);
     }
 
     private async Task InferAsync()
     {
-        _session.Logs.Info("開始推論：OCR 節點 " + _nodeId);
         var project = _session.ActiveProject;
         if (project is null || project.Catalog.Images.Count == 0) return;
-        var img = project.Catalog.Images[0];
-        var bmp = _loader.LoadFullImage(ProjectService.ResolveImagePath(project.RootPath, img));
-        var rgb = RgbImageBufferConverter.FromBitmap(bmp);
-        var targets = UpstreamViewResolver.ResolveExecutionTargets(
-            project.Flow, _nodeId, img.Id, vcId => _session.ViewConverters.PeekOrDefault(project.RootPath, vcId));
-        NativeCallResult? lastResult = null;
-        foreach (var target in targets)
+        var hub = VzAiStudio.App.Services.LongOperationHub.Shared;
+        if (_busy || !hub.TryBegin("OCR 推論", "正在準備推理…", out var token))
         {
-            var cropped = ViewImageCropper.Crop(rgb, target.View);
-            lastResult = await Task.Run(() => _session.OcrTraining.Infer(project.RootPath, _nodeId, _train, _infer, cropped.Rgb, cropped.Width, cropped.Height, 3));
-            if (!lastResult.Success)
-                break;
+            StatusText = BusyMessage;
+            return;
         }
-        var result = lastResult ?? new NativeCallResult { Success = false, Message = "無可用視圖進行推理。" };
-        StatusText = result.Success ? (targets.Any(t => t.View is not null) ? $"推理完成（已套用 {targets.Count} 個視圖）。" : "推理完成。") : result.Message;
-        if (!result.Success) RequestNotice?.Invoke("OCR 推理", result.Message);
+
+        _session.Logs.Info("開始推論：OCR 節點 " + _nodeId);
+        _busy = true;
+        System.Windows.Input.CommandManager.InvalidateRequerySuggested();
+        string outcome = "完成";
+        string finalStatus = "推理完成。";
+        try
+        {
+            // 原本只推理第一張；維持相同行為，但讀圖與原生推理改在背景執行緒。
+            var img = project.Catalog.Images[0];
+            hub.Report($"正在推理：{img.FileName}", 0, 0, "", force: true);
+            var (result, viewCount, hasView) = await Task.Run(() =>
+            {
+                var bmp = _loader.LoadFullImage(ProjectService.ResolveImagePath(project.RootPath, img));
+                var rgb = RgbImageBufferConverter.FromBitmap(bmp);
+                var targets = UpstreamViewResolver.ResolveExecutionTargets(
+                    project.Flow, _nodeId, img.Id, vcId => _session.ViewConverters.PeekOrDefault(project.RootPath, vcId));
+                NativeCallResult? lastResult = null;
+                int index = 0;
+                foreach (var target in targets)
+                {
+                    token.ThrowIfCancellationRequested();
+                    index++;
+                    hub.Report($"正在推理 視圖 {index}/{targets.Count}：{img.FileName}", index - 1, targets.Count, $"視圖 {index}/{targets.Count}");
+                    var cropped = ViewImageCropper.Crop(rgb, target.View);
+                    lastResult = _session.OcrTraining.Infer(project.RootPath, _nodeId, _train, _infer, cropped.Rgb, cropped.Width, cropped.Height, 3);
+                    if (!lastResult.Success)
+                        break;
+                }
+                return (lastResult ?? new NativeCallResult { Success = false, Message = "無可用視圖進行推理。" }, targets.Count, targets.Any(t => t.View is not null));
+            }, token);
+            StatusText = result.Success ? (hasView ? $"推理完成（已套用 {viewCount} 個視圖）。" : "推理完成。") : result.Message;
+            finalStatus = StatusText;
+            if (!result.Success)
+            {
+                outcome = "失敗";
+                RequestNotice?.Invoke("OCR 推理", result.Message);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            StatusText = "OCR 推理已停止。";
+            outcome = "已停止";
+            finalStatus = StatusText;
+        }
+        catch (Exception ex)
+        {
+            _session.Logs.Error("OCR 推論", "推理發生例外：" + ex.Message, ex);
+            StatusText = "推理失敗：" + ex.Message;
+            outcome = "失敗";
+            finalStatus = StatusText;
+            RequestNotice?.Invoke("OCR 推理", ex.Message);
+        }
+        finally
+        {
+            _busy = false;
+            System.Windows.Input.CommandManager.InvalidateRequerySuggested();
+            hub.Finish(outcome, finalStatus);
+        }
         _session.Logs.Info("結束推論：OCR 節點 " + _nodeId + "，狀態：" + StatusText);
     }
 

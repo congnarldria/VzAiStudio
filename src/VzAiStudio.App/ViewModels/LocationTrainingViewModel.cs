@@ -24,6 +24,7 @@ public sealed class LocationTrainingViewModel : ViewModelBase
     private string _curveSummary = "尚無訓練曲線。";
     private string _evalSummary = "";
     private volatile bool _stopRequested;
+    private bool _busy;
 
     public LocationTrainingViewModel(StudioSession session, string nodeId, bool assembly)
     {
@@ -32,10 +33,10 @@ public sealed class LocationTrainingViewModel : ViewModelBase
         _assembly = assembly;
         NodeTitle = (assembly ? "裝配檢查" : "定位") + " — 訓練／測試／評估";
         ProbeCommand = new RelayCommand(RefreshDevice);
-        StartTrainCommand = new RelayCommand(() => _ = TrainAsync(false));
-        ResumeTrainCommand = new RelayCommand(() => _ = TrainAsync(true));
-        StopTrainCommand = new RelayCommand(() => _stopRequested = true);
-        InferCommand = new RelayCommand(() => _ = InferAsync());
+        StartTrainCommand = new RelayCommand(() => _ = TrainAsync(false), () => !_busy);
+        ResumeTrainCommand = new RelayCommand(() => _ = TrainAsync(true), () => !_busy);
+        StopTrainCommand = new RelayCommand(() => { _stopRequested = true; VzAiStudio.App.Services.LongOperationHub.Shared.RequestStop(); });
+        InferCommand = new RelayCommand(() => _ = InferAsync(), () => !_busy);
         EvaluateCommand = new RelayCommand(Evaluate);
         SelfTestCpuCommand = new RelayCommand(() => SelfTest("cpu"));
         SelfTestCudaCommand = new RelayCommand(() => SelfTest("cuda"));
@@ -123,85 +124,223 @@ public sealed class LocationTrainingViewModel : ViewModelBase
         DeviceText = $"API={_session.LocationTraining.Native.GetApiVersion()}  LibTorch={(probe.HasLibTorch ? "是" : "否")}  CUDA={(probe.CudaAvailable ? "可用" : "不可用")}  {probe.Message}";
     }
 
+    private const string BusyMessage = "已有長時間作業執行中，請等待完成或先按底部進度區塊旁的「停止」。";
+
+    private static void OnUi(Action action)
+    {
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher is null || dispatcher.CheckAccess())
+            action();
+        else
+            dispatcher.BeginInvoke(action);
+    }
+
+    private string ModuleName => _assembly ? "裝配檢查" : "定位";
+
     private async Task TrainAsync(bool resume)
     {
-        _session.Logs.Info("開始訓練：定位／裝配節點 " + _nodeId);
         var project = _session.ActiveProject;
         if (project is null) return;
-        _train.TrainMode = resume ? TrainMode.Resume : TrainMode.Regular;
-        if (resume) _train.ExtraEpochs = Math.Max(1, _train.ExtraEpochs == 0 ? 5 : _train.ExtraEpochs);
-        var samples = CollectSamples();
-        _stopRequested = false;
-        StatusText = resume ? "續訓中…" : "訓練中…";
-        var result = await Task.Run(() => _session.LocationTraining.Train(project, _nodeId, _train, samples, () => _stopRequested,
-            (epoch, total, loss, rec, prec) =>
+        var hub = VzAiStudio.App.Services.LongOperationHub.Shared;
+        if (_busy || !hub.TryBegin(ModuleName + "訓練", "正在準備訓練樣本…", out var token))
+        {
+            StatusText = BusyMessage;
+            return;
+        }
+
+        _session.Logs.Info("開始訓練：定位／裝配節點 " + _nodeId);
+        _busy = true;
+        System.Windows.Input.CommandManager.InvalidateRequerySuggested();
+        string outcome = "完成";
+        string finalStatus = "訓練完成。";
+        try
+        {
+            _train.TrainMode = resume ? TrainMode.Resume : TrainMode.Regular;
+            if (resume) _train.ExtraEpochs = Math.Max(1, _train.ExtraEpochs == 0 ? 5 : _train.ExtraEpochs);
+            StatusText = "正在準備訓練樣本…";
+            var samples = await Task.Run(() => CollectSamples(), token);
+            _stopRequested = false;
+            StatusText = resume ? "續訓中…" : "訓練中…";
+            hub.Report($"正在訓練 準備中（訓練樣本 {samples.Count} 個）…", 0, 0, "", force: true);
+            var result = await Task.Run(() => _session.LocationTraining.Train(project, _nodeId, _train, samples,
+                () => _stopRequested || token.IsCancellationRequested,
+                (epoch, total, loss, rec, prec) =>
+                {
+                    hub.Report($"正在訓練 第 {epoch}/{total} 輪  Loss={loss:0.000}", epoch, Math.Max(1, total), $"第 {epoch}/{total} 輪");
+                    // 曲線集合屬於 UI，必須回到 UI 執行緒更新。
+                    OnUi(() =>
+                    {
+                        CurvePoints.Add(new TrainingCurvePoint { Epoch = epoch, Loss = loss, PixelRecall = rec, PixelPrecision = prec });
+                        CurveSummary = $"第 {epoch}/{total} 輪  Loss={loss:0.000}";
+                    });
+                }), token);
+            if (!result.Success)
             {
-                CurvePoints.Add(new TrainingCurvePoint { Epoch = epoch, Loss = loss, PixelRecall = rec, PixelPrecision = prec });
-                CurveSummary = $"第 {epoch}/{total} 輪  Loss={loss:0.000}";
-            }));
-        StatusText = result.Success ? "訓練完成。" : result.Message;
-        if (!result.Success)
-            RequestNotice?.Invoke("定位訓練", result.Message);
+                StatusText = result.Message;
+                outcome = "失敗";
+                finalStatus = result.Message;
+                _session.Logs.Error(ModuleName + "訓練", "訓練失敗：" + result.Message);
+                RequestNotice?.Invoke("定位訓練", result.Message);
+                return;
+            }
+
+            bool stopped = token.IsCancellationRequested || _stopRequested ||
+                           (result.Json?.Contains("\"stopped\":true", StringComparison.Ordinal) ?? false);
+            if (stopped)
+            {
+                bool saved = NativeSegmentationBridge.DidSaveCheckpoint(result.Json);
+                StatusText = saved
+                    ? ModuleName + "訓練已停止。已保留最後一個完整輪次的檢查點，可稍後用「繼續訓練」接續。"
+                    : ModuleName + "訓練已停止。尚未完成任何新的完整輪次，既有模型與檢查點未被覆寫。";
+                outcome = "已停止";
+            }
+            else
+            {
+                StatusText = "訓練完成。";
+            }
+            finalStatus = StatusText;
+        }
+        catch (OperationCanceledException)
+        {
+            StatusText = ModuleName + "訓練已停止。尚未進入原生訓練，既有模型未被修改。";
+            outcome = "已停止";
+            finalStatus = StatusText;
+        }
+        catch (Exception ex)
+        {
+            _session.Logs.Error(ModuleName + "訓練", "訓練發生例外：" + ex.Message, ex);
+            StatusText = "訓練失敗：" + ex.Message;
+            outcome = "失敗";
+            finalStatus = StatusText;
+            RequestNotice?.Invoke("定位訓練", ex.Message);
+        }
+        finally
+        {
+            _busy = false;
+            System.Windows.Input.CommandManager.InvalidateRequerySuggested();
+            hub.Finish(outcome, finalStatus);
+        }
         _session.Logs.Info("結束訓練：定位／裝配節點 " + _nodeId + "，狀態：" + StatusText);
     }
 
     private async Task InferAsync()
     {
-        _session.Logs.Info("開始推論：定位／裝配節點 " + _nodeId);
         var project = _session.ActiveProject;
         if (project is null || project.Catalog.Images.Count == 0) return;
-        StatusText = "推理中…";
-        // 逐張推理並把每張影像的真實推理點存成推理快取，
-        // 讓標注視窗的「保存測試結果為標注」能依目前影像讀回結果。
-        int ok = 0, fail = 0, points = 0;
-        string lastJson = "";
-        string lastError = "";
-        foreach (var image in project.Catalog.Images)
+        var hub = VzAiStudio.App.Services.LongOperationHub.Shared;
+        if (_busy || !hub.TryBegin(ModuleName + "全資料夾推論", "正在準備推理…", out var token))
         {
-            var path = ProjectService.ResolveImagePath(project.RootPath, image);
-            if (!File.Exists(path)) { fail++; continue; }
-            try
-            {
-                var bmp = _loader.LoadFullImage(path);
-                var rgb = RgbImageBufferConverter.FromBitmap(bmp);
-                var targets = UpstreamViewResolver.ResolveExecutionTargets(
-                    project.Flow, _nodeId, image.Id, vcId => _session.ViewConverters.PeekOrDefault(project.RootPath, vcId));
-                foreach (var target in targets)
-                {
-                    var cropped = ViewImageCropper.Crop(rgb, target.View);
-                    var cacheId = targets.Count == 1 ? image.Id : UpstreamViewResolver.MakeSampleId(image.Id, target.ViewId);
-                    var result = await Task.Run(() => _session.LocationTraining.InferImage(project.RootPath, _nodeId, cacheId, _train, _infer, cropped.Rgb, cropped.Width, cropped.Height, 3));
-                    if (result.Success)
-                    {
-                        ok++;
-                        lastJson = result.Json;
-                        points += _session.LocationTraining.TryLoadPrediction(project.RootPath, _nodeId, cacheId)?.RawPoints.Count ?? 0;
-                    }
-                    else
-                    {
-                        fail++;
-                        lastError = result.Message;
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                fail++;
-                lastError = ex.Message;
-            }
-        }
-
-        if (ok == 0)
-        {
-            StatusText = string.IsNullOrWhiteSpace(lastError) ? "推理失敗。" : lastError;
-            RequestNotice?.Invoke("定位推理", StatusText);
+            StatusText = BusyMessage;
             return;
         }
 
-        StatusText = $"推理完成：成功 {ok} 張、失敗 {fail} 張，共 {points} 個推理點，已保存推理快取。";
-        EvalSummary = lastJson;
-        if (fail > 0)
-            RequestNotice?.Invoke("定位推理", StatusText + "\n" + lastError);
+        _session.Logs.Info("開始推論：定位／裝配節點 " + _nodeId);
+        _busy = true;
+        System.Windows.Input.CommandManager.InvalidateRequerySuggested();
+        string outcome = "完成";
+        string finalStatus = "推理完成。";
+        try
+        {
+            StatusText = "推理中…";
+            int ok = 0, fail = 0, points = 0;
+            string lastJson = "";
+            string lastError = "";
+            var images = project.Catalog.Images.ToList();
+            int total = images.Count;
+            int done = 0;
+            foreach (var image in images)
+            {
+                if (token.IsCancellationRequested)
+                {
+                    outcome = "已停止";
+                    StatusText = $"{ModuleName}推理已停止：已處理 {done}/{total} 張。已完成的推理結果都已保存。";
+                    finalStatus = StatusText;
+                    return;
+                }
+
+                done++;
+                hub.Report($"正在推理 影像 {done}/{total}：{image.FileName}", done - 1, total, $"影像 {done}/{total}");
+                var path = ProjectService.ResolveImagePath(project.RootPath, image);
+                if (!File.Exists(path)) { fail++; continue; }
+                var one = await Task.Run(() =>
+                {
+                    int localOk = 0, localFail = 0, localPoints = 0;
+                    string json = "";
+                    string err = "";
+                    try
+                    {
+                        var bmp = _loader.LoadFullImage(path);
+                        var rgb = RgbImageBufferConverter.FromBitmap(bmp);
+                        var targets = UpstreamViewResolver.ResolveExecutionTargets(
+                            project.Flow, _nodeId, image.Id, vcId => _session.ViewConverters.PeekOrDefault(project.RootPath, vcId));
+                        foreach (var target in targets)
+                        {
+                            var cropped = ViewImageCropper.Crop(rgb, target.View);
+                            var cacheId = targets.Count == 1 ? image.Id : UpstreamViewResolver.MakeSampleId(image.Id, target.ViewId);
+                            var result = _session.LocationTraining.InferImage(project.RootPath, _nodeId, cacheId, _train, _infer, cropped.Rgb, cropped.Width, cropped.Height, 3);
+                            if (result.Success)
+                            {
+                                localOk++;
+                                json = result.Json;
+                                localPoints += _session.LocationTraining.TryLoadPrediction(project.RootPath, _nodeId, cacheId)?.RawPoints.Count ?? 0;
+                            }
+                            else
+                            {
+                                localFail++;
+                                err = result.Message;
+                            }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        localFail++;
+                        err = ex.Message;
+                    }
+                    return (localOk, localFail, localPoints, json, err);
+                }, token);
+                ok += one.localOk;
+                fail += one.localFail;
+                points += one.localPoints;
+                if (!string.IsNullOrEmpty(one.json)) lastJson = one.json;
+                if (!string.IsNullOrEmpty(one.err)) lastError = one.err;
+                hub.Report($"正在推理 影像 {done}/{total}：{image.FileName}", done, total, $"影像 {done}/{total}");
+            }
+
+            hub.Report("正在整理推理結果…", total, Math.Max(1, total), $"影像 {total}/{total}", force: true);
+            if (ok == 0)
+            {
+                StatusText = string.IsNullOrWhiteSpace(lastError) ? "推理失敗。" : lastError;
+                outcome = "失敗";
+                finalStatus = StatusText;
+                RequestNotice?.Invoke("定位推理", StatusText);
+                return;
+            }
+
+            StatusText = $"推理完成：成功 {ok} 張、失敗 {fail} 張，共 {points} 個推理點，已保存推理快取。";
+            EvalSummary = lastJson;
+            finalStatus = StatusText;
+            if (fail > 0)
+                RequestNotice?.Invoke("定位推理", StatusText + "\n" + lastError);
+        }
+        catch (OperationCanceledException)
+        {
+            StatusText = ModuleName + "推理已停止。已完成的推理結果都已保存，可再次啟動。";
+            outcome = "已停止";
+            finalStatus = StatusText;
+        }
+        catch (Exception ex)
+        {
+            _session.Logs.Error(ModuleName + "推論", "推理發生例外：" + ex.Message, ex);
+            StatusText = "推理失敗：" + ex.Message;
+            outcome = "失敗";
+            finalStatus = StatusText;
+        }
+        finally
+        {
+            _busy = false;
+            System.Windows.Input.CommandManager.InvalidateRequerySuggested();
+            hub.Finish(outcome, finalStatus);
+        }
         _session.Logs.Info("結束推論：定位／裝配節點 " + _nodeId + "，狀態：" + StatusText);
     }
 

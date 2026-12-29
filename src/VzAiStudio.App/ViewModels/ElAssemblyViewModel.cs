@@ -28,8 +28,8 @@ public sealed class ElAssemblyViewModel : ViewModelBase
         _document = session.Assemblies.LoadOrCreateEl(project, nodeId);
         NodeTitle = (FlowGraph.FindNode(project.Flow, nodeId)?.DisplayName ?? "EL 裝配檢查") + " — 輕量裝配檢查";
         AddSampleBoxCommand = new RelayCommand(AddSampleBox);
-        TrainCommand = new RelayCommand(Train);
-        InferCommand = new RelayCommand(Infer);
+        TrainCommand = new RelayCommand(() => _ = TrainAsync(), () => !_busy);
+        InferCommand = new RelayCommand(() => _ = InferAsync(), () => !_busy);
         SaveCommand = new RelayCommand(Save);
         BackCommand = new RelayCommand(() => RequestClose?.Invoke());
         foreach (var img in project.Catalog.Images)
@@ -82,7 +82,9 @@ public sealed class ElAssemblyViewModel : ViewModelBase
         StatusText = $"已加入樣本框，同類別已統一寬高。目前 {rec.Boxes.Count} 框。";
     }
 
-    private void Train()
+    private bool _busy;
+
+    private async Task TrainAsync()
     {
         var samples = new List<(byte[] Image, int Width, int Height, int Channels, IReadOnlyList<ElAssemblyBox> Boxes)>();
         var project = _session.ActiveProject!;
@@ -100,14 +102,49 @@ public sealed class ElAssemblyViewModel : ViewModelBase
             return;
         }
 
-        var model = ElAssemblyEngine.Build(samples, _document.RotationAugment);
+        var hub = VzAiStudio.App.Services.LongOperationHub.Shared;
+        if (_busy || !hub.TryBegin("EL 裝配檢查建模", "正在建模…", out var token))
+        {
+            StatusText = "已有長時間作業執行中，請等待完成或先按底部進度區塊旁的「停止」。";
+            return;
+        }
+        _busy = true;
+        string outcome = "完成";
+        string finalStatus = "建模完成。";
+        _session.Logs.Info("開始建模：EL 裝配檢查節點 " + _nodeId);
+        try
+        {
+        hub.Report("正在建模（純 CPU）…", 0, 0, "", force: true);
+        var rotation = _document.RotationAugment;
+        var model = await Task.Run(() => ElAssemblyEngine.Build(samples, rotation), token);
         _document.RecommendedThreshold = model.RecommendedThreshold;
         RecommendedThreshold = model.RecommendedThreshold;
         _session.Assemblies.SaveElModel(project.RootPath, _nodeId, model);
         StatusText = $"輕量建模完成。自動推薦得分閾值 {model.RecommendedThreshold:0.000}（閾值設 0 即使用此值）。";
+        finalStatus = StatusText;
+        }
+        catch (OperationCanceledException)
+        {
+            StatusText = "EL 裝配檢查建模已停止。既有模型未被修改。";
+            outcome = "已停止";
+            finalStatus = StatusText;
+        }
+        catch (Exception ex)
+        {
+            _session.Logs.Error("EL 裝配檢查", "建模發生例外：" + ex.Message, ex);
+            StatusText = "建模失敗：" + ex.Message;
+            outcome = "失敗";
+            finalStatus = StatusText;
+        }
+        finally
+        {
+            _busy = false;
+            hub.Finish(outcome, finalStatus);
+        }
+        _session.Logs.Info("結束建模：EL 裝配檢查節點 " + _nodeId + "，狀態：" + StatusText);
     }
 
-    private void Infer()
+    private async Task InferAsync()
     {
         var project = _session.ActiveProject!;
         var model = _session.Assemblies.TryLoadElModel(project.RootPath, _nodeId);
@@ -118,9 +155,42 @@ public sealed class ElAssemblyViewModel : ViewModelBase
         }
 
         var rgb = RgbImageBufferConverter.FromBitmap(CurrentBitmap);
-        var result = ElAssemblyEngine.Infer(model, _document, rgb.Rgb, rgb.Width, rgb.Height, 3);
+        var hub = VzAiStudio.App.Services.LongOperationHub.Shared;
+        if (_busy || !hub.TryBegin("EL 裝配檢查推理", "正在推理目前影像…", out var token))
+        {
+            StatusText = "已有長時間作業執行中，請等待完成或先按底部進度區塊旁的「停止」。";
+            return;
+        }
+        _busy = true;
+        string outcome = "完成";
+        string finalStatus = "推理完成。";
+        try
+        {
+        hub.Report("正在推理目前影像…", 0, 0, "", force: true);
+        var document = _document;
+        var result = await Task.Run(() => ElAssemblyEngine.Infer(model, document, rgb.Rgb, rgb.Width, rgb.Height, 3), token);
         ResultText = (result.Ok ? "OK" : "NG") + "  閾值=" + result.UsedThreshold.ToString("0.000") + Environment.NewLine + string.Join(Environment.NewLine, result.Details);
         StatusText = result.Ok ? "判定 OK" : "判定 NG";
+        finalStatus = StatusText;
+        }
+        catch (OperationCanceledException)
+        {
+            StatusText = "EL 裝配檢查推理已停止。";
+            outcome = "已停止";
+            finalStatus = StatusText;
+        }
+        catch (Exception ex)
+        {
+            _session.Logs.Error("EL 裝配檢查", "推理發生例外：" + ex.Message, ex);
+            StatusText = "推理失敗：" + ex.Message;
+            outcome = "失敗";
+            finalStatus = StatusText;
+        }
+        finally
+        {
+            _busy = false;
+            hub.Finish(outcome, finalStatus);
+        }
     }
 
     private void Save()

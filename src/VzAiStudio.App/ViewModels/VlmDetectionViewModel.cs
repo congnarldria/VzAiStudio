@@ -484,13 +484,29 @@ public sealed class VlmDetectionViewModel : ViewModelBase
         }
     }
 
-    private void EvaluateAll()
+    private const string BusyMessage = "已有長時間作業執行中，請等待完成或先按底部進度區塊旁的「停止」。";
+
+    private async void EvaluateAll()
     {
+        var hub = VzAiStudio.App.Services.LongOperationHub.Shared;
+        if (_busy || !hub.TryBegin("VLM 檢測評估", "正在評估…", out var token))
+        {
+            StatusText = BusyMessage;
+            return;
+        }
+
+        _busy = true;
+        string outcome = "完成";
+        string finalStatus = "評估完成。";
+        _session.Logs.Info("開始評估：VLM 檢測節點 " + _nodeId);
         try
         {
             SaveCurrent(null);
             var infer = CurrentInfer();
-            var report = _session.VlmTraining.Evaluate(_session.ActiveProject!, _nodeId, _document, infer);
+            var project = _session.ActiveProject!;
+            hub.Report("正在評估 VLM 檢測結果…", 0, 0, "", force: true);
+            var report = await Task.Run(() => _session.VlmTraining.Evaluate(project, _nodeId, _document, infer), token);
+            token.ThrowIfCancellationRequested();
             EvalSummary =
                 $"IoU≥{report.IouThreshold:0.00}  TP={report.TruePositive} FP={report.FalsePositive} TN={report.TrueNegative} FN={report.FalseNegative}\n" +
                 $"Precision={report.Precision:0.000}  Recall={report.Recall:0.000}  F1={report.F1:0.000}  mAP={report.MeanAveragePrecision:0.000}\n" +
@@ -499,22 +515,46 @@ public sealed class VlmDetectionViewModel : ViewModelBase
                 string.Join("；", report.Timings.Select(t => $"{t.ImageId}:{t.ElapsedMs:0}ms"));
             StatusText = "評估完成。";
         }
+        catch (OperationCanceledException)
+        {
+            StatusText = "VLM 評估已停止。";
+            outcome = "已停止";
+            finalStatus = StatusText;
+        }
         catch (Exception ex)
         {
+            _session.Logs.Error("VLM 評估", "評估發生例外：" + ex.Message, ex);
             RequestNotice?.Invoke("評估", ex.Message);
+            StatusText = "評估失敗：" + ex.Message;
+            outcome = "失敗";
+            finalStatus = StatusText;
         }
+        finally
+        {
+            _busy = false;
+            hub.Finish(outcome, finalStatus);
+        }
+        _session.Logs.Info("結束評估：VLM 檢測節點 " + _nodeId + "，狀態：" + StatusText);
     }
 
-    private void Train(bool resume)
+    private async void Train(bool resume)
     {
-        _session.Logs.Info("開始訓練：VLM 檢測節點 " + _nodeId);
-        if (_busy)
+        var hub = VzAiStudio.App.Services.LongOperationHub.Shared;
+        if (_busy || !hub.TryBegin("VLM 本機微調訓練", "正在準備訓練樣本…", out var token))
+        {
+            StatusText = BusyMessage;
             return;
+        }
+
+        _session.Logs.Info("開始訓練：VLM 檢測節點 " + _nodeId);
         _busy = true;
+        string outcome = "完成";
+        string finalStatus = "訓練完成。";
         try
         {
             SaveCurrent(null);
-            var samples = CollectTrainSamples();
+            StatusText = "正在準備訓練樣本…";
+            var samples = await Task.Run(() => CollectTrainSamples(), token);
             var cfg = new VlmTrainConfig
             {
                 Architecture = string.Equals(Architecture, "Complex", StringComparison.OrdinalIgnoreCase)
@@ -528,24 +568,57 @@ public sealed class VlmDetectionViewModel : ViewModelBase
                 InheritWeightsPath = InheritPath?.Trim() ?? ""
             };
             StatusText = resume ? "正在中斷續訓…" : "正在訓練本機輕量視覺提示微調模型…";
-            var result = _session.VlmTraining.Train(_session.ActiveProject!, _nodeId, cfg, _document.Palette, samples);
+            hub.Report(StatusText, 0, 0, "", force: true);
+            var project = _session.ActiveProject!;
+            var result = await Task.Run(() => _session.VlmTraining.Train(project, _nodeId, cfg, _document.Palette, samples,
+                () => token.IsCancellationRequested,
+                (epoch, total, loss, rec, prec) =>
+                    hub.Report($"正在訓練 第 {epoch}/{total} 輪  Loss={loss:0.####}", epoch, Math.Max(1, total), $"第 {epoch}/{total} 輪")), token);
             if (!result.Success)
             {
                 RequestNotice?.Invoke("本機微調", result.Message);
                 StatusText = result.Message;
+                outcome = "失敗";
+                finalStatus = result.Message;
+                _session.Logs.Error("VLM 訓練", "訓練失敗：" + result.Message);
                 return;
             }
 
             CurveSummary = result.Json;
-            StatusText = resume ? "續訓完成。" : "本機輕量視覺提示微調完成。此模型不是大型 Qwen／VLM 權重。";
+            bool stopped = token.IsCancellationRequested ||
+                           (result.Json?.Contains("\"stopped\":true", StringComparison.Ordinal) ?? false);
+            if (stopped)
+            {
+                bool saved = NativeSegmentationBridge.DidSaveCheckpoint(result.Json);
+                StatusText = saved
+                    ? "VLM 訓練已停止。已保留最後一個完整輪次的檢查點，可稍後續訓。"
+                    : "VLM 訓練已停止。尚未完成任何新的完整輪次，既有模型與檢查點未被覆寫。";
+                outcome = "已停止";
+            }
+            else
+            {
+                StatusText = resume ? "續訓完成。" : "本機輕量視覺提示微調完成。此模型不是大型 Qwen／VLM 權重。";
+            }
+            finalStatus = StatusText;
+        }
+        catch (OperationCanceledException)
+        {
+            StatusText = "VLM 訓練已停止。尚未進入原生訓練，既有模型未被修改。";
+            outcome = "已停止";
+            finalStatus = StatusText;
         }
         catch (Exception ex)
         {
+            _session.Logs.Error("VLM 訓練", "訓練發生例外：" + ex.Message, ex);
             RequestNotice?.Invoke("本機微調", ex.Message);
+            StatusText = "訓練失敗：" + ex.Message;
+            outcome = "失敗";
+            finalStatus = StatusText;
         }
         finally
         {
             _busy = false;
+            hub.Finish(outcome, finalStatus);
         }
         _session.Logs.Info("結束訓練：VLM 檢測節點 " + _nodeId + "，狀態：" + StatusText);
     }

@@ -1,16 +1,13 @@
-<Window x:Class="VzAiStudio.App.Views.AnomalyWorkbenchWindow"
+<UserControl x:Class="VzAiStudio.App.Views.AnomalyWorkbenchWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:VzAiStudio.App.Controls"
-        Title="非監督與 EL 異常分析"
-        Width="1280" Height="800"
-        WindowStartupLocation="CenterOwner"
         Background="{StaticResource BgDeepBrush}"
         Foreground="{StaticResource TextPrimaryBrush}">
     <DockPanel>
         <Border DockPanel.Dock="Top" Background="{StaticResource BgPanelBrush}" Padding="10,8">
             <DockPanel>
-                <Button DockPanel.Dock="Right" Content="返回主流程" Style="{StaticResource SubtleButtonStyle}" Command="{Binding BackCommand}" />
+                <Button DockPanel.Dock="Right" Content="返回主流程" Visibility="Collapsed" Style="{StaticResource SubtleButtonStyle}" Command="{Binding BackCommand}" />
                 <StackPanel>
                     <TextBlock Text="{Binding NodeTitle}" FontSize="16" FontWeight="SemiBold" />
                     <TextBlock Text="{Binding StatusText}" Foreground="{StaticResource TextMutedBrush}" FontSize="11.5" />
@@ -121,5 +118,5 @@
             </ScrollViewer>
         </Grid>
     </DockPanel>
-</Window>
+</UserControl>
 

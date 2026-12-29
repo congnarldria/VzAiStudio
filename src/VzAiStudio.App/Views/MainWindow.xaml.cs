@@ -568,7 +568,7 @@ public partial class MainWindow : Window
             var node = _vm.FindFlowNode(nodeId);
             if (node is not null && string.Equals(node.TypeId, "detection", StringComparison.OrdinalIgnoreCase))
             {
-                new DetectionTrainingWindow(_vm.Session, nodeId) { Owner = this }.ShowDialog();
+                ShowEmbeddedModuleWorkspace(nodeId, () => new DetectionWindow(_vm.Session, nodeId), openTraining: true);
                 return;
             }
 
@@ -580,20 +580,20 @@ public partial class MainWindow : Window
 
             if (node is not null && string.Equals(node.TypeId, "classify", StringComparison.OrdinalIgnoreCase))
             {
-                new ClassificationTrainingWindow(_vm.Session, nodeId) { Owner = this }.ShowDialog();
+                ShowEmbeddedModuleWorkspace(nodeId, () => new ClassificationWindow(_vm.Session, nodeId), openTraining: true);
                 return;
             }
 
             if (node is not null && (string.Equals(node.TypeId, "location", StringComparison.OrdinalIgnoreCase) ||
                                      string.Equals(node.TypeId, "assembly-check", StringComparison.OrdinalIgnoreCase)))
             {
-                new LocationTrainingWindow(_vm.Session, nodeId, string.Equals(node.TypeId, "assembly-check", StringComparison.OrdinalIgnoreCase)) { Owner = this }.ShowDialog();
+                ShowEmbeddedModuleWorkspace(nodeId, () => new LocationWindow(_vm.Session, nodeId, string.Equals(node.TypeId, "assembly-check", StringComparison.OrdinalIgnoreCase)), openTraining: true);
                 return;
             }
 
             if (node is not null && string.Equals(node.TypeId, "ocr", StringComparison.OrdinalIgnoreCase))
             {
-                new OcrTrainingWindow(_vm.Session, nodeId) { Owner = this }.ShowDialog();
+                ShowEmbeddedModuleWorkspace(nodeId, () => new OcrWindow(_vm.Session, nodeId), openTraining: true);
                 return;
             }
 
@@ -648,7 +648,7 @@ public partial class MainWindow : Window
         {
             _vm.Session.ActiveProject.Flow = VzAiStudio.Core.Flow.FlowGraph.Clone(_vm.FlowEditor.Document);
             _vm.Session.SaveActiveProjectFlow();
-            new VlmDetectionWindow(_vm.Session, nodeId) { Owner = this }.ShowDialog();
+            ShowEmbeddedModuleWorkspace(nodeId, () => new VlmDetectionWindow(_vm.Session, nodeId));
         }
         catch (Exception ex)
         {
@@ -668,7 +668,7 @@ public partial class MainWindow : Window
         {
             _vm.Session.ActiveProject.Flow = VzAiStudio.Core.Flow.FlowGraph.Clone(_vm.FlowEditor.Document);
             _vm.Session.SaveActiveProjectFlow();
-            new DetectionWindow(_vm.Session, nodeId) { Owner = this }.ShowDialog();
+            ShowEmbeddedModuleWorkspace(nodeId, () => new DetectionWindow(_vm.Session, nodeId));
         }
         catch (Exception ex)
         {
@@ -688,7 +688,7 @@ public partial class MainWindow : Window
         {
             _vm.Session.ActiveProject.Flow = VzAiStudio.Core.Flow.FlowGraph.Clone(_vm.FlowEditor.Document);
             _vm.Session.SaveActiveProjectFlow();
-            new ClassificationWindow(_vm.Session, nodeId) { Owner = this }.ShowDialog();
+            ShowEmbeddedModuleWorkspace(nodeId, () => new ClassificationWindow(_vm.Session, nodeId));
         }
         catch (Exception ex)
         {
@@ -708,7 +708,7 @@ public partial class MainWindow : Window
         {
             _vm.Session.ActiveProject.Flow = VzAiStudio.Core.Flow.FlowGraph.Clone(_vm.FlowEditor.Document);
             _vm.Session.SaveActiveProjectFlow();
-            new LocationWindow(_vm.Session, nodeId, assembly) { Owner = this }.ShowDialog();
+            ShowEmbeddedModuleWorkspace(nodeId, () => new LocationWindow(_vm.Session, nodeId, assembly));
         }
         catch (Exception ex)
         {
@@ -728,7 +728,7 @@ public partial class MainWindow : Window
         {
             _vm.Session.ActiveProject.Flow = VzAiStudio.Core.Flow.FlowGraph.Clone(_vm.FlowEditor.Document);
             _vm.Session.SaveActiveProjectFlow();
-            new VisionToolWorkbenchWindow(_vm.Session, nodeId) { Owner = this }.ShowDialog();
+            ShowEmbeddedModuleWorkspace(nodeId, () => new VisionToolWorkbenchWindow(_vm.Session, nodeId));
         }
         catch (Exception ex)
         {
@@ -748,7 +748,7 @@ public partial class MainWindow : Window
         {
             _vm.Session.ActiveProject.Flow = VzAiStudio.Core.Flow.FlowGraph.Clone(_vm.FlowEditor.Document);
             _vm.Session.SaveActiveProjectFlow();
-            new GeometricMatchWindow(_vm.Session, nodeId) { Owner = this }.ShowDialog();
+            ShowEmbeddedModuleWorkspace(nodeId, () => new GeometricMatchWindow(_vm.Session, nodeId));
         }
         catch (Exception ex)
         {
@@ -768,7 +768,7 @@ public partial class MainWindow : Window
         {
             _vm.Session.ActiveProject.Flow = VzAiStudio.Core.Flow.FlowGraph.Clone(_vm.FlowEditor.Document);
             _vm.Session.SaveActiveProjectFlow();
-            new OcrWindow(_vm.Session, nodeId) { Owner = this }.ShowDialog();
+            ShowEmbeddedModuleWorkspace(nodeId, () => new OcrWindow(_vm.Session, nodeId));
         }
         catch (Exception ex)
         {
@@ -788,7 +788,7 @@ public partial class MainWindow : Window
         {
             _vm.Session.ActiveProject.Flow = VzAiStudio.Core.Flow.FlowGraph.Clone(_vm.FlowEditor.Document);
             _vm.Session.SaveActiveProjectFlow();
-            new ElAssemblyWindow(_vm.Session, nodeId) { Owner = this }.ShowDialog();
+            ShowEmbeddedModuleWorkspace(nodeId, () => new ElAssemblyWindow(_vm.Session, nodeId));
         }
         catch (Exception ex)
         {
@@ -882,7 +882,7 @@ public partial class MainWindow : Window
         {
             _vm.Session.ActiveProject.Flow = VzAiStudio.Core.Flow.FlowGraph.Clone(_vm.FlowEditor.Document);
             _vm.Session.SaveActiveProjectFlow();
-            Window dlg = typeId switch
+            System.Windows.Controls.UserControl view = typeId switch
             {
                 "unsuper-segment" => new UnsupervisedSegWindow(_vm.Session, nodeId),
                 "unsuper-classify" => new UnsupervisedClsWindow(_vm.Session, nodeId),
@@ -891,8 +891,7 @@ public partial class MainWindow : Window
                 "el-unsuper-classify" => new ElUnsupervisedClsWindow(_vm.Session, nodeId),
                 _ => new ElAnomalyClsWindow(_vm.Session, nodeId)
             };
-            dlg.Owner = this;
-            dlg.ShowDialog();
+            ShowEmbeddedModuleWorkspace(nodeId, () => view);
         }
         catch (Exception ex)
         {
@@ -912,7 +911,7 @@ public partial class MainWindow : Window
         {
             _vm.Session.ActiveProject.Flow = VzAiStudio.Core.Flow.FlowGraph.Clone(_vm.FlowEditor.Document);
             _vm.Session.SaveActiveProjectFlow();
-            new ElOcrWindow(_vm.Session, nodeId) { Owner = this }.ShowDialog();
+            ShowEmbeddedModuleWorkspace(nodeId, () => new ElOcrWindow(_vm.Session, nodeId));
         }
         catch (Exception ex)
         {
@@ -1351,7 +1350,108 @@ public partial class MainWindow : Window
             if (_embeddedJudgment is not null && string.Equals(_embeddedNodeId, node.Id, StringComparison.OrdinalIgnoreCase))
                 return;
             OnOpenJudgmentWorkbench(node.Id);
+            return;
         }
+
+        // 其他流程大項目（檢測、分類、定位、裝配檢查、OCR、VLM、非監督／EL、傳統視覺工具、幾何匹配）
+        // 也在單擊節點時直接內嵌顯示於流程列下方，不再彈出獨立視窗。
+        if (_embeddedModule is not null && string.Equals(_embeddedNodeId, node.Id, StringComparison.OrdinalIgnoreCase))
+            return;
+        if (IsEmbeddableModuleType(node.TypeId))
+            OnOpenNodeShell(node.Id);
+        else
+            CloseEmbeddedWorkspace();
+    }
+
+    private static bool IsEmbeddableModuleType(string typeId) =>
+        typeId is "detection" or "classify" or "location" or "assembly-check" or "ocr" or "vlm-detection"
+            or "geometry-match" or "el-assembly-check" or "el-ocr"
+        || IsPhase10Type(typeId)
+        || VzAiStudio.Core.Services.VisionToolService.IsVisionTool(typeId);
+
+    private System.Windows.Controls.UserControl? _embeddedModule;
+    private string? _embeddedModuleNodeId;
+
+    /// <summary>
+    /// 在流程列下方內嵌顯示模組工作區。<paramref name="openTraining"/> 為 true 時，
+    /// 直接在同一個位置切到該模組的訓練／測試／評估畫面（不再另開訓練視窗）。
+    /// </summary>
+    private void ShowEmbeddedModuleWorkspace(string nodeId, Func<System.Windows.Controls.UserControl> factory, bool openTraining = false)
+    {
+        if (_embeddedModule is not null && string.Equals(_embeddedModuleNodeId, nodeId, StringComparison.OrdinalIgnoreCase)
+            && SegmentationWorkspaceHost.Visibility == Visibility.Visible)
+        {
+            if (openTraining)
+                ShowEmbeddedModuleTraining(nodeId);
+            return;
+        }
+
+        CloseEmbeddedWorkspace();
+        var view = factory();
+        _embeddedModule = view;
+        _embeddedModuleNodeId = nodeId;
+        _embeddedNodeId = nodeId;
+
+        switch (view)
+        {
+            case DetectionWindow d:
+                d.RequestOpenTrainingView += () => ShowEmbeddedModuleTraining(nodeId);
+                break;
+            case ClassificationWindow c:
+                c.RequestOpenTrainingView += () => ShowEmbeddedModuleTraining(nodeId);
+                break;
+            case LocationWindow l:
+                l.RequestOpenTrainingView += () => ShowEmbeddedModuleTraining(nodeId);
+                break;
+            case OcrWindow o:
+                o.RequestOpenTrainingView += () => ShowEmbeddedModuleTraining(nodeId);
+                break;
+        }
+
+        SegmentationWorkspaceHost.Content = view;
+        SegmentationWorkspaceHost.Visibility = Visibility.Visible;
+        _vm.Session.Logs.Info("內嵌顯示模組工作區：節點 " + nodeId);
+        if (openTraining)
+            ShowEmbeddedModuleTraining(nodeId);
+        view.Focus();
+    }
+
+
+    /// <summary>在內嵌模組工作區的位置改顯示訓練／測試／評估畫面；按「回到標注」回到標注畫面。</summary>
+    private void ShowEmbeddedModuleTraining(string nodeId)
+    {
+        var node = _vm.FindFlowNode(nodeId);
+        if (node is null || _embeddedModule is null)
+            return;
+        System.Windows.Controls.UserControl? training = node.TypeId switch
+        {
+            "detection" => new DetectionTrainingWindow(_vm.Session, nodeId),
+            "classify" => new ClassificationTrainingWindow(_vm.Session, nodeId),
+            "location" => new LocationTrainingWindow(_vm.Session, nodeId, false),
+            "assembly-check" => new LocationTrainingWindow(_vm.Session, nodeId, true),
+            "ocr" => new OcrTrainingWindow(_vm.Session, nodeId),
+            _ => null
+        };
+        if (training is null)
+            return;
+
+        var annotation = _embeddedModule;
+        void Back()
+        {
+            SegmentationWorkspaceHost.Content = annotation;
+        }
+
+        switch (training)
+        {
+            case DetectionTrainingWindow t: t.RequestCloseView += Back; break;
+            case ClassificationTrainingWindow t: t.RequestCloseView += Back; break;
+            case LocationTrainingWindow t: t.RequestCloseView += Back; break;
+            case OcrTrainingWindow t: t.RequestCloseView += Back; break;
+        }
+
+        SegmentationWorkspaceHost.Content = training;
+        SegmentationWorkspaceHost.Visibility = Visibility.Visible;
+        _vm.Session.Logs.Info("內嵌顯示訓練／測試／評估：節點 " + nodeId);
     }
 
     /// <summary>在流程列下方內嵌顯示視圖轉換器工作區。</summary>
@@ -1465,7 +1565,9 @@ public partial class MainWindow : Window
 
         _embeddedJudgment?.SaveRulesQuietly();
 
-        bool hadEmbedded = _embeddedSegmentation is not null || _embeddedViewConverter is not null || _embeddedJudgment is not null;
+        bool hadEmbedded = _embeddedSegmentation is not null || _embeddedViewConverter is not null || _embeddedJudgment is not null || _embeddedModule is not null;
+        _embeddedModule = null;
+        _embeddedModuleNodeId = null;
         _embeddedSegmentation = null;
         _embeddedViewConverter = null;
         _embeddedJudgment = null;
