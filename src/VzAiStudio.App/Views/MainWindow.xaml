@@ -168,6 +168,8 @@
                 <MenuItem Header="標注互轉" Command="{Binding AnnotationConvertCommand}" />
                 <MenuItem Header="Labelme／LabelImg 標注匯入" Command="{Binding ThirdPartyImportCommand}" />
                 <MenuItem Header="Labelme 標注匯出" Command="{Binding LabelmeExportCommand}" />
+                <MenuItem Header="匯出到外部標註工具（X-AnyLabeling／ISAT）" Command="{Binding ExternalLabelingExportCommand}" />
+                <MenuItem Header="從外部標註工具匯入" Command="{Binding ExternalLabelingImportCommand}" />
                 <MenuItem Header="批量標註匯入／匯出（Mask PNG／YOLO／COCO）" Command="{Binding AnnotationInterchangeCommand}" />
                 <MenuItem Header="公開資料集匯入／預訓練與授權" Click="OnOpenExternalData" />
             </MenuItem>

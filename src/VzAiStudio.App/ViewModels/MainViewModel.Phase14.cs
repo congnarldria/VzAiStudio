@@ -28,6 +28,8 @@ public sealed partial class MainViewModel
     public event Action? RequestThirdPartyImport;
     public event Action? RequestLabelmeExport;
     public event Action? RequestAnnotationInterchange;
+    public event Action? RequestExternalLabelingExport;
+    public event Action? RequestExternalLabelingImport;
     public event Action? RequestTrainingQueue;
     public event Action? RequestModelExport;
     public event Action? RequestModelInsight;
@@ -47,6 +49,8 @@ public sealed partial class MainViewModel
     public ICommand ThirdPartyImportCommand { get; private set; } = null!;
     public ICommand LabelmeExportCommand { get; private set; } = null!;
     public ICommand AnnotationInterchangeCommand { get; private set; } = null!;
+    public ICommand ExternalLabelingExportCommand { get; private set; } = null!;
+    public ICommand ExternalLabelingImportCommand { get; private set; } = null!;
     public ICommand TrainingQueueCommand { get; private set; } = null!;
     public ICommand InferAllImagesCommand { get; private set; } = null!;
     public ICommand InferNewImagesCommand { get; private set; } = null!;
@@ -136,6 +140,8 @@ public sealed partial class MainViewModel
         ThirdPartyImportCommand = new RelayCommand(() => RequestThirdPartyImport?.Invoke(), () => HasOpenProject);
         LabelmeExportCommand = new RelayCommand(() => RequestLabelmeExport?.Invoke(), () => HasOpenProject);
         AnnotationInterchangeCommand = new RelayCommand(() => RequestAnnotationInterchange?.Invoke(), () => HasOpenProject);
+        ExternalLabelingExportCommand = new RelayCommand(() => RequestExternalLabelingExport?.Invoke(), () => HasOpenProject);
+        ExternalLabelingImportCommand = new RelayCommand(() => RequestExternalLabelingImport?.Invoke(), () => HasOpenProject);
         TrainingQueueCommand = new RelayCommand(() => RequestTrainingQueue?.Invoke());
         InferAllImagesCommand = new RelayCommand(() => RunBatchInfer(onlyNew: false), () => HasOpenProject);
         InferNewImagesCommand = new RelayCommand(() => RunBatchInfer(onlyNew: true), () => HasOpenProject);

@@ -188,4 +188,15 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 放置位置、SHA256 與 `sam.json` 格式見 `docs/SAM_ANNOTATION.md`。含 CC BY-NC 或其他非商業條款的權重不會被載入。
 
+## 13. 外部標註工具（不下載、不內嵌、不散布）
+
+下列程式為 GPL-3.0，**沒有**放入本倉庫，也不是 VzAiStudio 的執行期相依。使用者若要使用，須自行安裝，並只透過交換資料夾的影像與 JSON 往返。本程式不複製其原始碼或二進位。
+
+| 工具 | 來源 URL | 授權 |
+|---|---|---|
+| X-AnyLabeling | https://github.com/CVHub520/X-AnyLabeling | GPL-3.0 |
+| ISAT（ISAT_with_segment_anything） | https://github.com/yatengLG/ISAT_with_segment_anything | GPL-3.0 |
+
+操作與格式說明見 `docs/EXTERNAL_LABELING.md`。
+
 若之後新增 NuGet 套件、改為內嵌第三方原始碼，或開始散布 LibTorch／CUDA 二進位，請更新本檔。

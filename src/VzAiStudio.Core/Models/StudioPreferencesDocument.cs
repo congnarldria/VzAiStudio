@@ -58,6 +58,12 @@ public sealed class StudioPreferencesDocument
     /// <summary>小圖模式縮圖解碼寬度。允許 96、128、160、192。</summary>
     public int GalleryThumbnailDecodeWidth { get; set; } = 128;
 
+    /// <summary>X-AnyLabeling 執行檔路徑。空白表示匯出後只開啟交換資料夾。</summary>
+    public string XAnyLabelingExecutablePath { get; set; } = "";
+
+    /// <summary>ISAT 執行檔路徑。空白表示匯出後只開啟交換資料夾。</summary>
+    public string IsatExecutablePath { get; set; } = "";
+
     public void Clamp()
     {
         if (string.IsNullOrWhiteSpace(ThemeName))
@@ -66,6 +72,8 @@ public sealed class StudioPreferencesDocument
             LogLevel = "資訊";
         DefaultWorkspaceFolder ??= "";
         DefaultProjectFolder ??= "";
+        XAnyLabelingExecutablePath ??= "";
+        IsatExecutablePath ??= "";
         AnnotationFillOpacity = Segmentation.AnnotationOverlayComposer.ClampOpacity(AnnotationFillOpacity);
         SegmentationBrushSize = Segmentation.BrushSizePresets.ResolveRemembered(SegmentationBrushSize);
         AllowUnrecordedWeightsNote ??= "";

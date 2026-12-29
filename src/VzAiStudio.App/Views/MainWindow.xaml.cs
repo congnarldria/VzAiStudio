@@ -220,6 +220,8 @@ public partial class MainWindow : Window
         _vm.RequestThirdPartyImport += () => new ThirdPartyImportDialog(_vm.Session, _vm.FactoryMode) { Owner = this }.ShowDialog();
         _vm.RequestLabelmeExport += () => new LabelmeExportDialog(_vm.Session) { Owner = this }.ShowDialog();
         _vm.RequestAnnotationInterchange += () => new AnnotationInterchangeDialog(_vm.Session, _vm.FactoryMode) { Owner = this }.ShowDialog();
+        _vm.RequestExternalLabelingExport += () => OpenExternalLabelingWorkspace(_vm.FlowEditor.SelectedNodeId, importMode: false);
+        _vm.RequestExternalLabelingImport += () => OpenExternalLabelingWorkspace(_vm.FlowEditor.SelectedNodeId, importMode: true);
         _vm.RequestTrainingQueue += () => new TrainingQueueDialog(_vm.Session) { Owner = this }.ShowDialog();
         _vm.RequestModelExport += () => new ModelExportDialog(_vm.Session) { Owner = this }.ShowDialog();
         _vm.RequestModelInsight += () => new ModelInsightDialog(_vm.Session) { Owner = this }.ShowDialog();
@@ -331,6 +333,8 @@ public partial class MainWindow : Window
         FlowCanvas.RequestOpenTraining += OnOpenSegmentationTraining;
         FlowCanvas.RequestNodeProperties += OnShowFlowNodeProperties;
         FlowCanvas.RequestManageTrainingSet += OnManageFlowNodeTrainingSet;
+        FlowCanvas.RequestExportExternalLabeling += id => OpenExternalLabelingWorkspace(id, importMode: false);
+        FlowCanvas.RequestImportExternalLabeling += id => OpenExternalLabelingWorkspace(id, importMode: true);
         FlowCanvas.RequestConnect += (from, to) => _vm.HandleFlowConnect(from, to);
         FlowCanvas.RequestUndo += () => { FlushModuleAutoSave(); _vm.UndoFlow(); };
         FlowCanvas.RequestRedo += () => { FlushModuleAutoSave(); _vm.RedoFlow(); };
@@ -1646,6 +1650,24 @@ public partial class MainWindow : Window
 
     private System.Windows.Controls.UserControl? _embeddedModule;
     private string? _embeddedModuleNodeId;
+
+    /// <summary>在主視窗工作區開啟外部標註交換，不另開獨立視窗。</summary>
+    private void OpenExternalLabelingWorkspace(string? nodeId, bool importMode)
+    {
+        if (_vm.Session.ActiveProject is null)
+        {
+            new NoticeDialog("外部標註工具", "請先開啟工程。", isError: true) { Owner = this }.ShowDialog();
+            return;
+        }
+
+        if (importMode && !GuardFactoryAnnotation("從外部標註工具匯入"))
+            return;
+
+        var view = new ExternalLabelingWorkspaceView(_vm.Session, _vm.FactoryMode, nodeId, importMode);
+        view.RequestClose += () => CloseEmbeddedWorkspace();
+        CloseEmbeddedWorkspace();
+        ShowEmbeddedModuleWorkspace(importMode ? "\u0001external-labeling-import" : "\u0001external-labeling-export", () => view);
+    }
 
     /// <summary>
     /// 在流程列下方內嵌顯示模組工作區。<paramref name="openTraining"/> 為 true 時，
