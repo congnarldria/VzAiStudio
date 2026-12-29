@@ -35,7 +35,13 @@ public enum DetectionArchitecture
     Medium = 1,
 
     /// <summary>複雜：多尺度 FPN，強化小目標檢出。</summary>
-    Complex = 2
+    Complex = 2,
+
+    /// <summary>YOLO11n：官方 COCO 預訓練，LibTorch 載入 TorchScript 後微調。</summary>
+    Yolo11n = 3,
+
+    /// <summary>YOLO11s：官方 COCO 預訓練，LibTorch 載入 TorchScript 後微調。</summary>
+    Yolo11s = 4
 }
 
 /// <summary>影像標注狀態。</summary>

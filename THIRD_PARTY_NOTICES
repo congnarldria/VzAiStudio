@@ -15,6 +15,7 @@ VzAiStudio 本身以 AGPL-3.0 授權。下列第三方元件**沒有**以原始�
 | Microsoft.ML.OnnxRuntime 1.32.0（含 System.Numerics.Tensors 9.0.0） | MIT | 相容 | NuGet，SAM 智能標注的 ONNX 推論 |
 | Anomalib（僅參考演算法） | Apache-2.0 | 相容 | PatchCore 的 C++ 自行實作 |
 | torchvision（ResNet 結構；權重不在倉庫） | BSD-3-Clause | 相容 | PatchCore 骨幹 |
+| Ultralytics YOLO11 程式碼與官方權重（不在倉庫） | AGPL-3.0 | 相容（本倉庫亦為 AGPL-3.0） | 使用者自行下載後以一次性腳本轉成 TorchScript；產品執行時不呼叫 Python／ultralytics |
 | .NET 10 / WPF / Windows Desktop | MIT | 相容 | 執行與建置框架，未 vendored |
 | xunit 2.9.3 | Apache-2.0 | 相容 | 僅測試 |
 | xunit.runner.visualstudio 3.1.4 | Apache-2.0 | 相容 | 僅測試 |
@@ -209,5 +210,15 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 | ISAT（ISAT_with_segment_anything） | https://github.com/yatengLG/ISAT_with_segment_anything | GPL-3.0 |
 
 操作與格式說明見 `docs/EXTERNAL_LABELING.md`。
+
+## 14. Ultralytics YOLO11（權重不在本倉庫）
+
+- 用途：檢測節點可選 YOLO11n／YOLO11s；分割節點可選 YOLO11n-seg／YOLO11s-seg。推論與微調在 `VzAiStudio.Native` 以 LibTorch C++ 執行。
+- 倉庫狀態：**不含** `yolo11*.pt`、TorchScript 或 ultralytics 原始碼。
+- 授權：Ultralytics 程式碼與官方權重為 **AGPL-3.0**。本倉庫也是 AGPL-3.0。使用者下載、轉換與再散布時須遵守 AGPL-3.0。
+- 程式：<https://github.com/ultralytics/ultralytics>
+- 權重：<https://github.com/ultralytics/assets/releases/tag/v8.3.0>
+- 放置位置、SHA256 與轉檔指令見 [`docs/YOLO11.md`](docs/YOLO11.md)。
+- 轉檔腳本 `tools/convert_yolo_torchscript.py` 可在開發機安裝 ultralytics；產品執行期不得依賴 Python 或 ultralytics。
 
 若之後新增 NuGet 套件、改為內嵌第三方原始碼，或開始散布 LibTorch／CUDA 二進位，請更新本檔。

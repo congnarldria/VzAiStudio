@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using VzAiStudio.App.Services;
+using VzAiStudio.Core.Detection;
 using VzAiStudio.Core.Flow;
 using VzAiStudio.Core.Models;
 using VzAiStudio.Core.Segmentation;
@@ -337,7 +338,18 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
     public int ArchitectureIndex
     {
         get => (int)_train.Architecture;
-        set { _train.Architecture = (SegmentationArchitecture)Math.Clamp(value, 0, 2); OnPropertyChanged(); NotifyModelUiChanged(); }
+        set { _train.Architecture = (SegmentationArchitecture)Math.Clamp(value, 0, 4); OnPropertyChanged(); OnPropertyChanged(nameof(YoloHint)); OnPropertyChanged(nameof(YoloHintVisible)); NotifyModelUiChanged(); }
+    }
+
+    public bool YoloHintVisible => YoloArchitectureHelper.IsYoloSeg(_train.Architecture);
+    public string YoloHint
+    {
+        get
+        {
+            if (!YoloArchitectureHelper.IsYoloSeg(_train.Architecture))
+                return "";
+            return YoloWeightCatalog.Probe(_train.Architecture).Message;
+        }
     }
 
     public int BackboneIndex
@@ -562,7 +574,14 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
     public ObservableCollection<string> PostRegionRows { get; } = new();
     public ICommand? RefreshPostResultCommand { get; private set; }
 
-    public IReadOnlyList<string> ArchitectureNames { get; } = ["小缺陷模型（SmallDefect）", "綜合模型（Comprehensive）", "對比模型（Contrast，需雙圖）"];
+    public IReadOnlyList<string> ArchitectureNames { get; } =
+    [
+        "小缺陷模型（SmallDefect）",
+        "綜合模型（Comprehensive）",
+        "對比模型（Contrast，需雙圖）",
+        "YOLO11n-seg（官方預訓練，LibTorch 微調）",
+        "YOLO11s-seg（官方預訓練，LibTorch 微調）"
+    ];
     public IReadOnlyList<string> BackboneNames { get; } = ["標準 UNet（預設）", "可重參數化 RepVGG（推論單卷積融合）", "輕量窄版 RepVGG（0.5×，產線極速）"];
     public IReadOnlyList<string> LrScheduleModeNames { get; } = ["餘弦退火（Cosine Annealing）", "固定學習率（Constant）"];
     public IReadOnlyList<string> InferModeNames { get; } = ["快速啟動", "極速推理（高精度）", "極速推理"];
@@ -614,7 +633,7 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
         RecommendCommand = new RelayCommand(Recommend);
         ClearRecommendCommand = new RelayCommand(ClearRecommend);
         EstimateSpeedCommand = new RelayCommand(() => _ = EstimateSpeedAsync(), () => !_busy);
-        StartTrainCommand = new RelayCommand(() => _ = StartTrainAsync(), () => !_busy);
+        StartTrainCommand = new RelayCommand(() => _ = StartTrainAsync(), CanStartTrain);
         StopTrainCommand = new RelayCommand(() => { _stopRequested = true; VzAiStudio.App.Services.LongOperationHub.Shared.RequestStop(); }, () => _busy);
         InferCommand = new RelayCommand(() => _ = InferAsync(), () => !_busy);
         RecalcCommand = new RelayCommand(RecalcThresholds);
@@ -1447,8 +1466,20 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
                " 預設挑選 5%。只要模型發生變化，推薦集必須自動清空。目前推薦 " + _split.RecommendedImageIds.Count + " 張。";
     }
 
+    private bool CanStartTrain()
+    {
+        if (_busy)
+            return false;
+        if (!YoloArchitectureHelper.IsYoloSeg(_train.Architecture))
+            return true;
+        return YoloWeightCatalog.Probe(_train.Architecture).Ready;
+    }
+
     private void NotifyModelUiChanged()
     {
+        OnPropertyChanged(nameof(YoloHint));
+        OnPropertyChanged(nameof(YoloHintVisible));
+        System.Windows.Input.CommandManager.InvalidateRequerySuggested();
         var project = _session.ActiveProject;
         if (project is null)
             return;

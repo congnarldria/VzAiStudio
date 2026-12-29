@@ -4,6 +4,7 @@
 #include "vz_conv_bn_fusion.h"
 #include "vz_reparam_conv.h"
 #include "vz_partial_load.h"
+#include "vz_yolo_torch.h"
 
 #include <torch/torch.h>
 
@@ -2109,6 +2110,9 @@ EngineResult train_segmentation(
         result.error = "訓練組態 JSON 無效：" + err;
         return result;
     }
+    if (is_yolo_seg_architecture(cfgj.get_string("architecture", "SmallDefect"))) {
+        return train_yolo_seg(config_json, samples_json, output_dir, stop_flag, progress, user);
+    }
     Json smpj = Json::parse(samples_json, err);
     if (!err.empty()) {
         result.code = 1;
@@ -2860,6 +2864,9 @@ EngineResult infer_segmentation_batch(
         result.error = "推理組態 JSON 無效：" + err;
         return result;
     }
+    if (is_yolo_seg_architecture(cfgj.get_string("architecture", "SmallDefect"))) {
+        return infer_yolo_seg_batch(config_json, images, batch_count, width, height, channels, out_probs, out_probs_len);
+    }
     InferConfig cfg = parse_infer(cfgj);
     if (batch_count <= 0 || width <= 0 || height <= 0 || (channels != 1 && channels != 3) || !images) {
         result.code = 1;
@@ -3237,6 +3244,9 @@ EngineResult benchmark_segmentation_speed(const std::string& config_json) {
         }
 
         const std::string arch = js.get_string("architecture", "SmallDefect");
+        if (is_yolo_seg_architecture(arch)) {
+            return benchmark_yolo_speed(config_json);
+        }
         const std::string backbone = normalize_backbone(js.get_string("backbone", "unet"));
         const std::string channel_mode = js.get_string("channelMode", "Color");
         const int input_w = js.get_int("inputWidth", 256);

@@ -2,6 +2,7 @@
 #include "vz_seg_engine.h"
 #include "vz_torch_runtime.h"
 #include "vz_conv_bn_fusion.h"
+#include "vz_yolo_torch.h"
 
 #include <torch/torch.h>
 
@@ -745,6 +746,9 @@ EngineResult train_detection(
     std::string err;
     Json cfgj = Json::parse(config_json, err);
     if (!err.empty()) { result.code = 1; result.error = "檢測訓練組態 JSON 無效：" + err; return result; }
+    if (is_yolo_architecture(cfgj.get_string("architecture", "Simple"))) {
+        return train_yolo_detect(config_json, samples_json, output_dir, stop_flag, progress, user);
+    }
     Json smpj = Json::parse(samples_json, err);
     if (!err.empty()) { result.code = 1; result.error = "檢測樣本清單 JSON 無效：" + err; return result; }
     TrainConfig cfg = parse_train(cfgj);
@@ -984,6 +988,9 @@ EngineResult infer_detection(
     std::string err;
     Json cfgj = Json::parse(config_json, err);
     if (!err.empty()) { result.code = 1; result.error = "檢測推理組態 JSON 無效：" + err; return result; }
+    if (is_yolo_architecture(cfgj.get_string("architecture", "Simple"))) {
+        return infer_yolo_detect(config_json, image, width, height, channels);
+    }
     InferConfig cfg;
     cfg.weights = cfgj.get_string("weights");
     cfg.architecture = cfgj.get_string("architecture", "Simple");
@@ -1097,6 +1104,9 @@ EngineResult run_detection_self_test(const std::string& work_dir_or_json) {
             if (!perr.empty()) { result.code = 1; result.error = "檢測自我測試 JSON 無效：" + perr; return result; }
             work_dir = js.get_string("workDir");
             device_mode = js.get_string("device", "auto");
+            if (js.get_bool("yolo", false) || is_yolo_architecture(js.get_string("architecture"))) {
+                return run_yolo_self_test(work_dir_or_json);
+            }
         }
         if (work_dir.empty()) { result.code = 1; result.error = "檢測自我測試工作目錄不可為空。"; return result; }
         auto choice = resolve_device(device_mode, device_mode != "cpu", false, 0);
@@ -1202,6 +1212,9 @@ EngineResult benchmark_detection_speed(const std::string& config_json) {
         }
 
         const std::string arch = js.get_string("architecture", "Simple");
+        if (is_yolo_architecture(arch)) {
+            return benchmark_yolo_speed(config_json);
+        }
         const std::string raw_preset = js.has("speedPreset")
             ? js.get_string("speedPreset", "balanced")
             : js.get_string("preset", "balanced");

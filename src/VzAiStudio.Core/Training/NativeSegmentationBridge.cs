@@ -356,6 +356,36 @@ public sealed class NativeSegmentationBridge
     public NativeCallResult RunDetectionSelfTest(string workDir, string deviceMode = "auto") =>
         RunNamedSelfTest(Native.vz_run_detection_self_test, workDir, deviceMode, "檢測自我測試");
 
+    /// <summary>YOLO11 梯度、合成收斂、1／3 通道推論與 CPU 計時。缺 TorchScript 時誠實失敗。</summary>
+    public NativeCallResult RunYoloSelfTest(string workDir, string deviceMode = "cpu") =>
+        RunYoloSelfTest(workDir, deviceMode, bnEvalOnly: false);
+
+    /// <summary>訓練數步後檢查 BatchNorm：batch 1／2 logits 差與 running_mean 是否被改寫。</summary>
+    public NativeCallResult RunYoloBnEvalTest(string workDir, string deviceMode = "cpu") =>
+        RunYoloSelfTest(workDir, deviceMode, bnEvalOnly: true);
+
+    NativeCallResult RunYoloSelfTest(string workDir, string deviceMode, bool bnEvalOnly)
+    {
+        var ready = EnsureReadyForCompute();
+        if (!ready.Success)
+            return ready;
+        try
+        {
+            var payload = "{\"workDir\":\"" + workDir.Replace("\\", "\\\\").Replace("\"", "\\\"") +
+                          "\",\"device\":\"" + (deviceMode ?? "cpu") + "\",\"yolo\":true" +
+                          (bnEvalOnly ? ",\"bnEval\":true" : "") + "}";
+            int rc = Native.vz_run_detection_self_test(payload, out var ptr);
+            var json = PtrToStringAndFree(ptr);
+            if (rc != 0)
+                return new NativeCallResult { Success = false, Message = ReadLastError() ?? "YOLO 自我測試失敗。", Json = json ?? "" };
+            return new NativeCallResult { Success = true, Message = "YOLO 自我測試完成。", Json = json ?? "" };
+        }
+        catch (Exception ex)
+        {
+            return new NativeCallResult { Success = false, Message = "呼叫 YOLO 自我測試失敗：" + ex.Message };
+        }
+    }
+
     public NativeCallResult TrainClassification(
         string configJson,
         string samplesJson,
