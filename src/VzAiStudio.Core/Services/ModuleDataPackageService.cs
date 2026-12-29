@@ -19,6 +19,7 @@ public sealed class ModulePackageManifest
     public bool IncludeLabels { get; set; }
     public bool IncludeRendered { get; set; }
     public List<ModulePackageImageEntry> Images { get; set; } = new();
+    public List<VzAiStudio.Runtime.VzTrainingDataSource>? ExternalSources { get; set; }
 
     /// <summary>渲染圖格式（目前固定為 PNG，標準無損格式）。</summary>
     public string RenderedFormat { get; set; } = "";
@@ -35,6 +36,8 @@ public sealed class ModulePackageImageEntry
     public string ImageId { get; set; } = "";
     public string FileName { get; set; } = "";
     public List<string> TagIds { get; set; } = new();
+    /// <summary>公開資料來源；自家影像不寫入。</summary>
+    public string? ExternalSourceId { get; set; }
 }
 
 public sealed class ModulePackageExportOptions
@@ -75,13 +78,21 @@ public sealed class ModuleDataPackageService
             IncludeRendered = options.IncludeRendered
         };
 
+        var registry = ExternalData.ExternalDataRegistry.Load(project.RootPath);
         foreach (var image in project.Catalog.Images)
         {
+            var ext = registry.SourceOf(image);
+            if (ext is not null)
+            {
+                manifest.ExternalSources ??= [];
+                if (!manifest.ExternalSources.Any(s => s.SourceId == ext.SourceId)) manifest.ExternalSources.Add(ext.Clone());
+            }
             manifest.Images.Add(new ModulePackageImageEntry
             {
                 ImageId = image.Id,
                 FileName = image.FileName,
-                TagIds = image.TagIds.ToList()
+                TagIds = image.TagIds.ToList(),
+                ExternalSourceId = ext?.SourceId
             });
 
             if (options.IncludeImages)
@@ -169,6 +180,7 @@ public sealed class ModuleDataPackageService
                 .Select(e => Path.Combine(imageDir, e.FileName))
                 .Where(File.Exists)
                 .ToList();
+            CarryOverSources(project, manifest, selected, imageDir);
             var result = imports.ImportFiles(project, files, ImportConflictPolicy.Rename);
             imported += result.ImportedCount;
         }
@@ -186,6 +198,24 @@ public sealed class ModuleDataPackageService
         }
 
         return imported;
+    }
+
+    // 資料包裡的公開影像要連同來源與授權一起帶入，不能在新工程變成自家影像。
+    private static void CarryOverSources(OpenProjectState project, ModulePackageManifest manifest, List<ModulePackageImageEntry> selected, string imageDir)
+    {
+        var tagged = selected.Where(e => !string.IsNullOrEmpty(e.ExternalSourceId) && File.Exists(Path.Combine(imageDir, e.FileName))).ToList();
+        if (tagged.Count == 0) return;
+        var registry = ExternalData.ExternalDataRegistry.Load(project.RootPath);
+        var sources = new List<VzAiStudio.Runtime.VzTrainingDataSource>();
+        foreach (var id in tagged.Select(e => e.ExternalSourceId!).Distinct())
+        {
+            var s = manifest.ExternalSources?.FirstOrDefault(x => x.SourceId == id)
+                ?? new VzAiStudio.Runtime.VzTrainingDataSource { SourceId = id, Name = id, Kind = "Public" };
+            sources.Add(registry.Register(s));
+        }
+        ExternalData.DataLicense.RequireEvaluationMode(sources, registry.EvaluationMode, "匯入資料包");
+        foreach (var e in tagged) registry.ImageHashes[FileHash.ComputeSha256(Path.Combine(imageDir, e.FileName))] = e.ExternalSourceId!;
+        registry.Save(project.RootPath);
     }
 
     public static bool MatchesAndTags(IReadOnlyList<string> imageTags, IReadOnlyList<string> required)

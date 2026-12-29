@@ -56,6 +56,8 @@ public static class SegmentationBackboneHelper
 /// <summary>分割訓練參數。</summary>
 public sealed class SegmentationTrainConfig
 {
+    /// <summary>混入公開樣本的設定；null 時沿用工程 external-data.json 的節點設定。</summary>
+    public VzAiStudio.Core.ExternalData.ExternalMixSettings? ExternalMix { get; set; }
     public ChannelMode ChannelMode { get; set; } = ChannelMode.Color;
     public int Epochs { get; set; } = 20;
     public int BatchSize { get; set; } = 2;
@@ -456,6 +458,8 @@ public sealed class TrainingCurveDocument
 /// <summary>模型中繼資料。</summary>
 public sealed class ModelMetaDocument
 {
+    /// <summary>訓練資料來源與授權等級。</summary>
+    public VzAiStudio.Runtime.VzTrainingProvenance? TrainingData { get; set; }
     public string Format { get; set; } = "vzmodel";
     public int FormatVersion { get; set; } = 1;
     public string NodeId { get; set; } = "";
@@ -574,6 +578,9 @@ public sealed class ModelMetaDocument
     /// <summary>餘弦退火最低學習率比例（預設 0.05）。</summary>
     public double MinLrRatio { get; set; } = 0.05;
 
+    /// <summary>部分載入時未載入或已轉換的層，繁中說明。</summary>
+    public string? PartialLoadNote { get; set; }
+
     /// <summary>P0-3：取出切片設定（已夾限）。</summary>
     public VzAiStudio.Core.Segmentation.SegmentationTileSettings GetTileSettings()
     {
@@ -665,6 +672,8 @@ public sealed class ConfusionMatrixResult
 /// <summary>完整評估報告。</summary>
 public sealed class EvaluationReport
 {
+    /// <summary>自家資料與各公開來源分開計算的評估；沒有公開資料時為 null。</summary>
+    public List<VzAiStudio.Core.ExternalData.SourceEvaluationGroup>? BySource { get; set; }
     public string Format { get; set; } = "vzeval";
     public int FormatVersion { get; set; } = 1;
     public string NodeId { get; set; } = "";

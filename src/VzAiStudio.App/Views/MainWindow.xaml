@@ -161,6 +161,7 @@
                 <MenuItem Header="Labelme／LabelImg 標注匯入" Command="{Binding ThirdPartyImportCommand}" />
                 <MenuItem Header="Labelme 標注匯出" Command="{Binding LabelmeExportCommand}" />
                 <MenuItem Header="批量標註匯入／匯出（Mask PNG／YOLO／COCO）" Command="{Binding AnnotationInterchangeCommand}" />
+                <MenuItem Header="公開資料集匯入／預訓練與授權" Click="OnOpenExternalData" />
             </MenuItem>
 
             <MenuItem Header="訓練推理(_R)">
@@ -907,6 +908,9 @@
                         Grid.Row="2"
                         Panel.ZIndex="50"
                         Visibility="Collapsed" />
+        <Border x:Name="EvaluationOnlyBanner" Grid.Row="2" Panel.ZIndex="51" VerticalAlignment="Top" Height="24" Background="#8E2A22" Padding="10,0" Visibility="Collapsed" Cursor="Hand" MouseLeftButtonUp="OnOpenExternalData" ToolTip="點一下開啟公開資料與授權頁">
+            <TextBlock x:Name="EvaluationOnlyBannerText" Foreground="White" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+        </Border>
 
         <!-- ==================== 5. 歡迎首頁（沒有開啟工程，或從工作區按「首頁」時顯示） ==================== -->
         <views:WelcomeHomeView x:Name="WelcomeHome"

@@ -305,6 +305,7 @@ public partial class MainWindow : Window
         FlowCanvas.NodeSelected += OnFlowNodeSelected;
         FlowCanvas.NodeLeftClicked += OnFlowNodeLeftClicked;
         FlowCanvas.FillImageScopeMenu += FillImageScopeMenu;
+        VzAiStudio.App.Services.LongOperationHub.Shared.OperationFinished += QueueLicenseBanner;
         FlowCanvas.RequestSetRole += (id, role) =>
         {
             _vm.SetFlowNodeRole(id, role);
@@ -1475,6 +1476,7 @@ public partial class MainWindow : Window
     /// </summary>
     private void ShowEmbeddedModuleWorkspace(string nodeId, Func<System.Windows.Controls.UserControl> factory, bool openTraining = false)
     {
+        QueueLicenseBanner();
         if (_embeddedModule is not null && string.Equals(_embeddedModuleNodeId, nodeId, StringComparison.OrdinalIgnoreCase)
             && SegmentationWorkspaceHost.Visibility == Visibility.Visible)
         {
@@ -1605,6 +1607,8 @@ public partial class MainWindow : Window
 
         var view = new SegmentationWorkspaceView(_vm.Session, nodeId);
         view.RequestClose += CloseEmbeddedWorkspace;
+        view.RequestOpenExternalData += () => OpenExternalData(nodeId);
+        QueueLicenseBanner();
         _embeddedSegmentation = view;
         _embeddedNodeId = nodeId;
         SegmentationWorkspaceHost.Content = view;
@@ -1666,6 +1670,7 @@ public partial class MainWindow : Window
 
     private void CloseEmbeddedWorkspace()
     {
+        (_embeddedModule as ExternalDataView)?.Abandon();
         var saver = EmbeddedModuleAutoSave;
         if (saver is not null)
         {
@@ -1715,6 +1720,7 @@ public partial class MainWindow : Window
         _embeddedViewConverter = null;
         _embeddedJudgment = null;
         _embeddedNodeId = null;
+        QueueLicenseBanner();
         SegmentationWorkspaceHost.Visibility = Visibility.Collapsed;
         SegmentationWorkspaceHost.Content = null;
 

@@ -2,6 +2,7 @@
 #include "vz_seg_engine.h"
 #include "vz_torch_runtime.h"
 #include "vz_conv_bn_fusion.h"
+#include "vz_partial_load.h"
 
 #include <torch/torch.h>
 
@@ -47,6 +48,11 @@ struct TrainConfig {
     int cpu_threads = 0;
     std::string weights_out;
     std::string optimizer_out;
+    double learning_rate = 1e-3;
+    bool partial_load = false;
+    std::string pretrained_channel_mode;
+    int pretrained_num_classes = 0;
+    std::string pretrained_architecture;
     bool flip_v = false, flip_h = false, rot90 = false, rot180 = false;
     bool crop_overflow = false, slight_rot = false, shift_v = false, shift_h = false, scale = false, distort = false;
     double light = 0, contrast = 0, noise = 0, sharpen = 0, color_filter = 0, light_grad = 0;
@@ -193,6 +199,63 @@ void load_module(ClsNet& model, const std::string& path, const torch::Device& de
     { std::ifstream in(utf8_to_path(path), std::ios::binary); if (!in) throw std::runtime_error("無法讀取模型檔：" + path); archive.load_from(in, device); }
     model->load(archive);
     model->to(device);
+}
+
+bool try_load_cls(ClsNet& model, const std::string& path, const torch::Device& device) {
+    try {
+        load_module(model, path, device);
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
+PartialLoadReport load_pretrained_cls(ClsNet& dest, const TrainConfig& cfg, const std::string& path, const torch::Device& device) {
+    PartialLoadReport report;
+    if (try_load_cls(dest, path, device)) {
+        report.full_load = true;
+        report.summary_zh = "母模型結構完全相符，已整份載入。";
+        return report;
+    }
+    if (!cfg.partial_load) {
+        throw std::runtime_error("無法整份載入分類預訓練權重，且未啟用部分載入：" + path);
+    }
+    const std::string src_arch = cfg.pretrained_architecture.empty() ? cfg.architecture : cfg.pretrained_architecture;
+    std::vector<int> channels;
+    auto ch_of = [](const std::string& mode) {
+        return (mode == "Gray" || mode == "Grayscale") ? 1 : 3;
+    };
+    if (!cfg.pretrained_channel_mode.empty()) channels.push_back(ch_of(cfg.pretrained_channel_mode));
+    channels.push_back(ch_of(cfg.channel_mode));
+    channels.push_back(1);
+    channels.push_back(3);
+    std::vector<int> class_try;
+    if (cfg.pretrained_num_classes >= 2) class_try.push_back(cfg.pretrained_num_classes);
+    class_try.push_back(cfg.num_classes);
+    for (int c = 2; c <= 32; ++c) class_try.push_back(c);
+
+    ClsNet src{nullptr};
+    bool loaded = false;
+    for (int in_ch : channels) {
+        for (int classes : class_try) {
+            try {
+                src = ClsNet(in_ch, classes, src_arch);
+            } catch (...) {
+                continue;
+            }
+            if (try_load_cls(src, path, device)) {
+                loaded = true;
+                break;
+            }
+        }
+        if (loaded) break;
+    }
+    if (!loaded) {
+        throw std::runtime_error("無法讀取分類母模型權重，部分載入失敗：" + path);
+    }
+    report = transfer_matching_state(dest, src);
+    dest->to(device);
+    return report;
 }
 
 void save_optimizer(torch::optim::Adam& optimizer, const std::string& path) {
@@ -431,6 +494,15 @@ TrainConfig parse_train(const Json& js) {
     c.cpu_threads = js.get_int("cpuThreads", 0);
     c.weights_out = js.get_string("weightsOut");
     c.optimizer_out = js.get_string("optimizerOut");
+    {
+        double raw_lr = js.get_number("learningRate", 1e-3);
+        if (!std::isfinite(raw_lr) || raw_lr <= 0.0) raw_lr = 1e-3;
+        c.learning_rate = std::clamp(raw_lr, 1e-6, 1.0);
+    }
+    c.partial_load = js.get_bool("partialLoad", false);
+    c.pretrained_channel_mode = js.get_string("pretrainedChannelMode");
+    c.pretrained_num_classes = js.get_int("pretrainedNumClasses", 0);
+    c.pretrained_architecture = js.get_string("pretrainedArchitecture");
     const Json& g = js.get("geometry");
     c.flip_v = g.get_bool("flipVertical");
     c.flip_h = g.get_bool("flipHorizontal");
@@ -522,11 +594,16 @@ EngineResult train_classification(
         std::string optim_out = cfg.optimizer_out.empty() ? path_to_utf8(utf8_to_path(output_dir) / "optim.vzcls.pt") : cfg.optimizer_out;
         int completed_before = 0;
         int start_epoch = 1;
+        PartialLoadReport partial_report;
         if (cfg.resume || cfg.train_mode == "Incremental") {
             if (!fs::exists(utf8_to_path(weights_out))) {
                 result.code = 1; result.error = "續訓／增量找不到既有分類權重：" + weights_out; return result;
             }
-            load_module(model, weights_out, choice.device);
+            if (cfg.resume) {
+                load_module(model, weights_out, choice.device);
+            } else {
+                partial_report = load_pretrained_cls(model, cfg, weights_out, choice.device);
+            }
             if (cfg.resume) {
                 if (!fs::exists(utf8_to_path(optim_out))) {
                     result.code = 1; result.error = "續訓找不到分類優化器狀態：" + optim_out; return result;
@@ -537,7 +614,7 @@ EngineResult train_classification(
         }
         model->to(choice.device);
         model->train();
-        torch::optim::Adam optimizer(model->parameters(), torch::optim::AdamOptions(1e-3));
+        torch::optim::Adam optimizer(model->parameters(), torch::optim::AdamOptions(cfg.learning_rate));
         if (cfg.resume && fs::exists(utf8_to_path(optim_out)))
             load_optimizer(optimizer, optim_out);
 
@@ -636,6 +713,7 @@ EngineResult train_classification(
             { std::ofstream rf(utf8_to_path(output_dir) / "resume-meta.json"); rf << resume.str(); }
             std::ostringstream meta;
             meta << "{\"format\":\"vzmodel\",\"architecture\":\"" << json_escape(cfg.architecture)
+                 << "\",\"channelMode\":\"" << json_escape(cfg.channel_mode)
                  << "\",\"numClasses\":" << cfg.num_classes << ",\"inputWidth\":" << cfg.input_w
                  << ",\"inputHeight\":" << cfg.input_h << ",\"weightsFile\":\"model.vzcls.pt\"}";
             { std::ofstream mf(utf8_to_path(output_dir) / "model-meta.json"); mf << meta.str(); }
@@ -648,7 +726,10 @@ EngineResult train_classification(
            << ",\"seed\":" << seed << ",\"lastLoss\":" << last_loss << ",\"lastAccuracy\":" << last_acc
            << ",\"numClasses\":" << cfg.num_classes << ",\"inputWidth\":" << cfg.input_w << ",\"inputHeight\":" << cfg.input_h
            << ",\"totalMs\":" << total_ms << ",\"device\":\"" << json_escape(device_name(choice.device))
-           << "\",\"fp16\":false,\"curves\":" << curve.str() << "}";
+           << "\",\"fp16\":false,";
+        if (!partial_report.summary_zh.empty())
+            os << partial_load_json_fields(partial_report) << ",";
+        os << "\"curves\":" << curve.str() << "}";
         result.json = os.str();
         result.code = 0;
         return result;

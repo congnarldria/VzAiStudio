@@ -26,6 +26,7 @@ public partial class SegmentationWorkspaceView : UserControl
 
     /// <summary>使用者按下「← 返回主流程」時觸發，由宿主（主視窗或薄外殼視窗）決定如何關閉。</summary>
     public event Action? RequestClose;
+    public event Action? RequestOpenExternalData;
 
     public SegmentationViewModel ViewModel => _vm;
     public SegmentationTrainingViewModel TrainingViewModel => EnsureTrainingViewModel();
@@ -511,6 +512,7 @@ public partial class SegmentationWorkspaceView : UserControl
         InferenceParamsTab.DataContext = _trainingVm;
         // 「訓練」「推理」大按鈕與模型訓練助手面板也綁定同一個訓練 ViewModel。
         TrainingStepHeader.DataContext = _trainingVm;
+        _trainingVm.RequestOpenExternalData += () => RequestOpenExternalData?.Invoke();
         _trainingVm.RequestNotice += (title, message) =>
         {
             new NoticeDialog(title, message, isError: false) { Owner = OwnerWindow() }.ShowDialog();

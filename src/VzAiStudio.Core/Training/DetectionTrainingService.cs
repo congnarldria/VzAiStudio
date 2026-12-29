@@ -103,6 +103,16 @@ public sealed class DetectionTrainingService
         DetectionTrainConfig config,
         IReadOnlyList<DetectionTrainSample> samples,
         Func<bool>? shouldStop = null,
+        Action<int, int, double, double, double>? progress = null) =>
+        config is null ? TrainCore(project, nodeId, config!, samples!, shouldStop, progress) : ExternalData.TrainingProvenanceStore.Guard(project, () => NodeDir(project.RootPath, nodeId), config.TrainMode, config.PretrainedModelPath,
+            (samples ?? []).Select(s => s.ImageId), () => TrainCore(project, nodeId, config!, samples!, shouldStop, progress));
+
+    private NativeCallResult TrainCore(
+        OpenProjectState project,
+        string nodeId,
+        DetectionTrainConfig config,
+        IReadOnlyList<DetectionTrainSample> samples,
+        Func<bool>? shouldStop = null,
         Action<int, int, double, double, double>? progress = null)
     {
         config.Clamp();
@@ -136,9 +146,9 @@ public sealed class DetectionTrainingService
         {
             var sampleJson = WriteSamples(work, samples);
             var first = samples[0];
-            var size = ResolveInput(config, first.Width, first.Height);
+            var size = ResolveInput(config!, first.Width, first.Height);
             int numClasses = Math.Max(1, samples.SelectMany(s => s.Boxes).Select(b => (int)b.ClassId).DefaultIfEmpty(1).Max());
-            var json = BuildTrainJson(config, numClasses, size.w, size.h, dir, device, pretrained.UsedPretrained);
+            var json = BuildTrainJson(config!, numClasses, size.w, size.h, dir, device, pretrained.UsedPretrained);
             var result = _native.TrainDetection(json, sampleJson, dir, shouldStop, progress);
             if (!result.Success || !NativeSegmentationBridge.DidSaveCheckpoint(result.Json))
                 return result;

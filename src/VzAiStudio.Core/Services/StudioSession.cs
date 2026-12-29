@@ -103,6 +103,10 @@ public sealed class StudioSession
         _logs = new StudioLogService(userSettingsDirectory);
         UserSettingsDirectory = userSettingsDirectory;
         _hardware.Load(null);
+        var pref = _preferences.LoadPreferences();
+        if (pref.AllowUnrecordedWeightsForReleaseExport)
+            _logs.Write("警告", "偏好設定已允許未記錄授權的外部權重用於正式匯出。" +
+                (pref.AllowUnrecordedWeightsEnabledUtc is { } t ? " 開啟時間：" + t.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") : ""));
         _logs.Write("資訊", "VzAiStudio 工作階段已啟動。");
     }
 

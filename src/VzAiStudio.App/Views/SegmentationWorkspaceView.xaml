@@ -1108,13 +1108,18 @@
 
                             <Border Background="{StaticResource BgPanelBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="4" Padding="6" Margin="0,0,0,6">
                                 <StackPanel>
-                                    <TextBlock Text="預訓練權重微調（.vzmodel／.pt）" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                    <TextBlock Text="從既有模型初始化（母模型微調）" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                    <TextBlock Text="可選自家牙傷／鏽水等 .vzseg.pt 當起點，再用新料號資料微調。通道數或類別數不同時，對得上的層會載入，對不上的層重新初始化。" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,4" />
                                     <DockPanel Margin="0,0,0,4">
                                         <Button DockPanel.Dock="Right" Content="清空" Style="{StaticResource SubtleButtonStyle}" Command="{Binding ClearPretrainedModelCommand}" Padding="6,2" Margin="4,0,0,0" />
                                         <Button DockPanel.Dock="Right" Content="瀏覽" Style="{StaticResource SubtleButtonStyle}" Command="{Binding BrowsePretrainedModelCommand}" Padding="6,2" Margin="4,0,0,0" />
                                         <TextBox Text="{Binding PretrainedModelPath, UpdateSourceTrigger=PropertyChanged}" />
                                     </DockPanel>
                                     <TextBlock Text="{Binding EffectiveLearningRateText, Mode=OneWay}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11" TextWrapping="Wrap" />
+                                    <Button x:Name="OpenExternalDataButton" Content="公開資料／預訓練／授權…" Style="{StaticResource SubtleButtonStyle}" Command="{Binding OpenExternalDataCommand}" Margin="0,6,0,0" Padding="6,3"
+                                            ToolTip="匯入 YOLO-seg／COCO 公開資料、設定混入比例、把目前模型存成預訓練模型、切換評估／實驗模式。" />
+                                    <TextBlock Text="【僅評估】此模型不得商用" Foreground="#FF6B5E" FontWeight="Bold" Margin="0,4,0,0" Visibility="{Binding IsEvaluationOnly, Converter={StaticResource BoolToVis}}" />
+                                    <TextBlock Text="{Binding ProvenanceText, Mode=OneWay}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" Visibility="{Binding HasProvenanceText, Converter={StaticResource BoolToVis}}" />
                                 </StackPanel>
                             </Border>
 

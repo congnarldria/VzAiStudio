@@ -132,6 +132,9 @@ namespace VzAiStudio.Runtime
         /// <summary>整條流程的摘要資訊（格式版本 2）。</summary>
         public Pipeline.VzFlowSpec? Flow { get; set; }
 
+        /// <summary>訓練資料來源與授權；舊封裝沒有此欄位。</summary>
+        public VzTrainingProvenance? TrainingData { get; set; }
+
         /// <summary>是否為整條流程封裝。</summary>
         [JsonIgnore]
         public bool IsFlowPackage => FormatVersion >= FlowFormatVersion;
@@ -151,7 +154,8 @@ namespace VzAiStudio.Runtime
             TrainInputWidth = TrainInputWidth,
             TrainInputHeight = TrainInputHeight,
             Stages = Stages.Select(s => s.Clone()).ToList(),
-            Flow = Flow?.Clone()
+            TrainingData = TrainingData?.Clone(),
+                Flow = Flow?.Clone()
         };
     }
 

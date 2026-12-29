@@ -43,4 +43,6 @@ public sealed class ProjectImageRecord
 
     /// <summary>選填備註，可供關鍵字篩選。</summary>
     public string Notes { get; set; } = "";
+    /// <summary>公開資料來源標記；自家影像為 null。</summary>
+    public VzAiStudio.Core.ExternalData.ExternalImageTag? ExternalSource { get; set; }
 }

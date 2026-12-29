@@ -25,11 +25,19 @@ internal static class FlowExportRunner
             if (hub.IsRunning) { Notice(owner, "已有長時間作業執行中，請等待完成或先按「停止」。"); return; }
             var plan = await Task.Run(() => VzFlowModelExporter.Inspect(project));
             if (!plan.CanExport) { Notice(owner, plan.Describe(), true); return; }
-            string confirm = plan.ConfirmationText;
+            var prov = plan.TrainingData;
+        bool evalOnly = plan.BlocksReleaseExport;
+        if (evalOnly)
+        {
+            if (new ConfirmDialog("已阻擋正式匯出", VzAiStudio.Core.ExternalData.TrainingProvenanceStore.BlockMessage(prov!) + "\n\n按「確定」改走評估用匯出。") { Owner = owner }.ShowDialog() != true) return;
+            if (new ConfirmDialog("【嚴重警告】評估用匯出", VzAiStudio.Core.ExternalData.TrainingProvenanceStore.EvaluationWarning(prov!) + "\n\n確定了解並繼續？", "僅評估") { Owner = owner }.ShowDialog() != true) return;
+        }
+        string confirm = plan.ConfirmationText;
             if (confirm.Length > 0 && new ConfirmDialog(plan.HasMultipleEndpoints ? "流程有多個末端" : "匯出前提醒", confirm + "\n\n仍要匯出整條流程嗎？") { Owner = owner }.ShowDialog() != true)
                 return;
             string safe = string.Concat(project.Document.Name.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
-            var dlg = new SaveFileDialog { Title = "匯出整條流程 .vzmodel", Filter = "VzAiStudio 產線模型 (*.vzmodel)|*.vzmodel", FileName = (safe.Length == 0 ? "flow" : safe) + ".vzmodel" };
+            var dlg = new SaveFileDialog { Title = evalOnly ? "評估用匯出（僅評估，禁止商用）" : "匯出整條流程 .vzmodel", Filter = "VzAiStudio 產線模型 (*.vzmodel)|*.vzmodel", FileName = (safe.Length == 0 ? "flow" : safe) + ".vzmodel" };
+        if (evalOnly) dlg.FileName = VzAiStudio.Core.ExternalData.DataLicense.MarkFileName(dlg.FileName);
             if (dlg.ShowDialog(owner) != true) return;
 
             Window? finalOwner = owner;
@@ -44,8 +52,8 @@ internal static class FlowExportRunner
             try
             {
                 done = await Task.Run(() => VzFlowModelExporter.Export(project, dest,
-                    (msg, n, total) => hub.Report(msg, n, total, $"{n}/{total}", force: true), token));
-                status = "已匯出整條流程：" + dest;
+                    (msg, n, total) => hub.Report(msg, n, total, $"{n}/{total}", force: true), token, evalOnly));
+                status = (done.EvaluationOnly ? "【僅評估，禁止商用】已匯出：" : "已匯出整條流程：") + done.OutputPath;
                 session.Logs.Info(status);
             }
             catch (OperationCanceledException) { outcome = "已停止"; status = "模型匯出已停止，未寫入檔案。"; }

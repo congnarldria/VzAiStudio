@@ -138,6 +138,7 @@ public sealed class VersionService
                 TagIds = image.TagIds?.ToList() ?? [],
                 JudgmentStatus = image.JudgmentStatus,
                 Notes = image.Notes ?? "",
+                ExternalSource = image.ExternalSource,
                 ImportedUtc = image.ImportedUtc
             });
         }
@@ -278,7 +279,8 @@ public sealed class VersionService
                 Height = image.Height,
                 TagIds = image.TagIds?.ToList() ?? [],
                 JudgmentStatus = image.JudgmentStatus,
-                Notes = image.Notes ?? ""
+                Notes = image.Notes ?? "",
+                ExternalSource = image.ExternalSource
             });
         }
 

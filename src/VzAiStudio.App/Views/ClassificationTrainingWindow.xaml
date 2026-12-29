@@ -84,7 +84,8 @@
                             <Label Content="續訓加輪次（0＝沿用訓練次數）" /><TextBox Text="{Binding ExtraEpochs}" />
                             <Border Background="{StaticResource BgPanelBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="4" Padding="8" Margin="0,8,0,8">
                                 <StackPanel>
-                                    <TextBlock Text="預訓練權重微調（載入既有 .vzmodel／.pt）" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                    <TextBlock Text="從既有模型初始化（母模型微調）" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                    <TextBlock Text="通道數或類別數不同時，對得上的層會載入，對不上的層重新初始化，並寫入 studio.log。" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,4" />
                                     <DockPanel Margin="0,0,0,4">
                                         <Button DockPanel.Dock="Right" Content="清空" Style="{StaticResource SubtleButtonStyle}" Command="{Binding ClearPretrainedModelCommand}" Padding="8,2" Margin="4,0,0,0" />
                                         <Button DockPanel.Dock="Right" Content="瀏覽..." Style="{StaticResource SubtleButtonStyle}" Command="{Binding BrowsePretrainedModelCommand}" Padding="8,2" Margin="4,0,0,0" />

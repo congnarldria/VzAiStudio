@@ -155,6 +155,7 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
         RecommendHint = BuildRecommendHint();
         InitializeModelVersionAndReplayState(project);
         LoadSavedUiParameters(project.RootPath);
+        RefreshProvenance();
         PropertyChanged += (_, _) => ParametersDirty = true;
     }
 
@@ -559,14 +560,14 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
     {
         var dlg = new Microsoft.Win32.OpenFileDialog
         {
-            Title = "選擇既有已訓練模型或權重作為微調起跑權重",
+            Title = "選擇既有模型作為微調起點（.vzseg.pt／.vzmodel）",
             Filter = "預訓練模型 (*.vzmodel;*.pt)|*.vzmodel;*.pt|封裝產線模型 (*.vzmodel)|*.vzmodel|LibTorch 權重檔 (*.pt)|*.pt|所有檔案 (*.*)|*.*",
             CheckFileExists = true
         };
         if (dlg.ShowDialog() == true)
         {
             PretrainedModelPath = dlg.FileName;
-            StatusText = $"已選取微調起跑權重：{Path.GetFileName(dlg.FileName)}（實際起跑學習率 {_train.GetEffectiveLearningRate():0.######}）。";
+            StatusText = $"已選取微調起跑權重：{Path.GetFileName(dlg.FileName)}（實際起跑學習率 {_train.GetEffectiveLearningRate():0.######}）。" + AdoptPretrained(dlg.FileName);
         }
     }
 
@@ -641,7 +642,7 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
         _split.ModelFingerprint = DatasetSplitService.BuildFingerprint(meta);
         _session.Training.SaveSplit(project.RootPath, _split);
         RefreshSplitSummary();
-        StatusText = "已保存資料劃分。";
+        StatusText = "已保存資料劃分。" + SplitProvenanceHint(project);
     }
 
     private void Recommend()
@@ -797,6 +798,7 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
             LoadCurves();
             RecommendHint = BuildRecommendHint();
             RefreshModelVersions();
+            RefreshProvenance();
             if (stopped)
             {
                 bool saved = NativeSegmentationBridge.DidSaveCheckpoint(result.Json);
@@ -808,7 +810,7 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
             }
             else
             {
-                StatusText = "訓練完成，已寫入真實曲線、權重與模型版本快照。";
+                StatusText = "訓練完成，已寫入真實曲線、權重與模型版本快照。" + ProvenanceSuffix(project);
                 finalStatus = StatusText;
             }
         }
@@ -1097,6 +1099,7 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
                 var names = _labels.Palette.Classes.ToDictionary(c => c.Id, c => c.Name);
                 var timing = _session.Training.TryLoadEval(project.RootPath, _nodeId)?.Timing ?? new ModelTimingStats();
                 var report = SegmentationEvaluationEngine.Evaluate(_nodeId, samples, names, timing);
+                report.BySource = VzAiStudio.Core.ExternalData.SourceEvaluation.Evaluate(project, _nodeId, samples, names);
                 token.ThrowIfCancellationRequested();
                 hub.Report("正在計算詳細評估指標與閾值曲線…", total, Math.Max(1, total), $"影像 {total}/{total}", force: true);
                 var detailedSamples = BuildDetailedSamples(project, token, hub);
@@ -1112,7 +1115,7 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
                 $"訓練精確率 {_eval.Aggregate.TrainPrecision:P1}／召回率 {_eval.Aggregate.TrainRecall:P1}\n" +
                 $"測試精確率 {_eval.Aggregate.TestPrecision:P1}／召回率 {_eval.Aggregate.TestRecall:P1}\n" +
                 $"圖像正確 {_eval.Aggregate.ImageCorrect}（{_eval.Aggregate.ImageCorrectRatio:P1}）／錯誤 {_eval.Aggregate.ImageWrong}（{_eval.Aggregate.ImageWrongRatio:P1}）\n" +
-                $"區域漏檢 {_eval.Aggregate.RegionMiss}／過檢 {_eval.Aggregate.RegionOver}";
+                $"區域漏檢 {_eval.Aggregate.RegionMiss}／過檢 {_eval.Aggregate.RegionOver}" + (_eval.BySource is null ? "" : "\n依來源分開統計：\n" + VzAiStudio.Core.ExternalData.SourceEvaluation.Describe(_eval.BySource));
             ClassRows.Clear();
             foreach (var row in _eval.ClassOverview)
                 ClassRows.Add(row);
@@ -1298,7 +1301,7 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
                 Focus = canvas.Focus,
                 Ignore = canvas.Ignore
             };
-            list.Add(sample);            list.Add(sample);
+            list.Add(sample);
         }
 
         return list;

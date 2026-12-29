@@ -168,6 +168,9 @@ public sealed class VzModelManifest
     /// <summary>流程階段定義。</summary>
     public List<VzPipelineStageSpec> Stages { get; set; } = new();
 
+    /// <summary>訓練資料來源與授權；舊封裝沒有此欄位。</summary>
+    public VzAiStudio.Runtime.VzTrainingProvenance? TrainingData { get; set; }
+
     /// <summary>深層複製。</summary>
     public VzModelManifest Clone() => new()
     {
@@ -183,7 +186,8 @@ public sealed class VzModelManifest
         Normalization = Normalization.Clone(),
         TrainInputWidth = TrainInputWidth,
         TrainInputHeight = TrainInputHeight,
-        Stages = Stages.Select(CloneStage).ToList()
+        Stages = Stages.Select(CloneStage).ToList(),
+        TrainingData = TrainingData?.Clone()
     };
 
     private static VzPipelineStageSpec CloneStage(VzPipelineStageSpec s) => new()
@@ -355,6 +359,9 @@ public sealed class VzModelExportRequest
 
     /// <summary>權重檔：鍵為檔名，值為位元組。</summary>
     public Dictionary<string, byte[]> Weights { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>允許以評估用途匯出含受限資料的模型。預設 false，一律阻擋。</summary>
+    public bool AllowEvaluationOnly { get; set; }
 }
 
 /// <summary>單一階段耗時。</summary>

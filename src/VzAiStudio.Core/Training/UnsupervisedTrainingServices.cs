@@ -121,6 +121,17 @@ public sealed class UnsupervisedSegTrainingService
         IReadOnlyList<UnsupervisedTrainSample> samples,
         IReadOnlyCollection<string>? trainIds = null,
         Func<bool>? shouldStop = null,
+        Action<int, int, double, double, double>? progress = null) =>
+        config is null ? TrainCore(project, nodeId, config!, samples!, trainIds, shouldStop, progress) : ExternalData.TrainingProvenanceStore.Guard(project, () => NodeDir(project.RootPath, nodeId), config.TrainMode, config.PretrainedModelPath,
+            (trainIds is { Count: > 0 } ? (IEnumerable<string>)trainIds : (samples ?? []).Select(s => s.ImageId)), () => TrainCore(project, nodeId, config!, samples!, trainIds, shouldStop, progress));
+
+    private NativeCallResult TrainCore(
+        OpenProjectState project,
+        string nodeId,
+        UnsupervisedSegTrainConfig config,
+        IReadOnlyList<UnsupervisedTrainSample> samples,
+        IReadOnlyCollection<string>? trainIds = null,
+        Func<bool>? shouldStop = null,
         Action<int, int, double, double, double>? progress = null)
     {
         config.Clamp();
@@ -474,6 +485,17 @@ public sealed class UnsupervisedClsTrainingService
     }
 
     public NativeCallResult Train(
+        OpenProjectState project,
+        string nodeId,
+        UnsupervisedClsTrainConfig config,
+        IReadOnlyList<UnsupervisedTrainSample> samples,
+        IReadOnlyCollection<string>? trainIds = null,
+        Func<bool>? shouldStop = null,
+        Action<int, int, double, double, double>? progress = null) =>
+        config is null ? TrainCore(project, nodeId, config!, samples!, trainIds, shouldStop, progress) : ExternalData.TrainingProvenanceStore.Guard(project, () => NodeDir(project.RootPath, nodeId), config.TrainMode, config.PretrainedModelPath,
+            (trainIds is { Count: > 0 } ? (IEnumerable<string>)trainIds : (samples ?? []).Select(s => s.ImageId)), () => TrainCore(project, nodeId, config!, samples!, trainIds, shouldStop, progress));
+
+    private NativeCallResult TrainCore(
         OpenProjectState project,
         string nodeId,
         UnsupervisedClsTrainConfig config,
