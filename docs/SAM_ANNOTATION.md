@@ -47,8 +47,9 @@
 - CUDA 12.8 組建的 Windows 提供者會載入 `cudart64_12.dll`、`cublas64_12.dll`、`cublasLt64_12.dll`、`cufft64_11.dll`、`nvrtc64_120_0.dll` 與整組 cuDNN 9 DLL，以及驅動的 `nvcuda.dll`。官方說明 CUDA 12 套件需要 **CUDA 12.8 或更新的 12.x**；CUDA 12.4／12.6 缺少其匯入符號，CUDA 執行提供者無法載入。
 - 搜尋順序：`%LOCALAPPDATA%\VzAiStudio\runtime\sam-cuda`、程式目錄下的 `sam-cuda`、程式目錄、`CUDA_PATH\bin`、`PATH`、`VZ_LIBTORCH_DIR\lib`（未設定時若存在也會看 `D:\third_party\libtorch\lib`）。
 - **不能重用** LibTorch 2.9.1+cu126 附帶的 CUDA 12.6 DLL。版本讀到低於 12.8 時會拒絕啟用 CUDA，狀態列與 `studio.log` 寫明原因，並改走 CPU。
-- 同一個行程只能載入一份 `cudart64_12.dll`／`cublas64_12.dll`。SAM 的 CUDA 12.8 與 cuDNN 9 放在獨立子資料夾 `sam-cuda`，以完整路徑預載，並用 `AddDllDirectory` 把該資料夾與 `VZ_LIBTORCH_DIR\lib` 分開加入搜尋。不改系統 PATH，也不把 CUDA 12.8 DLL 複製進 LibTorch 的 `lib`。CUDA 12.x 執行期可向後相容，LibTorch cu126 在 SAM 已載入 12.8 之後仍使用自己的 `torch_cuda.dll`／`c10_cuda.dll`。
+- 同一個行程只能載入一份 `cudart64_12.dll`／`cublas64_12.dll`。SAM 的 CUDA 12.8 放在獨立子資料夾 `sam-cuda`，以完整路徑預載，並用 `AddDllDirectory` 把該資料夾與 `VZ_LIBTORCH_DIR\lib` 分開加入搜尋。不改系統 PATH，也不把 CUDA 12.8 DLL 複製進 LibTorch 的 `lib`。CUDA 12.x 執行期可向後相容，LibTorch cu126 在 SAM 已載入 12.8 之後仍使用自己的 `torch_cuda.dll`／`c10_cuda.dll`。
 - NVIDIA Windows redist 的 `cudart64_12.dll` 版本資源是 `6,14,11,12080`。前兩段 6.14 是舊檔案版本慣例，最後一段 12080 才是 CUDA 12.8.0。LibTorch cu126 的 cudart 是 `12060`。cuDNN 的 `9.8.0.87`／`9.10.2.21` 仍走一般 major.minor。
+- 同一個行程也只能有一套 cuDNN 9。LibTorch cu126 自帶 **cuDNN 9.10.2**。若行程已載入這套 cuDNN，SAM 的 ORT CUDA 提供者必須重用它，不可再載 `sam-cuda` 裡另一個 minor 的 `cudnn_engines_precompiled64_9.dll`（否則會以 `0x8007007F` 失敗並退回 CPU）。`-InstallSamGpuRuntime` 因此改下載 cuDNN **9.10.2**，與 LibTorch 對齊。不改 PATH，也不安裝完整 CUDA Toolkit。
 - 若之後改放 CUDA 12.8 或更新的 12.x 執行期（獨立安裝 Toolkit，或改用 cu128 且實際 DLL 版本 ≥ 12.8 的 LibTorch），且 cuDNN 仍是 9.x，就可以重用那些 DLL，不必再裝第二套。
 - 沒有 `nvcuda.dll`、沒有 CUDA／cuDNN DLL、或 CUDA 工作階段建立失敗時，自動回退 CPU。`onnxruntime.dll` 本身不依賴 CUDA DLL，純 CPU 電腦不得因此崩潰。
 - encoder 在條件足夠時走 CUDA；decoder 維持 CPU FP32。

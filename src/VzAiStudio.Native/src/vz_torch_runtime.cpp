@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <fstream>
+#include <string>
 #include <thread>
 
 #ifndef VZ_LIBTORCH_HAS_CUDA
@@ -33,6 +34,21 @@ std::string normalize_device_mode(std::string mode, bool prefer_cuda) {
 }
 
 #if VZ_LIBTORCH_HAS_CUDA && defined(_WIN32)
+static void preload_sam_cuda_runtime() {
+    char local[MAX_PATH] = {};
+    DWORD n = GetEnvironmentVariableA("LOCALAPPDATA", local, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) return;
+    std::string dir = std::string(local) + "\\VzAiStudio\\runtime\\sam-cuda";
+    const char* names[] = {
+        "cudart64_12.dll", "cublas64_12.dll", "cublasLt64_12.dll", "cufft64_11.dll", "nvrtc64_120_0.dll"
+    };
+    for (const char* name : names) {
+        std::string path = dir + "\\" + name;
+        if (GetFileAttributesA(path.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
+        LoadLibraryA(path.c_str());
+    }
+}
+
 static bool ensure_torch_cuda_loaded() {
     static bool attempted = false;
     static bool loaded = false;
@@ -44,6 +60,10 @@ static bool ensure_torch_cuda_loaded() {
     // 無顯卡電腦仍建議部署 CPU-only LibTorch，避免行程啟動時去解析 CUDA 相依 DLL。
     HMODULE nv = LoadLibraryA("nvcuda.dll");
     if (!nv) return false;
+    // 同一個行程只能有一份 cudart64_12.dll。若 sam-cuda 已放 CUDA 12.8，先以完整路徑預載，
+    // 之後 LibTorch 依檔名載入會重用 12.8；CUDA 12.x 向後相容，LibTorch cu126 仍可運作。
+    // 若讓 LibTorch 先載入 12.6，SAM 的 CUDA 12.8 提供者之後無法再換另一份 cudart。
+    preload_sam_cuda_runtime();
     HMODULE tc = LoadLibraryA("torch_cuda.dll");
     loaded = (tc != nullptr);
     return loaded;

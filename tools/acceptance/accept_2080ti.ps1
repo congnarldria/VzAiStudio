@@ -184,7 +184,9 @@ function Install-SamGpuRuntimeIfRequested {
     if (-not $InstallSamGpuRuntime) { return }
     Write-Log "步驟：安裝 SAM 用 CUDA 12.8 與 cuDNN 9 執行期（只放到 sam-cuda，不改 PATH，不安裝 Toolkit）"
     $cudaJsonUrl = "https://developer.download.nvidia.com/compute/cuda/redist/redistrib_12.8.1.json"
-    $cudnnJsonUrl = "https://developer.download.nvidia.com/compute/cudnn/redist/redistrib_9.8.0.json"
+    # 與 LibTorch 2.9.1+cu126 自帶的 cuDNN 9.10.2 對齊。同一個行程只能有一套 cuDNN，
+    # 若 sam-cuda 放 9.8、LibTorch 先載入 9.10，ORT 載入 cudnn_engines_precompiled64_9.dll 會 0x8007007F 並退回 CPU。
+    $cudnnJsonUrl = "https://developer.download.nvidia.com/compute/cudnn/redist/redistrib_9.10.2.json"
     $cudaBase = "https://developer.download.nvidia.com/compute/cuda/redist/"
     $cudnnBase = "https://developer.download.nvidia.com/compute/cudnn/redist/"
     $cudaJson = Get-RemoteJson $cudaJsonUrl

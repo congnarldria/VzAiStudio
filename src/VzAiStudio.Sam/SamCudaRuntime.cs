@@ -55,6 +55,29 @@ public sealed class SamCudaRuntimeProbe : ISamCudaProbe
         "cudnn_engines_runtime_compiled64_9.dll"
     ];
 
+    /// <summary>SAM 專用的 CUDA 12.8 執行期檔名。同一個行程只能有一份 cudart64_12.dll。</summary>
+    public static readonly string[] RequiredWindowsCudaFiles =
+    [
+        "cudart64_12.dll",
+        "cublas64_12.dll",
+        "cublasLt64_12.dll",
+        "cufft64_11.dll",
+        "nvrtc64_120_0.dll"
+    ];
+
+    /// <summary>cuDNN 9 檔名。同一個行程只能有一套 cuDNN，不可混用 9.8 與 9.10 的引擎 DLL。</summary>
+    public static readonly string[] RequiredWindowsCudnnFiles =
+    [
+        "cudnn64_9.dll",
+        "cudnn_ops64_9.dll",
+        "cudnn_cnn64_9.dll",
+        "cudnn_adv64_9.dll",
+        "cudnn_graph64_9.dll",
+        "cudnn_heuristic64_9.dll",
+        "cudnn_engines_precompiled64_9.dll",
+        "cudnn_engines_runtime_compiled64_9.dll"
+    ];
+
     public static readonly string[] RequiredLinuxFiles =
     [
         "libcudart.so.12",
@@ -129,12 +152,45 @@ public sealed class SamCudaRuntimeProbe : ISamCudaProbe
             if (OperatingSystem.IsWindows())
             {
                 // 不把 SAM 的 CUDA 目錄 prepend 到 PATH，避免 LibTorch 之後用檔名載到另一套 CUDA。
-                // 先以完整路徑載入 12.8／cuDNN 9，之後同行程依檔名載入會拿到已載入的那一份。
+                // 先以完整路徑載入 12.8。同一個行程只能有一份 cudart64_12.dll：
+                // 若 LibTorch 已先載入 CUDA 12.6，這裡再載 12.8 會拿到已載入的那一份，CUDA 提供者會失敗。
+                // 因此只要 sam-cuda 有 12.8，就盡早預載，讓後續 LibTorch 重用 12.8（CUDA 12.x 向後相容）。
                 TryAddDllDirectory(probe.Directory);
                 TryAddLibTorchDirectory();
-                foreach (var name in RequiredWindowsFiles)
+                foreach (var name in RequiredWindowsCudaFiles)
                 {
                     string path = Path.Combine(probe.Directory, name);
+                    if (!File.Exists(path))
+                        continue;
+                    try { NativeLibrary.Load(path); }
+                    catch (Exception ex)
+                    {
+                        error = $"無法載入 {name}：{ex.Message}";
+                        return false;
+                    }
+                }
+
+                // 同一個行程只能有一套 cuDNN。LibTorch cu126 自帶 9.10.2；
+                // 若行程已載入 cuDNN 9.x，ORT 必須重用那一套，不可再載 sam-cuda 裡另一個 minor 的引擎 DLL
+                //（否則 cudnn_engines_precompiled64_9.dll 會以 0x8007007F 失敗並退回 CPU）。
+                if (TryGetLoadedCudnn(out _, out int loadedMajor, out _) && loadedMajor == RequiredCudnnMajor)
+                {
+                    TryAddLoadedCudnnDirectory();
+                    return true;
+                }
+
+                foreach (var name in RequiredWindowsCudnnFiles)
+                {
+                    string path = Path.Combine(probe.Directory, name);
+                    if (!File.Exists(path))
+                    {
+                        // 目錄本身沒有 cuDNN 時，改找 LibTorch lib 裡已安裝的 9.x，仍不改 PATH。
+                        if (TryFindLibTorchCudnn(out string libDir))
+                        {
+                            path = Path.Combine(libDir, name);
+                            TryAddDllDirectory(libDir);
+                        }
+                    }
                     if (!File.Exists(path))
                         continue;
                     try { NativeLibrary.Load(path); }
@@ -165,20 +221,33 @@ public sealed class SamCudaRuntimeProbe : ISamCudaProbe
         var missing = required.Where(name => !File.Exists(Path.Combine(directory, name))).ToList();
         if (missing.Count > 0)
         {
-            return new SamCudaProbeResult
+            // CUDA 12.8 齊全、只缺 cuDNN 時，若行程或 LibTorch 已有 cuDNN 9.x，仍視為可用。
+            bool cudaPresent = OperatingSystem.IsWindows()
+                ? RequiredWindowsCudaFiles.All(name => File.Exists(Path.Combine(directory, name)))
+                : RequiredLinuxFiles.Where(n => !n.Contains("cudnn", StringComparison.OrdinalIgnoreCase))
+                    .All(name => File.Exists(Path.Combine(directory, name)));
+            bool cudnnAvailable = HasReusableCudnn9();
+            if (!(cudaPresent && cudnnAvailable && missing.All(IsCudnnFileName)))
             {
-                DriverPresent = true,
-                RuntimeReady = false,
-                Directory = directory,
-                SourceLabel = sourceLabel,
-                MissingFiles = missing,
-                Reason = $"{sourceLabel} 缺少 CUDA／cuDNN 檔案：{string.Join("、", missing.Take(4))}" +
-                         (missing.Count > 4 ? " 等" : "") + "。"
-            };
+                return new SamCudaProbeResult
+                {
+                    DriverPresent = true,
+                    RuntimeReady = false,
+                    Directory = directory,
+                    SourceLabel = sourceLabel,
+                    MissingFiles = missing,
+                    Reason = $"{sourceLabel} 缺少 CUDA／cuDNN 檔案：{string.Join("、", missing.Take(4))}" +
+                             (missing.Count > 4 ? " 等" : "") + "。"
+                };
+            }
         }
 
         string cudaFile = Path.Combine(directory, OperatingSystem.IsWindows() ? "cudart64_12.dll" : "libcudart.so.12");
         string cudnnFile = Path.Combine(directory, OperatingSystem.IsWindows() ? "cudnn64_9.dll" : "libcudnn.so.9");
+        if (!File.Exists(cudnnFile) && TryGetLoadedCudnn(out string loadedCudnn, out _, out _))
+            cudnnFile = loadedCudnn;
+        else if (!File.Exists(cudnnFile) && TryFindLibTorchCudnn(out string libDir))
+            cudnnFile = Path.Combine(libDir, OperatingSystem.IsWindows() ? "cudnn64_9.dll" : "libcudnn.so.9");
         bool cudaOk = TryReadVersion(cudaFile, out int cudaMajor, out int cudaMinor, out string cudaText);
         bool cudnnOk = TryReadVersion(cudnnFile, out int cudnnMajor, out int cudnnMinor, out string cudnnText);
 
@@ -390,6 +459,81 @@ public sealed class SamCudaRuntimeProbe : ISamCudaProbe
         return major > 0;
     }
 
+    internal static bool IsCudnnFileName(string name) =>
+        name.StartsWith("cudnn", StringComparison.OrdinalIgnoreCase) ||
+        name.StartsWith("libcudnn", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>行程是否已載入 cuDNN 9.x（通常來自 LibTorch）。沒有載入時回傳 false，不擲例外。</summary>
+    internal static bool TryGetLoadedCudnn(out string path, out int major, out int minor)
+    {
+        path = "";
+        major = 0;
+        minor = 0;
+        if (!OperatingSystem.IsWindows())
+            return false;
+        try
+        {
+            IntPtr handle = GetModuleHandle("cudnn64_9.dll");
+            if (handle == IntPtr.Zero)
+                return false;
+            var sb = new System.Text.StringBuilder(520);
+            uint n = GetModuleFileName(handle, sb, (uint)sb.Capacity);
+            if (n == 0)
+                return false;
+            path = sb.ToString();
+            if (TryReadVersion(path, out major, out minor, out _))
+                return major == RequiredCudnnMajor;
+            // 讀不到版本時，只要模組已載入且檔名是 cuDNN 9，仍視為可重用，避免再載第二套。
+            major = RequiredCudnnMajor;
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    internal static bool HasReusableCudnn9()
+    {
+        if (TryGetLoadedCudnn(out _, out int major, out _) && major == RequiredCudnnMajor)
+            return true;
+        return TryFindLibTorchCudnn(out _);
+    }
+
+    internal static bool TryFindLibTorchCudnn(out string directory)
+    {
+        directory = "";
+        string? libTorch = Environment.GetEnvironmentVariable("VZ_LIBTORCH_DIR");
+        if (string.IsNullOrWhiteSpace(libTorch) && Directory.Exists(@"D:\third_party\libtorch"))
+            libTorch = @"D:\third_party\libtorch";
+        if (string.IsNullOrWhiteSpace(libTorch))
+            return false;
+        string libDir = Path.Combine(libTorch, "lib");
+        string cudnn = Path.Combine(libDir, OperatingSystem.IsWindows() ? "cudnn64_9.dll" : "libcudnn.so.9");
+        if (!File.Exists(cudnn))
+            return false;
+        if (TryReadVersion(cudnn, out int major, out _, out _) && major != RequiredCudnnMajor)
+            return false;
+        directory = libDir;
+        return true;
+    }
+
+    private static void TryAddLoadedCudnnDirectory()
+    {
+        if (!TryGetLoadedCudnn(out string path, out _, out _))
+            return;
+        try
+        {
+            string? dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrWhiteSpace(dir))
+                TryAddDllDirectory(dir);
+        }
+        catch
+        {
+            // 加不進搜尋目錄時，已載入的模組仍會被後續依檔名載入重用。
+        }
+    }
+
     private static void PrependPath(string directory)
     {
         string current = Environment.GetEnvironmentVariable("PATH") ?? "";
@@ -419,4 +563,10 @@ public sealed class SamCudaRuntimeProbe : ISamCudaProbe
 
     [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern IntPtr AddDllDirectory(string lpPathName);
+
+    [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr GetModuleHandle(string lpModuleName);
+
+    [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint GetModuleFileName(IntPtr hModule, System.Text.StringBuilder lpFilename, uint nSize);
 }

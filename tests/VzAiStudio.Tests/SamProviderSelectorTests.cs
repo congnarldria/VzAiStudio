@@ -141,6 +141,14 @@ public sealed class SamProviderSelectorTests
     }
 
     [Fact]
+    public void LoadedCudnnProbe_WithoutNvidiaRuntime_DoesNotThrow()
+    {
+        var loaded = SamCudaRuntimeProbe.TryGetLoadedCudnn(out _, out _, out _);
+        Assert.False(loaded && !OperatingSystem.IsWindows());
+        _ = SamCudaRuntimeProbe.HasReusableCudnn9();
+    }
+
+    [Fact]
     public void InspectDirectory_MissingDlls_ReportsMissingFiles()
     {
         string dir = Path.Combine(Path.GetTempPath(), "vz-sam-cuda-missing-" + Guid.NewGuid().ToString("N"));

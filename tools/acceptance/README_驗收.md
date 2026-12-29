@@ -118,7 +118,7 @@ FlowCli bench --concurrent <牙傷.vzmodel> <紅鏽.vzmodel> --threads 8 --repea
 清單來自 NVIDIA 官方、不需登入：
 
 - CUDA：https://developer.download.nvidia.com/compute/cuda/redist/redistrib_12.8.1.json
-- cuDNN：https://developer.download.nvidia.com/compute/cudnn/redist/redistrib_9.8.0.json
+- cuDNN：https://developer.download.nvidia.com/compute/cudnn/redist/redistrib_9.10.2.json
 
 | 套件 | 網址 | 大小（bytes） | 解出的 DLL |
 |---|---|---|---|
@@ -127,7 +127,9 @@ FlowCli bench --concurrent <牙傷.vzmodel> <紅鏽.vzmodel> --threads 8 --repea
 | cuFFT | https://developer.download.nvidia.com/compute/cuda/redist/libcufft/windows-x86_64/libcufft-windows-x86_64-11.3.3.83-archive.zip | 190568498 | `cufft64_11.dll` |
 | NVRTC | https://developer.download.nvidia.com/compute/cuda/redist/cuda_nvrtc/windows-x86_64/cuda_nvrtc-windows-x86_64-12.8.93-archive.zip | 305588898 | `nvrtc64_120_0.dll`、`nvrtc-builtins64_128.dll` |
 | nvJitLink | https://developer.download.nvidia.com/compute/cuda/redist/libnvjitlink/windows-x86_64/libnvjitlink-windows-x86_64-12.8.93-archive.zip | 257345522 | `nvJitLink_120_0.dll` |
-| cuDNN 9（CUDA 12） | https://developer.download.nvidia.com/compute/cudnn/redist/cudnn/windows-x86_64/cudnn-windows-x86_64-9.8.0.87_cuda12-archive.zip | 675349654 | `cudnn64_9.dll`、`cudnn_ops64_9.dll`、`cudnn_cnn64_9.dll`、`cudnn_adv64_9.dll`、`cudnn_graph64_9.dll`、`cudnn_heuristic64_9.dll`、`cudnn_engines_precompiled64_9.dll`、`cudnn_engines_runtime_compiled64_9.dll` |
+| cuDNN 9.10.2（CUDA 12） | https://developer.download.nvidia.com/compute/cudnn/redist/cudnn/windows-x86_64/cudnn-windows-x86_64-9.10.2.21_cuda12-archive.zip | 683336095 | `cudnn64_9.dll`、`cudnn_ops64_9.dll`、`cudnn_cnn64_9.dll`、`cudnn_adv64_9.dll`、`cudnn_graph64_9.dll`、`cudnn_heuristic64_9.dll`、`cudnn_engines_precompiled64_9.dll`、`cudnn_engines_runtime_compiled64_9.dll` |
+
+選擇 9.10.2 的原因：LibTorch 2.9.1+cu126 自帶 cuDNN 9.10.2。同一個行程只能載入一套 `cudnn64_9.dll`。若先跑 LibTorch CUDA 再跑 SAM，而 `sam-cuda` 仍是 9.8.0，ORT 會無法載入 `cudnn_engines_precompiled64_9.dll`（0x8007007F）並退回 CPU。安裝腳本改下載與 LibTorch 相同的 9.10.2；若行程已載入 cuDNN 9.x，執行期也會直接重用，不改 PATH，不安裝完整 Toolkit。
 
 產品探測清單見 `src/VzAiStudio.Sam/SamCudaRuntime.cs` 的 `RequiredWindowsFiles`。`nvJitLink_120_0.dll` 是 cuBLAS 的相依，所以一併放入 `sam-cuda`。
 
