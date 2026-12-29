@@ -75,6 +75,26 @@ public sealed class DetectionTrainingService
         JsonFileStore.Write(Path.Combine(NodeDir(projectRoot, nodeId), StudioFormat.ThresholdsFileName), config);
     }
 
+    /// <summary>讀取檢測訓練參數。沒有檔案時回傳程式預設值。</summary>
+    public DetectionTrainConfig LoadTrainOrDefault(string projectRoot, string nodeId)
+    {
+        var path = Path.Combine(NodeDir(projectRoot, nodeId), StudioFormat.TrainUiConfigFileName);
+        if (!File.Exists(path))
+            return new DetectionTrainConfig();
+        var cfg = JsonFileStore.Read<DetectionTrainConfig>(path, "檢測訓練參數");
+        cfg.Clamp();
+        return cfg;
+    }
+
+    /// <summary>寫入檢測訓練參數，供畫面與流程模板共用。</summary>
+    public void SaveTrain(string projectRoot, string nodeId, DetectionTrainConfig config)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        config.Clamp();
+        EnsureNodeDir(projectRoot, nodeId);
+        JsonFileStore.Write(Path.Combine(NodeDir(projectRoot, nodeId), StudioFormat.TrainUiConfigFileName), config);
+    }
+
     public DetectionPredictionCache? TryLoadPrediction(string projectRoot, string nodeId, string imageId)
     {
         var path = PredictionPath(projectRoot, nodeId, imageId);
