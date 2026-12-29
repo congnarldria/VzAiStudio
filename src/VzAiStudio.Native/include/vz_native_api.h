@@ -67,7 +67,7 @@ VZ_NATIVE_API int vz_infer_segmentation(
 /// work_dir 可為目錄路徑，或 JSON：{"workDir":"...","device":"auto|cpu|cuda"}。
 VZ_NATIVE_API int vz_run_self_test(const char* work_dir, char** out_json);
 
-/// 檢測訓練。支援 Simple／Medium／Complex、highPrecision、resume=true 續訓、device=auto|cpu|cuda。
+/// 檢測訓練。支援 Simple／Medium／Complex、RT-DETR-R18、D-FINE-N、highPrecision、resume=true 續訓、device=auto|cpu|cuda。
 VZ_NATIVE_API int vz_train_detection(
     const char* config_json,
     const char* samples_json,

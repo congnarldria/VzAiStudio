@@ -12,6 +12,7 @@
 - `vz_infer_segmentation`
 - `vz_run_self_test`
 - `vz_train_detection`／`vz_infer_detection`／`vz_run_detection_self_test`
+- 檢測組態 `"architecture":"RtDetrR18"` 或 `"DFineN"` 會走 `src/vz_detr_torch.cpp`（TorchScript 推論與微調），詳見 `docs/DETR_DETECTION.md`
 - `vz_train_classification`／`vz_infer_classification`／`vz_run_classification_self_test`
 - `vz_geom_match_find`（傳統邊緣金字塔幾何匹配，**無 LibTorch 也能跑**）
 - `vz_train_location`／`vz_infer_location`／`vz_run_location_self_test`

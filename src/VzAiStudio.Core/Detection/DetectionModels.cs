@@ -150,6 +150,8 @@ public sealed class DetectionTrainConfig
     public string? PretrainedModelPath { get; set; }
     /// <summary>微調學習率倍率（僅在指定 PretrainedModelPath 時套用）。</summary>
     public double FineTuneLrScale { get; set; } = Training.PretrainedWeightsLoader.DefaultFineTuneLrScale;
+    /// <summary>DETR 系微調範圍：true＝只微調偵測頭，false＝微調全網。</summary>
+    public bool FineTuneHeadOnly { get; set; }
 
     /// <summary>套用指定速度／精度預設的建議參數（最大邊長、批次大小等），後續仍可手動調整。</summary>
     public void ApplySpeedPreset(DetectionSpeedPreset preset) =>

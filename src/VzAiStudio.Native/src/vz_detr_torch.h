@@ -1,0 +1,32 @@
+#pragma once
+
+#include "vz_seg_engine.h"
+
+#include <string>
+
+namespace vz {
+
+/// 是否為 RT-DETR／D-FINE 架構名稱。
+bool is_detr_architecture(const std::string& architecture);
+
+/// 以官方轉換後的 TorchScript 做 DETR 系微調。完整官方訓練流程未移植，此處微調偵測頭或全網。
+EngineResult train_detr(
+    const std::string& config_json,
+    const std::string& samples_json,
+    const std::string& output_dir,
+    volatile int* stop_flag,
+    vz_progress_cb progress,
+    void* user);
+
+/// 載入 TorchScript，輸出與既有檢測相同的候選框 JSON。
+EngineResult infer_detr(
+    const std::string& config_json,
+    const unsigned char* image,
+    int width,
+    int height,
+    int channels);
+
+/// 以合成輸入量測 DETR TorchScript 單張前向耗時。缺權重時誠實失敗。
+EngineResult benchmark_detr_speed(const std::string& config_json);
+
+}  // namespace vz

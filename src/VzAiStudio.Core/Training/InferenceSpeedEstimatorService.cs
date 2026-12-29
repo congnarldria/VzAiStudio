@@ -195,6 +195,8 @@ public sealed class InferenceSpeedEstimatorService
             return Fail("類別數無效（須介於 1～1024）。");
 
         var (inputW, inputH) = ResolveDetectionInputSize(config, sampleImageWidth, sampleImageHeight);
+        if (DetectionArchitectureHelper.IsDetrFamily(config.Architecture))
+            (inputW, inputH) = (640, 640);
         string arch = config.Architecture.ToString();
         string presetWire = DetectionSpeedPresetHelper.ToWireName(config.SpeedPreset);
         string presetDisplay = DetectionSpeedPresetHelper.DisplayName(config.SpeedPreset);
@@ -203,10 +205,20 @@ public sealed class InferenceSpeedEstimatorService
         string deviceWire = ToDeviceWire(config.DeviceMode, preferCuda: true);
         int cpuThreads = config.CpuThreads <= 0 ? 0 : Math.Clamp(config.CpuThreads, 1, 256);
 
+        string detrWeights = "";
+        if (DetectionArchitectureHelper.IsDetrFamily(config.Architecture))
+        {
+            var probe = DetrWeightCatalog.Probe(config.Architecture, numClasses, channels);
+            if (!probe.Ready)
+                return Fail(probe.Message);
+            detrWeights = probe.TorchScriptPath ?? "";
+        }
+
         var json = BuildJson(new Dictionary<string, object>
         {
             ["module"] = "detection",
             ["architecture"] = arch,
+            ["weights"] = detrWeights,
             ["speedPreset"] = presetWire,
             ["highPrecision"] = config.HighPrecision,
             ["channelMode"] = channelMode,

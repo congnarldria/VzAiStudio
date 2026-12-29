@@ -1,0 +1,6 @@
+# 僅供 tools/convert_detr_torchscript.py 一次性轉換使用。
+# 產品執行時不得安裝或呼叫這些套件。
+# 請使用與產品 LibTorch 相同的 2.9.1，避免 TorchScript 版本不相容。
+torch==2.9.1
+torchvision==0.24.1
+PyYAML

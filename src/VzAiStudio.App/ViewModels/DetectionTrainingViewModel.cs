@@ -123,7 +123,17 @@ public sealed class DetectionTrainingViewModel : ViewModelBase
     public int ExtraEpochs { get => _train.ExtraEpochs; set { _train.ExtraEpochs = value; OnPropertyChanged(); } }
     public int DeviceModeIndex { get => (int)_train.DeviceMode; set { _train.DeviceMode = (ComputeDeviceMode)Math.Clamp(value, 0, 2); _infer.DeviceMode = _train.DeviceMode; OnPropertyChanged(); } }
     public int CpuThreads { get => _train.CpuThreads; set { _train.CpuThreads = value; _infer.CpuThreads = value; OnPropertyChanged(); } }
-    public bool ChannelGray { get => _train.ChannelMode == ChannelMode.Grayscale; set { _train.ChannelMode = value ? ChannelMode.Grayscale : ChannelMode.Color; OnPropertyChanged(); } }
+    public bool ChannelGray
+    {
+        get => _train.ChannelMode == ChannelMode.Grayscale;
+        set
+        {
+            _train.ChannelMode = value ? ChannelMode.Grayscale : ChannelMode.Color;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(DetrHint));
+            System.Windows.Input.CommandManager.InvalidateRequerySuggested();
+        }
+    }
     public string PretrainedModelPath
     {
         get => _train.PretrainedModelPath ?? "";
@@ -165,7 +175,34 @@ public sealed class DetectionTrainingViewModel : ViewModelBase
 
     public string SpeedPresetDescription => DetectionSpeedPresetHelper.Description(_train.SpeedPreset);
 
-    public int ArchitectureIndex { get => (int)_train.Architecture; set { _train.Architecture = (DetectionArchitecture)Math.Clamp(value, 0, 2); OnPropertyChanged(); NotifyModelUiChanged(); } }
+    public int ArchitectureIndex
+    {
+        get => (int)_train.Architecture;
+        set
+        {
+            _train.Architecture = (DetectionArchitecture)Math.Clamp(value, 0, 4);
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(DetrHint));
+            OnPropertyChanged(nameof(DetrPanelVisibility));
+            OnPropertyChanged(nameof(FineTuneHeadOnly));
+            NotifyModelUiChanged();
+            System.Windows.Input.CommandManager.InvalidateRequerySuggested();
+        }
+    }
+    public bool FineTuneHeadOnly { get => _train.FineTuneHeadOnly; set { _train.FineTuneHeadOnly = value; OnPropertyChanged(); } }
+    public System.Windows.Visibility DetrPanelVisibility =>
+        DetectionArchitectureHelper.IsDetrFamily(_train.Architecture) ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+    public string DetrHint
+    {
+        get
+        {
+            if (!DetectionArchitectureHelper.IsDetrFamily(_train.Architecture))
+                return "";
+            int classes = ResolveDetrUiClassCount();
+            int channels = _train.ChannelMode == ChannelMode.Grayscale ? 1 : 3;
+            return DetrWeightCatalog.Probe(_train.Architecture, classes, channels).Message;
+        }
+    }
     public bool FlipV { get => _train.Geometry.FlipVertical; set { _train.Geometry.FlipVertical = value; OnPropertyChanged(); } }
     public bool FlipH { get => _train.Geometry.FlipHorizontal; set { _train.Geometry.FlipHorizontal = value; OnPropertyChanged(); } }
     public bool Rot90 { get => _train.Geometry.Rotate90; set { _train.Geometry.Rotate90 = value; OnPropertyChanged(); } }
@@ -195,7 +232,14 @@ public sealed class DetectionTrainingViewModel : ViewModelBase
         DetectionSpeedPresetHelper.DisplayName(DetectionSpeedPreset.Balanced),
         DetectionSpeedPresetHelper.DisplayName(DetectionSpeedPreset.HighPrecision)
     ];
-    public IReadOnlyList<string> ArchitectureNames { get; } = ["簡單（Simple，輕量單尺度）", "中等（Medium，雙尺度）", "複雜（Complex，多尺度 FPN）"];
+    public IReadOnlyList<string> ArchitectureNames { get; } =
+    [
+        "簡單（Simple，輕量單尺度）",
+        "中等（Medium，雙尺度）",
+        "複雜（Complex，多尺度 FPN）",
+        "RT-DETR-R18（官方 COCO 預訓練，TorchScript）",
+        "D-FINE-N（官方 COCO 預訓練，TorchScript）"
+    ];
     public IReadOnlyList<string> InferModeNames { get; } = ["快速啟動", "極速推理（高精度）", "極速推理"];
     public IReadOnlyList<string> ScopeNames { get; } = ["所有", "名稱檢索", "視圖 Tag", "圖像 Tag", "訓練集", "測試集"];
     public IReadOnlyList<string> LevelNames { get; } = ["圖片級", "區域級"];
@@ -242,7 +286,7 @@ public sealed class DetectionTrainingViewModel : ViewModelBase
         SplitCountCommand = new RelayCommand(() => ApplySplit(true));
         RecommendCommand = new RelayCommand(Recommend);
         EstimateSpeedCommand = new RelayCommand(() => _ = EstimateSpeedAsync(), () => !_busy);
-        StartTrainCommand = new RelayCommand(() => _ = StartTrainAsync(false), () => !_busy);
+        StartTrainCommand = new RelayCommand(() => _ = StartTrainAsync(false), () => !_busy && CanUseSelectedDetrWeights());
         ResumeTrainCommand = new RelayCommand(() => _ = StartTrainAsync(true), () => !_busy);
         StopTrainCommand = new RelayCommand(() => { _stopRequested = true; VzAiStudio.App.Services.LongOperationHub.Shared.RequestStop(); });
         InferCommand = new RelayCommand(() => _ = InferAsync(), () => !_busy);
@@ -763,6 +807,24 @@ public sealed class DetectionTrainingViewModel : ViewModelBase
         _session.DetectionTraining.SaveSplit(project.RootPath, _split);
         RefreshSplitSummary();
         StatusText = "模型設定已變更，訓練推薦集已自動清空。";
+        System.Windows.Input.CommandManager.InvalidateRequerySuggested();
+    }
+
+    private bool CanUseSelectedDetrWeights()
+    {
+        if (!DetectionArchitectureHelper.IsDetrFamily(_train.Architecture))
+            return true;
+        int classes = ResolveDetrUiClassCount();
+        int channels = _train.ChannelMode == ChannelMode.Grayscale ? 1 : 3;
+        return DetrWeightCatalog.Probe(_train.Architecture, classes, channels).Ready;
+    }
+
+    private int ResolveDetrUiClassCount()
+    {
+        int n = Math.Max(1, _labels.Palette.Classes.Count);
+        foreach (var c in _labels.Palette.Classes)
+            n = Math.Max(n, c.Id);
+        return n;
     }
 
     private OpenProjectState RequireProject() =>
