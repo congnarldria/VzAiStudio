@@ -16,7 +16,15 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- CPU 版，確保沒有 nvcuda.dll 的電腦也能完整使用。CUDA 只在換成 Gpu 套件且驅動可用時選用，失敗回退 CPU。見 docs/SAM_ANNOTATION.md。 -->
-    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.32.0" />
+    <!--
+      GPU 套件同時含 CPU 與 CUDA 執行提供者，不可再參考 CPU 版 Microsoft.ML.OnnxRuntime。
+      1.32 的 CUDA 12 組建來自 nuget.config 的 onnxruntime-cuda-12 feed（CUDA 12.8 + cuDNN 9）。
+      沒有 nvcuda.dll 或 CUDA／cuDNN DLL 時只走 CPU，不得在載入 onnxruntime.dll 時崩潰。
+    -->
+    <PackageReference Include="Microsoft.ML.OnnxRuntime.Gpu" Version="1.32.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="VzAiStudio.Tests" />
   </ItemGroup>
 </Project>

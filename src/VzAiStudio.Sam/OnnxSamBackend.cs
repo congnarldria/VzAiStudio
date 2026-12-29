@@ -6,7 +6,7 @@ using VzAiStudio.Core.Training;
 
 namespace VzAiStudio.Sam;
 
-/// <summary>以 Microsoft.ML.OnnxRuntime 執行 SAM encoder／decoder。預設 CPU FP32；CUDA 失敗時回退 CPU。</summary>
+/// <summary>以 Microsoft.ML.OnnxRuntime 執行 SAM encoder／decoder。encoder 可走 CUDA；失敗或無 GPU 時回退 CPU FP32。</summary>
 public sealed class OnnxSamBackend : ISamBackend
 {
     private readonly InferenceSession _encoder;
@@ -54,38 +54,49 @@ public sealed class OnnxSamBackend : ISamBackend
 
     /// <summary>依權重狀態建立後端。找不到權重時擲出 SamException，呼叫端應先 Probe。</summary>
     public static OnnxSamBackend Create(SamWeightStatus status, ComputeDeviceMode requestedMode, int cpuThreads, int maxGpuCount, int gpuIndex)
+        => Create(status, requestedMode, cpuThreads, maxGpuCount, gpuIndex, new SamCudaRuntimeProbe(), new OnnxSamCudaProviderFactory());
+
+    /// <summary>測試可注入假探測與假提供者工廠，模擬 CUDA 失敗後回退 CPU。</summary>
+    internal static OnnxSamBackend Create(
+        SamWeightStatus status,
+        ComputeDeviceMode requestedMode,
+        int cpuThreads,
+        int maxGpuCount,
+        int gpuIndex,
+        ISamCudaProbe probe,
+        ISamCudaProviderFactory cudaFactory)
     {
         if (!status.Ready || status.Manifest is null)
             throw new SamException(string.IsNullOrWhiteSpace(status.Reason) ? "SAM 權重尚未就緒。" : status.Reason);
 
         var spec = status.Manifest.ToSpec();
-        var (tryCuda, cpuStatus) = SamDevice.ResolveAttempt(requestedMode, maxGpuCount);
         int threads = ComputeDeviceSelector.ClampCpuThreads(cpuThreads);
+        var plan = SamProviderSelector.Plan(requestedMode, maxGpuCount, probe);
+        StudioLogService.Default.Info("SAM 裝置選擇：" + plan.LogReason);
 
-        if (tryCuda)
+        if (plan.UseCuda)
         {
             try
             {
-                var created = CreateSessions(status, spec, threads, useCuda: true, gpuIndex);
+                var runtime = probe.Probe();
+                if (!SamCudaRuntimeProbe.TryPrepareNativeSearchPath(runtime, out var prepareError))
+                    throw new SamException(prepareError);
+
+                var created = CreateSessions(status, spec, threads, useCuda: true, gpuIndex, cudaFactory);
                 created.LogReady();
                 return created;
             }
             catch (Exception ex)
             {
-                StudioLogService.Default.Warn($"SAM CUDA 工作階段建立失敗，改回退 CPU（FP32）：{ex.Message}");
+                var fallback = SamProviderSelector.FallbackAfterCudaFailure(ex.Message);
+                StudioLogService.Default.Warn(fallback.LogReason);
+                plan = fallback;
             }
         }
 
-        var cpu = CreateSessions(status, spec, threads, useCuda: false, gpuIndex: 0);
-        // 若本來想用 CUDA 但失敗，覆寫成回退訊息。
-        if (tryCuda)
-        {
-            cpu = cpu.WithStatus(SamDevice.CudaFallbackMessage);
-        }
-        else if (!string.IsNullOrWhiteSpace(cpuStatus) && cpuStatus != SamDevice.CpuDefaultMessage)
-        {
-            cpu = cpu.WithStatus(cpuStatus);
-        }
+        var cpu = CreateSessions(status, spec, threads, useCuda: false, gpuIndex: 0, cudaFactory);
+        if (!string.IsNullOrWhiteSpace(plan.Status) && plan.Status != SamDevice.CpuDefaultMessage)
+            cpu = cpu.WithStatus(plan.Status);
 
         cpu.LogReady();
         return cpu;
@@ -170,10 +181,17 @@ public sealed class OnnxSamBackend : ISamBackend
         StudioLogService.Default.Info($"SAM 模型已載入：{Spec.Name}｜授權 {Spec.License}｜{DeviceStatus}");
     }
 
-    private static OnnxSamBackend CreateSessions(SamWeightStatus status, SamModelSpec spec, int threads, bool useCuda, int gpuIndex)
+    private static OnnxSamBackend CreateSessions(
+        SamWeightStatus status,
+        SamModelSpec spec,
+        int threads,
+        bool useCuda,
+        int gpuIndex,
+        ISamCudaProviderFactory cudaFactory)
     {
-        var encoderOptions = CreateOptions(threads, useCuda, gpuIndex);
-        var decoderOptions = CreateOptions(threads, useCuda, gpuIndex);
+        // encoder 才需要 CUDA 加速；decoder 維持 CPU FP32，避免提示解碼再佔一份 GPU 記憶體。
+        var encoderOptions = CreateOptions(threads, useCuda, gpuIndex, cudaFactory);
+        var decoderOptions = CreateOptions(threads, useCuda: false, gpuIndex: 0, cudaFactory);
         InferenceSession? encoder = null;
         InferenceSession? decoder = null;
         try
@@ -199,7 +217,7 @@ public sealed class OnnxSamBackend : ISamBackend
         }
     }
 
-    private static SessionOptions CreateOptions(int threads, bool useCuda, int gpuIndex)
+    private static SessionOptions CreateOptions(int threads, bool useCuda, int gpuIndex, ISamCudaProviderFactory cudaFactory)
     {
         var options = new SessionOptions
         {
@@ -207,32 +225,23 @@ public sealed class OnnxSamBackend : ISamBackend
             IntraOpNumThreads = Math.Max(1, threads),
             InterOpNumThreads = 1
         };
-        // CPU 路徑強制 FP32：不啟用 FP16，也不把預設執行提供者設成 CUDA。
-        options.AppendExecutionProvider_CPU();
-        if (useCuda)
-        {
-            if (!TryAppendCuda(options, gpuIndex))
-                throw new SamException("這個 ONNX Runtime 組建沒有 CUDA 執行提供者。");
-        }
-
-        return options;
-    }
-
-    /// <summary>CPU 版套件沒有 CUDA EP。用反射呼叫，避免在無 GPU 組建上直接相依該 API 而載入失敗。</summary>
-    private static bool TryAppendCuda(SessionOptions options, int gpuIndex)
-    {
         try
         {
-            var method = typeof(SessionOptions).GetMethod("AppendExecutionProvider_CUDA", [typeof(int)]);
-            if (method is null)
-                return false;
-            method.Invoke(options, [Math.Max(0, gpuIndex)]);
-            return true;
+            if (useCuda)
+            {
+                // CUDA 優先；不支援的節點再落到 CPU。附加失敗必須擲出，讓上層回退整段 CPU。
+                if (!cudaFactory.TryAppendCuda(options, gpuIndex, out var error))
+                    throw new SamException(string.IsNullOrWhiteSpace(error) ? "無法附加 CUDA 執行提供者。" : error);
+            }
+
+            // CPU 路徑強制 FP32：不啟用 FP16。
+            options.AppendExecutionProvider_CPU();
+            return options;
         }
-        catch (Exception ex)
+        catch
         {
-            StudioLogService.Default.Warn("SAM 無法附加 CUDA 執行提供者：" + (ex.InnerException?.Message ?? ex.Message));
-            return false;
+            options.Dispose();
+            throw;
         }
     }
 

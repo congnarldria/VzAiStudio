@@ -21,8 +21,8 @@ public static class SamRuntime
 
         var hw = HardwareRuntime.Current.Infer;
         var mode = requestedMode ?? hw.DeviceMode;
-        StudioLogService.Default.Info($"開始載入 SAM：目錄 {status.Directory}｜要求裝置 {mode}｜最大 GPU {hw.MaxGpuCount}");
         int gpu = hw.GpuPriority.Count > 0 ? hw.GpuPriority[0] : 0;
+        StudioLogService.Default.Info($"開始載入 SAM：目錄 {status.Directory}｜要求裝置 {mode}｜最大 GPU {hw.MaxGpuCount}｜優先 GPU {gpu}");
         var backend = OnnxSamBackend.Create(status, mode, hw.CpuThreads, hw.MaxGpuCount, gpu);
         return new SamEngine(backend);
     }
