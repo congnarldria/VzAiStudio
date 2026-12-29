@@ -25,7 +25,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 您可以依 AGPL-3.0 重製、修改與散布本程式。若您修改本程式並讓使用者透過網路與其互動，必須依授權第 13 條向那些使用者提供對應原始碼。
 
-與 NVIDIA CUDA Toolkit 可再散布執行期元件、cuDNN、TensorRT（若使用）以及 LibTorch／PyTorch C++ 二進位（含 CUDA 建置）連結、合併與一起散布的額外許可，見 [`LICENSE-EXCEPTION.md`](LICENSE-EXCEPTION.md)。該例外只適用於著作權屬於 仁杰 盧 的程式碼。
+與 NVIDIA CUDA Toolkit 可再散布執行期元件、cuDNN、TensorRT（若使用）以及 LibTorch／PyTorch C++ 二進位（含 CUDA 建置）連結、合併與一起散布的額外許可，見 [`AGPL-LINKING-EXCEPTION.md`](AGPL-LINKING-EXCEPTION.md)。該例外只適用於著作權屬於 仁杰 盧 的程式碼。
 
 第三方元件與其授權見 [`THIRD_PARTY_NOTICES`](THIRD_PARTY_NOTICES)。LibTorch 等執行期相依不會放入本倉庫，建置時請自行安裝。
 

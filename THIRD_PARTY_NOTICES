@@ -31,7 +31,7 @@ VzAiStudio 本身以 AGPL-3.0 授權。下列第三方元件**沒有**以原始�
 - 授權：PyTorch / LibTorch 以 BSD-3-Clause 風格授權釋出。完整條文見 <https://github.com/pytorch/pytorch/blob/main/LICENSE>。
 - BSD-3-Clause 與 AGPL-3.0 相容。若日後把 LibTorch DLL 與本程式一起散布，須保留 PyTorch 的著作權與授權聲明，並遵守其 NOTICE（若該套件附帶）。
 - CUDA 版 LibTorch 會再依賴 NVIDIA 函式庫。NVIDIA CUDA Toolkit 受專有 EULA 拘束。本倉庫目前不包含那些檔案。CPU-only 部署可不使用 CUDA。
-- 若要把 VzAiStudio 與 CUDA 版 LibTorch 或 NVIDIA 執行期一起散布，另見 [`LICENSE-EXCEPTION.md`](LICENSE-EXCEPTION.md) 與下方「NVIDIA」一節。AGPL 額外許可不能取代 NVIDIA 自己的再散布條件。
+- 若要把 VzAiStudio 與 CUDA 版 LibTorch 或 NVIDIA 執行期一起散布，另見 [`AGPL-LINKING-EXCEPTION.md`](AGPL-LINKING-EXCEPTION.md) 與下方「NVIDIA」一節。AGPL 額外許可不能取代 NVIDIA 自己的再散布條件。
 
 PyTorch 授權摘要（BSD-3-Clause）：
 
@@ -128,7 +128,7 @@ MIT 授權允許與 AGPL-3.0 程式一併使用與散布，須保留著作權與
 5. **cuDNN 條款必須下傳給客戶。** 若散布含有 cuDNN runtime 的應用程式，須與客戶訂立可執行的約定，把 cuDNN 授權中關於授權授予、限制、保密與保護 NVIDIA 智慧財產權等條款，以不低於原授權的限制程度傳遞下去。客戶若再散布，也只能以二進位形式、並在同等限制下為之。
 6. 散布條件須與 NVIDIA 授權一致。若知悉或懷疑有不合規的散布或使用，應依 NVIDIA 授權要求處理。
 
-VzAiStudio 著作權人依 AGPLv3 第 7 條提供的連結例外，只處理 AGPL 對應原始碼是否必須包含這些函式庫原始碼的問題，**不會**放寬上述 NVIDIA 條件。詳見 [`LICENSE-EXCEPTION.md`](LICENSE-EXCEPTION.md)。
+VzAiStudio 著作權人依 AGPLv3 第 7 條提供的連結例外，只處理 AGPL 對應原始碼是否必須包含這些函式庫原始碼的問題，**不會**放寬上述 NVIDIA 條件。詳見 [`AGPL-LINKING-EXCEPTION.md`](AGPL-LINKING-EXCEPTION.md)。
 
 ## 9. 明確未納入的項目
 

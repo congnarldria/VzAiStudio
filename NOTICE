@@ -15,5 +15,5 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 完整授權條文見 LICENSE。與 NVIDIA CUDA／cuDNN／TensorRT 及 LibTorch
-二進位連結的額外許可見 LICENSE-EXCEPTION.md。第三方元件見
+二進位連結的額外許可見 AGPL-LINKING-EXCEPTION.md。第三方元件見
 THIRD_PARTY_NOTICES。
