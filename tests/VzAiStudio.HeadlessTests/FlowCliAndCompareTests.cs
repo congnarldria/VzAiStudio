@@ -1,6 +1,7 @@
 using Xunit;
 using VzAiStudio.Core.Deployment;
 using VzAiStudio.Core.Inference;
+using VzAiStudio.Core.IO;
 using VzAiStudio.Core.Training;
 using RtDefect = VzAiStudio.Runtime.VzDefectRegion;
 using RtInstance = VzAiStudio.Runtime.VzInstanceResult;
@@ -51,6 +52,27 @@ public sealed class FlowCliAndCompareTests
         var one = FlowCompareMath.Compare("b.png", ws, sdk, 4, 4);
         Assert.False(one.Match);
         Assert.Contains("OK/NG", one.Note);
+    }
+
+    [Fact]
+    public void CompareMath_ExtraStageDefects_NamesStage_AndSerializes()
+    {
+        var ws = new WorkstationFlowResult { Success = true, IsOk = false, Defects = [new WorkstationBox { StageId = "seg2", X = 1, Y = 1, Width = 2, Height = 2 }] };
+        var sdk = new RtResult
+        {
+            IsOk = false,
+            Defects = [new RtDefect { StageId = "seg1", Width = 8, Height = 8 }, new RtDefect { StageId = "seg2", X = 1, Y = 1, Width = 2, Height = 2 }]
+        };
+        var one = FlowCompareMath.Compare("c.png", ws, sdk, 8, 8);
+        Assert.False(one.Match);
+        Assert.Contains("缺陷 seg1 工作站 0／SDK 1", one.Note);
+        Assert.DoesNotContain("seg2", one.Note);
+
+        // 有未配對的框時差異為無限大，寫入 JSON 不可丟例外。
+        Assert.True(double.IsInfinity(one.MaxDefectRectDiff));
+        string json = System.Text.Json.JsonSerializer.Serialize(one, new System.Text.Json.JsonSerializerOptions().WithFiniteNumbers());
+        using var doc = System.Text.Json.JsonDocument.Parse(json);
+        Assert.True(double.IsFinite(doc.RootElement.GetProperty("MaxDefectRectDiff").GetDouble()));
     }
 
     [Fact]
