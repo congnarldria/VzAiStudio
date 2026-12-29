@@ -143,6 +143,13 @@ public partial class SegmentationWorkspaceView : UserControl
     /// <summary>是否還有尚未寫入的標注或訓練／推理參數。</summary>
     public bool HasUnsavedChanges => _vm.HasUnsavedAnnotation || (_trainingVm?.ParametersDirty ?? false);
 
+    /// <summary>切換流程節點而釋放工作區前，把已修改但尚未寫入的訓練／推理參數存檔。</summary>
+    public void SaveParametersIfDirty()
+    {
+        if (_trainingVm is not null && _trainingVm.ParametersDirty)
+            _trainingVm.SaveUiParameters();
+    }
+
     /// <summary>離開前保存：寫回標注，並保存已開啟的訓練／推理參數。</summary>
     public void SaveBeforeLeave()
     {
@@ -152,7 +159,11 @@ public partial class SegmentationWorkspaceView : UserControl
     }
 
     /// <summary>離開前不保存：丟棄尚未寫入的自動儲存。</summary>
-    public void DiscardBeforeLeave() => _vm.DiscardPendingAutoSave();
+    public void DiscardBeforeLeave()
+    {
+        _vm.DiscardPendingAutoSave();
+        _trainingVm?.DiscardUiParameterChanges();
+    }
 
     private void RefreshCanvas()
     {

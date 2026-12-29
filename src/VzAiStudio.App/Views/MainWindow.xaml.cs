@@ -1690,6 +1690,20 @@ public partial class MainWindow : Window
                 _vm.Session.Logs.Error("分割標注", "切換節點時保存標注失敗：" + ex.Message, ex);
                 new NoticeDialog("分割標注", "切換工作區時保存標注失敗：" + ex.Message, isError: true) { Owner = this }.ShowDialog();
             }
+
+            // 切換流程節點會釋放分割工作區。訓練／推理參數若只留在記憶體，切走再按 X 會被當成「全部已儲存」，修改就這樣消失。
+            // 與標注一樣，離開節點時先寫入 train-ui-config.json。
+            try
+            {
+                // 節點已被刪除時不寫，免得重建它的模型資料夾。
+                if (_embeddedNodeId is not null && _vm.FindFlowNode(_embeddedNodeId) is not null)
+                    seg.SaveParametersIfDirty();
+            }
+            catch (Exception ex)
+            {
+                _vm.Session.Logs.Error("訓練參數", "切換節點時保存訓練／推理參數失敗：" + ex.Message, ex);
+                new NoticeDialog("訓練參數", "切換工作區時保存訓練／推理參數失敗：" + ex.Message, isError: true) { Owner = this }.ShowDialog();
+            }
         }
 
         _embeddedJudgment?.SaveRulesQuietly();

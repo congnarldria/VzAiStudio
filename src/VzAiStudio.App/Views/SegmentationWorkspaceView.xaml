@@ -86,6 +86,8 @@
         <!-- 最右緣直排步驟分頁：文字直排，選取時以強調藍外框標示。 -->
         <Style x:Key="SegStepTabStyle" TargetType="RadioButton">
             <Setter Property="Margin" Value="0,0,0,4" />
+            <!-- 具名樣式不會繼承 DarkTheme 的隱含 RadioButton 樣式，需明確指定前景色，否則直排文字會是預設黑色、在深色底上幾乎看不見。 -->
+            <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="ToolTipService.InitialShowDelay" Value="150" />
             <Setter Property="ToolTipService.ShowDuration" Value="8000" />

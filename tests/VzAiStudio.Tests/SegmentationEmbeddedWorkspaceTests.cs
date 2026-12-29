@@ -60,6 +60,45 @@ public class SegmentationEmbeddedWorkspaceTests
             Assert.Contains($"x:Name=\"{panel}\"", view);
     }
 
+    [Fact]
+    public void RightStepTabs_NamedStyle_SetsLightForeground_SoVerticalLabelsAreReadable()
+    {
+        // 具名樣式不會繼承 DarkTheme 的隱含 RadioButton 前景色；未指定時直排「① 標注管理」「② 訓練」會是預設黑色。
+        var view = File.ReadAllText(FindRepoFile(Path.Combine("src", "VzAiStudio.App", "Views", "SegmentationWorkspaceView.xaml")));
+        var start = view.IndexOf("x:Key=\"SegStepTabStyle\"", StringComparison.Ordinal);
+        Assert.True(start >= 0, "找不到 SegStepTabStyle");
+        var end = view.IndexOf("</Style>", start, StringComparison.Ordinal);
+        var style = view.Substring(start, end - start);
+        Assert.Contains("<Setter Property=\"Foreground\" Value=\"{StaticResource TextPrimaryBrush}\" />", style);
+    }
+
+    [Fact]
+    public void LeavingEmbeddedSegmentationNode_SavesDirtyTrainingParameters()
+    {
+        // 切換流程節點會釋放分割工作區；若此時不寫入訓練／推理參數，之後按 X 會顯示「全部已儲存」，但修改已遺失。
+        var main = File.ReadAllText(FindRepoFile(Path.Combine("src", "VzAiStudio.App", "Views", "MainWindow.xaml.cs")));
+        var start = main.IndexOf("private void CloseEmbeddedWorkspace()", StringComparison.Ordinal);
+        Assert.True(start >= 0, "找不到 CloseEmbeddedWorkspace");
+        var body = main.Substring(start);
+        Assert.Contains("seg.SaveParametersIfDirty();", body);
+
+        var view = File.ReadAllText(FindRepoFile(Path.Combine("src", "VzAiStudio.App", "Views", "SegmentationWorkspaceView.xaml.cs")));
+        Assert.Contains("public void SaveParametersIfDirty()", view);
+        Assert.Contains("_trainingVm.SaveUiParameters();", view);
+    }
+
+    [Fact]
+    public void QuickLabelColors_Swatch_BindsBorderBackground_NotFreezableColor()
+    {
+        // SolidColorBrush.Color 的 Binding 找不到視覺樹，studio.log 會記 BINDING_ERROR，快捷色票也不會上色。
+        var view = File.ReadAllText(FindRepoFile(Path.Combine("src", "VzAiStudio.App", "Views", "SegmentationWorkspaceView.xaml")));
+        // 快捷色票已改成類別色塊加調色盤，同樣把顏色綁在 Background 上。
+        Assert.DoesNotMatch("<SolidColorBrush[^>]*Color=\"\\{Binding", view);
+        Assert.Contains("Background=\"{Binding Swatch}\"", view);
+        Assert.Contains("Background=\"{Binding NewLabelColorBrush}\"", view);
+        Assert.Contains("<Border x:Name=\"SwatchBorder\" Background=\"{TemplateBinding Background}\"", view);
+    }
+
     private static string FindRepoFile(string relative)
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);

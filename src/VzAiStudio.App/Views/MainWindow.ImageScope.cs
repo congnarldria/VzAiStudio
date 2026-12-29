@@ -66,7 +66,9 @@ public partial class MainWindow
             new NoticeDialog("影像範圍", "有長時間作業正在執行，請等完成後再變更。") { Owner = this }.ShowDialog();
             return false;
         }
-        return ConfirmSaveBeforeLeave("變更影像範圍");
+        bool dirty = (_embeddedSegmentation?.HasUnsavedChanges ?? false)
+            || (EmbeddedModuleAutoSave is { } s && EmbeddedModuleNodeAlive() && s.HasUnsavedChanges);
+        return !dirty || ConfirmSaveBeforeLeave("變更影像範圍");
     }
 
     private void ReopenAfterScopeChange(string? open)

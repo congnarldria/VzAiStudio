@@ -195,6 +195,9 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
         _session.Logs.Info("已保存訓練／推理參數：節點 " + _nodeId);
     }
 
+    /// <summary>使用者選擇不保存時，切換工作區不再自動寫入。</summary>
+    public void DiscardUiParameterChanges() => ParametersDirty = false;
+
     public event Action<string, string>? RequestNotice;
     public event Action? RequestClose;
     public event Action? RequestRefreshCurves;
