@@ -126,6 +126,7 @@ if(VZ_LIBTORCH_FOUND)
     src/vz_unsuper_seg_torch.cpp
     src/vz_unsuper_cls_torch.cpp
     src/vz_patchcore_torch.cpp
+    src/vz_efficientad_torch.cpp
     src/vz_vlm_torch.cpp
   )
   target_compile_definitions(VzAiStudio.Native PRIVATE VZ_WITH_LIBTORCH=1)

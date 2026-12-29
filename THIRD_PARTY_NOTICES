@@ -125,8 +125,19 @@ MIT 授權允許與 AGPL-3.0 程式一併使用與散布，須保留著作權與
 - 授權：Apache License 2.0，全文見 https://www.apache.org/licenses/LICENSE-2.0
 - 使用方式：`src/VzAiStudio.Native/src/vz_patchcore_torch.cpp` 參考其 PatchCore 流程（layer2／layer3 特徵、3×3 平均池化、串接、greedy k-center coreset、最近鄰距離、熱圖平滑），以 C++ 自行撰寫，沒有複製原始碼。降維、留一校準與分數映射為本專案自行設計。
 - 原始論文：Roth et al., "Towards Total Recall in Industrial Anomaly Detection", CVPR 2022。
+- EfficientAD：`src/VzAiStudio.Native/src/vz_efficientad_torch.cpp` 參考其 EfficientAd 流程（PDN teacher／student、autoencoder、分位數正規化），以 C++ 自行撰寫，沒有複製原始碼。論文：Batzner et al., arXiv 2303.14535。
+- 預訓練權重不放在儲存庫內，來源與 SHA256 見 `docs/PATCHCORE.md` 與 `docs/EFFICIENTAD.md`。
 
-- 預訓練權重不放在儲存庫內，來源與 SHA256 見 `docs/PATCHCORE.md`。
+## 9.1 EfficientAD teacher 權重（不在本倉庫）
+
+| 項目 | 來源 URL | 授權 | SHA256 |
+|---|---|---|---|
+| efficientad_pretrained_weights.zip | https://github.com/open-edge-platform/anomalib/releases/download/efficientad_pretrained_weights/efficientad_pretrained_weights.zip | Apache-2.0（Anomalib GitHub Release） | c09aeaa2b33f244b3261a5efdaeae8f8284a949470a4c5a526c61275fe62684a |
+| pretrained_teacher_small.pth | 上述 zip | Apache-2.0 | a16ded54719674435576aee641152616a640dfc6dc2b83115dab6e226610ae7d |
+| pretrained_teacher_medium.pth | 上述 zip | Apache-2.0 | f7356663c8e00ada12ae01fb8c8aad0a1de2f800f8eadf252a46d29bbdfdf718 |
+| 權重原始實作 | https://github.com/nelson1425/EfficientAD | Apache-2.0 | （儲存庫授權，不是另一份權重檔） |
+
+使用者須自行下載，並用 `tools/convert_efficientad_teacher.py` 轉成 `.vzead`。ImageNet-1K 蒸餾資料另有條款，與 PatchCore 使用的 torchvision ImageNet 權重相同，出貨前建議由負責授權的人員確認。
 
 ## 10. torchvision
 

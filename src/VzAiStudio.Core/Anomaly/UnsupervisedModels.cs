@@ -14,7 +14,38 @@ public enum UnsupervisedSegModelMode
     Autoencoder = 0,
     Draem = 1,
     /// <summary>PatchCore：預訓練骨幹特徵記憶庫＋最近鄰距離，只做一次特徵擷取，沒有 epoch 迭代。</summary>
-    PatchCore = 2
+    PatchCore = 2,
+    /// <summary>EfficientAD：凍結 teacher PDN、訓練 student 與 autoencoder，只用 OK 圖。</summary>
+    EfficientAd = 3
+}
+
+/// <summary>EfficientAD 訓練參數。輸入尺寸 0 表示使用 256×256。</summary>
+public sealed class EfficientAdConfig
+{
+    public const string NativeArchitecture = "efficientad";
+    public const string Small = "small";
+    public const string Medium = "medium";
+    public const string TestSize = "tiny-test";
+
+    public string ModelSize { get; set; } = Small;
+    /// <summary>teacher 權重檔（.vzead）。空白時到預設資料夾尋找。</summary>
+    public string? TeacherWeightsPath { get; set; }
+    public int InputWidth { get; set; }
+    public int InputHeight { get; set; }
+    /// <summary>訓練步數。0 表示依 Epochs × OK 圖張數決定。</summary>
+    public int TrainSteps { get; set; }
+
+    public void Clamp()
+    {
+        ModelSize = (ModelSize ?? "").Trim().ToLowerInvariant();
+        if (ModelSize is "s" or "efficientad-s") ModelSize = Small;
+        if (ModelSize is "m" or "efficientad-m") ModelSize = Medium;
+        if (ModelSize != Medium && ModelSize != TestSize) ModelSize = Small;
+        TeacherWeightsPath = string.IsNullOrWhiteSpace(TeacherWeightsPath) ? null : TeacherWeightsPath!.Trim();
+        InputWidth = InputWidth <= 0 || InputHeight <= 0 ? 0 : Math.Clamp(InputWidth, 256, 2048);
+        InputHeight = InputWidth == 0 ? 0 : Math.Clamp(InputHeight, 256, 2048);
+        TrainSteps = Math.Clamp(TrainSteps, 0, 200000);
+    }
 }
 
 /// <summary>PatchCore 訓練參數。輸入尺寸 0 表示依影像長寬比自動決定（約 256×256 的像素量）。</summary>
@@ -65,9 +96,11 @@ public sealed class UnsupervisedSegTrainConfig
     public UnsupervisedArchitecture Architecture { get; set; } = UnsupervisedArchitecture.Simple;
 
     /// <summary>解析傳給原生引擎的 architecture 名稱（DRAEM 回傳 draem，其餘沿用既有 Simple/Complex）。</summary>
-    public string ResolveNativeArchitecture() => ModelMode == UnsupervisedSegModelMode.PatchCore ? PatchCoreConfig.NativeArchitecture
+    public string ResolveNativeArchitecture() => ModelMode == UnsupervisedSegModelMode.EfficientAd ? EfficientAdConfig.NativeArchitecture
+        : ModelMode == UnsupervisedSegModelMode.PatchCore ? PatchCoreConfig.NativeArchitecture
         : ModelMode == UnsupervisedSegModelMode.Draem ? "draem" : Architecture.ToString();
     public PatchCoreConfig? PatchCore { get; set; }
+    public EfficientAdConfig? EfficientAd { get; set; }
     public bool LogicDefect { get; set; }
     public bool TileTrain { get; set; }
     public int MaxPrecision { get; set; } = 1;
@@ -101,6 +134,8 @@ public sealed class UnsupervisedSegTrainConfig
         FineTuneLrScale = PretrainedWeightsLoader.ClampFineTuneLrScale(FineTuneLrScale);
         if (ModelMode == UnsupervisedSegModelMode.PatchCore) PatchCore ??= new PatchCoreConfig();
         PatchCore?.Clamp();
+        if (ModelMode == UnsupervisedSegModelMode.EfficientAd) EfficientAd ??= new EfficientAdConfig();
+        EfficientAd?.Clamp();
     }
 }
 
@@ -146,7 +181,10 @@ public sealed class UnsupervisedClsTrainConfig
     public UnsupervisedArchitecture Architecture { get; set; } = UnsupervisedArchitecture.Simple;
     /// <summary>非 null 時改用 PatchCore 建模。</summary>
     public PatchCoreConfig? PatchCore { get; set; }
-    public string ResolveNativeArchitecture() => PatchCore != null ? PatchCoreConfig.NativeArchitecture : Architecture.ToString();
+    /// <summary>非 null 時改用 EfficientAD 訓練。</summary>
+    public EfficientAdConfig? EfficientAd { get; set; }
+    public string ResolveNativeArchitecture() => EfficientAd != null ? EfficientAdConfig.NativeArchitecture
+        : PatchCore != null ? PatchCoreConfig.NativeArchitecture : Architecture.ToString();
     public ChannelMode ChannelMode { get; set; } = ChannelMode.Color;
     public int Epochs { get; set; } = 20;
     public int BatchSize { get; set; } = 8;
@@ -175,6 +213,7 @@ public sealed class UnsupervisedClsTrainConfig
         PretrainedModelPath = string.IsNullOrWhiteSpace(PretrainedModelPath) ? null : PretrainedModelPath.Trim();
         FineTuneLrScale = PretrainedWeightsLoader.ClampFineTuneLrScale(FineTuneLrScale);
         PatchCore?.Clamp();
+        EfficientAd?.Clamp();
     }
 }
 

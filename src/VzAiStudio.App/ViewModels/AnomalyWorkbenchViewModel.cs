@@ -79,7 +79,7 @@ public sealed partial class AnomalyWorkbenchViewModel : ViewModelBase
         if (Images.Count > 0) _selectedImage = Images[0];
         MarkOkCommand = new RelayCommand(() => Mark(UnsupervisedImageStatus.Ok));
         MarkNgCommand = new RelayCommand(() => Mark(UnsupervisedImageStatus.Ng));
-        TrainCommand = new RelayCommand(() => _ = TrainAsync(), () => !_busy);
+        TrainCommand = new RelayCommand(() => _ = TrainAsync(), CanStartTrain);
         InferCommand = new RelayCommand(() => _ = InferAsync(), () => !_busy);
         RecalcCommand = new RelayCommand(Recalc);
         SuggestCommand = new RelayCommand(ApplySuggested);
@@ -191,7 +191,7 @@ public sealed partial class AnomalyWorkbenchViewModel : ViewModelBase
     public bool RotationAugment { get => _rotationAugment; set => SetProperty(ref _rotationAugment, value); }
     public int ClassId { get => _classId; set => SetProperty(ref _classId, value); }
     public string ClassName { get => _className; set => SetProperty(ref _className, value); }
-    public double ScoreMax => LogicDefect && _typeId == "unsuper-segment" && !IsPatchCoreSelected ? 2 : 1;
+    public double ScoreMax => LogicDefect && _typeId == "unsuper-segment" && !IsPatchCoreSelected && !IsEfficientAdSelected ? 2 : 1;
     public Visibility TrainPanelVisibility => _typeId is "unsuper-segment" or "unsuper-classify" ? Visibility.Visible : Visibility.Collapsed;
     public Visibility LogicPanelVisibility => _typeId is "unsuper-segment" ? Visibility.Visible : Visibility.Collapsed;
     public Visibility ElSegPanelVisibility => _typeId is "el-unsuper-segment" ? Visibility.Visible : Visibility.Collapsed;
@@ -230,7 +230,7 @@ public sealed partial class AnomalyWorkbenchViewModel : ViewModelBase
         if (SelectedImage is null) return;
         var project = _session.ActiveProject!;
         CurrentBitmap = _loader.LoadFullImage(ProjectService.ResolveImagePath(project.RootPath, project.Catalog.Images.First(i => i.Id == SelectedImage.Id)));
-        if (_trainedWithPatchCore && _typeId == "unsuper-segment") Recalc();
+        if (UsesNativeChannelModel && _typeId == "unsuper-segment") Recalc();
     }
 
     public void JumpToBin(int binIndex)
@@ -269,7 +269,8 @@ public sealed partial class AnomalyWorkbenchViewModel : ViewModelBase
             MinDefectDiameter = infer.MinDefectDiameter;
             LogicDefect = infer.LogicDefect || trainCfg.LogicDefect;
             LoadPatchCoreState(trainCfg.PatchCore);
-            ModelModeIndex = trainCfg.ModelMode == UnsupervisedSegModelMode.PatchCore ? 2 : trainCfg.ModelMode == UnsupervisedSegModelMode.Draem ? 1 : 0;
+            LoadEfficientAdState(trainCfg.EfficientAd);
+            ModelModeIndex = trainCfg.ModelMode == UnsupervisedSegModelMode.EfficientAd ? 3 : trainCfg.ModelMode == UnsupervisedSegModelMode.PatchCore ? 2 : trainCfg.ModelMode == UnsupervisedSegModelMode.Draem ? 1 : 0;
             ArchitectureIndex = trainCfg.Architecture == UnsupervisedArchitecture.Complex ? 1 : 0;
             TileTrain = trainCfg.TileTrain;
             MaxPrecision = trainCfg.MaxPrecision;
@@ -282,6 +283,7 @@ public sealed partial class AnomalyWorkbenchViewModel : ViewModelBase
         {
             Threshold = _session.UnsuperClsTraining.LoadInferOrDefault(project.RootPath, _nodeId).NgThreshold;
             LoadPatchCoreState(null);
+            LoadEfficientAdState(null);
         }
     }
 
@@ -404,6 +406,7 @@ public sealed partial class AnomalyWorkbenchViewModel : ViewModelBase
     private void TrainDeep(CancellationToken token, VzAiStudio.App.Services.LongOperationHub hub)
     {
         if (IsPatchCoreSelected) { TrainPatchCore(token, hub); return; }
+        if (IsEfficientAdSelected) { TrainEfficientAd(token, hub); return; }
         var project = _session.ActiveProject!;
         var samples = CollectTrainSamples();
         token.ThrowIfCancellationRequested();
@@ -438,7 +441,7 @@ public sealed partial class AnomalyWorkbenchViewModel : ViewModelBase
                     : "非監督分割訓練已停止。尚未完成任何新的完整輪次，既有模型未被覆寫。";
                 return;
             }
-            if (result.Success) _trainedWithPatchCore = false;
+            if (result.Success) { _trainedWithPatchCore = false; _trainedWithEfficientAd = false; }
             StatusText = result.Success ? "非監督分割訓練完成。" : result.Message;
             if (!result.Success) RequestNotice?.Invoke("非監督分割", result.Message);
         }
@@ -465,7 +468,7 @@ public sealed partial class AnomalyWorkbenchViewModel : ViewModelBase
                 StatusText = "非監督分類訓練已停止。已完成的完整輪次結果以原生訓練寫出的權重為準。";
                 return;
             }
-            if (result.Success) _trainedWithPatchCore = false;
+            if (result.Success) { _trainedWithPatchCore = false; _trainedWithEfficientAd = false; }
             StatusText = result.Success ? "非監督分類訓練完成。" : result.Message;
             if (!result.Success) RequestNotice?.Invoke("非監督分類", result.Message);
         }
@@ -585,7 +588,11 @@ public sealed partial class AnomalyWorkbenchViewModel : ViewModelBase
             }
 
             hub.Report("正在整理推理結果…", total, Math.Max(1, total), $"影像 {total}/{total}", force: true);
-            if (_typeId is "unsuper-segment" or "unsuper-classify") _trainedWithPatchCore = ReadPatchInfo() is not null;
+            if (_typeId is "unsuper-segment" or "unsuper-classify")
+            {
+                _trainedWithPatchCore = ReadPatchInfo() is not null;
+                _trainedWithEfficientAd = !_trainedWithPatchCore && ReadEfficientAdInfo() is not null;
+            }
             _samples.Clear();
             foreach (var sample in computed.list)
                 _samples.Add(sample);

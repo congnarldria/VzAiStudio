@@ -1,4 +1,5 @@
 *.vzbb
+*.vzead
 .venv/
 bin/
 obj/
