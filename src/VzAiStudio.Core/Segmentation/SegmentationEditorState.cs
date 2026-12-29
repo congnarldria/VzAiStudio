@@ -58,12 +58,16 @@ public sealed class SegmentationEditorState
         _strokeBefore = Canvas.Clone();
     }
 
+    /// <summary>正式標注內容被修改（筆劃結束、填滿、復原、重做等）時觸發，供自動儲存使用。</summary>
+    public event Action? AnnotationEdited;
+
     public void EndStroke()
     {
         if (_strokeBefore is null)
             return;
         _undo.Push(_strokeBefore, Canvas);
         _strokeBefore = null;
+        AnnotationEdited?.Invoke();
     }
 
     public void PaintStamp(int x, int y)
@@ -196,14 +200,20 @@ public sealed class SegmentationEditorState
     {
         _smartPreview = null;
         CancelEdgeSnapPreview();
-        return _undo.Undo(Canvas);
+        bool changed = _undo.Undo(Canvas);
+        if (changed)
+            AnnotationEdited?.Invoke();
+        return changed;
     }
 
     public bool Redo()
     {
         _smartPreview = null;
         CancelEdgeSnapPreview();
-        return _undo.Redo(Canvas);
+        bool changed = _undo.Redo(Canvas);
+        if (changed)
+            AnnotationEdited?.Invoke();
+        return changed;
     }
 
     public SegmentationOperationResult DeleteClass(byte classId, bool remapToDefault)
@@ -267,6 +277,7 @@ public sealed class SegmentationEditorState
         var before = Canvas.Clone();
         action();
         _undo.Push(before, Canvas);
+        AnnotationEdited?.Invoke();
     }
 
     // ---------- 半自動貼邊標注（預覽 → 確認） ----------

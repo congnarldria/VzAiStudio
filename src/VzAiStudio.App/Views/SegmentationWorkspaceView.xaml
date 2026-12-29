@@ -252,7 +252,20 @@
                 BorderBrush="{StaticResource BorderSubtleBrush}"
                 BorderThickness="0,1,0,0"
                 Padding="10,4">
-            <TextBlock Text="{Binding StatusText}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11.5" />
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Right" Text="{Binding AutoSaveStatusText}" FontSize="11.5" Margin="12,0,0,0" Foreground="{StaticResource TextSecondaryBrush}">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding AutoSaveFailed}" Value="True">
+                                    <Setter Property="Foreground" Value="#E5484D" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+                <TextBlock Text="{Binding StatusText}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11.5" TextTrimming="CharacterEllipsis" />
+            </DockPanel>
         </Border>
 
         <!-- 單行動態屬性列：橫跨整個工作區寬度，確保 1280 寬螢幕下所有控制項都不被裁切 -->

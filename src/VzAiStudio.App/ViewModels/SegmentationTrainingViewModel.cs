@@ -1,3 +1,4 @@
+using VzAiStudio.Core.IO;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Windows.Input;
@@ -153,6 +154,45 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
         LoadEval();
         RecommendHint = BuildRecommendHint();
         InitializeModelVersionAndReplayState(project);
+        LoadSavedUiParameters(project.RootPath);
+        PropertyChanged += (_, _) => ParametersDirty = true;
+    }
+
+    /// <summary>訓練／推理參數在畫面修改後尚未寫入磁碟。</summary>
+    public bool ParametersDirty { get; private set; }
+
+    private const string UiTrainConfigFileName = "train-ui-config.json";
+
+    private void LoadSavedUiParameters(string projectRoot)
+    {
+        try
+        {
+            var path = Path.Combine(SegmentationTrainingService.NodeDir(projectRoot, _nodeId), UiTrainConfigFileName);
+            if (File.Exists(path))
+            {
+                var saved = JsonFileStore.Read<SegmentationTrainConfig>(path, "訓練參數");
+                _train = saved;
+                OnPropertyChanged(string.Empty);
+            }
+        }
+        catch (Exception ex)
+        {
+            _session.Logs.Error("訓練參數", "讀取已保存的訓練參數失敗：\n" + ex, ex);
+        }
+        ParametersDirty = false;
+    }
+
+    /// <summary>把目前畫面上的訓練參數與推理參數寫入節點目錄。離開前選擇「儲存並離開」時呼叫。</summary>
+    public void SaveUiParameters()
+    {
+        var project = _session.ActiveProject;
+        if (project is null)
+            return;
+        var path = Path.Combine(SegmentationTrainingService.NodeDir(project.RootPath, _nodeId), UiTrainConfigFileName);
+        JsonFileStore.Write(path, _train);
+        _session.Training.SaveThresholds(project.RootPath, _nodeId, _infer);
+        ParametersDirty = false;
+        _session.Logs.Info("已保存訓練／推理參數：節點 " + _nodeId);
     }
 
     public event Action<string, string>? RequestNotice;

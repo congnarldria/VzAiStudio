@@ -129,6 +129,7 @@ public sealed partial class SegmentationViewModel : ViewModelBase
         // 若第一張圖遇到遮罩尺寸不符或上游視圖幾何改變，三選一對話框不會出現，只會默默變成「僅先檢視」。
         // 改由視窗在接好事件後呼叫 LoadInitialImage()。
         LoadRememberedBrushSize();
+        EnsureAutoSaveHook();
     }
 
     public event Action? RequestRefresh;
@@ -1184,7 +1185,126 @@ public sealed partial class SegmentationViewModel : ViewModelBase
     }
 
     /// <summary>離開標注工作區或開啟訓練前，把目前畫布的標注寫回（與切換圖像時的自動保存行為一致）。</summary>
-    public void FlushPendingAnnotation() => PersistCurrentCanvas();
+    public void FlushPendingAnnotation()
+    {
+        PersistCurrentCanvas();
+        WaitForAutoSave();
+    }
+
+    /// <summary>去抖動自動儲存。連續筆劃會合併成一次背景寫入。</summary>
+    private readonly DebouncedSaveCoordinator _autoSave = new(TimeSpan.FromMilliseconds(400));
+
+    /// <summary>尚未寫入磁碟的標注項目。</summary>
+    public UnsavedChangeTracker UnsavedChanges { get; } = new();
+
+    private bool _autoSaveHooked;
+
+    /// <summary>自動儲存狀態文字，例如「已自動儲存 08:35:12」。</summary>
+    public string AutoSaveStatusText
+    {
+        get => _autoSaveStatusText;
+        private set => SetProperty(ref _autoSaveStatusText, value);
+    }
+
+    private string _autoSaveStatusText = "";
+
+    /// <summary>自動儲存失敗時為 true，狀態列以紅字顯示。</summary>
+    public bool AutoSaveFailed
+    {
+        get => _autoSaveFailed;
+        private set => SetProperty(ref _autoSaveFailed, value);
+    }
+
+    private bool _autoSaveFailed;
+
+    private void EnsureAutoSaveHook()
+    {
+        if (_autoSaveHooked)
+            return;
+        _autoSaveHooked = true;
+        _editor.AnnotationEdited += OnAnnotationEdited;
+        _autoSave.Saved += _ => PostAutoSaveStatus("已自動儲存 " + DateTime.Now.ToString("HH:mm:ss"), failed: false);
+        _autoSave.Failed += (key, ex) =>
+        {
+            _session.Logs.Error("分割標注自動儲存", "自動儲存失敗：" + key + "\n" + ex, ex);
+            PostAutoSaveStatus("自動儲存失敗：" + ex.Message, failed: true);
+        };
+    }
+
+    private void PostAutoSaveStatus(string text, bool failed)
+    {
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        void Apply()
+        {
+            AutoSaveFailed = failed;
+            AutoSaveStatusText = text;
+            if (!failed)
+                UnsavedChanges.MarkClean("segmentation:" + _nodeId);
+        }
+        if (dispatcher is null || dispatcher.CheckAccess())
+            Apply();
+        else
+            dispatcher.BeginInvoke(Apply);
+    }
+
+    private void OnAnnotationEdited()
+    {
+        EnsureAutoSaveHook();
+        var target = _loadTracker.PersistTarget;
+        if (target is null || CurrentBitmap is null)
+            return;
+        var project = _session.ActiveProject;
+        if (project is null)
+            return;
+
+        if (_layer == AnnotationLayerType.FocusLearning)
+        {
+            var check = _editor.ValidateFocusSave();
+            if (!check.Success && _editor.Canvas.HasAny(_editor.Canvas.Focus))
+            {
+                RequestNotice?.Invoke("重點學習區", check.Message);
+                return;
+            }
+        }
+
+        var (imageId, viewId) = target.Value;
+        var snapshot = _editor.Canvas.Clone();
+        var root = project.RootPath;
+        var geometry = _loadedViewGeometry;
+        var key = _nodeId + "/" + imageId + "/" + viewId;
+        UnsavedChanges.MarkDirty("segmentation:" + _nodeId, "分割標注");
+        AutoSaveStatusText = "標注已變更，稍後自動儲存…";
+        AutoSaveFailed = false;
+        _autoSave.NotifyChanged(key, () =>
+        {
+            _session.Segmentations.SaveCanvas(root, _document, imageId, viewId, snapshot);
+            if (geometry is not null)
+                _session.Segmentations.SetViewGeometry(root, _document, imageId, viewId, geometry);
+            return Task.CompletedTask;
+        });
+    }
+
+    /// <summary>使用者選擇「不儲存離開」時，丟棄尚未寫入的自動儲存。</summary>
+    public void DiscardPendingAutoSave()
+    {
+        _autoSave.DiscardPending();
+        UnsavedChanges.MarkClean("segmentation:" + _nodeId);
+    }
+
+    /// <summary>目前畫布是否還有尚未寫入的標注。</summary>
+    public bool HasUnsavedAnnotation => !UnsavedChanges.IsClean || _autoSave.HasPending;
+
+    private void WaitForAutoSave()
+    {
+        try
+        {
+            _autoSave.FlushAsync().GetAwaiter().GetResult();
+        }
+        catch (Exception ex)
+        {
+            _session.Logs.Error("分割標注自動儲存", "等待自動儲存完成時失敗：\n" + ex, ex);
+        }
+    }
 
     private void PersistCurrentCanvas()
     {
@@ -1208,7 +1328,10 @@ public sealed partial class SegmentationViewModel : ViewModelBase
                 }
             }
 
+            // 先讓先前排程的背景自動儲存寫完，避免較舊的快照在這次寫入之後才落地而覆蓋新內容。
+            WaitForAutoSave();
             _session.Segmentations.SaveCanvas(project.RootPath, _document, persistImageId, persistViewId, _editor.Canvas);
+            UnsavedChanges.MarkClean("segmentation:" + _nodeId);
             _session.Logs.Info("分割標注存檔（離開或切換時自動保存）：節點 " + _nodeId + "，影像 " + persistImageId + "，視圖 " + persistViewId);
             if (_loadedViewGeometry is not null)
                 _session.Segmentations.SetViewGeometry(project.RootPath, _document, persistImageId, persistViewId, _loadedViewGeometry);
@@ -1216,6 +1339,9 @@ public sealed partial class SegmentationViewModel : ViewModelBase
         catch (Exception ex)
         {
             StatusText = ex.Message;
+            AutoSaveFailed = true;
+            AutoSaveStatusText = "自動儲存失敗：" + ex.Message;
+            _session.Logs.Error("分割標注存檔", "切換或離開時保存標注失敗：\n" + ex, ex);
         }
     }
 

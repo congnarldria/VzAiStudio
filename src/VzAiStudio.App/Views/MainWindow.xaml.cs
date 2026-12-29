@@ -18,6 +18,53 @@ public partial class MainWindow : Window
     private bool _closeScheduled;
 
     /// <summary>長時間作業安全結束後再關閉主視窗。</summary>
+    private bool _leaveConfirmed;
+
+    /// <summary>
+    /// 關閉、切換工程或回歡迎頁前的保存詢問。
+    /// 若標注與設定都已自動儲存，只詢問是否離開；否則提供「儲存並離開」「不儲存離開」「取消」。
+    /// </summary>
+    private bool ConfirmSaveBeforeLeave(string reason)
+    {
+        bool dirty = _embeddedSegmentation?.HasUnsavedChanges ?? false;
+        var tracker = new VzAiStudio.Core.Services.UnsavedChangeTracker();
+        if (dirty)
+            tracker.MarkDirty("workspace", "分割標注或訓練／推理參數");
+        var dialog = new SaveBeforeLeaveDialog(tracker.BuildCloseMessage(), tracker.IsClean) { Owner = this };
+        dialog.ShowDialog();
+        if (dialog.Choice == VzAiStudio.Core.Services.CloseSaveChoice.Cancel)
+        {
+            _vm.StatusMessage = "已取消" + reason + "。";
+            return false;
+        }
+
+        try
+        {
+            if (dialog.Choice == VzAiStudio.Core.Services.CloseSaveChoice.LeaveWithoutSaving)
+                _embeddedSegmentation?.DiscardBeforeLeave();
+            else
+            {
+                _embeddedSegmentation?.SaveBeforeLeave();
+                _embeddedJudgment?.SaveRulesQuietly();
+                if (_vm.HasOpenProject)
+                {
+                    _vm.Session.SaveActiveProjectFlow();
+                    _vm.Session.SaveActiveProjectCatalog();
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _vm.Session.Logs.Error("離開前保存", reason + "前保存失敗：\n" + ex, ex);
+            new NoticeDialog("保存失敗", "保存失敗，已取消" + reason + "。\n" + ex.Message, isError: true) { Owner = this }.ShowDialog();
+            return false;
+        }
+
+        if (reason == "關閉")
+            _leaveConfirmed = true;
+        return true;
+    }
+
     private void OnLongOperationFinishedBeforeClose()
     {
         var hub = VzAiStudio.App.Services.LongOperationHub.Shared;
@@ -240,6 +287,7 @@ public partial class MainWindow : Window
     private void WireFlowCanvas()
     {
         FlowCanvas.NodeSelected += OnFlowNodeSelected;
+        _vm.ConfirmLeaveWorkspace = reason => ConfirmSaveBeforeLeave(reason);
         _vm.BeforeActiveProjectChanged += CloseEmbeddedWorkspace;
         _vm.ActiveProjectChanged += CloseEmbeddedWorkspace;
         _vm.WelcomeHomeShown += () => { _embeddedSegmentation?.FlushPendingAnnotation(); _embeddedJudgment?.SaveRulesQuietly(); };
@@ -300,7 +348,11 @@ public partial class MainWindow : Window
                 }
                 return;
             }
-            _embeddedSegmentation?.FlushPendingAnnotation();
+            if (!_leaveConfirmed && !ConfirmSaveBeforeLeave("關閉"))
+            {
+                e.Cancel = true;
+                return;
+            }
             _embeddedJudgment?.SaveRulesQuietly();
             _vm.ShutdownAiGateway();
         };
