@@ -74,6 +74,15 @@ public class SegmentationEmbeddedWorkspaceTests
     }
 
     [Fact]
+    public void EmbeddedTrainingTab_ShowsYoloMissingWeightHint()
+    {
+        // 分割訓練已改在主視窗內嵌分頁進行，無權重提示必須出現在這個分頁，不能只留在已不再開啟的獨立訓練視窗。
+        var view = File.ReadAllText(FindRepoFile(Path.Combine("src", "VzAiStudio.App", "Views", "SegmentationWorkspaceView.xaml")));
+        Assert.Contains("Text=\"{Binding YoloHint}\"", view);
+        Assert.Contains("YoloHintVisible", view);
+    }
+
+    [Fact]
     public void LeavingEmbeddedSegmentationNode_SavesDirtyTrainingParameters()
     {
         // 切換流程節點會釋放分割工作區；若此時不寫入訓練／推理參數，之後按 X 會顯示「全部已儲存」，但修改已遺失。
