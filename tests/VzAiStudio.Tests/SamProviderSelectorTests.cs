@@ -148,6 +148,68 @@ public sealed class SamProviderSelectorTests
         }
     }
 
+    [Fact]
+    public void DedicatedSamCudaFolder_IsSearchedBeforePathAndLibTorch()
+    {
+        var labels = SamCudaRuntimeProbe.DedicatedCudaDirectories().Select(x => x.SourceLabel).ToList();
+        Assert.Contains(labels, x => x.Contains("sam-cuda", StringComparison.OrdinalIgnoreCase));
+        var enumerated = SamCudaRuntimeProbe.EnumerateSearchDirectories().ToList();
+        string dedicated = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VzAiStudio", "runtime", "sam-cuda");
+        if (Directory.Exists(dedicated))
+        {
+            Assert.NotEmpty(enumerated);
+            Assert.Contains("sam-cuda", enumerated[0].SourceLabel, StringComparison.OrdinalIgnoreCase);
+        }
+        int pathIndex = enumerated.FindIndex(x => x.SourceLabel == "PATH");
+        int torchIndex = enumerated.FindIndex(x => x.SourceLabel.Contains("LibTorch", StringComparison.OrdinalIgnoreCase));
+        int dedicatedIndex = enumerated.FindIndex(x => x.SourceLabel.Contains("sam-cuda", StringComparison.OrdinalIgnoreCase));
+        if (dedicatedIndex >= 0 && pathIndex >= 0)
+            Assert.True(dedicatedIndex < pathIndex);
+        if (dedicatedIndex >= 0 && torchIndex >= 0)
+            Assert.True(dedicatedIndex < torchIndex);
+    }
+
+    [Fact]
+    public void PrepareNativeSearchPath_DoesNotChangeProcessPath()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "vz-sam-cuda-path-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var names = OperatingSystem.IsWindows()
+            ? SamCudaRuntimeProbe.RequiredWindowsFiles
+            : SamCudaRuntimeProbe.RequiredLinuxFiles;
+        foreach (var name in names)
+            File.WriteAllBytes(Path.Combine(dir, name), [0]);
+
+        string before = Environment.GetEnvironmentVariable("PATH") ?? "";
+        var probe = new SamCudaProbeResult
+        {
+            DriverPresent = true,
+            RuntimeReady = true,
+            Directory = dir,
+            SourceLabel = "測試目錄",
+            Reason = "測試"
+        };
+        // 假 DLL 無法真的載入；這裡只確認失敗時也不改 PATH。
+        SamCudaRuntimeProbe.TryPrepareNativeSearchPath(probe, out _);
+        string after = Environment.GetEnvironmentVariable("PATH") ?? "";
+        Assert.Equal(before, after);
+    }
+
+    [Fact]
+    public void OnnxRuntimeGpu_CpuSessionOptions_DoNotThrowWithoutCudaRuntime()
+    {
+        using var options = new SessionOptions();
+        options.AppendExecutionProvider_CPU();
+        Assert.NotNull(options);
+        var plan = SamProviderSelector.Plan(ComputeDeviceMode.Auto, maxGpuCount: 1, new SamCudaRuntimeProbe());
+        Assert.False(string.IsNullOrWhiteSpace(plan.Status));
+        if (!SamDevice.IsCudaDriverPresent())
+        {
+            Assert.False(plan.UseCuda);
+            Assert.Contains("CPU", plan.Status);
+        }
+    }
+
     private static SamCudaProbeResult ReadyRuntime() => new()
     {
         DriverPresent = true,

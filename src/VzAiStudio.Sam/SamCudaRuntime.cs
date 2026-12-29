@@ -26,8 +26,10 @@ public interface ISamCudaProbe
 
 /// <summary>
 /// 尋找 ONNX Runtime 1.32 CUDA 12 組建所需的執行期 DLL。
-/// 搜尋順序：程式目錄、CUDA_PATH\bin、PATH、VZ_LIBTORCH_DIR\lib。
+/// 搜尋順序：專用子資料夾 sam-cuda、程式目錄、CUDA_PATH\bin、PATH、VZ_LIBTORCH_DIR\lib。
 /// LibTorch 2.9.1+cu126 附帶 CUDA 12.6，低於本套件要求的 12.8，版本不合時不得拿來載入 CUDA 提供者。
+/// 同一個行程只能載入一份 cudart64_12.dll。SAM 的 CUDA 12.8 DLL 放在獨立子資料夾，
+/// 以完整路徑預載並用 AddDllDirectory 加入搜尋，不改系統 PATH，也不覆蓋 LibTorch 的 lib 目錄。
 /// </summary>
 public sealed class SamCudaRuntimeProbe : ISamCudaProbe
 {
@@ -126,8 +128,10 @@ public sealed class SamCudaRuntimeProbe : ISamCudaProbe
         {
             if (OperatingSystem.IsWindows())
             {
-                PrependPath(probe.Directory);
+                // 不把 SAM 的 CUDA 目錄 prepend 到 PATH，避免 LibTorch 之後用檔名載到另一套 CUDA。
+                // 先以完整路徑載入 12.8／cuDNN 9，之後同行程依檔名載入會拿到已載入的那一份。
                 TryAddDllDirectory(probe.Directory);
+                TryAddLibTorchDirectory();
                 foreach (var name in RequiredWindowsFiles)
                 {
                     string path = Path.Combine(probe.Directory, name);
@@ -232,6 +236,12 @@ public sealed class SamCudaRuntimeProbe : ISamCudaProbe
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
+        foreach (var dedicated in DedicatedCudaDirectories())
+        {
+            if (TryAdd(dedicated.Directory, dedicated.SourceLabel, seen, out var dedicatedItem))
+                yield return dedicatedItem;
+        }
+
         string baseDir = AppContext.BaseDirectory;
         if (TryAdd(baseDir, "程式目錄", seen, out var item))
             yield return item;
@@ -268,6 +278,30 @@ public sealed class SamCudaRuntimeProbe : ISamCudaProbe
             if (TryAdd(libDir, "LibTorch（VZ_LIBTORCH_DIR\\lib）", seen, out item))
                 yield return item;
         }
+    }
+
+    /// <summary>SAM 專用 CUDA／cuDNN 子資料夾。驗收腳本 -InstallSamGpuRuntime 會把 DLL 解到這裡。</summary>
+    internal static IEnumerable<(string Directory, string SourceLabel)> DedicatedCudaDirectories()
+    {
+        string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (!string.IsNullOrWhiteSpace(local))
+            yield return (Path.Combine(local, "VzAiStudio", "runtime", "sam-cuda"), "VzAiStudio 專用 sam-cuda");
+
+        string baseDir = AppContext.BaseDirectory;
+        if (!string.IsNullOrWhiteSpace(baseDir))
+            yield return (Path.Combine(baseDir, "sam-cuda"), "程式目錄\\sam-cuda");
+    }
+
+    private static void TryAddLibTorchDirectory()
+    {
+        string? libTorch = Environment.GetEnvironmentVariable("VZ_LIBTORCH_DIR");
+        if (string.IsNullOrWhiteSpace(libTorch) && Directory.Exists(@"D:\third_party\libtorch"))
+            libTorch = @"D:\third_party\libtorch";
+        if (string.IsNullOrWhiteSpace(libTorch))
+            return;
+        string libDir = Path.Combine(libTorch, "lib");
+        if (Directory.Exists(libDir))
+            TryAddDllDirectory(libDir);
     }
 
     private static bool TryAdd(string? directory, string label, HashSet<string> seen, out (string Directory, string SourceLabel) item)
