@@ -29,4 +29,7 @@ EngineResult infer_detr(
 /// 以合成輸入量測 DETR TorchScript 單張前向耗時。缺權重時誠實失敗。
 EngineResult benchmark_detr_speed(const std::string& config_json);
 
+/// 實際執行 DETR 梯度、產品預設合成資料收斂與 BatchNorm 推論一致性測試。缺權重時誠實失敗。
+EngineResult run_detr_self_test(const std::string& work_dir_or_json);
+
 }  // namespace vz

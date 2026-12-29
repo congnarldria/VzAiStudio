@@ -81,6 +81,10 @@ EngineResult run_detection_self_test(const std::string&) {
     return no_torch("執行檢測 LibTorch 自我測試");
 }
 
+EngineResult run_detr_self_test(const std::string&) {
+    return no_torch("執行 DETR LibTorch 自我測試");
+}
+
 EngineResult train_classification(
     const std::string&,
     const std::string&,

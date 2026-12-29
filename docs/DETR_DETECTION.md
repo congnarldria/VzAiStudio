@@ -43,7 +43,7 @@ python tools/convert_detr_torchscript.py --family rtdetr --variant r18vd
 轉換產物：
 
 - `{Architecture}.infer.torchscript.pt`：推論用，只輸出最終分類與框
-- `{Architecture}.train.torchscript.pt`：訓練用，另外輸出各 decoder 層、D-FINE pre 層與編碼器 top-k 的分類／框。描跡前會關閉 in-place 激活，並把 D-FINE 積分投影固定成 buffer，避免第二次反向傳播失敗。
+- `{Architecture}.train.torchscript.pt`：訓練用，另外輸出各 decoder 層、D-FINE pre 層與編碼器 top-k 的分類／框。描跡前會關閉 in-place 激活、把 D-FINE 積分投影固定成 buffer，並依官方 DETR 做法凍結 BatchNorm，避免推論時用當批統計或改寫 `running_mean`。D-FINE 的 anchors 會依 batch 重複，batch=2 可以前向。
 
 ## 訓練與推論
 
@@ -52,7 +52,9 @@ python tools/convert_detr_torchscript.py --family rtdetr --variant r18vd
 - 灰階在載入時把第一層 3 通道卷積權重沿輸入通道平均成 1 通道。
 - 微調損失包含最終層、各 decoder 輔助層、D-FINE pre 層與編碼器輸出；每一組都做匈牙利匹配，以及 focal／L1／GIoU。這樣 `enc_score_head` 才會有梯度，top-k 查詢挑選才會跟著學。
 - 載入訓練用模組後會先做一次無梯度前向，避免 D-FINE TorchScript 在連續反向傳播時尺寸不符。
-- 可選只微調偵測頭，或微調全網。官方完整訓練流程（多尺度、denoising、EMA 等）尚未移植。
+- 可選只微調偵測頭，或微調全網。產品預設學習率為全網 `0.0001`、只微調頭 `0.0002`，骨幹為全網學習率的 `0.1` 倍，前兩輪 warmup。損失依官方做法對 focal／L1／GIoU 按 GT 數歸一。官方完整訓練流程（多尺度、denoising、EMA 等）尚未移植。
+- 灰階檢查點若收到 3 通道影像，推論會先轉成灰階再跑。
+- Linux 可執行原生測試：建置 `vz_detr_self_test`，或執行 `python tools/run_detr_self_test.py`。需提供 `modelsDir` 或 `VZ_DETR_MODELS_DIR`。它會對 RT-DETR／D-FINE 的彩色與灰階各跑 gradCheck、產品預設 20 epoch／batch 4 合成資料收斂，並檢查訓練後檢查點 batch 1／batch 2 logits 差小於 `1e-3` 且 `running_mean` 不變。
 - 輸出框與分數走既有檢測結果顯示、NMS、mAP／檢出／過殺評估、`.vzmodel` 整條流程匯出，以及 SDK `Run` 回傳的每個框 `rect`。
 - CPU 使用 FP32。Auto 在沒有 CUDA 時回退 CPU。
 

@@ -90,6 +90,8 @@ public sealed class DetrDetectionTests
         Assert.Contains("enc_aux_outputs", text);
         Assert.Contains("disable_inplace_activations", text);
         Assert.Contains("freeze_dfine_project", text);
+        Assert.Contains("freeze_batch_norm", text);
+        Assert.Contains("enable_dfine_dynamic_batch", text);
         Assert.DoesNotContain("--num-classes", text);
         Assert.DoesNotContain("--channels", text);
         Assert.DoesNotContain("ultralytics.com", text, StringComparison.OrdinalIgnoreCase);
@@ -98,20 +100,44 @@ public sealed class DetrDetectionTests
     }
 
     [Fact]
-    public void 微調實作包含編碼器輔助損失與分類頭重建()
+    public void 文件記載轉檔指令與_BatchNorm_凍結()
     {
-        var cpp = File.ReadAllText(FindRepoFile("src", "VzAiStudio.Native", "src", "vz_detr_torch.cpp"));
-        Assert.Contains("rebuild_class_heads", cpp);
-        Assert.Contains("detr_total_loss", cpp);
-        Assert.Contains("enc_score_head", cpp);
-        Assert.Contains("gradCheck", cpp);
-        Assert.Contains("convert_first_conv_to_gray", cpp);
-        Assert.Contains("denoising_class_embed", cpp);
         var docs = File.ReadAllText(FindRepoFile("docs", "DETR_DETECTION.md"));
         Assert.Contains("python tools/convert_detr_torchscript.py --family dfine --variant n", docs);
         Assert.Contains("python tools/convert_detr_torchscript.py --family rtdetr --variant r18vd", docs);
+        Assert.Contains("vz_run_detr_self_test", docs);
         Assert.DoesNotContain("--num-classes", docs);
         Assert.DoesNotContain("--channels", docs);
+    }
+
+    [Fact]
+    public void 原生_DETR_自我測試會實際跑梯度與合成資料收斂()
+    {
+        var models = Environment.GetEnvironmentVariable("VZ_DETR_MODELS_DIR");
+        if (string.IsNullOrWhiteSpace(models) ||
+            !File.Exists(Path.Combine(models, "RtDetrR18.train.torchscript.pt")) ||
+            !File.Exists(Path.Combine(models, "DFineN.train.torchscript.pt")))
+        {
+            return;
+        }
+
+        var work = Path.Combine(Path.GetTempPath(), "vz-detr-self-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(work);
+        try
+        {
+            var bridge = new NativeSegmentationBridge();
+            var probe = bridge.Probe();
+            if (!probe.HasLibTorch)
+                return;
+            var result = bridge.RunDetrSelfTest(work, models, "cpu");
+            Assert.True(result.Success, result.Message);
+            Assert.Contains("\"gradOk\":true", result.Json);
+            Assert.Contains("\"runningMeanUnchanged\":true", result.Json);
+        }
+        finally
+        {
+            Directory.Delete(work, recursive: true);
+        }
     }
 
     private static string FindRepoFile(params string[] relative)

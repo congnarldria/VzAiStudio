@@ -582,6 +582,7 @@ public sealed class DetectionTrainingService
               "weightsOut": "{{Escape(Path.Combine(dir, StudioFormat.DetectionWeightsFileName))}}",
               "optimizerOut": "{{Escape(Path.Combine(dir, StudioFormat.DetectionOptimizerFileName))}}",
               "fineTuneScope": "{{(config.FineTuneHeadOnly ? "head" : "full")}}",
+              "learningRate": {{(DetectionArchitectureHelper.IsDetrFamily(config.Architecture) ? (config.FineTuneHeadOnly ? 0.0002 : 0.0001) : 0.001).ToString(System.Globalization.CultureInfo.InvariantCulture)}},
               "detrWeights": "{{Escape(ResolveDetrTorchScript(config, numClasses))}}",
               "geometry": {
                 "flipVertical": {{(g.FlipVertical ? "true" : "false")}},

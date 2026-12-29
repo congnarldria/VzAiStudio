@@ -14,6 +14,8 @@
   - 另外匯出訓練用模組：輸出最終層、各 decoder 層、D-FINE pre 層與編碼器
     top-k 的分類／框，供 LibTorch 計算含匈牙利匹配的輔助損失。
   - 訓練用模組關閉 denoising 與多尺度，避免描跡時需要標註 targets。
+  - 微調依官方 DETR 做法凍結 BatchNorm 在 eval，避免描跡把 BN 固定成 training=True。
+  - D-FINE 的 anchors 一律依 batch 重複，讓 batch>1 也能前向。
 
 限制：
   - 只接受官方發布的 COCO 權重（見 WEIGHTS 表）。
@@ -195,6 +197,7 @@ def export_infer(model, out_path: Path) -> None:
             return out["pred_logits"], out["pred_boxes"]
 
     deployed = model.deploy().eval()
+    enable_dfine_dynamic_batch(deployed)
     wrap = Wrap(deployed).eval()
     example = torch.rand(1, 3, 640, 640)
     with torch.no_grad():
@@ -209,6 +212,61 @@ def disable_inplace_activations(model) -> None:
     for module in model.modules():
         if hasattr(module, "inplace"):
             module.inplace = False
+
+
+def freeze_batch_norm(model) -> int:
+    """官方 DETR 微調凍結 BN。描跡前把 BN 設成 eval，推論才會用 running stats。"""
+    import torch.nn as nn
+
+    count = 0
+    for module in model.modules():
+        if isinstance(module, nn.modules.batchnorm._BatchNorm):
+            module.eval()
+            count += 1
+    return count
+
+
+def enable_dfine_dynamic_batch(model) -> None:
+    """D-FINE 原本只在 batch>1 時重複 anchors；batch=1 描跡會把這段寫死，batch=2 就失敗。"""
+    import types
+    import torch
+
+    decoder = getattr(model, "decoder", None)
+    if decoder is None or getattr(decoder, "_vz_dynamic_batch", False):
+        return
+    if not hasattr(decoder, "_generate_anchors") or not hasattr(decoder, "_select_topk"):
+        return
+
+    def _get_decoder_input(self, memory, spatial_shapes, denoising_logits=None, denoising_bbox_unact=None):
+        if self.training or self.eval_spatial_size is None:
+            anchors, valid_mask = self._generate_anchors(spatial_shapes, device=memory.device)
+        else:
+            anchors = self.anchors
+            valid_mask = self.valid_mask
+        anchors = anchors.repeat(memory.shape[0], 1, 1)
+        memory = valid_mask.to(memory.dtype) * memory
+        output_memory = self.enc_output(memory)
+        enc_outputs_logits = self.enc_score_head(output_memory)
+        enc_topk_bboxes_list, enc_topk_logits_list = [], []
+        enc_topk_memory, enc_topk_logits, enc_topk_anchors = self._select_topk(
+            output_memory, enc_outputs_logits, anchors, self.num_queries
+        )
+        enc_topk_bbox_unact = self.enc_bbox_head(enc_topk_memory) + enc_topk_anchors
+        if self.training:
+            enc_topk_bboxes_list.append(torch.nn.functional.sigmoid(enc_topk_bbox_unact))
+            enc_topk_logits_list.append(enc_topk_logits)
+        if self.learn_query_content:
+            content = self.tgt_embed.weight.unsqueeze(0).tile([memory.shape[0], 1, 1])
+        else:
+            content = enc_topk_memory.detach()
+        enc_topk_bbox_unact = enc_topk_bbox_unact.detach()
+        if denoising_bbox_unact is not None:
+            enc_topk_bbox_unact = torch.concat([denoising_bbox_unact, enc_topk_bbox_unact], dim=1)
+            content = torch.concat([denoising_logits, content], dim=1)
+        return content, enc_topk_bbox_unact, enc_topk_bboxes_list, enc_topk_logits_list
+
+    decoder._get_decoder_input = types.MethodType(_get_decoder_input, decoder)
+    decoder._vz_dynamic_batch = True
 
 
 def freeze_dfine_project(model) -> None:
@@ -252,8 +310,12 @@ def export_train(model, out_path: Path) -> int:
         model.decoder.num_denoising = 0
     disable_inplace_activations(model)
     freeze_dfine_project(model)
+    enable_dfine_dynamic_batch(model)
     model.train()
     wrap = Wrap(model).train()
+    frozen = freeze_batch_norm(wrap)
+    if frozen <= 0:
+        raise SystemExit("訓練用模組找不到 BatchNorm，無法凍結。")
     example = torch.rand(1, 3, 640, 640)
     with torch.no_grad():
         eager = wrap(example)
@@ -323,7 +385,7 @@ def main() -> None:
         "inferTorchscript": infer_name,
         "trainTorchscript": train_name,
         "trainOutputGroups": groups,
-        "note": "保留 COCO 80 類與 3 通道。類別數與灰階由 LibTorch 載入時處理。產品執行時不呼叫 Python。",
+        "note": "保留 COCO 80 類與 3 通道。類別數與灰階由 LibTorch 載入時處理。訓練模組已凍結 BatchNorm。產品執行時不呼叫 Python。",
     }
     (models_dir / (infer_name + ".json")).write_text(json.dumps(sidecar, ensure_ascii=False, indent=2), encoding="utf-8")
     (models_dir / (train_name + ".json")).write_text(json.dumps(sidecar, ensure_ascii=False, indent=2), encoding="utf-8")

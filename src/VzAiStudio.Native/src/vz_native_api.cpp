@@ -137,6 +137,14 @@ int vz_run_detection_self_test(const char* work_dir, char** out_json) {
     return finish(vz::run_detection_self_test(work_dir), out_json);
 }
 
+int vz_run_detr_self_test(const char* work_dir, char** out_json) {
+    if (!work_dir) {
+        g_last_error = "DETR 自我測試工作目錄不可為空。";
+        return 1;
+    }
+    return finish(vz::run_detr_self_test(work_dir), out_json);
+}
+
 int vz_train_classification(
     const char* config_json,
     const char* samples_json,
