@@ -280,6 +280,17 @@ public sealed class FactoryInferenceAndModelMetaAuditTests
     }
 
     [Fact]
+    public void SegmentationInferJson_WritesResolvedDevice_NotProjectSetting()
+    {
+        // 工程設定 CUDA、但本次強制（或回退）CPU 時，原生端必須收到 cpu，否則會自行改跑顯示卡。
+        var device = new ComputeDeviceDecision { Success = true, Resolved = ComputeDeviceMode.Cpu, CpuThreads = 1 };
+        var infer = new SegmentationInferConfig { DeviceMode = ComputeDeviceMode.Cuda };
+        using var doc = JsonDocument.Parse(SegmentationTrainingService.BuildInferJson(new ModelMetaDocument(), "", infer, device));
+        Assert.Equal("cpu", doc.RootElement.GetProperty("deviceMode").GetString());
+        Assert.False(doc.RootElement.GetProperty("preferCuda").GetBoolean());
+    }
+
+    [Fact]
     public void OcrInferConfig_ReadsModelMeta_AndFallsBackToTrainingDefaultSide()
     {
         var tmp = new TempWorkspace();
