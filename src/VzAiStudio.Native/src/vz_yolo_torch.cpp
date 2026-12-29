@@ -1010,6 +1010,9 @@ std::string default_yolo_dir() {
     if (const char* env = std::getenv("VZ_YOLO_MODELS_DIR")) {
         if (env[0]) return env;
     }
+    if (const char* home = std::getenv("VZ_STUDIO_HOME")) {
+        if (home[0]) return std::string(home) + "\\models\\yolo";
+    }
 #ifdef _WIN32
     if (const char* local = std::getenv("LOCALAPPDATA")) {
         return std::string(local) + "\\VzAiStudio\\models\\yolo";

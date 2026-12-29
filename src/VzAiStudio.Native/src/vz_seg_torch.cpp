@@ -57,6 +57,7 @@ namespace fs = std::filesystem;
 
 // 分割引擎有自己的裝置解析；cuDNN 與 JIT 設定仍走 vz_torch_runtime，避免各檔各自開關。
 void configure_infer_runtime_once();
+void pin_libtorch_cuda_search();
 
 namespace {
 
@@ -193,10 +194,12 @@ bool ensure_torch_cuda_loaded() {
     if (attempted) return loaded;
     attempted = true;
     // 無 NVIDIA 驅動的純 CPU 電腦不載入 torch_cuda.dll，避免啟動期失敗。
+    pin_libtorch_cuda_search();
     HMODULE nv = LoadLibraryA("nvcuda.dll");
     if (!nv) return false;
     // MSVC 連結器若未看到直接呼叫 torch_cuda 匯出符號，不會把它寫進匯入表；
     // 主動 LoadLibrary 後 LibTorch 才會註冊 CUDA 後端並讓 torch::cuda::is_available() 回傳 true。
+    // 搜尋路徑已釘在 LibTorch lib，不可再從 sam-cuda 載入另一套 CUDA 執行期。
     HMODULE tc = LoadLibraryA("torch_cuda.dll");
     loaded = (tc != nullptr);
     return loaded;

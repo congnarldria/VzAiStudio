@@ -146,11 +146,18 @@ int detect_physical_cores() {
 
 std::string studio_log_path() {
 #ifdef _WIN32
+    char home_override[MAX_PATH] = {};
+    DWORD hn = GetEnvironmentVariableA("VZ_STUDIO_HOME", home_override, MAX_PATH);
+    if (hn > 0 && hn < MAX_PATH)
+        return std::string(home_override) + "\\logs\\studio.log";
     char buf[MAX_PATH] = {};
     DWORD n = GetEnvironmentVariableA("LOCALAPPDATA", buf, MAX_PATH);
     std::string root = (n > 0 && n < MAX_PATH) ? std::string(buf) : std::string(".");
     return root + "\\VzAiStudio\\logs\\studio.log";
 #else
+    const char* home_override = std::getenv("VZ_STUDIO_HOME");
+    if (home_override && home_override[0])
+        return std::string(home_override) + "/logs/studio.log";
     const char* xdg = std::getenv("XDG_DATA_HOME");
     const char* home = std::getenv("HOME");
     std::string root = (xdg && xdg[0]) ? std::string(xdg)

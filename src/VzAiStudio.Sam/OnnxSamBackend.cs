@@ -78,6 +78,7 @@ public sealed class OnnxSamBackend : ISamBackend
         {
             try
             {
+                VzAiStudio.Runtime.LibTorchCudaPin.PrepareProcessCudaRuntime();
                 var runtime = probe.Probe();
                 if (!SamCudaRuntimeProbe.TryPrepareNativeSearchPath(runtime, out var prepareError))
                     throw new SamException(prepareError);

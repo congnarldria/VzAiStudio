@@ -18,12 +18,13 @@ public partial class App : Application
         base.OnStartup(e);
         StudioLogService.Default.Info("VzAiStudio 應用程式啟動。");
         VzAiStudio.Runtime.VzCpuShare.PrepareBeforeNativeLoad();
+        VzAiStudio.Runtime.LibTorchCudaPin.PrepareProcessCudaRuntime();
         StudioLogService.Default.Info("CPU 拓樸：實體核心 " + VzAiStudio.Runtime.VzCpuShare.PhysicalCores +
             (VzAiStudio.Runtime.VzCpuShare.EnvLocked
                 ? "。機器已設定 OMP_NUM_THREADS／MKL_NUM_THREADS，依機器設定、不自動分配。"
                 : "。未設定 OMP／MKL 執行緒，推論採自動分配（實體核心÷CPU 模型數）。"));
         var pref = new VzAiStudio.Core.Services.StudioPreferencesService(
-            System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VzAiStudio"))
+            VzAiStudio.Runtime.StudioAppPaths.UserHome())
             .LoadPreferences();
         if (string.Equals(pref.CpuThreadMode, "fixed", StringComparison.OrdinalIgnoreCase) && pref.CpuThreads > 0)
             VzAiStudio.Runtime.VzCpuShare.SetFixedThreads(pref.CpuThreads);

@@ -230,7 +230,7 @@ public static class NativeProgressLog
             return forced;
         try
         {
-            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VzAiStudio");
+            var dir = VzAiStudio.Runtime.StudioAppPaths.UserHome();
             return new StudioPreferencesService(dir).LoadPreferences().LogDetailedBatchProgress;
         }
         catch

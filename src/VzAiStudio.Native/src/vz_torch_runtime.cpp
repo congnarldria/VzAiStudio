@@ -11,6 +11,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -44,20 +45,73 @@ std::string normalize_device_mode(std::string mode, bool prefer_cuda) {
     return prefer_cuda ? "auto" : "cpu";
 }
 
-#if VZ_LIBTORCH_HAS_CUDA && defined(_WIN32)
-static void preload_sam_cuda_runtime() {
-    char local[MAX_PATH] = {};
-    DWORD n = GetEnvironmentVariableA("LOCALAPPDATA", local, MAX_PATH);
-    if (n == 0 || n >= MAX_PATH) return;
-    std::string dir = std::string(local) + "\\VzAiStudio\\runtime\\sam-cuda";
-    const char* names[] = {
-        "cudart64_12.dll", "cublas64_12.dll", "cublasLt64_12.dll", "cufft64_11.dll", "nvrtc64_120_0.dll"
-    };
-    for (const char* name : names) {
-        std::string path = dir + "\\" + name;
-        if (GetFileAttributesA(path.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
-        LoadLibraryA(path.c_str());
+#if defined(_WIN32)
+static std::wstring libtorch_lib_dir_w() {
+    wchar_t buf[MAX_PATH] = {};
+    DWORD n = GetEnvironmentVariableW(L"VZ_LIBTORCH_DIR", buf, MAX_PATH);
+    std::wstring root;
+    if (n > 0 && n < MAX_PATH) {
+        root.assign(buf, n);
+    } else if (GetFileAttributesW(L"D:\\third_party\\libtorch\\lib") != INVALID_FILE_ATTRIBUTES) {
+        return L"D:\\third_party\\libtorch\\lib";
+    } else if (GetFileAttributesW(L"C:\\third_party\\libtorch-cpu\\lib") != INVALID_FILE_ATTRIBUTES) {
+        return L"C:\\third_party\\libtorch-cpu\\lib";
     }
+    if (root.empty()) return {};
+    if (!root.empty() && (root.back() == L'\\' || root.back() == L'/'))
+        root.pop_back();
+    std::wstring lib = root + L"\\lib";
+    if (GetFileAttributesW(lib.c_str()) != INVALID_FILE_ATTRIBUTES)
+        return lib;
+    return root;
+}
+
+static void ensure_cublas_workspace_config() {
+    wchar_t buf[64] = {};
+    DWORD n = GetEnvironmentVariableW(L"CUBLAS_WORKSPACE_CONFIG", buf, 64);
+    if (n == 0)
+        SetEnvironmentVariableW(L"CUBLAS_WORKSPACE_CONFIG", L":4096:8");
+}
+
+static HMODULE load_from_libtorch_lib(const wchar_t* file_name) {
+    std::wstring dir = libtorch_lib_dir_w();
+    if (dir.empty() || !file_name) return nullptr;
+    std::wstring path = dir + L"\\" + file_name;
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) return nullptr;
+    return LoadLibraryExW(
+        path.c_str(),
+        nullptr,
+        LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS | LOAD_LIBRARY_SEARCH_USER_DIRS);
+}
+
+void pin_libtorch_cuda_search() {
+    ensure_cublas_workspace_config();
+    std::wstring dir = libtorch_lib_dir_w();
+    if (dir.empty()) return;
+    SetDllDirectoryW(dir.c_str());
+    AddDllDirectory(dir.c_str());
+}
+#endif
+
+#if VZ_LIBTORCH_HAS_CUDA && defined(_WIN32)
+static void preload_libtorch_cu126_runtime() {
+    // 只從 LibTorch 自己的 lib 目錄以完整路徑預載 CUDA 12.6。
+    // 絕不可預載 sam-cuda 的 CUDA 12.8：nvrtc 12.8 會找 nvrtc-builtins64_128.dll，LibTorch cu126 會失敗。
+    static const wchar_t* names[] = {
+        L"cudart64_12.dll",
+        L"cublas64_12.dll",
+        L"cublasLt64_12.dll",
+        L"cufft64_11.dll",
+        L"curand64_10.dll",
+        L"cusolver64_11.dll",
+        L"cusparse64_12.dll",
+        L"nvrtc64_120_0.dll",
+        L"nvrtc-builtins64_126.dll",
+        L"nvJitLink_120_0.dll",
+        L"cudnn64_9.dll"
+    };
+    for (const wchar_t* name : names)
+        load_from_libtorch_lib(name);
 }
 
 static bool ensure_torch_cuda_loaded() {
@@ -69,16 +123,19 @@ static bool ensure_torch_cuda_loaded() {
     // 注意：CUDA 版 LibTorch 在 MSVC 會 delay-load torch_cuda.dll／c10_cuda.dll。
     // 這只是延遲載入，不是錯誤；無 NVIDIA 驅動時本函式直接回傳 false，DLL 初始化期不應因此當機。
     // 無顯卡電腦仍建議部署 CPU-only LibTorch，避免行程啟動時去解析 CUDA 相依 DLL。
+    pin_libtorch_cuda_search();
     HMODULE nv = LoadLibraryA("nvcuda.dll");
     if (!nv) return false;
-    // 同一個行程只能有一份 cudart64_12.dll。若 sam-cuda 已放 CUDA 12.8，先以完整路徑預載，
-    // 之後 LibTorch 依檔名載入會重用 12.8；CUDA 12.x 向後相容，LibTorch cu126 仍可運作。
-    // 若讓 LibTorch 先載入 12.6，SAM 的 CUDA 12.8 提供者之後無法再換另一份 cudart。
-    preload_sam_cuda_runtime();
-    HMODULE tc = LoadLibraryA("torch_cuda.dll");
+    preload_libtorch_cu126_runtime();
+    HMODULE tc = load_from_libtorch_lib(L"torch_cuda.dll");
+    if (!tc) tc = LoadLibraryA("torch_cuda.dll");
     loaded = (tc != nullptr);
     return loaded;
 }
+#endif
+
+#if !defined(_WIN32)
+void pin_libtorch_cuda_search() {}
 #endif
 
 bool cuda_available_safe() {

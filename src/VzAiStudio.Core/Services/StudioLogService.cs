@@ -48,9 +48,7 @@ public sealed class StudioLogService
     public int KeepFiles => _keepFiles;
 
     /// <summary>全域診斷入口，寫入 %LocalAppData%\VzAiStudio\logs\studio.log。App、錯誤彈窗與綁定監聽共用。</summary>
-    public static StudioLogService Default { get; } = new(Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "VzAiStudio"));
+    public static StudioLogService Default { get; } = new(VzAiStudio.Runtime.StudioAppPaths.UserHome());
 
     /// <summary>此記錄檔對應的行程內記憶體緩衝區。即時面板訂閱此處，不必輪詢 studio.log。</summary>
     public StudioLogMemoryBuffer LiveBuffer => StudioLogHub.ForFile(_file);

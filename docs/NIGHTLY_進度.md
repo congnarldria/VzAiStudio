@@ -378,9 +378,86 @@ dotnet test tests\VzAiStudio.ClassWeight.Tests\VzAiStudio.ClassWeight.Tests.cspr
 
 兩條都應通過。
 
+## stage5-cudafix：2080 Ti 一次跑完
+
+雲端這台沒有 GPU。下面在 DESKTOP-VBD690S、RTX 2080 Ti、`D:\third_party\libtorch`（cu126）一次跑完。不要把 `sam-cuda` 加到 PATH 前面。不要手動設 `CUBLAS_WORKSPACE_CONFIG`，行程會在初始化 cuBLAS 之前自己設成 `:4096:8`。結束碼必須是 0，不可再出現 `0xC0000409`。
+
+LibTorch 只從 `D:\third_party\libtorch\lib` 載入 CUDA 12.6。SAM 的 ONNX Runtime CUDA EP 不可再預載 `sam-cuda` 的 12.8 去污染 LibTorch。同一個行程只能有一份 `cudart64_12.dll`；LibTorch 已載入 12.6 之後，SAM 不得再換 12.8，應安全回退 CPU，且不得出現 Error 127 或混用 12.8／12.6。
+
+先確認真實權重還在：
+
+```powershell
+Test-Path "$env:LOCALAPPDATA\VzAiStudio\models\sam"
+Test-Path "$env:LOCALAPPDATA\VzAiStudio\models\yolo"
+Test-Path "$env:LOCALAPPDATA\VzAiStudio\models\detr"
+Test-Path "$env:LOCALAPPDATA\VzAiStudio\models\efficientad"
+```
+
+四條都應為 True。接著取分支、重編、跑完整測試：
+
+```powershell
+cd D:\VzAiStudio
+git fetch origin stage5-cudafix
+git checkout stage5-cudafix
+git pull origin stage5-cudafix
+$env:VZ_LIBTORCH_DIR = "D:\third_party\libtorch"
+$env:PATH = "D:\third_party\libtorch\lib;" + $env:PATH
+cmake -S src\VzAiStudio.Native -B D:\third_party\vz-native-build -G "Visual Studio 17 2022" -A x64 -DVZ_LIBTORCH_DIR=D:\third_party\libtorch
+cmake --build D:\third_party\vz-native-build --config Release
+Copy-Item D:\third_party\vz-native-build\Release\VzAiStudio.Native.dll src\VzAiStudio.App\bin\Release\net10.0-windows\ -Force
+Copy-Item D:\third_party\vz-native-build\Release\VzAiStudio.Native.dll samples\VzAiStudio.FlowCli\bin\Release\net10.0\ -Force
+dotnet build VzAiStudio.sln -c Release
+dotnet test tests\VzAiStudio.Tests\VzAiStudio.Tests.csproj -c Release --nologo
+dotnet test tests\VzAiStudio.ClassWeight.Tests\VzAiStudio.ClassWeight.Tests.csproj -c Release --nologo
+dotnet test tests\VzAiStudio.YoloTests\VzAiStudio.YoloTests.csproj -c Release --nologo
+dotnet test tests\VzAiStudio.HeadlessTests\VzAiStudio.HeadlessTests.csproj -c Release --nologo
+dotnet test tests\VzAiStudio.CoreHostTests\VzAiStudio.CoreHostTests.csproj -c Release --nologo
+dotnet test tests\VzAiStudio.CpuShare.Tests\VzAiStudio.CpuShare.Tests.csproj -c Release --nologo
+```
+
+測試跑完後再確認一次上面四個 `Test-Path`，models 目錄必須還在。
+
+### YOLO11 CUDA BatchNorm
+
+```powershell
+$env:VZ_LIBTORCH_DIR = "D:\third_party\libtorch"
+$env:PATH = "D:\third_party\libtorch\lib;D:\third_party\vz-native-build\Release;" + $env:PATH
+$env:VZ_YOLO_MODELS_DIR = "$env:LOCALAPPDATA\VzAiStudio\models\yolo"
+```
+
+對原生 API `RunYoloBnEvalTest(workDir, "cuda")` 跑一次。通過條件：`runningMeanDelta` 為 0，`batch1vsBatch2LogitDiff` 與 `mixedBatchLogitDiff` 都小於 JSON 裡的 `logitTolerance`（CUDA 為 0.005）。不可再出現 `nvrtc-builtins64_128.dll`。結束碼必須是 0。
+
+### RT-DETR CUDA
+
+獨立執行 `vz_detr_self_test.exe` 時必須設好 `VZ_LIBTORCH_DIR` 與 PATH，並用 JSON 指定 `"device":"cuda"`。位置參數預設仍是 CPU。
+
+```powershell
+$env:VZ_LIBTORCH_DIR = "D:\third_party\libtorch"
+$env:PATH = "D:\third_party\libtorch\lib;D:\third_party\vz-native-build\Release;" + $env:PATH
+$env:VZ_DETR_MODELS_DIR = "$env:LOCALAPPDATA\VzAiStudio\models\detr"
+New-Item -ItemType Directory -Force -Path D:\VzAiStudio_runs\detr-cuda | Out-Null
+D:\third_party\vz-native-build\Release\vz_detr_self_test.exe '{"workDir":"D:\\VzAiStudio_runs\\detr-cuda","modelsDir":"C:\\Users\\vz\\AppData\\Local\\VzAiStudio\\models\\detr","device":"cuda"}'
+echo $LASTEXITCODE
+```
+
+結束碼必須是 0。不可再回報「未偵測到可用 CUDA 顯卡」。`modelsDir` 請改成這台實際目錄。
+
+### SAM 與 LibTorch 同行程交錯 100 次
+
+同一個工作站行程內：先用任一 LibTorch CUDA 模型推論一張圖，再做一次 SAM 智能標注。重複 100 次。
+
+通過條件：
+
+- 每次 LibTorch 推論都維持 CUDA，不可再出現 nvrtc 12.8／`nvrtc-builtins64_128.dll`
+- 已載入模組裡 cudart、cublas、cublasLt 只能有一套，而且必須來自 `D:\third_party\libtorch\lib` 的 12.6
+- SAM 若因 cu126 與 ORT CUDA 12.8 無法共用同一份 cudart，應安全回退 CPU，不可出現 Error 127，也不可把 `sam-cuda` 插到 PATH 前面
+- 100 次結束後行程結束碼必須是 0
+
+可用工作站實際操作，或在同一行程內交替呼叫 LibTorch CUDA 推論與 SAM。不要為了讓 SAM 走到 CUDA 而把 `sam-cuda` 加到 PATH。
+
 ## 還沒做的步驟
 
-1. 依上方「2080 Ti 複驗」在實機一次跑完：YOLO／DETR CUDA、SAM CUDA 與 LibTorch 同行程交錯 100 次、兩個真實專案的 compare 與逐次 bench（門檻 1000 ms）。
+1. 依上方「stage5-cudafix：2080 Ti 一次跑完」在實機複驗：YOLO BN CUDA、DETR CUDA、SAM 與 LibTorch 交錯 100 次，結束碼必須為 0，且真實 `%LOCALAPPDATA%\VzAiStudio\models` 不可被測試刪除。
 2. GPU 整條流程耗時（目標 ≤ 50 ms）與 2080 Ti 上的純 CPU 耗時（目標 ≤ 150 ms）。
 
 不要開 PR，不要 force push，不要動 `main`。

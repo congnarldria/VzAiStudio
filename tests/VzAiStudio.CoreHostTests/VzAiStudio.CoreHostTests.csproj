@@ -22,6 +22,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\VzAiStudio.Core\VzAiStudio.Core.csproj" />
+    <ProjectReference Include="..\..\src\VzAiStudio.Runtime\VzAiStudio.Runtime.csproj" />
   </ItemGroup>
 
   <ItemGroup>
@@ -29,6 +30,7 @@
     <Compile Include="..\VzAiStudio.Tests\TestSupport\TempWorkspace.cs" Link="TestSupport\TempWorkspace.cs" />
     <Compile Include="..\VzAiStudio.Tests\AssemblyInfo.TestParallelization.cs" Link="AssemblyInfo.TestParallelization.cs" />
     <Compile Include="..\VzAiStudio.Tests\GlobalUsings.cs" Link="GlobalUsings.cs" />
+    <Compile Include="..\Shared\StudioTestIsolation.cs" Link="StudioTestIsolation.cs" />
   </ItemGroup>
 
 </Project>

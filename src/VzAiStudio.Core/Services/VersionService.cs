@@ -471,7 +471,11 @@ public sealed class VersionService
     {
         var modelsDir = ProjectLayout.ModelsDir(projectRoot);
         if (Directory.Exists(modelsDir))
+        {
+            if (!VzAiStudio.Runtime.StudioAppPaths.CanRecursivelyDelete(modelsDir))
+                throw new StudioException("拒絕刪除使用者資料目錄中的 models：" + modelsDir);
             Directory.Delete(modelsDir, recursive: true);
+        }
         Directory.CreateDirectory(modelsDir);
 
         var snapshotDir = ProjectLayout.VersionModelsDir(projectRoot, versionId);
