@@ -351,7 +351,7 @@
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="230" MinWidth="180" />
                 <ColumnDefinition Width="4" />
-                <ColumnDefinition Width="48" />
+                <ColumnDefinition Width="86" />
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="4" />
                 <ColumnDefinition Width="330" MinWidth="280" />
@@ -391,6 +391,25 @@
                                 ToolTip="線形筆 — 以圓頭線條拖曳描繪細長的標注（A 放大／D 縮小畫筆）">
                             <Path Style="{StaticResource SegIconPath}" StrokeThickness="3" Data="M3.5,14.5 L14.5,3.5" />
                         </Button>
+                        <!-- 筆刷預設大小：緊鄰筆刷 icon，四檔預設；不在四檔時顯示「自訂 N px」。 -->
+                        <ComboBox x:Name="BrushSizePresetCombo"
+                                  Width="80" Height="24" Margin="0,2,0,3" Padding="2,0"
+                                  FontSize="10"
+                                  ItemsSource="{Binding BrushSizePresetItems}"
+                                  SelectedItem="{Binding SelectedBrushSizePreset, Mode=TwoWay}"
+                                  ToolTipService.InitialShowDelay="150" ToolTipService.ShowDuration="8000"
+                                  ToolTip="筆刷預設大小 — 選擇小 5 px、中 15 px、大 30 px、特大 60 px。圓形筆、方形筆、線形筆、方形線筆與橡皮擦都會套用；也可以在上方 px 欄位輸入或按 A／D 調整，不在四檔時這裡會顯示「自訂」。">
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel Orientation="Horizontal" ToolTip="{Binding ToolTip}">
+                                        <Grid Width="16" Height="16" VerticalAlignment="Center">
+                                            <Ellipse Fill="{Binding DotBrush}" Width="{Binding DotDiameter}" Height="{Binding DotDiameter}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Grid>
+                                        <TextBlock Text="{Binding ShortText}" VerticalAlignment="Center" Margin="2,0,0,0" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
                         <Button x:Name="ToolSquareLineBrushButton" Style="{StaticResource SegIconToolButtonStyle}" Command="{Binding ToolCommand}" CommandParameter="SquareLineBrush"
                                 ToolTip="方形線筆 — 以方頭線條拖曳描繪標注（A 放大／D 縮小畫筆）">
                             <Grid Width="18" Height="18">

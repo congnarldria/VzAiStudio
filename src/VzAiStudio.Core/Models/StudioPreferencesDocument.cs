@@ -22,6 +22,11 @@ public sealed class StudioPreferencesDocument
     /// </summary>
     public double AnnotationFillOpacity { get; set; } = Segmentation.AnnotationOverlayComposer.DefaultFillOpacity;
 
+    /// <summary>
+    /// 上次使用的分割標注筆刷大小（px）。0 表示尚未選擇，沿用程式預設值。
+    /// </summary>
+    public int SegmentationBrushSize { get; set; }
+
     public void Clamp()
     {
         if (string.IsNullOrWhiteSpace(ThemeName))
@@ -31,6 +36,8 @@ public sealed class StudioPreferencesDocument
         DefaultWorkspaceFolder ??= "";
         DefaultProjectFolder ??= "";
         AnnotationFillOpacity = Segmentation.AnnotationOverlayComposer.ClampOpacity(AnnotationFillOpacity);
+        if (SegmentationBrushSize != 0)
+            SegmentationBrushSize = Segmentation.MaskLimits.ClampBrush(SegmentationBrushSize);
     }
 }
 

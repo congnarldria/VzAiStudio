@@ -128,6 +128,7 @@ public sealed partial class SegmentationViewModel : ViewModelBase
         // 不在建構式載入第一張圖：此時視窗還沒接上 RequestMaskChoice，
         // 若第一張圖遇到遮罩尺寸不符或上游視圖幾何改變，三選一對話框不會出現，只會默默變成「僅先檢視」。
         // 改由視窗在接好事件後呼叫 LoadInitialImage()。
+        LoadRememberedBrushSize();
     }
 
     public event Action? RequestRefresh;
@@ -366,8 +367,95 @@ public sealed partial class SegmentationViewModel : ViewModelBase
             if (SetProperty(ref _brushSize, clamped))
             {
                 _editor.BrushSize = clamped;
+                SyncBrushSizePresetItems();
+                RememberBrushSize(clamped);
                 RequestRefresh?.Invoke();
             }
+        }
+    }
+
+    /// <summary>筆刷預設大小下拉選單的項目。目前大小不在四檔時，最後一項為「自訂 N px」。</summary>
+    public ObservableCollection<BrushSizePresetItem> BrushSizePresetItems { get; } = new();
+
+    private BrushSizePresetItem? _selectedBrushSizePreset;
+
+    /// <summary>下拉選單目前選取的項目。選到預設檔時立即套用該大小。</summary>
+    public BrushSizePresetItem? SelectedBrushSizePreset
+    {
+        get => _selectedBrushSizePreset;
+        set
+        {
+            if (value is null)
+                return;
+            if (SetProperty(ref _selectedBrushSizePreset, value) && !value.IsCustom && value.Size != _brushSize)
+                BrushSize = value.Size;
+        }
+    }
+
+    private bool _brushSizeLoaded;
+
+    /// <summary>從使用者偏好設定還原上次的筆刷大小。</summary>
+    private void LoadRememberedBrushSize()
+    {
+        foreach (var preset in BrushSizePresets.All)
+            BrushSizePresetItems.Add(new BrushSizePresetItem(preset.Name, preset.Size));
+        try
+        {
+            int saved = _session.Preferences.LoadPreferences().SegmentationBrushSize;
+            if (saved > 0)
+                BrushSize = saved;
+        }
+        catch (Exception ex)
+        {
+            _session.Logs.Error("筆刷大小", "讀取上次筆刷大小失敗：" + ex.Message, ex);
+        }
+        SyncBrushSizePresetItems();
+        _brushSizeLoaded = true;
+    }
+
+    private void RememberBrushSize(int size)
+    {
+        if (!_brushSizeLoaded)
+            return;
+        try
+        {
+            var prefs = _session.Preferences.LoadPreferences();
+            if (prefs.SegmentationBrushSize == size)
+                return;
+            prefs.SegmentationBrushSize = size;
+            _session.Preferences.SavePreferences(prefs);
+        }
+        catch (Exception ex)
+        {
+            _session.Logs.Error("筆刷大小", "保存筆刷大小失敗：" + ex.Message, ex);
+        }
+    }
+
+    /// <summary>讓下拉選單與目前筆刷大小同步；不在四檔時顯示「自訂 N px」。</summary>
+    private void SyncBrushSizePresetItems()
+    {
+        var custom = BrushSizePresetItems.FirstOrDefault(i => i.IsCustom);
+        BrushSizePresetItem? target = BrushSizePresetItems.FirstOrDefault(i => !i.IsCustom && i.Size == _brushSize);
+        if (target is null)
+        {
+            if (custom is null || custom.Size != _brushSize)
+            {
+                if (custom is not null)
+                    BrushSizePresetItems.Remove(custom);
+                custom = new BrushSizePresetItem("自訂", _brushSize, isCustom: true);
+                BrushSizePresetItems.Add(custom);
+            }
+            target = custom;
+        }
+        else if (custom is not null)
+        {
+            BrushSizePresetItems.Remove(custom);
+        }
+
+        if (!ReferenceEquals(_selectedBrushSizePreset, target))
+        {
+            _selectedBrushSizePreset = target;
+            OnPropertyChanged(nameof(SelectedBrushSizePreset));
         }
     }
 
