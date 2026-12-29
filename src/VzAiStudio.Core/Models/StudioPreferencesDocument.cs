@@ -1,3 +1,4 @@
+using VzAiStudio.Core.Services;
 using VzAiStudio.Core.Training;
 
 namespace VzAiStudio.Core.Models;
@@ -15,6 +16,12 @@ public sealed class StudioPreferencesDocument
     public string DefaultWorkspaceFolder { get; set; } = "";
     public string DefaultProjectFolder { get; set; } = "";
     public string LogLevel { get; set; } = "資訊";
+
+    /// <summary>主視窗下方「即時記錄」面板是否開啟。舊設定檔沒有此欄位時預設關閉。</summary>
+    public bool ShowLiveLogPanel { get; set; }
+
+    /// <summary>即時記錄面板高度（像素）。舊設定檔沒有此欄位或值無效時使用 200。</summary>
+    public double LiveLogPanelHeight { get; set; } = StudioLogLiveLimits.DefaultPanelHeight;
 
     /// <summary>
     /// 分割標注筆／遮罩疊加的預設填色不透明度（0.0～1.0）。
@@ -38,6 +45,7 @@ public sealed class StudioPreferencesDocument
         DefaultProjectFolder ??= "";
         AnnotationFillOpacity = Segmentation.AnnotationOverlayComposer.ClampOpacity(AnnotationFillOpacity);
         SegmentationBrushSize = Segmentation.BrushSizePresets.ResolveRemembered(SegmentationBrushSize);
+        LiveLogPanelHeight = StudioLogLiveLimits.ClampPanelHeight(LiveLogPanelHeight);
     }
 }
 

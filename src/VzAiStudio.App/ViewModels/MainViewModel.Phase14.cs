@@ -17,6 +17,9 @@ public sealed partial class MainViewModel
     private bool _factoryMode;
     private bool _showAdvancedParameters;
     private bool _windowLayoutLoaded;
+    private bool _showLiveLogPanel;
+    private double _liveLogPanelHeight = VzAiStudio.Core.Services.StudioLogLiveLimits.DefaultPanelHeight;
+    private bool _liveLogPreferencesLoaded;
 
     public event Action? RequestOpenFactoryMode;
     public event Action? RequestExportReport;
@@ -53,6 +56,7 @@ public sealed partial class MainViewModel
     public ICommand PreferencesCommand { get; private set; } = null!;
     public ICommand DeviceWidgetCommand { get; private set; } = null!;
     public ICommand LogViewerCommand { get; private set; } = null!;
+    public ICommand ToggleLiveLogPanelCommand { get; private set; } = null!;
     public ICommand ParameterPreviewCommand { get; private set; } = null!;
     public ICommand SaveProjectCommand { get; private set; } = null!;
     public ICommand SendToFactoryCommand { get; private set; } = null!;
@@ -99,6 +103,29 @@ public sealed partial class MainViewModel
         }
     }
 
+    /// <summary>主視窗下方即時記錄面板是否開啟。寫入偏好設定，下次啟動還原。</summary>
+    public bool ShowLiveLogPanel
+    {
+        get => _showLiveLogPanel;
+        set
+        {
+            if (SetProperty(ref _showLiveLogPanel, value))
+                PersistLiveLogPreferences();
+        }
+    }
+
+    /// <summary>即時記錄面板高度（像素）。拖曳分隔列後寫入偏好設定。</summary>
+    public double LiveLogPanelHeight
+    {
+        get => _liveLogPanelHeight;
+        set
+        {
+            var clamped = VzAiStudio.Core.Services.StudioLogLiveLimits.ClampPanelHeight(value);
+            if (SetProperty(ref _liveLogPanelHeight, clamped))
+                PersistLiveLogPreferences();
+        }
+    }
+
     public void InitializePhase14()
     {
         LoadWindowLayout();
@@ -118,6 +145,8 @@ public sealed partial class MainViewModel
         PreferencesCommand = new RelayCommand(() => RequestPreferences?.Invoke());
         DeviceWidgetCommand = new RelayCommand(() => RequestDeviceWidget?.Invoke());
         LogViewerCommand = new RelayCommand(() => RequestLogViewer?.Invoke());
+        ToggleLiveLogPanelCommand = new RelayCommand(() => ShowLiveLogPanel = !ShowLiveLogPanel);
+        LoadLiveLogPreferences();
         ParameterPreviewCommand = new RelayCommand(() => RequestParameterPreview?.Invoke());
         SaveProjectCommand = new RelayCommand(SaveCurrentProject, () => HasOpenProject);
         SendToFactoryCommand = new RelayCommand(SendSelectionToFactory, () => HasOpenProject);
@@ -331,5 +360,25 @@ public sealed partial class MainViewModel
             ShowOkNgBadge = ShowOkNgBadge,
             ShowAdvancedParameters = ShowAdvancedParameters
         });
+    }
+
+    private void LoadLiveLogPreferences()
+    {
+        var pref = _session.Preferences.LoadPreferences();
+        _showLiveLogPanel = pref.ShowLiveLogPanel;
+        _liveLogPanelHeight = VzAiStudio.Core.Services.StudioLogLiveLimits.ClampPanelHeight(pref.LiveLogPanelHeight);
+        _liveLogPreferencesLoaded = true;
+        OnPropertyChanged(nameof(ShowLiveLogPanel));
+        OnPropertyChanged(nameof(LiveLogPanelHeight));
+    }
+
+    private void PersistLiveLogPreferences()
+    {
+        if (!_liveLogPreferencesLoaded)
+            return;
+        var pref = _session.Preferences.LoadPreferences();
+        pref.ShowLiveLogPanel = _showLiveLogPanel;
+        pref.LiveLogPanelHeight = _liveLogPanelHeight;
+        _session.Preferences.SavePreferences(pref);
     }
 }

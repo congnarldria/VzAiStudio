@@ -42,6 +42,8 @@
         <KeyBinding Modifiers="Control" Key="Subtract" Command="{Binding ZoomOutCommand}" />
         <KeyBinding Key="PageUp" Command="{Binding PreviousImageCommand}" />
         <KeyBinding Key="PageDown" Command="{Binding NextImageCommand}" />
+        <KeyBinding Modifiers="Control" Key="L" Command="{Binding ToggleLiveLogPanelCommand}" />
+        <KeyBinding Key="F12" Command="{Binding ToggleLiveLogPanelCommand}" />
     </Window.InputBindings>
 
     <Grid>
@@ -52,7 +54,11 @@
             <RowDefinition Height="Auto" />
             <!-- 3. 主工作區（中間畫布 + 右側圖庫與功能區） -->
             <RowDefinition Height="*" />
-            <!-- 4. 底部狀態列（含共用長時間作業進度區塊） -->
+            <!-- 4. 即時記錄面板的拖曳分隔列；面板關閉時高度為 0 -->
+            <RowDefinition x:Name="LiveLogSplitterRow" Height="0" />
+            <!-- 5. 即時記錄面板；流程列仍固定在上方 Row 1，不受此列影響 -->
+            <RowDefinition x:Name="LiveLogPanelRow" Height="0" MinHeight="0" />
+            <!-- 6. 底部狀態列（含共用長時間作業進度區塊） -->
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
@@ -196,6 +202,14 @@
                 <MenuItem Header="啟用 OK／NG 顯示" IsCheckable="True" IsChecked="{Binding ShowOkNgBadge, Mode=TwoWay}" />
                 <Separator />
                 <MenuItem Header="顯示進階參數" IsCheckable="True" IsChecked="{Binding ShowAdvancedParameters, Mode=TwoWay}" />
+            </MenuItem>
+
+            <MenuItem Header="檢視(_E)">
+                <MenuItem Header="即時記錄"
+                          IsCheckable="True"
+                          IsChecked="{Binding ShowLiveLogPanel, Mode=TwoWay}"
+                          InputGestureText="Ctrl+L"
+                          ToolTip="在主視窗下方開啟或關閉即時記錄面板（Ctrl+L 或 F12）" />
             </MenuItem>
 
             <MenuItem Header="幫助(_H)">
@@ -835,8 +849,23 @@
             </Grid>
         </Grid>
 
-        <!-- ==================== 4. 底部狀態列 ==================== -->
-        <Border Grid.Row="3"
+        <!-- ==================== 4. 即時記錄：嵌在主工作區下方，可拖曳調整高度 ==================== -->
+        <GridSplitter x:Name="LiveLogSplitter"
+                      Grid.Row="3"
+                      Height="4"
+                      HorizontalAlignment="Stretch"
+                      VerticalAlignment="Stretch"
+                      ResizeDirection="Rows"
+                      ResizeBehavior="PreviousAndNext"
+                      Visibility="Collapsed"
+                      DragCompleted="OnLiveLogSplitterDragCompleted"
+                      ToolTip="拖曳以調整即時記錄面板高度" />
+        <controls:LiveLogPanel x:Name="LiveLogPanelHost"
+                               Grid.Row="4"
+                               Visibility="Collapsed" />
+
+        <!-- ==================== 6. 底部狀態列 ==================== -->
+        <Border Grid.Row="5"
                 MinHeight="26"
                 Background="{StaticResource BgPanelBrush}"
                 BorderBrush="{StaticResource BorderSubtleBrush}"
@@ -911,7 +940,7 @@
         <!-- ==================== 5. 歡迎首頁（沒有開啟工程，或從工作區按「首頁」時顯示） ==================== -->
         <views:WelcomeHomeView x:Name="WelcomeHome"
                                Grid.Row="1"
-                               Grid.RowSpan="3"
+                               Grid.RowSpan="5"
                                Panel.ZIndex="100"
                                Visibility="{Binding ShowWelcomeHomeVisible, Converter={StaticResource BoolToVis}}" />
     </Grid>

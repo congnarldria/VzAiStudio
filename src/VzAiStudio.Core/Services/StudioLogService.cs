@@ -52,22 +52,41 @@ public sealed class StudioLogService
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "VzAiStudio"));
 
+    /// <summary>此記錄檔對應的行程內記憶體緩衝區。即時面板訂閱此處，不必輪詢 studio.log。</summary>
+    public StudioLogMemoryBuffer LiveBuffer => StudioLogHub.ForFile(_file);
+
     public void Write(string level, string message)
     {
         try
         {
             var safeMessage = message ?? "";
-            var line = $"{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss.fff}\t{level}\t{safeMessage}{Environment.NewLine}";
+            var now = DateTimeOffset.Now;
+            var line = $"{now:yyyy-MM-dd HH:mm:ss.fff}\t{level}\t{safeMessage}{Environment.NewLine}";
             lock (GlobalGate)
             {
                 Directory.CreateDirectory(_directory);
                 RotateIfNeeded(Encoding.UTF8.GetByteCount(line));
                 File.AppendAllText(_file, line, new UTF8Encoding(false));
+                // 寫檔成功後才推送到記憶體緩衝區，讓即時面板與 studio.log 內容一致。
+                LiveBuffer.Publish(level ?? "資訊", safeMessage, now);
             }
         }
         catch
         {
             // 日誌寫入失敗不可影響主程式。
+        }
+    }
+
+    /// <summary>
+    /// 在與寫檔相同的鎖內讀取最近列，並回傳當下的記憶體序號。
+    /// 即時面板應先訂閱，再呼叫此方法，最後只套用序號較大的即時列，避免漏列或重複。
+    /// </summary>
+    public (List<StudioLogLiveLine> Lines, long Sequence) ReadRecentForLiveView(int maxEntries = StudioLogLiveLimits.OpenLoadCount)
+    {
+        lock (GlobalGate)
+        {
+            var lines = StudioLogParser.ReadRecent(_file, _keepFiles, maxEntries);
+            return (lines, LiveBuffer.Sequence);
         }
     }
 

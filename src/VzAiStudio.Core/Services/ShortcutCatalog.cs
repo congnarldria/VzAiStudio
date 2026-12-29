@@ -22,7 +22,9 @@ public static class ShortcutCatalog
         new("Ctrl+1～Ctrl+9", "Tag", "切換圖像 Tag 槽位"),
         new("A / D", "標注", "畫筆放大／縮小（標注工作區）"),
         new("Esc", "模式", "取消目前操作或關閉對話框"),
-        new("F", "工廠模式", "切換工廠／常規模式（選單亦可）")
+        new("F", "工廠模式", "切換工廠／常規模式（選單亦可）"),
+        new("Ctrl+L", "檢視", "開關主視窗下方的即時記錄面板"),
+        new("F12", "檢視", "開關主視窗下方的即時記錄面板")
     ];
 
     public static string ToDisplayText() =>

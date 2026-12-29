@@ -1,0 +1,124 @@
+<UserControl x:Class="VzAiStudio.App.Controls.LiveLogPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Background="{StaticResource BgPanelBrush}">
+    <DockPanel>
+        <Border DockPanel.Dock="Top"
+                Background="{StaticResource BgElevatedBrush}"
+                BorderBrush="{StaticResource BorderSubtleBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="8,4">
+            <DockPanel>
+                <TextBlock Text="即時記錄"
+                           FontWeight="SemiBold"
+                           FontSize="12"
+                           VerticalAlignment="Center"
+                           Margin="0,0,10,0" />
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="ResumeScrollButton"
+                            Content="捲到最新"
+                            Style="{StaticResource SubtleButtonStyle}"
+                            Margin="0,0,6,0"
+                            Padding="8,2"
+                            Click="OnResumeScrollClick"
+                            ToolTip="恢復自動捲到最新一列" />
+                    <Button Content="複製選取"
+                            Style="{StaticResource SubtleButtonStyle}"
+                            Margin="0,0,6,0"
+                            Padding="8,2"
+                            Click="OnCopyClick"
+                            ToolTip="複製目前選取的記錄列" />
+                    <Button Content="清除畫面"
+                            Style="{StaticResource SubtleButtonStyle}"
+                            Margin="0,0,6,0"
+                            Padding="8,2"
+                            Click="OnClearClick"
+                            ToolTip="只清除畫面，不刪除 studio.log" />
+                    <Button Content="開啟記錄資料夾"
+                            Style="{StaticResource SubtleButtonStyle}"
+                            Padding="8,2"
+                            Click="OnOpenFolderClick"
+                            ToolTip="開啟 studio.log 所在資料夾" />
+                    <Button Content="關閉"
+                            Style="{StaticResource SubtleButtonStyle}"
+                            Margin="6,0,0,0"
+                            Padding="8,2"
+                            Click="OnCloseClick"
+                            ToolTip="關閉即時記錄面板（Ctrl+L 或 F12）" />
+                </StackPanel>
+                <WrapPanel VerticalAlignment="Center">
+                    <TextBlock Text="等級"
+                               Foreground="{StaticResource TextSecondaryBrush}"
+                               VerticalAlignment="Center"
+                               Margin="0,0,6,0" />
+                    <CheckBox x:Name="LevelAllBox" Content="全部" IsChecked="True" Margin="0,0,8,0" VerticalAlignment="Center" Checked="OnLevelFilterChanged" Unchecked="OnLevelFilterChanged" />
+                    <CheckBox x:Name="LevelDebugBox" Content="除錯" IsChecked="True" Margin="0,0,8,0" VerticalAlignment="Center" Checked="OnLevelFilterChanged" Unchecked="OnLevelFilterChanged" />
+                    <CheckBox x:Name="LevelInfoBox" Content="資訊" IsChecked="True" Margin="0,0,8,0" VerticalAlignment="Center" Checked="OnLevelFilterChanged" Unchecked="OnLevelFilterChanged" />
+                    <CheckBox x:Name="LevelWarnBox" Content="警告" IsChecked="True" Margin="0,0,8,0" VerticalAlignment="Center" Checked="OnLevelFilterChanged" Unchecked="OnLevelFilterChanged" />
+                    <CheckBox x:Name="LevelErrorBox" Content="錯誤" IsChecked="True" Margin="0,0,8,0" VerticalAlignment="Center" Checked="OnLevelFilterChanged" Unchecked="OnLevelFilterChanged" />
+                    <CheckBox x:Name="LevelBindingBox" Content="綁定錯誤" IsChecked="True" Margin="0,0,10,0" VerticalAlignment="Center" Checked="OnLevelFilterChanged" Unchecked="OnLevelFilterChanged" />
+                    <TextBlock Text="搜尋"
+                               Foreground="{StaticResource TextSecondaryBrush}"
+                               VerticalAlignment="Center"
+                               Margin="0,0,6,0" />
+                    <TextBox x:Name="SearchBox"
+                             Width="180"
+                             Height="24"
+                             Padding="6,2"
+                             VerticalContentAlignment="Center"
+                             ToolTip="依關鍵字篩選目前畫面上的記錄"
+                             TextChanged="OnSearchTextChanged" />
+                    <TextBlock x:Name="CountText"
+                               Foreground="{StaticResource TextMutedBrush}"
+                               FontSize="11"
+                               VerticalAlignment="Center"
+                               Margin="10,0,0,0"
+                               Text="顯示 0 列" />
+                </WrapPanel>
+            </DockPanel>
+        </Border>
+
+        <ListBox x:Name="LogList"
+                 BorderThickness="0"
+                 FontFamily="Consolas, Microsoft JhengHei UI"
+                 FontSize="11.5"
+                 SelectionMode="Extended"
+                 ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                 ScrollViewer.VerticalScrollBarVisibility="Auto"
+                 ScrollViewer.CanContentScroll="True"
+                 VirtualizingPanel.IsVirtualizing="True"
+                 VirtualizingPanel.VirtualizationMode="Recycling"
+                 VirtualizingPanel.ScrollUnit="Pixel">
+            <ListBox.ContextMenu>
+                <ContextMenu>
+                    <MenuItem Header="複製" Click="OnCopyClick" />
+                    <MenuItem Header="清除畫面" Click="OnClearClick" />
+                    <MenuItem Header="開啟記錄資料夾" Click="OnOpenFolderClick" />
+                </ContextMenu>
+            </ListBox.ContextMenu>
+            <ListBox.ItemContainerStyle>
+                <Style TargetType="ListBoxItem">
+                    <Setter Property="Padding" Value="6,1" />
+                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                    <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding Level}" Value="警告">
+                            <Setter Property="Foreground" Value="{StaticResource StatusWarnBrush}" />
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding Level}" Value="錯誤">
+                            <Setter Property="Foreground" Value="{StaticResource StatusNgBrush}" />
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding Level}" Value="BINDING_ERROR">
+                            <Setter Property="Foreground" Value="{StaticResource StatusNgBrush}" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </ListBox.ItemContainerStyle>
+            <ListBox.ItemTemplate>
+                <DataTemplate>
+                    <TextBlock Text="{Binding DisplayText}" TextWrapping="Wrap" />
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+    </DockPanel>
+</UserControl>

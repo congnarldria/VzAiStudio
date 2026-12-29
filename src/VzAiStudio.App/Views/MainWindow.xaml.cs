@@ -1,6 +1,7 @@
 using System.IO;
 using System.Diagnostics;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using Microsoft.Win32;
 using VzAiStudio.App.Services;
@@ -93,6 +94,7 @@ public partial class MainWindow : Window
     private const string HandoverPlanPath = @"D:\VzAiStudio\BOT交接計劃.md";
 
     private readonly MainViewModel _vm;
+    private bool _liveLogPanelAppliedVisible;
 
     public MainWindow()
     {
@@ -191,6 +193,7 @@ public partial class MainWindow : Window
         };
         _vm.RequestExitApp += Close;
         WirePhase14();
+        WireLiveLogPanel();
         WireFlowCanvas();
 
         DragOver += OnWindowDragOver;
@@ -377,6 +380,9 @@ public partial class MainWindow : Window
                 return;
             }
             _embeddedJudgment?.SaveRulesQuietly();
+            if (_vm.ShowLiveLogPanel && LiveLogPanelRow.ActualHeight > 0)
+                _vm.LiveLogPanelHeight = LiveLogPanelRow.ActualHeight;
+            LiveLogPanelHost.StopLiveUpdates();
             _vm.ShutdownAiGateway();
         };
     }
@@ -1720,5 +1726,53 @@ public partial class MainWindow : Window
 
         if (hadEmbedded && _vm.HasOpenProject)
             RefreshFlowCanvas();
+    }
+
+    /// <summary>把即時記錄面板接到工作階段記錄服務，並依偏好設定還原開關與高度。</summary>
+    private void WireLiveLogPanel()
+    {
+        LiveLogPanelHost.Attach(_vm.Session.Logs);
+        LiveLogPanelHost.RequestClose += () => _vm.ShowLiveLogPanel = false;
+        _vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(MainViewModel.ShowLiveLogPanel) or nameof(MainViewModel.LiveLogPanelHeight))
+                ApplyLiveLogPanelLayout();
+        };
+        ApplyLiveLogPanelLayout();
+    }
+
+    /// <summary>依開關狀態顯示或收合即時記錄列。流程列仍留在上方，不改 Row 1。</summary>
+    private void ApplyLiveLogPanelLayout()
+    {
+        bool show = _vm.ShowLiveLogPanel;
+        if (show)
+        {
+            double height = VzAiStudio.Core.Services.StudioLogLiveLimits.ClampPanelHeight(_vm.LiveLogPanelHeight);
+            LiveLogSplitterRow.Height = new GridLength(4);
+            LiveLogPanelRow.MinHeight = VzAiStudio.Core.Services.StudioLogLiveLimits.MinPanelHeight;
+            LiveLogPanelRow.Height = new GridLength(height);
+            LiveLogSplitter.Visibility = Visibility.Visible;
+            LiveLogPanelHost.Visibility = Visibility.Visible;
+            if (!_liveLogPanelAppliedVisible)
+                LiveLogPanelHost.StartLiveUpdates();
+            _liveLogPanelAppliedVisible = true;
+        }
+        else
+        {
+            LiveLogPanelHost.StopLiveUpdates();
+            LiveLogPanelHost.Visibility = Visibility.Collapsed;
+            LiveLogSplitter.Visibility = Visibility.Collapsed;
+            LiveLogSplitterRow.Height = new GridLength(0);
+            LiveLogPanelRow.MinHeight = 0;
+            LiveLogPanelRow.Height = new GridLength(0);
+            _liveLogPanelAppliedVisible = false;
+        }
+    }
+
+    private void OnLiveLogSplitterDragCompleted(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e)
+    {
+        if (!_vm.ShowLiveLogPanel)
+            return;
+        _vm.LiveLogPanelHeight = LiveLogPanelRow.ActualHeight;
     }
 }
