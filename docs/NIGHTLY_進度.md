@@ -2,6 +2,31 @@
 
 寫於 2026-12-29 凌晨（Windows 雲端機，無 GPU）。分支 `stage5-nightly` 以一般 push 推上 `origin/stage5-nightly`。沒有開 PR，沒有 force push，沒有動 `main`。
 
+## 本輪 2080 Ti 修正（第 1、2、3、4、6 項）
+
+第 5 項（工作站／SDK compare、stride、JSON inf）改由 `stage5-compare-fix` 處理。本分支沒有留下讀圖、前處理、compare、export-flow 的修改。
+
+本輪一般 push 的 commit：
+
+| 項 | commit | 摘要 |
+|---|---|---|
+| 1 | `c9ac281` | SAM CUDA 版本把 NVIDIA `6,14,11,12080` packed 還原成 12.8 |
+| 2 | `2e10638` | LibTorch 與 SAM 同行程重用 cuDNN 9；安裝改 9.10.2 |
+| 3 | `39f04ae` | YOLO11 CUDA BN 檢查：凍結證明、mixed batch、CUDA 容許差 5e-3 |
+| 4 | `682a1b1` | RT-DETR 把參數、buffer 與動態 `pos_embed` 搬到模型裝置 |
+| 6 | `d2dca8e` | 少數類加權短訓練改單執行緒，並以 IoU／Recall 判定 |
+
+本輪依指示只跑相關子集，沒有重跑完整測試：
+
+- `TryParseVersion`：通過 14
+- `SamProviderSelectorTests`：通過 29
+- `Yolo11DetectionTests`：通過 4（CPU BN）
+- `vz_detr_self_test` CPU：結束碼 0
+- `DetrDetectionTests`：通過 8
+- `SegmentationClassWeightTests`：兩專案各通過 8
+
+原生 Release（CPU LibTorch）建置 0 錯誤。GPU 行為只能在 2080 Ti 複驗，步驟見下方「2080 Ti 複驗」。
+
 這台機器：.NET SDK 10.0.405、MSVC 14.44、CPU LibTorch 2.9.1（`C:\third_party\libtorch-cpu`）。沒有 `nvcuda.dll`。原生建置目錄是 `build\native-cpu`（不進 git）。
 
 ## 已合併的分支
@@ -196,19 +221,82 @@ Windows 上以 CPU、合成資料執行 `vz_detr_self_test.exe`，權重目錄 `
 `-InstallSamGpuRuntime` 從 NVIDIA 官方 redist 下載，不需登入。清單見 `tools/acceptance/README_驗收.md`：
 
 - CUDA JSON：https://developer.download.nvidia.com/compute/cuda/redist/redistrib_12.8.1.json
-- cuDNN JSON：https://developer.download.nvidia.com/compute/cudnn/redist/redistrib_9.8.0.json
+- cuDNN JSON：https://developer.download.nvidia.com/compute/cudnn/redist/redistrib_9.10.2.json
 - 需要的 DLL：`cudart64_12.dll`、`cublas64_12.dll`、`cublasLt64_12.dll`、`cufft64_11.dll`、`nvrtc64_120_0.dll`、`nvrtc-builtins64_128.dll`、`nvJitLink_120_0.dll`、`cudnn64_9.dll`、`cudnn_ops64_9.dll`、`cudnn_cnn64_9.dll`、`cudnn_adv64_9.dll`、`cudnn_graph64_9.dll`、`cudnn_heuristic64_9.dll`、`cudnn_engines_precompiled64_9.dll`、`cudnn_engines_runtime_compiled64_9.dll`
 - DLL 只放到 `%LOCALAPPDATA%\VzAiStudio\runtime\sam-cuda`
 
 這台沒有 GPU，所以沒有實際下載整包 CUDA／cuDNN 做 CUDA 提供者載入。先前已核對 cudart zip 的官方 SHA256。
 
+## 2080 Ti 複驗
+
+雲端這台沒有 GPU。下面在 DESKTOP-VBD690S、RTX 2080 Ti、`D:\third_party\libtorch`（cu126）執行。不要改 PATH，不要裝完整 CUDA Toolkit。第 5 項 compare 由 `stage5-compare-fix` 負責。
+
+先取這次的 `stage5-nightly`，用 CUDA LibTorch 重編原生 DLL，並安裝 SAM 執行期：
+
+```powershell
+cd D:\VzAiStudio
+git fetch origin stage5-nightly
+git checkout stage5-nightly
+git pull origin stage5-nightly
+$env:VZ_LIBTORCH_DIR = "D:\third_party\libtorch"
+$env:PATH = "D:\third_party\libtorch\lib;" + $env:PATH
+cmake -S src\VzAiStudio.Native -B D:\third_party\vz-native-build -G "Visual Studio 17 2022" -A x64 -DVZ_LIBTORCH_DIR=D:\third_party\libtorch
+cmake --build D:\third_party\vz-native-build --config Release
+Copy-Item D:\third_party\vz-native-build\Release\VzAiStudio.Native.dll src\VzAiStudio.App\bin\Release\net10.0-windows\ -Force
+dotnet build VzAiStudio.sln -c Release
+powershell -ExecutionPolicy Bypass -File .\tools\acceptance\accept_2080ti.ps1 -ContinueAfterReview -WeightsDir D:\VzAiStudio_weights -InstallSamGpuRuntime
+```
+
+第一次若尚未做過備份審查，先跑不加 `-ContinueAfterReview` 的腳本。
+
+### 1. SAM CUDA 版本
+
+確認 `%LOCALAPPDATA%\VzAiStudio\runtime\sam-cuda\cudart64_12.dll` 存在。在工作站把推理設成 CUDA 或 Auto，開 SAM。狀態列應顯示 CUDA 12.8，不可把版本讀成 6.14 後改走 CPU。
+
+### 2. LibTorch 與 SAM 交錯 100 次
+
+同一個工作站行程內：先用任一 LibTorch CUDA 模型推論一張圖，再做一次 SAM 智能標注。重複 100 次。每次 SAM encoder 都必須實際走 CUDA，不可在 LibTorch 已載入 cuDNN 9.10.2 之後退回 CPU，也不可出現 `0x8007007F`。
+
+### 3. YOLO11 CUDA BatchNorm
+
+權重需已轉成 TorchScript。在已建置的 Release 輸出目錄執行 YOLO BN 檢查，裝置用 `cuda`。通過條件：`runningMeanDelta` 為 0，`batch1vsBatch2LogitDiff` 與 `mixedBatchLogitDiff` 都小於 JSON 裡的 `logitTolerance`（CUDA 為 0.005）。`running_mean` 被改寫就是 BN 仍在 training，不可當成通過。
+
+可用方案總管或下列方式呼叫已建置的橋接（路徑依本機調整）：
+
+```powershell
+$env:VZ_LIBTORCH_DIR = "D:\third_party\libtorch"
+$env:PATH = "D:\third_party\libtorch\lib;D:\VzAiStudio\src\VzAiStudio.App\bin\Release\net10.0-windows;" + $env:PATH
+dotnet test tests\VzAiStudio.YoloTests\VzAiStudio.YoloTests.csproj -c Release --nologo --filter "FullyQualifiedName~NativeBnEval_AfterTrain_BatchInvariantAndRunningMeanFrozen"
+```
+
+上面這條測試目前固定跑 CPU。2080 Ti 上請再對同一原生 API `RunYoloBnEvalTest(workDir, "cuda")` 跑一次，確認 CUDA JSON 通過。
+
+### 4. RT-DETR CUDA `pos_embed`
+
+```powershell
+$env:VZ_LIBTORCH_DIR = "D:\third_party\libtorch"
+$env:PATH = "D:\third_party\libtorch\lib;D:\third_party\vz-native-build\Release;" + $env:PATH
+$env:VZ_DETR_MODELS_DIR = "$env:LOCALAPPDATA\VzAiStudio\models\detr"
+New-Item -ItemType Directory -Force -Path D:\VzAiStudio_runs\detr-cuda | Out-Null
+D:\third_party\vz-native-build\Release\vz_detr_self_test.exe '{"workDir":"D:\\VzAiStudio_runs\\detr-cuda","modelsDir":"C:\\Users\\vz\\AppData\\Local\\VzAiStudio\\models\\detr","device":"cuda"}'
+```
+
+結束碼必須是 0。CUDA 推論不可再出現 `pos_embed` 或其它張量留在 CPU 的裝置不一致。modelsDir 請改成這台實際的 DETR TorchScript 目錄。
+
+### 6. 類別權重測試
+
+```powershell
+dotnet test tests\VzAiStudio.Tests\VzAiStudio.Tests.csproj -c Release --nologo --filter "FullyQualifiedName~ShortCpuTrain_WeightedMinorityClass_HasHigherIoUThanUnweighted"
+dotnet test tests\VzAiStudio.ClassWeight.Tests\VzAiStudio.ClassWeight.Tests.csproj -c Release --nologo --filter "FullyQualifiedName~ShortCpuTrain_WeightedMinorityClass_HasHigherIoUThanUnweighted"
+```
+
+兩條都應通過。
+
 ## 還沒做的步驟
 
-雲端這台能做的合併、建置、測試、截圖、CPU 冒煙與 compare 已完成。下面這些只能在 RTX 2080 Ti 上驗：
-
-1. CUDA 推論、SAM CUDA 提供者。
-2. OnnxRuntime CUDA DLL 與 LibTorch cu126 同行程實際載入。
+1. 第 1～4 項的 GPU 行為，依上方「2080 Ti 複驗」在實機跑完。
+2. 本輪沒有重跑完整測試；先前同一份第 1、2、3、4、6 項程式在雲端完整 Debug／Release 測試曾通過，但這次 push 只跑子集。
 3. GPU 整條流程耗時（目標 ≤ 50 ms）與 2080 Ti 上的純 CPU 耗時（目標 ≤ 150 ms）。
-4. 用 `tools/acceptance/accept_2080ti.ps1` 在使用者電腦跑完整驗收。第一次只備份；確認後加 `-ContinueAfterReview`。
+4. 第 5 項 compare／stride／JSON inf 由 `stage5-compare-fix` 處理。
 
 不要開 PR，不要 force push，不要動 `main`。
