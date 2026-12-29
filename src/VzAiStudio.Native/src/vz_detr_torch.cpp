@@ -1,5 +1,6 @@
 #include "vz_detr_torch.h"
 
+#include "vz_jit_device.h"
 #include "vz_json.h"
 #include "vz_torch_runtime.h"
 #include "vz_utf8_path.h"
@@ -138,7 +139,10 @@ torch::jit::script::Module load_module(const std::string& path, const torch::Dev
     if (path.empty() || !fs::exists(utf8_to_path(path))) {
         throw std::runtime_error("找不到 DETR TorchScript 權重：" + path);
     }
-    return torch::jit::load(path, device);
+    auto module = torch::jit::load(path, device);
+    // 權重存成 CPU 張量；載入後要把參數、buffer 與動態 pos_embed 一起搬到目標裝置。
+    move_script_module_to_device(module, device);
+    return module;
 }
 
 std::vector<std::string> split_dotted(const std::string& name) {
@@ -186,7 +190,7 @@ void convert_first_conv_to_gray(torch::jit::Module& module) {
             // mean 會留下非葉張量，Adam 無法最佳化；先 detach 再設回可訓練。
             auto gray = p.value.detach().mean(1, true).contiguous();
             gray.set_requires_grad(p.value.requires_grad());
-            setattr_tensor(module, p.name, gray);
+            setattr_tensor(module, p.name, gray.to(p.value.device()));
             return;
         }
         if (p.value.size(1) == 1) {
@@ -527,6 +531,7 @@ torch::jit::script::Module cached_infer_module(const std::string& weights, const
     if (channels <= 1) convert_first_conv_to_gray(module);
     freeze_batch_norm_modules(module);
     module.eval();
+    move_script_module_to_device(module, device);
     g_detr_cache_module = module;
     g_detr_cache_key = ks.str();
     g_detr_cache_ready = true;
@@ -601,6 +606,7 @@ EngineResult train_detr(
         auto module = load_module(load_path, choice.device);
         const bool already_adapted = resume || train_mode == "Incremental";
         adapt_loaded_module(module, channels, num_classes, !already_adapted || score_head_classes(module) != num_classes);
+        move_script_module_to_device(module, choice.device);
         module.train();
         // train() 會把子模組設回 training；官方 DETR 微調要讓 BN 維持 eval，推論才用 running stats。
         freeze_batch_norm_modules(module);
@@ -723,6 +729,8 @@ EngineResult train_detr(
         if (saved) {
             module.eval();
             freeze_batch_norm_modules(module);
+            // 檢查點一律存成 CPU 張量，之後不論 CPU 或 CUDA 都靠 load + 搬裝置還原。
+            move_script_module_to_device(module, torch::kCPU);
             module.save(weights_out);
             {
                 std::ofstream out(utf8_to_path(optim_out), std::ios::binary);
