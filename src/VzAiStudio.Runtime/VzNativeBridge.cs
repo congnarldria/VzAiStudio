@@ -87,6 +87,8 @@ namespace VzAiStudio.Runtime
 
                 // 必須在預載 c10／torch_cpu／OpenMP 之前設定執行緒環境，否則 LibTorch 會開滿所有核心。
                 VzCpuShare.PrepareBeforeNativeLoad();
+                // 先釘住 LibTorch cu126，再讓後續 CUDA 使用者載入。沒有 nvcuda 時不會載 CUDA DLL。
+                LibTorchCudaPin.PrepareProcessCudaRuntime();
 
                 var dirs = new List<string>();
                 if (!string.IsNullOrWhiteSpace(_preferredNativeDirectory) && Directory.Exists(_preferredNativeDirectory))

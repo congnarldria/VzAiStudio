@@ -74,9 +74,7 @@ public static class SamWeightLocator
         var env = Environment.GetEnvironmentVariable(EnvVarName);
         if (!string.IsNullOrWhiteSpace(env))
             return Path.GetFullPath(env.Trim());
-        return Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "VzAiStudio", "models", "sam");
+        return Path.Combine(VzAiStudio.Runtime.StudioAppPaths.ModelsRoot(), "sam");
     }
 
     public static SamWeightStatus Probe(string? directory = null)

@@ -28,8 +28,9 @@ public interface ISamCudaProbe
 /// 尋找 ONNX Runtime 1.32 CUDA 12 組建所需的執行期 DLL。
 /// 搜尋順序：專用子資料夾 sam-cuda、程式目錄、CUDA_PATH\bin、PATH、VZ_LIBTORCH_DIR\lib。
 /// LibTorch 2.9.1+cu126 附帶 CUDA 12.6，低於本套件要求的 12.8，版本不合時不得拿來載入 CUDA 提供者。
-/// 同一個行程只能載入一份 cudart64_12.dll。SAM 的 CUDA 12.8 DLL 放在獨立子資料夾，
-/// 以完整路徑預載並用 AddDllDirectory 加入搜尋，不改系統 PATH，也不覆蓋 LibTorch 的 lib 目錄。
+/// 同一個行程只能載入一份 cudart64_12.dll。LibTorch 必須先以完整路徑載入自己 lib 目錄的 CUDA 12.6。
+/// SAM 的 CUDA 12.8 只在行程尚未載入 cudart 時，才用 LoadLibraryEx 從 sam-cuda 載入；
+/// 若 LibTorch 已載入 12.6，SAM 不得再預載 12.8，也不得把 sam-cuda 加進全域 DLL 搜尋，以免污染 LibTorch。
 /// </summary>
 public sealed class SamCudaRuntimeProbe : ISamCudaProbe
 {
@@ -151,18 +152,29 @@ public sealed class SamCudaRuntimeProbe : ISamCudaProbe
         {
             if (OperatingSystem.IsWindows())
             {
-                // 不把 SAM 的 CUDA 目錄 prepend 到 PATH，避免 LibTorch 之後用檔名載到另一套 CUDA。
-                // 先以完整路徑載入 12.8。同一個行程只能有一份 cudart64_12.dll：
-                // 若 LibTorch 已先載入 CUDA 12.6，這裡再載 12.8 會拿到已載入的那一份，CUDA 提供者會失敗。
-                // 因此只要 sam-cuda 有 12.8，就盡早預載，讓後續 LibTorch 重用 12.8（CUDA 12.x 向後相容）。
-                TryAddDllDirectory(probe.Directory);
+                // 先載 LibTorch cu126。同一個行程只能有一份 cudart64_12.dll。
+                // 舊做法盡早預載 sam-cuda 的 12.8，LibTorch 的 nvrtc 會去找 nvrtc-builtins64_128.dll 而失敗。
+                VzAiStudio.Runtime.LibTorchCudaPin.PrepareProcessCudaRuntime();
                 TryAddLibTorchDirectory();
+
+                if (VzAiStudio.Runtime.LibTorchCudaPin.TryGetLoadedModulePath("cudart64_12.dll", out string loadedCudart))
+                {
+                    if (VzAiStudio.Runtime.LibTorchCudaPin.LoadedCudaRuntimeIsLibTorchCu126() ||
+                        loadedCudart.IndexOf("sam-cuda", StringComparison.OrdinalIgnoreCase) < 0)
+                    {
+                        error = "行程已載入 LibTorch 的 CUDA 12.6 執行期。ONNX Runtime 1.32 CUDA 12 需要 CUDA 12.8 匯入符號，不能與 cu126 混用同一份 cudart64_12.dll。SAM 改用 CPU（FP32）執行。";
+                        return false;
+                    }
+                }
+
+                // 只在行程尚未載入 cudart 時，才從 sam-cuda 以完整路徑載入 12.8。
+                // 不用 AddDllDirectory(sam-cuda)，避免之後 LibTorch 依檔名搜到 12.8。
                 foreach (var name in RequiredWindowsCudaFiles)
                 {
                     string path = Path.Combine(probe.Directory, name);
                     if (!File.Exists(path))
                         continue;
-                    try { NativeLibrary.Load(path); }
+                    try { LoadCudaDllIsolated(path); }
                     catch (Exception ex)
                     {
                         error = $"無法載入 {name}：{ex.Message}";
@@ -193,7 +205,7 @@ public sealed class SamCudaRuntimeProbe : ISamCudaProbe
                     }
                     if (!File.Exists(path))
                         continue;
-                    try { NativeLibrary.Load(path); }
+                    try { LoadCudaDllIsolated(path); }
                     catch (Exception ex)
                     {
                         error = $"無法載入 {name}：{ex.Message}";
@@ -352,9 +364,9 @@ public sealed class SamCudaRuntimeProbe : ISamCudaProbe
     /// <summary>SAM 專用 CUDA／cuDNN 子資料夾。驗收腳本 -InstallSamGpuRuntime 會把 DLL 解到這裡。</summary>
     internal static IEnumerable<(string Directory, string SourceLabel)> DedicatedCudaDirectories()
     {
-        string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        if (!string.IsNullOrWhiteSpace(local))
-            yield return (Path.Combine(local, "VzAiStudio", "runtime", "sam-cuda"), "VzAiStudio 專用 sam-cuda");
+        string dedicated = VzAiStudio.Runtime.StudioAppPaths.SamCudaRuntimeDirectory();
+        if (!string.IsNullOrWhiteSpace(dedicated))
+            yield return (dedicated, "VzAiStudio 專用 sam-cuda");
 
         string baseDir = AppContext.BaseDirectory;
         if (!string.IsNullOrWhiteSpace(baseDir))
@@ -371,6 +383,17 @@ public sealed class SamCudaRuntimeProbe : ISamCudaProbe
         string libDir = Path.Combine(libTorch, "lib");
         if (Directory.Exists(libDir))
             TryAddDllDirectory(libDir);
+    }
+
+    /// <summary>以完整路徑與 LOAD_LIBRARY_SEARCH 旗標載入，不改 PATH。</summary>
+    private static void LoadCudaDllIsolated(string fullPath)
+    {
+        IntPtr handle = LoadLibraryEx(
+            fullPath,
+            IntPtr.Zero,
+            LoadLibrarySearchDllLoadDir | LoadLibrarySearchDefaultDirs | LoadLibrarySearchUserDirs);
+        if (handle == IntPtr.Zero)
+            throw new InvalidOperationException("LoadLibraryEx 失敗，Win32=" + Marshal.GetLastWin32Error());
     }
 
     private static bool TryAdd(string? directory, string label, HashSet<string> seen, out (string Directory, string SourceLabel) item)
@@ -561,8 +584,15 @@ public sealed class SamCudaRuntimeProbe : ISamCudaProbe
         catch { /* 舊系統沒有此 API 時改靠 PATH */ }
     }
 
+    private const uint LoadLibrarySearchDllLoadDir = 0x00000100;
+    private const uint LoadLibrarySearchDefaultDirs = 0x00001000;
+    private const uint LoadLibrarySearchUserDirs = 0x00000400;
+
     [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern IntPtr AddDllDirectory(string lpPathName);
+
+    [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr LoadLibraryEx(string lpFileName, IntPtr hFile, uint dwFlags);
 
     [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern IntPtr GetModuleHandle(string lpModuleName);

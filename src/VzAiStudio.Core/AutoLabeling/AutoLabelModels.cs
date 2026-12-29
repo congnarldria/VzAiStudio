@@ -259,18 +259,13 @@ public static class AiGatewaySettingsStore
 
     public static string DefaultSettingsPath()
     {
-        var dir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "VzAiStudio");
+        var dir = VzAiStudio.Runtime.StudioAppPaths.UserHome();
         return Path.Combine(dir, "ai-gateway-settings.json");
     }
 
     public static string DefaultHardwareLogPath()
     {
-        var dir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "VzAiStudio",
-            "logs");
+        var dir = VzAiStudio.Runtime.StudioAppPaths.LogsDirectory();
         return Path.Combine(dir, "ai-gateway-hardware.log");
     }
 

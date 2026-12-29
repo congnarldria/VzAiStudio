@@ -22,7 +22,9 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\VzAiStudio.Core\VzAiStudio.Core.csproj" />
+    <ProjectReference Include="..\..\src\VzAiStudio.Runtime\VzAiStudio.Runtime.csproj" />
     <Compile Include="..\VzAiStudio.Tests\Yolo11DetectionTests.cs" Link="Yolo11DetectionTests.cs" />
+    <Compile Include="..\Shared\StudioTestIsolation.cs" Link="StudioTestIsolation.cs" />
   </ItemGroup>
 
 </Project>

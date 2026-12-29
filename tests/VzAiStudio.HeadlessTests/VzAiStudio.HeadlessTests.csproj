@@ -20,4 +20,7 @@
     <ProjectReference Include="..\..\src\VzAiStudio.Runtime\VzAiStudio.Runtime.csproj" />
     <ProjectReference Include="..\..\samples\VzAiStudio.FlowCli\VzAiStudio.FlowCli.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\Shared\StudioTestIsolation.cs" Link="StudioTestIsolation.cs" />
+  </ItemGroup>
 </Project>

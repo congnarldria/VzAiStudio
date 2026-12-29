@@ -82,9 +82,7 @@ public static class DetrWeightCatalog
         var env = Environment.GetEnvironmentVariable(EnvVarName);
         if (!string.IsNullOrWhiteSpace(env))
             return Path.GetFullPath(env.Trim());
-        return Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "VzAiStudio", "models", "detr");
+        return Path.Combine(VzAiStudio.Runtime.StudioAppPaths.ModelsRoot(), "detr");
     }
 
     public static string TrainTorchScriptFileName(string architecture) =>

@@ -17,8 +17,7 @@ public static class ExternalWeightsLocator
         var env = Environment.GetEnvironmentVariable(EnvironmentVariable);
         if (!string.IsNullOrWhiteSpace(env)) yield return env.Trim();
         yield return Path.Combine(AppContext.BaseDirectory, "weights");
-        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        if (!string.IsNullOrEmpty(local)) yield return Path.Combine(local, "VzAiStudio", "weights");
+        yield return Path.Combine(VzAiStudio.Runtime.StudioAppPaths.UserHome(), "weights");
         if (OperatingSystem.IsWindows()) yield return @"D:\third_party\vz-weights";
     }
 }

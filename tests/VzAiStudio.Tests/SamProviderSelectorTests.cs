@@ -208,7 +208,7 @@ public sealed class SamProviderSelectorTests
         var labels = SamCudaRuntimeProbe.DedicatedCudaDirectories().Select(x => x.SourceLabel).ToList();
         Assert.Contains(labels, x => x.Contains("sam-cuda", StringComparison.OrdinalIgnoreCase));
         var enumerated = SamCudaRuntimeProbe.EnumerateSearchDirectories().ToList();
-        string dedicated = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VzAiStudio", "runtime", "sam-cuda");
+        string dedicated = VzAiStudio.Runtime.StudioAppPaths.SamCudaRuntimeDirectory();
         if (Directory.Exists(dedicated))
         {
             Assert.NotEmpty(enumerated);

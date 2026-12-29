@@ -31,6 +31,10 @@
     <ProjectReference Include="..\..\src\VzAiStudio.Runtime\VzAiStudio.Runtime.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="..\Shared\StudioTestIsolation.cs" Link="StudioTestIsolation.cs" />
+  </ItemGroup>
+
   <!-- dotnet clean 會清掉測試輸出目錄裡手動放入的原生 DLL；建置時若找得到就自動複製回來。 -->
   <Target Name="CopyVzAiStudioNativeDll" AfterTargets="Build">
     <PropertyGroup>

@@ -13,6 +13,7 @@
   <!-- 獨立成受控組件，只有工作站參考；產線 SDK 與 Runtime 不會帶入 ONNX Runtime。 -->
   <ItemGroup>
     <ProjectReference Include="..\VzAiStudio.Core\VzAiStudio.Core.csproj" />
+    <ProjectReference Include="..\VzAiStudio.Runtime\VzAiStudio.Runtime.csproj" />
   </ItemGroup>
 
   <ItemGroup>

@@ -27,7 +27,6 @@ public sealed class P0ProjectSwitchAndWindowRegressionTests
     {
         var root = Path.Combine(Path.GetTempPath(), "VzAiStudioTests", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
-        var settingsBackup = BackupUserSettings();
         try
         {
             var vm = new MainViewModel();
@@ -107,7 +106,6 @@ public sealed class P0ProjectSwitchAndWindowRegressionTests
         }
         finally
         {
-            RestoreUserSettings(settingsBackup);
             try { Directory.Delete(root, recursive: true); } catch { /* 清理失敗不影響判定 */ }
         }
     }
@@ -237,45 +235,6 @@ public sealed class P0ProjectSwitchAndWindowRegressionTests
                 Source = new Uri("pack://application:,,,/VzAiStudio.App;component/Themes/DarkTheme.xaml", UriKind.Absolute)
             });
         }
-    }
-
-    private static string UserSettingsDir =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VzAiStudio");
-
-    /// <summary>MainViewModel 會寫入使用者設定目錄，測試前備份、測試後還原，避免污染最近開啟清單。</summary>
-    private static string? BackupUserSettings()
-    {
-        if (!Directory.Exists(UserSettingsDir))
-            return null;
-        var backup = Path.Combine(Path.GetTempPath(), "VzAiStudioTests", "settings-backup-" + Guid.NewGuid().ToString("N"));
-        CopyDirectory(UserSettingsDir, backup);
-        return backup;
-    }
-
-    private static void RestoreUserSettings(string? backup)
-    {
-        try
-        {
-            if (backup is null)
-                return;
-            if (Directory.Exists(UserSettingsDir))
-                Directory.Delete(UserSettingsDir, recursive: true);
-            CopyDirectory(backup, UserSettingsDir);
-            Directory.Delete(backup, recursive: true);
-        }
-        catch
-        {
-            // 還原失敗不影響測試判定。
-        }
-    }
-
-    private static void CopyDirectory(string source, string dest)
-    {
-        Directory.CreateDirectory(dest);
-        foreach (var file in Directory.GetFiles(source))
-            File.Copy(file, Path.Combine(dest, Path.GetFileName(file)), overwrite: true);
-        foreach (var dir in Directory.GetDirectories(source))
-            CopyDirectory(dir, Path.Combine(dest, Path.GetFileName(dir)));
     }
 
     private sealed class BindingErrorListener : TraceListener

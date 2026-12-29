@@ -515,7 +515,8 @@ std::string score_head_grad_json(torch::jit::script::Module& module) {
 
 std::mutex g_detr_cache_mutex;
 std::string g_detr_cache_key;
-torch::jit::script::Module g_detr_cache_module;
+// 行程生命期常駐，避免 Windows 結束時靜態解構 CUDA Module，而 torch_cuda 已先卸載，造成 0xC0000409。
+torch::jit::script::Module* g_detr_cache_module = nullptr;
 bool g_detr_cache_ready = false;
 
 torch::jit::script::Module cached_infer_module(const std::string& weights, const torch::Device& device, int channels) {
@@ -526,16 +527,19 @@ torch::jit::script::Module cached_infer_module(const std::string& weights, const
     std::ostringstream ks;
     ks << weights << "|" << fsize << "|" << fmtime << "|" << device_name(device) << "|ch" << channels;
     std::lock_guard<std::mutex> lock(g_detr_cache_mutex);
-    if (g_detr_cache_ready && g_detr_cache_key == ks.str()) return g_detr_cache_module;
+    if (g_detr_cache_ready && g_detr_cache_module && g_detr_cache_key == ks.str()) return *g_detr_cache_module;
     auto module = load_module(weights, device);
     if (channels <= 1) convert_first_conv_to_gray(module);
     freeze_batch_norm_modules(module);
     module.eval();
     move_script_module_to_device(module, device);
-    g_detr_cache_module = module;
+    if (!g_detr_cache_module)
+        g_detr_cache_module = new torch::jit::script::Module(std::move(module));
+    else
+        *g_detr_cache_module = std::move(module);
     g_detr_cache_key = ks.str();
     g_detr_cache_ready = true;
-    return g_detr_cache_module;
+    return *g_detr_cache_module;
 }
 
 }  // namespace
@@ -969,6 +973,9 @@ double box_iou(double ax, double ay, double aw, double ah, double bx, double by,
 std::string default_detr_models_dir() {
     if (const char* env = std::getenv("VZ_DETR_MODELS_DIR")) {
         if (env[0]) return env;
+    }
+    if (const char* home = std::getenv("VZ_STUDIO_HOME")) {
+        if (home[0]) return std::string(home) + "\\models\\detr";
     }
     return {};
 }

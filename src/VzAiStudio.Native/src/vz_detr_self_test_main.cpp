@@ -3,6 +3,13 @@
 #include <iostream>
 #include <string>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 namespace {
 std::string json_escape(const std::string& s) {
     std::string out;
@@ -17,11 +24,39 @@ std::string json_escape(const std::string& s) {
     }
     return out;
 }
+
+#ifdef _WIN32
+void pin_libtorch_dll_search() {
+    wchar_t buf[MAX_PATH] = {};
+    DWORD n = GetEnvironmentVariableW(L"VZ_LIBTORCH_DIR", buf, MAX_PATH);
+    std::wstring lib;
+    if (n > 0 && n < MAX_PATH) {
+        lib.assign(buf, n);
+        if (!lib.empty() && lib.back() != L'\\' && lib.back() != L'/')
+            lib += L"\\lib";
+        else
+            lib += L"lib";
+    } else if (GetFileAttributesW(L"D:\\third_party\\libtorch\\lib") != INVALID_FILE_ATTRIBUTES) {
+        lib = L"D:\\third_party\\libtorch\\lib";
+    }
+    if (lib.empty()) return;
+    SetDllDirectoryW(lib.c_str());
+    AddDllDirectory(lib.c_str());
+    wchar_t cublas[64] = {};
+    if (GetEnvironmentVariableW(L"CUBLAS_WORKSPACE_CONFIG", cublas, 64) == 0)
+        SetEnvironmentVariableW(L"CUBLAS_WORKSPACE_CONFIG", L":4096:8");
+}
+#endif
 }  // namespace
 
 /// Linux／Windows 都可執行的 DETR 原生自我測試入口。
 /// 用法：vz_detr_self_test <workDir> [modelsDir]
+/// 或：vz_detr_self_test <json>
+/// 獨立執行時必須自己把 VZ_LIBTORCH_DIR\lib 加入 DLL 搜尋，否則 delay-load 的 torch_cuda.dll 會找不到，被誤判成沒有 CUDA。
 int main(int argc, char** argv) {
+#ifdef _WIN32
+    pin_libtorch_dll_search();
+#endif
     if (argc < 2) {
         std::cerr << "用法：vz_detr_self_test <workDir> [modelsDir]\n";
         return 1;
@@ -32,8 +67,17 @@ int main(int argc, char** argv) {
     } else {
         std::string work = argv[1];
         std::string models = argc >= 3 ? argv[2] : "";
+        const char* device_env = nullptr;
+#ifdef _WIN32
+        char device_buf[32] = {};
+        DWORD dn = GetEnvironmentVariableA("VZ_DEVICE", device_buf, 32);
+        if (dn > 0 && dn < 32) device_env = device_buf;
+#else
+        device_env = std::getenv("VZ_DEVICE");
+#endif
+        std::string device = (device_env && device_env[0]) ? device_env : "cpu";
         // Windows 路徑含反斜線，寫進 JSON 前必須跳脫，否則 \t 會被當成定位字元。
-        payload = "{\"workDir\":\"" + json_escape(work) + "\",\"device\":\"cpu\"";
+        payload = "{\"workDir\":\"" + json_escape(work) + "\",\"device\":\"" + json_escape(device) + "\"";
         if (!models.empty()) payload += ",\"modelsDir\":\"" + json_escape(models) + "\"";
         payload += "}";
     }

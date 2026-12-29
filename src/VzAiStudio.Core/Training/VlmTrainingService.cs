@@ -30,8 +30,7 @@ public sealed class VlmTrainingService
     {
         _native = native ?? new NativeSegmentationBridge();
         _vlm = vlm ?? new VlmOpenAiClient();
-        _settingsDirectory = settingsDirectory ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VzAiStudio");
+        _settingsDirectory = settingsDirectory ?? VzAiStudio.Runtime.StudioAppPaths.UserHome();
         Directory.CreateDirectory(_settingsDirectory);
     }
 

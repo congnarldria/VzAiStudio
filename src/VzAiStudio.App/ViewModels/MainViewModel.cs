@@ -142,9 +142,7 @@ public sealed partial class MainViewModel : ViewModelBase
 
     public MainViewModel()
     {
-        var settingsDir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "VzAiStudio");
+        var settingsDir = VzAiStudio.Runtime.StudioAppPaths.UserHome();
         _session = new StudioSession(settingsDir);
         InitializeDefaultProjectDirectory();
         _aiGatewayServer = new VzAiStudio.Core.AutoLabeling.AiLabelGatewayServer(_aiGatewayHardwareGuard);

@@ -40,9 +40,7 @@ public static class EfficientAdSupport
             yield return Path.Combine(r, "efficientad");
             yield return r;
         }
-        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        if (!string.IsNullOrEmpty(local))
-            yield return Path.Combine(local, "VzAiStudio", "models", "efficientad");
+        yield return Path.Combine(VzAiStudio.Runtime.StudioAppPaths.ModelsRoot(), "efficientad");
     }
 
     public static string? FindTeacher(EfficientAdConfig config)

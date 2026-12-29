@@ -302,8 +302,7 @@ namespace VzAiStudio.Runtime
         {
             try
             {
-                string root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-                string dir = Path.Combine(root, "VzAiStudio", "logs");
+                string dir = StudioAppPaths.LogsDirectory();
                 Directory.CreateDirectory(dir);
                 string line = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + "\t資訊\t" + message + Environment.NewLine;
                 File.AppendAllText(Path.Combine(dir, "studio.log"), line, new UTF8Encoding(false));

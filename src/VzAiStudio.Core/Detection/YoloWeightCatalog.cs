@@ -106,9 +106,7 @@ public static class YoloWeightCatalog
         var env = Environment.GetEnvironmentVariable(EnvVarName);
         if (!string.IsNullOrWhiteSpace(env))
             return Path.GetFullPath(env.Trim());
-        return Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "VzAiStudio", "models", "yolo");
+        return Path.Combine(VzAiStudio.Runtime.StudioAppPaths.ModelsRoot(), "yolo");
     }
 
     public static string TrainTorchScriptFileName(string architecture) =>
