@@ -68,7 +68,7 @@ screw.vzmodel (zip)
 ```json
 {
   "format": "vzmodel-pack", "formatVersion": 2,
-  "flow": { "projectName": "螺絲檢測", "endpoints": ["seg2"], "decisionMode": "Judgment" },
+  "flow": { "projectName": "螺絲檢測", "endpoints": ["judge"], "decisionMode": "Judgment" },
   "stages": [
     { "id": "seg1", "kind": "Segmentation", "name": "分割", "weightsFile": "stage1_model.vzseg.pt",
       "classes": [{ "id": 1, "name": "螺絲" }],
