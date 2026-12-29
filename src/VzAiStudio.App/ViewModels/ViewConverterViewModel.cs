@@ -308,7 +308,7 @@ public sealed partial class ViewConverterViewModel : ViewModelBase
             return;
         var selectedId = keepSelection ? SelectedImage?.ImageId : null;
         Images.Clear();
-        foreach (var image in project.Catalog.Images)
+        foreach (var image in VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(project, _nodeId))
         {
             if (!string.IsNullOrWhiteSpace(SearchText) &&
                 image.FileName.IndexOf(SearchText.Trim(), StringComparison.OrdinalIgnoreCase) < 0)

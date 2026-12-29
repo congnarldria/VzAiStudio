@@ -298,6 +298,21 @@ public sealed class FlowEditorState
         });
     }
 
+    /// <summary>設定節點使用的影像範圍；null 表示跟隨上游。</summary>
+    public FlowOperationResult SetNodeImageScope(string nodeId, FlowNodeImageScope? scope)
+    {
+        var node = FlowGraph.FindNode(_document, nodeId);
+        if (node is null)
+            return FlowOperationResult.Fail("找不到要設定影像範圍的節點。");
+        if (!FlowNodeImageScopes.Supports(node.TypeId))
+            return FlowOperationResult.Fail("此類節點不能設定影像範圍。");
+        return Mutate(() =>
+        {
+            node.ImageScope = scope?.Clone();
+            return FlowOperationResult.Ok($"已將「{node.DisplayName}」的影像範圍設為「{FlowNodeImageScopes.Describe(scope)}」。", node.Id);
+        });
+    }
+
     public FlowOperationResult SetNodeNotes(string nodeId, string? notes)
     {
         var node = FlowGraph.FindNode(_document, nodeId);

@@ -26,6 +26,9 @@ public sealed class FlowNodeRecord
 
     /// <summary>節點輸出的用途。null 表示自動（舊工程沒有此欄位）。</summary>
     public FlowNodeRole? Role { get; set; }
+
+    /// <summary>此節點使用的影像範圍。null 表示跟隨上游；上游也沒設定時使用整個圖庫。</summary>
+    public FlowNodeImageScope? ImageScope { get; set; }
 }
 
 /// <summary>分割類節點輸出的用途。</summary>

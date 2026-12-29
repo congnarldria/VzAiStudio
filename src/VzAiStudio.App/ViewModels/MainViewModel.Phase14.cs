@@ -200,7 +200,7 @@ public sealed partial class MainViewModel
 
         var plan = onlyNew
             ? BatchInferenceService.PlanNewOnly(_session.ActiveProject!, node.Id, node.TypeId)
-            : BatchInferenceService.PlanAll(_session.ActiveProject!);
+            : BatchInferenceService.PlanAll(_session.ActiveProject!, node.Id);
         if (plan.Targets.Count == 0)
         {
             RequestShowNotice?.Invoke("一鍵推理", onlyNew

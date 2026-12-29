@@ -41,6 +41,8 @@ public partial class FlowCanvasControl : UserControl
 
     public event Action<string>? NodeSelected;
     public event Action<string, FlowNodeRole?>? RequestSetRole;
+    /// <summary>由主視窗填入「此節點使用的影像」選單。</summary>
+    public event Action<string, MenuItem>? FillImageScopeMenu;
     /// <summary>使用者以左鍵點選節點（不含右鍵選單）。</summary>
     public event Action<string>? NodeLeftClicked;
     public event Action? RequestAddNode;
@@ -643,6 +645,12 @@ public partial class FlowCanvasControl : UserControl
                 roles.Items.Add(item);
             }
             menu.Items.Add(roles);
+        }
+        if (FillImageScopeMenu is not null && FlowNodeImageScopes.Supports(node.TypeId))
+        {
+            var scopeMenu = new MenuItem { Header = "此節點使用的影像" };
+            FillImageScopeMenu(node.Id, scopeMenu);
+            if (scopeMenu.Items.Count > 0) menu.Items.Add(scopeMenu);
         }
         menu.IsOpen = true;
         e.Handled = true;

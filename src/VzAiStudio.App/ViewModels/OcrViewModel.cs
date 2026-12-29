@@ -94,7 +94,7 @@ public sealed partial class OcrViewModel : ViewModelBase
     private void ReloadImages()
     {
         Images.Clear();
-        foreach (var img in _session.ActiveProject!.Catalog.Images)
+        foreach (var img in VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(_session.ActiveProject!, _nodeId))
             Images.Add(new LocationImageItem { Id = img.Id, FileName = img.FileName });
     }
 

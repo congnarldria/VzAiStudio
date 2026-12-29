@@ -124,7 +124,7 @@ public sealed class OcrTrainingViewModel : ViewModelBase
             var samples = await Task.Run(() => ModuleViewSampleBuilder.BuildOcrSamples(
                 project,
                 _nodeId,
-                project.Catalog.Images.Select(i => i.Id),
+                VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(project, _nodeId).Select(i => i.Id),
                 id =>
                 {
                     var img = project.Catalog.Images.FirstOrDefault(x => x.Id == id);
@@ -195,7 +195,7 @@ public sealed class OcrTrainingViewModel : ViewModelBase
     private async Task InferAsync()
     {
         var project = _session.ActiveProject;
-        if (project is null || project.Catalog.Images.Count == 0) return;
+        if (project is null || VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(project, _nodeId).Count == 0) return;
         var hub = VzAiStudio.App.Services.LongOperationHub.Shared;
         if (_busy || !hub.TryBegin("OCR 推論", "正在準備推理…", out var token))
         {
@@ -211,7 +211,7 @@ public sealed class OcrTrainingViewModel : ViewModelBase
         try
         {
             // 原本只推理第一張；維持相同行為，但讀圖與原生推理改在背景執行緒。
-            var img = project.Catalog.Images[0];
+            var img = VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(project, _nodeId)[0];
             hub.Report($"正在推理：{img.FileName}", 0, 0, "", force: true);
             var (result, viewCount, hasView) = await Task.Run(() =>
             {

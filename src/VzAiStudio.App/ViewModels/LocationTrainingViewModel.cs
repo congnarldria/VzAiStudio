@@ -226,7 +226,7 @@ public sealed class LocationTrainingViewModel : ViewModelBase
     private async Task InferAsync()
     {
         var project = _session.ActiveProject;
-        if (project is null || project.Catalog.Images.Count == 0) return;
+        if (project is null || VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(project, _nodeId).Count == 0) return;
         var hub = VzAiStudio.App.Services.LongOperationHub.Shared;
         if (_busy || !hub.TryBegin(ModuleName + "全資料夾推論", "正在準備推理…", out var token))
         {
@@ -245,7 +245,7 @@ public sealed class LocationTrainingViewModel : ViewModelBase
             int ok = 0, fail = 0, points = 0;
             string lastJson = "";
             string lastError = "";
-            var images = project.Catalog.Images.ToList();
+            var images = VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(project, _nodeId).ToList();
             int total = images.Count;
             int done = 0;
             foreach (var image in images)
@@ -363,7 +363,7 @@ public sealed class LocationTrainingViewModel : ViewModelBase
             project,
             _nodeId,
             _assembly,
-            project.Catalog.Images.Select(i => i.Id),
+            VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(project, _nodeId).Select(i => i.Id),
             id =>
             {
                 var img = project.Catalog.Images.FirstOrDefault(x => x.Id == id);

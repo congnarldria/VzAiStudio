@@ -137,7 +137,7 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
         }
         var node = FlowGraph.FindNode(project.Flow, nodeId);
         NodeTitle = (node?.DisplayName ?? "分割") + " — 訓練／測試／評估";
-        foreach (var img in project.Catalog.Images)
+        foreach (var img in VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(project, _nodeId))
             Images.Add(img.FileName + "  (" + img.Id + ")");
         foreach (var tag in project.Tags.Tags)
         {
@@ -627,7 +627,7 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
     private void ApplySplit(DatasetSplitMode mode)
     {
         var project = RequireProject();
-        var ids = project.Catalog.Images.Select(i => i.Id).ToList();
+        var ids = VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(project, _nodeId).Select(i => i.Id).ToList();
         _split = mode switch
         {
             DatasetSplitMode.Count => DatasetSplitService.SplitByCount(ids, TrainCount, _nodeId),
@@ -644,7 +644,7 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
     private void Recommend()
     {
         var project = RequireProject();
-        var ids = project.Catalog.Images.Select(i => i.Id).ToList();
+        var ids = VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(project, _nodeId).Select(i => i.Id).ToList();
         _split.RecommendedImageIds = DatasetSplitService.RecommendTrainSet(ids, _split.TrainImageIds);
         _session.Training.SaveSplit(project.RootPath, _split);
         RecommendHint = BuildRecommendHint();
@@ -861,7 +861,7 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
             bool locateTarget = FlowNodeRoles.IsLocateTarget(project, _nodeId);
             bool fastMode = _infer.FastDecisionMode && dynamicCore is null && !locateTarget;
             int targetTotal = 0, missingTargets = 0;
-            var images = project.Catalog.Images.ToList();
+            var images = VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(project, _nodeId).ToList();
             int total = images.Count;
             int done = 0;
             foreach (var image in images)
@@ -990,7 +990,7 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
         _infer.Clamp();
         _session.Training.SaveThresholds(project.RootPath, _nodeId, _infer);
         int ok = 0;
-        foreach (var image in project.Catalog.Images)
+        foreach (var image in VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(project, _nodeId))
         {
             if (!_session.Training.HasPrediction(project.RootPath, _nodeId, image.Id))
                 continue;
@@ -1009,7 +1009,7 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
         var project = RequireProject();
         int applied = 0;
         string last = "目前尚無測試結果可保存為標注。請先執行推理。";
-        foreach (var image in project.Catalog.Images)
+        foreach (var image in VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(project, _nodeId))
         {
             if (!_session.Training.HasPrediction(project.RootPath, _nodeId, image.Id))
                 continue;
@@ -1047,7 +1047,7 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
         {
             _infer.FeatureThresholds = FeatureRows.ToList();
             var infer = _infer;
-            var images = project.Catalog.Images.ToList();
+            var images = VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(project, _nodeId).ToList();
             int total = images.Count;
             var computed = await Task.Run(() =>
             {
@@ -1153,7 +1153,7 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
             return;
         var samples = new List<EvaluationImageSample>();
         var evalCrop = VzAiStudio.Core.Viewing.DynamicCropResolver.FindActive(project, _nodeId);
-        foreach (var image in project.Catalog.Images)
+        foreach (var image in VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(project, _nodeId))
         {
             if (evalCrop is { } ec)
             {
@@ -1247,15 +1247,15 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
 
     private List<SegmentationTrainSample> BuildTrainSamples(OpenProjectState project)
     {
-        var ids = _split.TrainImageIds.Count > 0 ? _split.TrainImageIds : project.Catalog.Images.Select(i => i.Id).ToList();
-        return BuildSamplesForIds(project, ids);
+        var ids = _split.TrainImageIds.Count > 0 ? _split.TrainImageIds : VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(project, _nodeId).Select(i => i.Id).ToList();
+        return BuildSamplesForIds(project, FlowNodeImageScopes.Filter(project, _nodeId, ids));
     }
 
     private List<SegmentationTrainSample> BuildValidationSamples(OpenProjectState project)
     {
         if (_split.TestImageIds.Count == 0)
             return [];
-        return BuildSamplesForIds(project, _split.TestImageIds);
+        return BuildSamplesForIds(project, FlowNodeImageScopes.Filter(project, _nodeId, _split.TestImageIds));
     }
 
     private List<SegmentationTrainSample> BuildSamplesForIds(OpenProjectState project, IReadOnlyList<string> ids)
@@ -1304,7 +1304,7 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
     private List<DatasetSplitService.ImageClassHint> BuildHints(OpenProjectState project)
     {
         var list = new List<DatasetSplitService.ImageClassHint>();
-        foreach (var image in project.Catalog.Images)
+        foreach (var image in VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(project, _nodeId))
         {
             var hint = new DatasetSplitService.ImageClassHint { ImageId = image.Id };
             if (image.Width > 0 && image.Height > 0)
@@ -1406,7 +1406,7 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
 
     private string BuildRecommendHint()
     {
-        var total = _session.ActiveProject?.Catalog.Images.Count ?? 0;
+        var total = _session.ActiveProject is { } cur ? FlowNodeImageScopes.ImagesFor(cur, _nodeId).Count : 0;
         var ok = DatasetSplitService.MeetsRecommendedTrainRatio(_split.TrainImageIds.Count, total);
         return (ok ? "訓練集比例已達建議的 5%。" : "建議訓練集／全集 ≥ 5%。") +
                " 預設挑選 5%。只要模型發生變化，推薦集必須自動清空。目前推薦 " + _split.RecommendedImageIds.Count + " 張。";
@@ -1467,13 +1467,13 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
         PostPreview = null;
         if (project is null)
             return;
-        if (PostImageIndex < 0 || PostImageIndex >= project.Catalog.Images.Count)
+        if (PostImageIndex < 0 || PostImageIndex >= VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(project, _nodeId).Count)
         {
             PostResultSummary = "請選擇要檢視的影像。";
             return;
         }
 
-        var image = project.Catalog.Images[PostImageIndex];
+        var image = VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(project, _nodeId)[PostImageIndex];
         try
         {
             _infer.FeatureThresholds = FeatureRows.ToList();

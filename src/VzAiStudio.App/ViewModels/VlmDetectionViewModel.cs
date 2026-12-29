@@ -292,7 +292,7 @@ public sealed partial class VlmDetectionViewModel : ViewModelBase
     {
         var project = _session.ActiveProject!;
         Images.Clear();
-        foreach (var img in project.Catalog.Images.OrderBy(i => i.DisplayIndex))
+        foreach (var img in VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(project, _nodeId).OrderBy(i => i.DisplayIndex))
         {
             _document.Images.TryGetValue(img.Id, out var rec);
             Images.Add(new VlmImageItem
@@ -663,7 +663,7 @@ public sealed partial class VlmDetectionViewModel : ViewModelBase
             project,
             _nodeId,
             _document,
-            project.Catalog.Images.Select(i => i.Id),
+            VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(project, _nodeId).Select(i => i.Id),
             id =>
             {
                 var img = project.Catalog.Images.FirstOrDefault(x => x.Id == id);

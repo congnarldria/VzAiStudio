@@ -347,3 +347,13 @@ ProjectA/
 - `versions/` 版本快照與 blob
 - `views/` 視圖轉換器設定
 - `project.vzproj.json`、`tags.json`、`flow.vzflow.json`、`thumbnail.png`
+
+## 兩段式流程新增欄位
+
+以下欄位都可省略，舊工程不必轉換即可開啟。
+
+- `flow.vzflow.json` 節點 `role`：`Defect` 或 `LocateTarget`，省略為自動。
+- `flow.vzflow.json` 節點 `imageScope`：`tagId`、`fileNamePrefix`、`excludePrefix`、`imageIds`；省略為跟隨上游，空物件為整個圖庫。
+- 視圖轉換文件 `dynamicCrop`：`enabled`、`classId`、`padding`、`enableRotation`、`minComponentArea`、`maxComponents`、`fixedWidth`、`fixedHeight`。
+- 綜合判定文件 `aggregation`：`Auto`、`WholeImage`、`AnyInstanceDefect`、`PerInstanceRules`。
+- 推理快取中的 `{影像id}.instances.json` 記錄該次推理使用的個體，各個體機率圖以 `{影像id}__dyn_{n}` 保存。

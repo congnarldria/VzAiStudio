@@ -145,6 +145,30 @@ public sealed partial class MainViewModel
 
     public void SetFlowNodeRole(string nodeId, FlowNodeRole? role) => ApplyFlowResult(_flowEditor.SetNodeRole(nodeId, role));
 
+    public void SetFlowNodeImageScope(string nodeId, VzAiStudio.Core.Flow.FlowNodeImageScope? scope) => ApplyFlowResult(_flowEditor.SetNodeImageScope(nodeId, scope));
+
+    /// <summary>把舊式兩段工程轉為動態裁切。流程復原紀錄會清掉，避免只復原一半。</summary>
+    public string ConvertLegacyTwoStage(string viewConverterId)
+    {
+        var project = _session.ActiveProject ?? throw new InvalidOperationException("請先開啟專案。");
+        project.Flow = FlowGraph.Clone(_flowEditor.Document);
+        var doc = _session.ViewConverters.LoadOrCreate(project, viewConverterId);
+        var message = VzAiStudio.Core.Viewing.LegacyTwoStageConverter.Convert(project, viewConverterId, doc);
+        _session.ViewConverters.Save(project.RootPath, doc);
+        _flowEditor.ReplaceDocument(project.Flow);
+        _flowSaveCts?.Cancel();
+        _session.SaveActiveProjectFlow();
+        _session.Logs.Info(message);
+        RefreshFlowSummary();
+        RequestRefreshFlowCanvas?.Invoke();
+        StatusMessage = "已轉為動態裁切流程。";
+        return message;
+    }
+
+    public IReadOnlyList<string> SelectedGalleryImageIds() => _selectedGalleryImages.Count > 0
+        ? _selectedGalleryImages.Select(i => i.ProjectImageId).Where(id => !string.IsNullOrWhiteSpace(id)).Select(id => id!).ToList()
+        : [];
+
     public void SetFlowNodeNotes(string nodeId, string notes) => ApplyFlowResult(_flowEditor.SetNodeNotes(nodeId, notes));
 
     public void ToggleFlowNodeEnabled(string nodeId)

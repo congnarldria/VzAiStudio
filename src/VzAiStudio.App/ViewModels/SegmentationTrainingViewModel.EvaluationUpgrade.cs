@@ -59,7 +59,7 @@ public sealed partial class SegmentationTrainingViewModel
     {
         var samples = new List<EvaluationImageSample>();
         var evalCrop = VzAiStudio.Core.Viewing.DynamicCropResolver.FindActive(project, _nodeId);
-        var images = project.Catalog.Images;
+        var images = VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(project, _nodeId);
         int done = 0;
         foreach (var image in images)
         {
@@ -198,7 +198,7 @@ public sealed partial class SegmentationTrainingViewModel
         _infer.Clamp();
         _session.Training.SaveThresholds(project.RootPath, _nodeId, _infer);
         int ok = 0;
-        foreach (var image in project.Catalog.Images)
+        foreach (var image in VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(project, _nodeId))
         {
             if (!_session.Training.HasPrediction(project.RootPath, _nodeId, image.Id))
                 continue;

@@ -135,6 +135,8 @@ public static class DynamicCropResolver
             return split.TrainImageIds.Concat(split.TestImageIds).ToHashSet(StringComparer.OrdinalIgnoreCase);
         }
         var up = Ids(src.Id);
+        foreach (var d in Downstream(flow, viewConverterId))
+            if (ScopesDisjoint(FlowNodeImageScopes.Effective(flow, src.Id), FlowNodeImageScopes.Effective(flow, d.Id))) return true;
         if (up.Count == 0) return false;
         foreach (var d in Downstream(flow, viewConverterId).Where(n => n.TypeId == "segment"))
         {
@@ -143,6 +145,15 @@ public static class DynamicCropResolver
         }
         return false;
     }
+
+    private static bool ScopesDisjoint(FlowNodeImageScope? a, FlowNodeImageScope? b)
+    {
+        if (a is null || b is null || ReferenceEquals(a, b)) return false;
+        if (a.ImageIds is not null && b.ImageIds is not null && !a.ImageIds.Intersect(b.ImageIds, StringComparer.OrdinalIgnoreCase).Any()) return true;
+        return !string.IsNullOrEmpty(a.FileNamePrefix) && string.Equals(a.FileNamePrefix, b.FileNamePrefix, StringComparison.OrdinalIgnoreCase) && a.ExcludePrefix != b.ExcludePrefix;
+    }
+
+    internal static List<FlowNodeRecord> DownstreamNodes(FlowDocument flow, string id) => Downstream(flow, id);
 
     /// <summary>找出 nodeId 上游已啟用動態裁切的視圖轉換；沒有則回傳 null。</summary>
     public static (string Id, ViewConverterDocument Doc)? FindActive(OpenProjectState project, string nodeId)

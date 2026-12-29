@@ -214,7 +214,7 @@ public sealed partial class ClassificationViewModel : ViewModelBase
         var project = _session.ActiveProject;
         if (project is null)
             return;
-        foreach (var img in project.Catalog.Images)
+        foreach (var img in VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(project, _nodeId))
         {
             _document.Images.TryGetValue(img.Id, out var rec);
             Images.Add(new ClassificationImageItem

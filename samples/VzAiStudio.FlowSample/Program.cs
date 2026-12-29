@@ -67,7 +67,7 @@ namespace VzAiStudio.FlowSample
         {
             Console.WriteLine($"判定：{r.Decision}（{r.DecisionClass}）{r.DecisionMessage}  總耗時 {r.TotalElapsedMs:F2} ms");
             foreach (var i in r.Instances)
-                Console.WriteLine($"  個體 #{i.Index} {i.ClassName} 外框={Fmt(i.Rect)} 面積={i.Area} 分數={i.Score:F3} 缺陷數={i.DefectCount}");
+                Console.WriteLine($"  個體 #{i.Index} [{i.DecisionClass}] {i.ClassName} 外框={Fmt(i.Rect)} 面積={i.Area} 分數={i.Score:F3} 缺陷數={i.DefectCount}");
             foreach (var d in r.Defects)
                 Console.WriteLine($"  缺陷（個體 #{d.InstanceIndex}）{d.ClassName} 外框={Fmt(d.Rect)} 面積={d.Area} 分數={d.Score:F3}");
             foreach (var c in r.Classifications)

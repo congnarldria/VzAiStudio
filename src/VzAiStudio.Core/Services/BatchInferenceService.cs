@@ -16,18 +16,19 @@ public sealed class BatchInferencePlan
 /// </summary>
 public static class BatchInferenceService
 {
-    public static BatchInferencePlan PlanAll(OpenProjectState project)
+    public static BatchInferencePlan PlanAll(OpenProjectState project, string? nodeId = null)
     {
+        var source = nodeId is null ? project.Catalog.Images : Flow.FlowNodeImageScopes.ImagesFor(project, nodeId);
         return new BatchInferencePlan
         {
-            Targets = project.Catalog.Images.Where(i => !i.IsMissing).ToList()
+            Targets = source.Where(i => !i.IsMissing).ToList()
         };
     }
 
     public static BatchInferencePlan PlanNewOnly(OpenProjectState project, string nodeId, string typeId)
     {
         var plan = new BatchInferencePlan();
-        foreach (var image in project.Catalog.Images.Where(i => !i.IsMissing))
+        foreach (var image in Flow.FlowNodeImageScopes.ImagesFor(project, nodeId).Where(i => !i.IsMissing))
         {
             if (HasPrediction(project.RootPath, nodeId, image.Id, typeId))
             {

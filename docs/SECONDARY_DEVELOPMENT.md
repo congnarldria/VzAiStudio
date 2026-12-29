@@ -26,7 +26,7 @@ using (var session = VzModelSession.Open(@"D:\models\screw.vzmodel")) // Auto：
 
     Console.WriteLine($"{r.Decision} {r.DecisionMessage} {r.TotalElapsedMs:F1} ms");
     foreach (VzInstanceResult part in r.Instances)
-        Console.WriteLine($"個體 {part.Index}: ({part.Rect.X},{part.Rect.Y},{part.Rect.Width},{part.Rect.Height}) 面積 {part.Area} 分數 {part.Score:F2}");
+        Console.WriteLine($"個體 {part.Index} {part.DecisionClass}: ({part.Rect.X},{part.Rect.Y},{part.Rect.Width},{part.Rect.Height}) 面積 {part.Area} 分數 {part.Score:F2}");
     foreach (VzDefectRegion d in r.Defects)
         Console.WriteLine($"個體 {d.InstanceIndex} 的缺陷 {d.ClassName}: {d.Rect} 面積 {d.Area} 分數 {d.Score:F2}");
     foreach (VzStageTiming t in r.StageTimings)
@@ -68,7 +68,7 @@ screw.vzmodel (zip)
 ```json
 {
   "format": "vzmodel-pack", "formatVersion": 2,
-  "flow": { "projectName": "螺絲檢測", "endpoints": ["judge"], "decisionMode": "Judgment" },
+  "flow": { "projectName": "螺絲檢測", "endpoints": ["seg2"], "decisionMode": "Judgment" },
   "stages": [
     { "id": "seg1", "kind": "Segmentation", "name": "分割", "weightsFile": "stage1_model.vzseg.pt",
       "classes": [{ "id": 1, "name": "螺絲" }],
@@ -85,7 +85,15 @@ screw.vzmodel (zip)
 
 ### 動態裁切與限制
 
-在視圖轉換的「動態裁切」分頁設定。分割後面接另一個分割、且沒有套用自訂視圖時會自動啟用；其他組合需手動勾選。工作站與 SDK 共用 `VzCropPlanner` 與同一份後處理、判定原始碼。工作站顯示時會先把各裁切的機率圖合併回原圖，裁切範圍重疊時結果可能與 SDK 逐一裁切計算略有差異。
+在視圖轉換的「動態裁切」分頁設定上游類別、外擴量、是否旋轉（預設關）、最小面積、最多個數與固定尺寸。分割後面接另一個分割、沒有靜態視圖、且前後段沒有使用互不相交的影像時自動啟用；上游角色設為「定位目標」也會啟用。
+
+- **節點角色**：流程節點右鍵「節點角色」。「定位目標」找到的區域算個體，不算缺陷，對應 manifest 的 `role: "Instance"`。
+- **個體樣本**：下游分割用「原圖＋視圖 id」訓練、推理與評估。標注仍畫在原圖上，訓練／測試劃分以原圖為單位，同一張原圖的個體不會分到兩邊。不必把裁切圖另外匯入圖庫。
+- **影像範圍**：流程節點右鍵「此節點使用的影像」，可依標籤、檔名開頭、選取或目前劃分限定，下游預設跟隨上游。支援分割、檢測、分類、定位、OCR、VLM 與視圖轉換。此設定只影響工作站。
+- **個體合成判定**：`judgmentRules.aggregation` 可為 `Auto`、`WholeImage`、`AnyInstanceDefect`、`PerInstanceRules`。`Auto` 在沒有條件時採任一個體有缺陷即 NG，有條件時整張圖套用。`VzInstanceResult.IsOk` 與 `DecisionClass` 是各個體的判定。
+- **舊式兩段工程**：前後段各用不同影像或保有靜態視圖的工程照舊運作。要轉換時，在中間的視圖轉換按右鍵「此節點使用的影像 → 把舊式兩段工程轉為動態裁切」。影像、標注與權重不刪，下游舊劃分會備份；舊裁切圖上的標注不會自動搬回原圖。
+
+工作站與 SDK 共用 `VzCropPlanner` 與同一份後處理、判定原始碼，後處理都在各個體的裁切圖內計算。多層巢狀裁切的座標與結果兩邊仍可能不同。
 
 不支援匯出：EL、VLM、幾何匹配、傳統視覺工具、定位對齊、C# 腳本判定。
 

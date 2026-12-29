@@ -55,6 +55,8 @@ public sealed partial class ViewConverterViewModel
             var doc = _session.Segmentations.LoadOrCreate(proj, src.Id);
             DynamicCropHint += "\n上游類別：" + string.Join("、", doc.Palette.Classes.Where(c => c.Id > 0).Select(c => $"{c.Id}＝{c.Name}"));
         }
+        if (_session.ActiveProject is { } cur && LegacyTwoStageConverter.CanConvert(cur, _nodeId))
+            DynamicCropHint += "\n前後兩段使用不同的影像。直接勾選會讓下游看不到舊裁切圖上的個體樣本；建議在流程節點按右鍵「此節點使用的影像 → 把舊式兩段工程轉為動態裁切」。";
         GenerateDynamicViewsCommand = new RelayCommand(GenerateDynamicViews);
     }
 
@@ -70,7 +72,7 @@ public sealed partial class ViewConverterViewModel
         {
             Crop.Enabled = true;
             var doc = _editor.Document.Clone();
-            var images = project.Catalog.Images.ToList();
+            var images = VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(project, _nodeId).ToList();
             var results = await Task.Run(() =>
             {
                 var core = new OneClickInferenceService(_session);

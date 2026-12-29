@@ -194,7 +194,8 @@ public static class FlowGraph
                 Enabled = n.Enabled,
                 X = n.X,
                 Y = n.Y,
-                Role = n.Role
+                Role = n.Role,
+                ImageScope = n.ImageScope?.Clone()
             }).ToList(),
             Edges = source.Edges.Select(e => new FlowEdgeRecord
             {

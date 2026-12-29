@@ -304,6 +304,7 @@ public partial class MainWindow : Window
     {
         FlowCanvas.NodeSelected += OnFlowNodeSelected;
         FlowCanvas.NodeLeftClicked += OnFlowNodeLeftClicked;
+        FlowCanvas.FillImageScopeMenu += FillImageScopeMenu;
         FlowCanvas.RequestSetRole += (id, role) =>
         {
             _vm.SetFlowNodeRole(id, role);
@@ -1620,9 +1621,13 @@ public partial class MainWindow : Window
 
         var images = new List<JudgmentWorkbenchImage>();
         int index = 0;
+        var scoped = _vm.Session.ActiveProject is { } proj && VzAiStudio.Core.Flow.FlowNodeImageScopes.AnyDefined(proj.Flow)
+            ? VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesForJudgment(proj, nodeId) : null;
         foreach (var item in _vm.GalleryImages)
         {
             if (item.IsMissing || !File.Exists(item.FilePath))
+                continue;
+            if (scoped is not null && !scoped.Contains(item.ProjectImageId ?? item.FileName))
                 continue;
             if (_vm.SelectedImage is not null && item.Id == _vm.SelectedImage.Id)
                 index = images.Count;

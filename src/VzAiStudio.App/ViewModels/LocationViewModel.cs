@@ -235,7 +235,7 @@ public sealed partial class LocationViewModel : ViewModelBase
         Images.Clear();
         var project = _session.ActiveProject;
         if (project is null) return;
-        foreach (var img in project.Catalog.Images)
+        foreach (var img in VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(project, _nodeId))
             Images.Add(new LocationImageItem { Id = img.Id, FileName = img.FileName });
     }
 

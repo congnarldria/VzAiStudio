@@ -891,7 +891,7 @@ public sealed partial class SegmentationViewModel : ViewModelBase
         foreach (var tag in project.Tags.Tags.Where(t => t.Kind == TagKind.Image))
             ImageTags.Add(new TagChoiceLite { Id = tag.Id, Name = tag.Name });
 
-        foreach (var image in project.Catalog.Images)
+        foreach (var image in VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(project, _nodeId))
         {
             if (!string.IsNullOrWhiteSpace(SearchText) &&
                 image.FileName.IndexOf(SearchText, StringComparison.OrdinalIgnoreCase) < 0)
@@ -1628,7 +1628,7 @@ public sealed partial class SegmentationViewModel : ViewModelBase
         {
             AnnotationListScope.CurrentImage when SelectedImage is not null => [SelectedImage],
             AnnotationListScope.CurrentFilteredList => Images,
-            _ => project.Catalog.Images.Select(i => new SegmentationImageItem { ImageId = i.Id, FileName = i.FileName })
+            _ => VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(project, _nodeId).Select(i => new SegmentationImageItem { ImageId = i.Id, FileName = i.FileName })
         };
 
         foreach (var image in source)

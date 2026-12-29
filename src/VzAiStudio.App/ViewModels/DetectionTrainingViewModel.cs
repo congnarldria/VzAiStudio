@@ -270,7 +270,7 @@ public sealed class DetectionTrainingViewModel : ViewModelBase
     private void ApplySplit(bool byCount)
     {
         var project = RequireProject();
-        var ids = project.Catalog.Images.Select(i => i.Id).ToList();
+        var ids = VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(project, _nodeId).Select(i => i.Id).ToList();
         _split = byCount
             ? DatasetSplitService.SplitByCount(ids, TrainCount, _nodeId)
             : DatasetSplitService.SplitByRatio(ids, TrainRatio, _nodeId);
@@ -282,7 +282,7 @@ public sealed class DetectionTrainingViewModel : ViewModelBase
     private void Recommend()
     {
         var project = RequireProject();
-        var ids = project.Catalog.Images.Select(i => i.Id).ToList();
+        var ids = VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(project, _nodeId).Select(i => i.Id).ToList();
         _split.RecommendedImageIds = DatasetSplitService.RecommendTrainSet(ids, _split.TrainImageIds);
         _session.DetectionTraining.SaveSplit(project.RootPath, _split);
         RecommendHint = DatasetSplitService.MeetsRecommendedTrainRatio(_split.TrainImageIds.Count, ids.Count)
@@ -461,7 +461,7 @@ public sealed class DetectionTrainingViewModel : ViewModelBase
         {
             _infer.ClassThresholds = ClassThresholds.ToList();
             _session.DetectionTraining.SaveThresholds(project.RootPath, _nodeId, _infer);
-            var images = project.Catalog.Images.ToList();
+            var images = VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(project, _nodeId).ToList();
             int total = images.Count;
             int done = 0;
             foreach (var image in images)
@@ -638,7 +638,7 @@ public sealed class DetectionTrainingViewModel : ViewModelBase
     private List<DetectionEvalImage> BuildEvalImages(OpenProjectState project)
     {
         var list = new List<DetectionEvalImage>();
-        foreach (var img in project.Catalog.Images)
+        foreach (var img in VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(project, _nodeId))
         {
             var cache = _session.DetectionTraining.TryLoadPrediction(project.RootPath, _nodeId, img.Id);
             var pred = cache is null ? [] : DetectionNmsEngine.Apply(cache.RawBoxes, _infer);
@@ -661,7 +661,7 @@ public sealed class DetectionTrainingViewModel : ViewModelBase
     private List<DetectionTrainSample> BuildTrainSamples(OpenProjectState project)
     {
         var samples = new List<DetectionTrainSample>();
-        var ids = _split.TrainImageIds.Count > 0 ? _split.TrainImageIds : project.Catalog.Images.Select(i => i.Id).ToList();
+        var ids = _split.TrainImageIds.Count > 0 ? _split.TrainImageIds : VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(project, _nodeId).Select(i => i.Id).ToList();
         return ModuleViewSampleBuilder.BuildDetectionSamples(
             project,
             _nodeId,

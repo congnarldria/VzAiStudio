@@ -223,7 +223,7 @@ public sealed class ClassificationTrainingViewModel : ViewModelBase
     private void ApplySplit(DatasetSplitMode mode)
     {
         var project = RequireProject();
-        var ids = project.Catalog.Images.Select(i => i.Id).ToList();
+        var ids = VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(project, _nodeId).Select(i => i.Id).ToList();
         _split = mode switch
         {
             DatasetSplitMode.Count => DatasetSplitService.SplitByCount(ids, TrainCount, _nodeId),
@@ -255,7 +255,7 @@ public sealed class ClassificationTrainingViewModel : ViewModelBase
     private void Recommend()
     {
         var project = RequireProject();
-        var ids = project.Catalog.Images.Select(i => i.Id).ToList();
+        var ids = VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(project, _nodeId).Select(i => i.Id).ToList();
         _split.RecommendedImageIds = DatasetSplitService.RecommendTrainSet(ids, _split.TrainImageIds);
         _session.ClassificationTraining.SaveSplit(project.RootPath, _split);
         RecommendHint = DatasetSplitService.MeetsRecommendedTrainRatio(_split.TrainImageIds.Count, ids.Count)
@@ -401,7 +401,7 @@ public sealed class ClassificationTrainingViewModel : ViewModelBase
         try
         {
             _session.ClassificationTraining.SaveInfer(project.RootPath, _nodeId, _infer);
-            var images = project.Catalog.Images.ToList();
+            var images = VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(project, _nodeId).ToList();
             int total = images.Count;
             int done = 0;
             int failed = 0;
@@ -539,7 +539,7 @@ public sealed class ClassificationTrainingViewModel : ViewModelBase
     private void EvaluateCore(OpenProjectState project)
     {
         var images = new List<ClassificationEvalImage>();
-        foreach (var img in project.Catalog.Images)
+        foreach (var img in VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(project, _nodeId))
         {
             _labels.Images.TryGetValue(img.Id, out var rec);
             var pred = _session.ClassificationTraining.TryLoadPrediction(project.RootPath, _nodeId, img.Id);
@@ -574,7 +574,7 @@ public sealed class ClassificationTrainingViewModel : ViewModelBase
     {
         var project = RequireProject();
         var images = new List<ClassificationEvalImage>();
-        foreach (var img in project.Catalog.Images)
+        foreach (var img in VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(project, _nodeId))
         {
             _labels.Images.TryGetValue(img.Id, out var rec);
             var pred = _session.ClassificationTraining.TryLoadPrediction(project.RootPath, _nodeId, img.Id);
@@ -610,7 +610,7 @@ public sealed class ClassificationTrainingViewModel : ViewModelBase
     private List<ClassificationTrainSample> BuildTrainSamples(OpenProjectState project)
     {
         var samples = new List<ClassificationTrainSample>();
-        var ids = _split.TrainImageIds.Count > 0 ? _split.TrainImageIds : project.Catalog.Images.Select(i => i.Id).ToList();
+        var ids = _split.TrainImageIds.Count > 0 ? _split.TrainImageIds : VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(project, _nodeId).Select(i => i.Id).ToList();
         foreach (var id in ids)
         {
             if (!_labels.Images.TryGetValue(id, out var rec) || rec.Status != ClassificationImageStatus.Labeled)
