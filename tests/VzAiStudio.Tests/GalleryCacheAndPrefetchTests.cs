@@ -214,9 +214,12 @@ public sealed class GalleryCacheAndPrefetchTests
             _output.WriteLine($"第二次載入（清記憶體、留磁碟快取）：{second.Elapsed.TotalMilliseconds:F1} ms，磁碟命中 {secondSnap.DiskHits}，命中率 {secondSnap.HitRate:P0}");
 
             Assert.Equal(count, firstSnap.Misses);
+            Assert.Equal(count, firstSnap.DecodeCount);
             Assert.Equal(count, secondSnap.DiskHits);
             Assert.Equal(0, secondSnap.Misses);
-            Assert.True(second.Elapsed < first.Elapsed, "第二次應因磁碟快取而明顯快於第一次解碼原圖。");
+            Assert.Equal(0, secondSnap.DecodeCount);
+            Assert.Equal(1.0, secondSnap.HitRate);
+            // 牆鐘時間受機器負載影響，只寫入輸出供參考，不以第二次比較快作為通過條件。
         }
         finally
         {

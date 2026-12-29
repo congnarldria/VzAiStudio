@@ -38,6 +38,8 @@
 
 FlowCli `bench --device cpu` 以 3 張不同尺寸、每張 2 次：預熱 26 次、898.1 ms；整體最大 55.56 ms，超過 1000 ms 的次數 0。
 
+CPU 耗時跟 intra-op 執行緒數有關。SDK `VzModelSession.Open` 與工作站預設都是 auto：`max(1, 實體核心 ÷ 目前開著的 CPU 模型數)`，不是 1。`FlowCli bench` 未指定 `--threads` 時也用 auto，並把實際執行緒數寫入 `bench.json` 的 `cpuIntraOp`。先前 bench 預設 intra_op=1，2080 Ti 上牙傷約 248 ms、鏽水約 176 ms，進不了 150 ms；改成 4 或 8 執行緒後分別約 122／71 ms 與 121／73 ms。要比 CPU 目標時，先看 `bench.json` 裡實際用了幾條執行緒。
+
 **建議預設用 (a)。** CPU 上新尺寸第一次只比穩態多幾毫秒，遠低於 1 秒。(b) 沒有把尾部再壓低到值得改結果的程度，而且會改變縮放。`CropPadMultiple` 維持 0。GPU 上若仍看到新尺寸尖峰，先確認沒有設 `VZ_CUDNN_BENCHMARK=1`，再用下面的複驗指令量每張不同尺寸的最大值。
 
 這台機器沒有 RTX 2080 Ti，上面的數字不能代替現場 GPU 複驗。
@@ -60,7 +62,7 @@ rem 單模型、GPU、30 分鐘
 %FLOWCLI% bench --model %THREAD% --images %THREAD_IMG% --out %OUT%\thread-gpu --device cuda --duration 1800 --threshold-ms 1000
 %FLOWCLI% bench --model %RUST% --images %RUST_IMG% --out %OUT%\rust-gpu --device cuda --duration 1800 --threshold-ms 1000
 
-rem 單模型、CPU、30 分鐘
+rem 單模型、CPU、30 分鐘。未寫 --threads 時與 SDK 相同，使用 auto。
 %FLOWCLI% bench --model %THREAD% --images %THREAD_IMG% --out %OUT%\thread-cpu --device cpu --duration 1800 --threshold-ms 1000
 %FLOWCLI% bench --model %RUST% --images %RUST_IMG% --out %OUT%\rust-cpu --device cpu --duration 1800 --threshold-ms 1000
 

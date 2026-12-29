@@ -166,7 +166,10 @@ public sealed class UnsupervisedSegTrainingService
         if (PatchCoreSupport.CheckBeforeTrain(patch, probe, config.TrainMode, Path.Combine(dir, StudioFormat.UnsuperSegWeightsFileName)) is { } blocked)
             return new NativeCallResult { Success = false, Message = blocked };
         if (EfficientAdSupport.CheckBeforeTrain(ead, probe, config.TrainMode, Path.Combine(dir, StudioFormat.UnsuperSegWeightsFileName)) is { } eadBlocked)
+        {
+            StudioLogService.Default.Error("EfficientAD 訓練", eadBlocked);
             return new NativeCallResult { Success = false, Message = eadBlocked };
+        }
         SaveTrainConfig(project.RootPath, nodeId, config);
         if (config.TrainMode == TrainMode.Resume &&
             !ResumeCheckpointStore.CanResume(dir, StudioFormat.UnsuperSegWeightsFileName, StudioFormat.UnsuperSegOptimizerFileName))
@@ -541,7 +544,10 @@ public sealed class UnsupervisedClsTrainingService
         if (PatchCoreSupport.CheckBeforeTrain(patch, probe, config.TrainMode, Path.Combine(dir, StudioFormat.UnsuperClsWeightsFileName)) is { } blocked)
             return new NativeCallResult { Success = false, Message = blocked };
         if (EfficientAdSupport.CheckBeforeTrain(ead, probe, config.TrainMode, Path.Combine(dir, StudioFormat.UnsuperClsWeightsFileName)) is { } eadBlocked)
+        {
+            StudioLogService.Default.Error("EfficientAD 訓練", eadBlocked);
             return new NativeCallResult { Success = false, Message = eadBlocked };
+        }
         if (config.TrainMode == TrainMode.Resume &&
             !ResumeCheckpointStore.CanResume(dir, StudioFormat.UnsuperClsWeightsFileName, StudioFormat.UnsuperClsOptimizerFileName))
         {

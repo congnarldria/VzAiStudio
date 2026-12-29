@@ -101,15 +101,19 @@ public sealed class EfficientAdTests : IDisposable
         Assert.False(r.Success);
         Assert.Contains("OK", r.Message);
 
+        // 明確指定不存在的路徑。機器上即使已放置 teacher_small.vzead，也不可改用搜尋到的權重而回報成功。
+        var missingPath = Path.Combine(_tmp.Root, "missing-teacher.vzead");
         var missing = new UnsupervisedSegTrainConfig
         {
             ModelMode = UnsupervisedSegModelMode.EfficientAd,
-            EfficientAd = new EfficientAdConfig { ModelSize = EfficientAdConfig.Small },
+            EfficientAd = new EfficientAdConfig { ModelSize = EfficientAdConfig.Small, TeacherWeightsPath = missingPath },
             DeviceMode = ComputeDeviceMode.Cpu
         };
         var miss = _tmp.Session.UnsuperSegTraining.Train(_project, id, missing, Samples(3, 2));
-        Assert.False(miss.Success);
+        Assert.False(miss.Success, miss.Message);
         Assert.True(miss.Message.Contains("找不到") || miss.Message.Contains("不支援"), miss.Message);
+        if (miss.Message.Contains("找不到"))
+            Assert.Contains(missingPath, miss.Message);
     }
 
     [EfficientAdNativeFact]

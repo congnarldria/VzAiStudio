@@ -236,9 +236,10 @@ internal static class Program
                   預設對同一批圖分別以 CUDA 與 CPU 量測整條流程。每次推論都寫入 CSV（序號、模型、裝置、各階段耗時、總耗時、影像尺寸、裁切尺寸）。
                   摘要列出 p50／p99／p99.9／最大值、超過門檻次數（預設 1000 ms），並把第一次與之後分開統計。
                   --duration 或很大的 --repeat 可在同一行程連跑；會輪流使用資料夾裡的多張圖。請勿只用同一張圖重複，否則會掩蓋「每張裁切尺寸都不同」的尾部耗時。
-                  載入模型時 SDK 會預設逐段預熱。未指定 --threads 時維持 intra_op=1、inter_op=1。
+                  載入模型時 SDK 會預設逐段預熱。未指定 --threads 時與 SDK／工作站相同，使用 auto（實體核心÷CPU 模型數），inter_op=1。
                   --concurrent 會在同一行程內為每個模型開一條執行緒同時推論。
                   --threads auto：依實體核心÷CPU 模型數分配；--threads N：每個模型固定 N 條 intra-op 執行緒。
+                  bench.json 會記錄實際套用的 intra-op 執行緒數。
                   不設 ProcessorAffinity，也不跨模型加全域鎖。
                   目標參考：GPU 整體 ≤ 50 ms，純 CPU ≤ 150 ms。產線硬性要求：預熱後單張不得超過 1 秒。
 
@@ -268,7 +269,7 @@ internal static class Program
         if (durationSec < 0) return UsageError("--duration 不可為負。");
         var onlyDevice = opt.TryGetValue("device", out var deviceText) ? ParseDevice(deviceText) : null;
         if (opt.ContainsKey("device") && onlyDevice is null) return UsageError("--device 只能是 auto、cuda 或 cpu。");
-        int cpuThreads = 1;
+        int cpuThreads = 0;
         if (opt.TryGetValue("threads", out var threadsText))
         {
             if (!TryParseThreads(threadsText, out cpuThreads))
@@ -609,6 +610,10 @@ internal static class Program
         VzModelSession session;
         try
         {
+            if (cpuThreads > 0)
+                VzCpuShare.SetFixedThreads(cpuThreads);
+            else
+                VzCpuShare.SetFixedThreads(0);
             session = VzModelSession.Open(modelPath, request, overrideFp16: false, cpuIntraThreads: cpuThreads);
         }
         catch (Exception ex)
@@ -629,6 +634,13 @@ internal static class Program
             Console.WriteLine("預熱：" + session.LastWarmup.Message);
             if (warmup > 0)
                 session.Warmup(warmup);
+
+            int actualIntra = VzCpuShare.ThisThreadThreads();
+            if (actualIntra <= 0)
+                actualIntra = VzNativeBridge.GetCpuThreads().IntraOp;
+            Console.WriteLine("CPU intra-op 執行緒：" + actualIntra +
+                "（模式=" + (cpuThreads > 0 ? ("固定 " + cpuThreads) : "auto") +
+                "，實體核心=" + VzCpuShare.PhysicalCores + "）");
 
             var overall = new List<double>();
             var preprocess = new List<double>();
@@ -717,8 +729,11 @@ internal static class Program
                 ["resolved"] = session.ResolvedDevice.ToString(),
                 ["fallback"] = fallback,
                 ["deviceStatus"] = session.DeviceStatusMessage,
-                ["cpuIntraOp"] = cpuThreads,
+                ["cpuThreadMode"] = cpuThreads > 0 ? "fixed" : "auto",
+                ["cpuIntraOpRequested"] = cpuThreads,
+                ["cpuIntraOp"] = actualIntra,
                 ["cpuInterOp"] = 1,
+                ["physicalCores"] = VzCpuShare.PhysicalCores,
                 ["processorAffinity"] = false,
                 ["warmup"] = warmup,
                 ["sdkWarmup"] = session.LastWarmup,

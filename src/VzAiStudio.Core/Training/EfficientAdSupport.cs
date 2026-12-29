@@ -115,7 +115,12 @@ public static class EfficientAdSupport
         if (q.Mode == TrainMode.Resume) return "EfficientAD 目前沒有中斷續訓，請取消「中斷續訓」後重新訓練。";
         if (q.Mode == TrainMode.Incremental) return "EfficientAD 請使用一般訓練重新擬合 student 與 autoencoder。";
         if (!string.IsNullOrWhiteSpace(q.PretrainedModelPath)) return "EfficientAD 不使用微調起跑權重，請先清空該欄位。";
-        if (q.Config.ModelSize != EfficientAdConfig.TestSize && FindTeacher(q.Config) is null) return MissingTeacherMessage(q.Config);
+        if (q.Config.ModelSize != EfficientAdConfig.TestSize)
+        {
+            var teacher = FindTeacher(q.Config);
+            if (teacher is null) return MissingTeacherMessage(q.Config);
+            if (!IsEfficientAdFile(teacher)) return "指定的檔案不是 EfficientAD teacher 權重：" + teacher;
+        }
         return null;
     }
 
