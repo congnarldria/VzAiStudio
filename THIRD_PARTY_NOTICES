@@ -1,0 +1,178 @@
+# 第三方元件聲明（THIRD PARTY NOTICES）
+
+VzAiStudio 本身以 AGPL-3.0 授權。下列第三方元件**沒有**以原始碼或二進位形式 vendored 進本倉庫；它們是建置或執行時由 NuGet、作業系統或使用者自行安裝的相依。各元件仍受其原授權拘束。
+
+本檔依 2026-12-29 對 `congnarldria/VzAiStudio` 全部 git 歷史（`main` 與當時所有遠端分支、共 32 個 commit）的盤點撰寫。倉庫內未發現第三方 `.dll`、LibTorch 套件、模型權重（`.pt`／`.pth`／`.onnx`）或 MVTec AD 等資料集。
+
+## 與 AGPL-3.0 的相容性摘要
+
+| 元件 | 授權 | 與 AGPL-3.0 | 在本倉庫的角色 |
+|---|---|---|---|
+| LibTorch / PyTorch | BSD 風格（BSD-3-Clause） | 相容 | 原生 DLL 的外部 C++ 相依，**未**放入 git |
+| ZXing.Net 0.16.10 | Apache-2.0 | 相容（單向相容於 GPLv3／AGPLv3） | NuGet 讀碼函式庫 |
+| Newtonsoft.Json 13.0.3 | MIT | 相容 | NuGet，供 `VzAiStudio.Runtime` 使用 |
+| Microsoft.CodeAnalysis.CSharp 4.14.0（Roslyn） | MIT | 相容 | NuGet，綜合判定／工具 C# 腳本 |
+| Microsoft.ML.OnnxRuntime 1.32.0（含 System.Numerics.Tensors 9.0.0） | MIT | 相容 | NuGet，預留給開發中的 SAM 智能標注 |
+| Anomalib（僅參考演算法） | Apache-2.0 | 相容 | PatchCore 的 C++ 自行實作 |
+| torchvision（ResNet 結構；權重不在倉庫） | BSD-3-Clause | 相容 | PatchCore 骨幹 |
+| .NET 10 / WPF / Windows Desktop | MIT | 相容 | 執行與建置框架，未 vendored |
+| xunit 2.9.3 | Apache-2.0 | 相容 | 僅測試 |
+| xunit.runner.visualstudio 3.1.4 | Apache-2.0 | 相容 | 僅測試 |
+| Microsoft.NET.Test.Sdk 17.14.1 | MIT | 相容 | 僅測試 |
+| NVIDIA CUDA 執行期（若使用 CUDA 版 LibTorch） | NVIDIA CUDA Toolkit EULA（專有） | **不是**開源授權；本倉庫未散布 CUDA 二進位 | 使用者自行安裝驅動／LibTorch CUDA 套件時適用 |
+
+未發現 CC BY-NC、僅限非商業、或禁止再散布的資料集與權重。未發現阿丘 AIDI 的 exe、dll、模型或說明書圖片。
+
+---
+
+## 1. LibTorch / PyTorch
+
+- 用途：`VzAiStudio.Native` 以 C++ 連結使用者本機的 LibTorch（文件記載版本為 2.9.1，CPU 或 `cu126`）。
+- 倉庫狀態：`.gitignore` 已排除 `libtorch/`、`third_party/`、`*.dll`、`*.lib`。歷史中從未提交 LibTorch 檔案。
+- 授權：PyTorch / LibTorch 以 BSD-3-Clause 風格授權釋出。完整條文見 <https://github.com/pytorch/pytorch/blob/main/LICENSE>。
+- BSD-3-Clause 與 AGPL-3.0 相容。若日後把 LibTorch DLL 與本程式一起散布，須保留 PyTorch 的著作權與授權聲明，並遵守其 NOTICE（若該套件附帶）。
+- CUDA 版 LibTorch 會再依賴 NVIDIA 函式庫。NVIDIA CUDA Toolkit 受專有 EULA 拘束，與「把 CUDA DLL 放進本開源倉庫」不是同一件事。本倉庫目前不包含那些檔案。CPU-only 部署可不使用 CUDA。
+
+PyTorch 授權摘要（BSD-3-Clause）：
+
+```
+Copyright (c) 2016-     Facebook, Inc            (Adam Paszke)
+Copyright (c) 2014-     Facebook, Inc            (Soumith Chintala)
+Copyright (c) 2011-2014 Idiap Research Institute (Ronan Collobert)
+Copyright (c) 2012-2014 Deepmind Technologies    (Koray Kavukcuoglu)
+Copyright (c) 2011-2012 NEC Laboratories America (Koray Kavukcuoglu)
+Copyright (c) 2011-2013 NYU                      (Clement Farabet)
+Copyright (c) 2006-2010 NEC Laboratories America (Ronan Collobert, Leon Bottou, Iain Melvin, Jason Weston)
+Copyright (c) 2006      Idiap Research Institute (Samy Bengio)
+Copyright (c) 2001-2004 Idiap Research Institute (Ronan Collobert, Samy Bengio, Johnny Mariethoz)
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the distribution.
+3. Neither the names of Facebook, Deepmind Technologies, NYU, NEC Laboratories America
+   and IDIAP Research Institute nor the names of its contributors may be
+   used to endorse or promote products derived from this software without
+   specific prior written permission.
+```
+
+完整免責聲明以 PyTorch 官方 LICENSE 為準。
+
+## 2. ZXing.Net
+
+- 套件：`ZXing.Net` 0.16.10
+- 用途：一維碼／二維碼讀取（Code 128、Code 39、EAN-13、QR、DataMatrix）
+- 授權：Apache License 2.0
+- 專案：<https://github.com/micjahn/ZXing.Net>
+- 授權全文：<https://www.apache.org/licenses/LICENSE-2.0>
+- Apache-2.0 可與 AGPL-3.0 一併散布；再散布時須保留著作權與授權聲明。
+
+## 3. Newtonsoft.Json
+
+- 套件：`Newtonsoft.Json` 13.0.3
+- 用途：`VzAiStudio.Runtime` JSON 序列化
+- 授權：MIT
+- 專案：<https://github.com/JamesNK/Newtonsoft.Json>
+- Copyright (c) 2007 James Newton-King
+
+MIT 授權允許與 AGPL-3.0 程式一併使用與散布，須保留著作權與許可聲明。
+
+## 4. Microsoft.CodeAnalysis.CSharp（Roslyn）
+
+- 套件：`Microsoft.CodeAnalysis.CSharp` 4.14.0
+- 用途：綜合判定與視覺工具的 C# 腳本編譯
+- 授權：MIT
+- 專案：<https://github.com/dotnet/roslyn>
+- Copyright (c) .NET Foundation and Contributors
+
+## 5. .NET 與 WPF
+
+- 目標框架：`net10.0`、`net10.0-windows`、執行期另支援 `net472`
+- 授權：MIT（.NET 執行期與相關套件）
+- 專案：<https://github.com/dotnet/runtime>、<https://github.com/dotnet/wpf>
+- 這些是框架相依，未把 .NET 原始碼或執行期安裝檔放入本倉庫。
+
+## 6. 測試相依（不進入產品散布的必要條件，仍列出）
+
+| 套件 | 版本 | 授權 |
+|---|---|---|
+| Microsoft.NET.Test.Sdk | 17.14.1 | MIT |
+| xunit | 2.9.3 | Apache-2.0 |
+| xunit.runner.visualstudio | 3.1.4 | Apache-2.0 |
+
+## 7. 本倉庫內建影像素材
+
+- `src/VzAiStudio.App/Assets/welcome_hero.jpg`
+- `src/VzAiStudio.App/Assets/vz_app.ico`
+
+提交說明記載為原創歡迎主視覺與吉祥物圖示。內容為插畫風格機械手臂與零件圖示，不是現場相機拍攝的客戶零件照片。這兩份檔案隨本專案以 AGPL-3.0 提供。
+
+## 8. 明確未納入的項目
+
+- 未 vendored OpenCV、nlohmann/json、stb、CUDA 原始碼或任何 `.cu`。原生 JSON 為自寫的 `vz_json`。
+- 倉庫內未包含預先訓練的 ImageNet／偵測骨幹權重。一般訓練從本程式自己的網路結構開始，或由使用者指定本機 `.pt`／`.vzmodel`；PatchCore 讀取使用者另外放在本機的 torchvision 預訓練骨幹（見第 10 節）。
+- 未包含 MVTec Anomaly Detection（CC BY-NC-SA 4.0，非商業）或其他公開瑕疵資料集。
+- 讀取 Labelme、LabelImg、舊版 aqlabel 僅為格式互通的自行實作，未複製那些工具的原始碼。
+
+## 9. Anomalib
+
+- 來源：https://github.com/open-edge-platform/anomalib
+- 著作權：Copyright (C) 2022-2026 Intel Corporation
+- 授權：Apache License 2.0，全文見 https://www.apache.org/licenses/LICENSE-2.0
+- 使用方式：`src/VzAiStudio.Native/src/vz_patchcore_torch.cpp` 參考其 PatchCore 流程（layer2／layer3 特徵、3×3 平均池化、串接、greedy k-center coreset、最近鄰距離、熱圖平滑），以 C++ 自行撰寫，沒有複製原始碼。降維、留一校準與分數映射為本專案自行設計。
+- 原始論文：Roth et al., "Towards Total Recall in Industrial Anomaly Detection", CVPR 2022。
+
+- 預訓練權重不放在儲存庫內，來源與 SHA256 見 `docs/PATCHCORE.md`。
+
+## 10. torchvision
+
+- 來源：https://github.com/pytorch/vision
+- 授權：BSD 3-Clause
+- 使用方式：C++ 骨幹網路的層結構對應 torchvision ResNet18 與 WideResNet50_2。預訓練權重 `resnet18-f37072fd.pth`、`wide_resnet50_2-95faca4d.pth` 經轉檔（去除 layer4 與 fc、折疊 BatchNorm）後使用，並會內嵌在訓練完成的模型與 .vzmodel 中。
+- 注意：torchvision README 說明預訓練模型可能帶有源自訓練資料集的授權或條款，需由使用者自行判斷。這兩個權重以 ImageNet-1K 訓練，出貨前建議由負責授權的人員確認。
+
+```
+BSD 3-Clause License
+
+Copyright (c) Soumith Chintala 2016, 
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this
+  list of conditions and the following disclaimer.
+
+* Redistributions in binary form must reproduce the above copyright notice,
+  this list of conditions and the following disclaimer in the documentation
+  and/or other materials provided with the distribution.
+
+* Neither the name of the copyright holder nor the names of its
+  contributors may be used to endorse or promote products derived from
+  this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+## 11. ONNX Runtime
+
+- 套件：`Microsoft.ML.OnnxRuntime` 1.32.0（相依 `Microsoft.ML.OnnxRuntime.Managed` 與 `System.Numerics.Tensors` 9.0.0）
+- 用途：`VzAiStudio.Sam` 專案預留給開發中的 SAM 智能標注，目前尚無呼叫它的程式碼。
+- 授權：MIT
+- 專案：<https://github.com/microsoft/onnxruntime>
+- Copyright (c) Microsoft Corporation。散布二進位時須附上套件內的 `LICENSE` 與 `ThirdPartyNotices.txt`。
+
+若之後新增 NuGet 套件、改為內嵌第三方原始碼，或開始散布 LibTorch／CUDA 二進位，請更新本檔。

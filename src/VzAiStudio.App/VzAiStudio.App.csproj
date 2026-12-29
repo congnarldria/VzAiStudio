@@ -24,7 +24,7 @@
 
   <ItemGroup>
     <None Include="..\..\docs\SECONDARY_DEVELOPMENT.md" Link="docs\SECONDARY_DEVELOPMENT.md" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="..\..\THIRD_PARTY_NOTICES.md" Link="THIRD_PARTY_NOTICES.md" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\THIRD_PARTY_NOTICES" Link="THIRD_PARTY_NOTICES" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

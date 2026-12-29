@@ -18,7 +18,7 @@
 | resnet18.vzbb | https://download.pytorch.org/models/resnet18-f37072fd.pth | f37072fd47e89c5e827621c5baffa7500819f7896bbacec160b1a16c560e07ec | f0a91d2682b7b40f9cfb14bc0070e3dfc18d226637940d258b4eac11b4032232 |
 | wide_resnet50_2.vzbb | https://download.pytorch.org/models/wide_resnet50_2-95faca4d.pth | 95faca4d11227dddf8633dbb5ff6c8a9003c1aa5b8945c73834b8007b10950b8 | 02e813094d5060f401f1685dbfa8836e9c555a85f18638d8de2b342e7aac44c2 |
 
-授權：torchvision 為 BSD-3-Clause。torchvision 另提醒預訓練權重可能受訓練資料（ImageNet-1K）條款影響，見 `THIRD_PARTY_NOTICES.md`。轉檔只保留 conv1～layer3 並折疊 BatchNorm。C++ 前向輸出與 torchvision 的最大絕對差小於 1e-6。
+授權：torchvision 為 BSD-3-Clause。torchvision 另提醒預訓練權重可能受訓練資料（ImageNet-1K）條款影響，見 `THIRD_PARTY_NOTICES`。轉檔只保留 conv1～layer3 並折疊 BatchNorm。C++ 前向輸出與 torchvision 的最大絕對差小於 1e-6。
 
 ## 演算法與預設值
 
