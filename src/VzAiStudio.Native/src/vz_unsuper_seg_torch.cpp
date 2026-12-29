@@ -1122,7 +1122,7 @@ EngineResult infer_unsuper_seg(
         s.image.assign(image, image + width * height * channels);
         if (cfg.channel_mode == "Gray" || cfg.channel_mode == "Grayscale") to_gray(s);
 
-        torch::NoGradGuard no_grad;
+        c10::InferenceMode infer_guard;
         auto input = sample_to_input(s, cfg.input_w, cfg.input_h).unsqueeze(0).to(choice.device);
         if (actual_fp16) input = input.to(torch::kFloat16);
         else input = input.to(torch::kFloat32);

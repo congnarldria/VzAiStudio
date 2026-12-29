@@ -157,10 +157,19 @@ namespace VzAiStudio.Runtime.Pipeline
                     double ax = sx - ix, ay = sy - iy;
                     int i00 = (iy * sw + ix) * c, i10 = (iy * sw + jx) * c, i01 = (jy * sw + ix) * c, i11 = (jy * sw + jx) * c;
                     int di = (y * w + x) * c;
-                    for (int k = 0; k < c; k++)
+                    double w00 = (1 - ax) * (1 - ay), w10 = ax * (1 - ay), w01 = (1 - ax) * ay, w11 = ax * ay;
+                    if (c == 1)
                     {
-                        double v = s[i00 + k] * (1 - ax) * (1 - ay) + s[i10 + k] * ax * (1 - ay) + s[i01 + k] * (1 - ax) * ay + s[i11 + k] * ax * ay;
-                        outBuf[di + k] = (byte)Math.Max(0, Math.Min(255, (int)Math.Round(v)));
+                        double v = s[i00] * w00 + s[i10] * w10 + s[i01] * w01 + s[i11] * w11;
+                        outBuf[di] = (byte)Math.Max(0, Math.Min(255, (int)Math.Round(v)));
+                    }
+                    else
+                    {
+                        for (int k = 0; k < c; k++)
+                        {
+                            double v = s[i00 + k] * w00 + s[i10 + k] * w10 + s[i01 + k] * w01 + s[i11 + k] * w11;
+                            outBuf[di + k] = (byte)Math.Max(0, Math.Min(255, (int)Math.Round(v)));
+                        }
                     }
                 }
             return new Frame(w, h, c, outBuf);

@@ -556,7 +556,7 @@ EngineResult infer_ocr(
         apply_polarity(s, cfg.polarity);
         if (cfg.channel_mode == "Gray" || cfg.channel_mode == "Grayscale") to_gray(s);
 
-        torch::NoGradGuard no_grad;
+        c10::InferenceMode infer_guard;
         auto input = sample_to_input(s, cfg.input_w, cfg.input_h).unsqueeze(0).to(choice.device);
         input = input.to((cfg.use_fp16 && choice.use_cuda) ? torch::kFloat16 : torch::kFloat32);
         auto heads = model->forward_heads(input);
