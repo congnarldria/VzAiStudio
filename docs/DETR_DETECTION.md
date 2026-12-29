@@ -54,7 +54,7 @@ python tools/convert_detr_torchscript.py --family rtdetr --variant r18vd
 - 載入訓練用模組後會先做一次無梯度前向，避免 D-FINE TorchScript 在連續反向傳播時尺寸不符。
 - 可選只微調偵測頭，或微調全網。產品預設學習率為全網 `0.0001`、只微調頭 `0.0002`，骨幹為全網學習率的 `0.1` 倍，前兩輪 warmup。損失依官方做法對 focal／L1／GIoU 按 GT 數歸一。官方完整訓練流程（多尺度、denoising、EMA 等）尚未移植。
 - 灰階檢查點若收到 3 通道影像，推論會先轉成灰階再跑。
-- Linux 可執行原生測試：建置 `vz_detr_self_test`，或執行 `python tools/run_detr_self_test.py`。需提供 `modelsDir` 或 `VZ_DETR_MODELS_DIR`。它會對 RT-DETR／D-FINE 的彩色與灰階各跑 gradCheck、產品預設 20 epoch／batch 4 合成資料收斂，並檢查訓練後檢查點 batch 1／batch 2 logits 差小於 `1e-3` 且 `running_mean` 不變。
+- Linux 與 Windows 都可執行原生測試：建置 `vz_detr_self_test`（內部呼叫 `vz_run_detr_self_test`），或執行 `python tools/run_detr_self_test.py`。需提供 `modelsDir` 或 `VZ_DETR_MODELS_DIR`。它會對 RT-DETR／D-FINE 的彩色與灰階各跑 gradCheck、產品預設 20 epoch／batch 4 合成資料收斂，並檢查訓練後檢查點 batch 1／batch 2 logits 差小於 `1e-3` 且 `running_mean` 不變。
 - 輸出框與分數走既有檢測結果顯示、NMS、mAP／檢出／過殺評估、`.vzmodel` 整條流程匯出，以及 SDK `Run` 回傳的每個框 `rect`。
 - CPU 使用 FP32。Auto 在沒有 CUDA 時回退 CPU。
 
