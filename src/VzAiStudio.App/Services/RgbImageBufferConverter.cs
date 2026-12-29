@@ -13,6 +13,14 @@ public static class RgbImageBufferConverter
     public static RgbImageBuffer FromBitmap(BitmapSource source)
     {
         ArgumentNullException.ThrowIfNull(source);
+        // 未凍結且屬於其他執行緒的點陣圖，必須回到擁有者執行緒再讀像素。
+        if (!source.IsFrozen && source.Dispatcher is not null && !source.Dispatcher.CheckAccess())
+        {
+            RgbImageBuffer? marshaled = null;
+            source.Dispatcher.Invoke(() => marshaled = FromBitmap(source));
+            return marshaled!;
+        }
+
         bool isGrayscale = IsGrayscaleSource(source);
         BitmapSource bitmap = source;
         if (bitmap.Format != PixelFormats.Bgra32 && bitmap.Format != PixelFormats.Pbgra32 && bitmap.Format != PixelFormats.Bgr32)
