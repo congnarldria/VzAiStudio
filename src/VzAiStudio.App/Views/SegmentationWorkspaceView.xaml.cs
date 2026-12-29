@@ -150,6 +150,9 @@ public partial class SegmentationWorkspaceView : UserControl
     /// <summary>畫布正在畫筆劃或平移時，主視窗不應以方向鍵切換圖庫。</summary>
     public bool IsCanvasStrokeInProgress => Canvas.IsStrokeInProgress;
 
+    /// <summary>切換模板或套用前，先結束或取消尚未放開的筆劃。</summary>
+    public void FinishOrCancelStroke() => Canvas.FinishOrCancelInProgressStroke();
+
     /// <summary>依專案影像識別碼切換標注畫布。切換前會先寫回目前標注。</summary>
     public bool TrySelectImageByProjectId(string imageId)
     {

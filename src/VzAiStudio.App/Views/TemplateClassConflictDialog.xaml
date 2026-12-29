@@ -1,0 +1,32 @@
+<Window x:Class="VzAiStudio.App.Views.TemplateClassConflictDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="類別對應確認"
+        Width="640"
+        Height="480"
+        WindowStartupLocation="CenterOwner"
+        Background="{StaticResource BgPanelBrush}"
+        Foreground="{StaticResource TextPrimaryBrush}">
+    <Border Padding="16" BorderBrush="{StaticResource BorderStrongBrush}" BorderThickness="1">
+        <DockPanel>
+            <TextBlock DockPanel.Dock="Top"
+                       Text="模板改了類別名稱、數量或順序。既有遮罩的類別索引不會被悄悄改掉。請選擇處理方式。"
+                       TextWrapping="Wrap"
+                       Margin="0,0,0,8" />
+            <TextBox x:Name="MappingBox"
+                     DockPanel.Dock="Top"
+                     Height="280"
+                     IsReadOnly="True"
+                     TextWrapping="Wrap"
+                     VerticalScrollBarVisibility="Auto"
+                     FontFamily="Consolas, Microsoft JhengHei UI"
+                     Margin="0,0,0,12"
+                     AutomationProperties.AutomationId="TemplateClassMappingBox" />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" DockPanel.Dock="Bottom">
+                <Button Content="取消" Style="{StaticResource SubtleButtonStyle}" MinWidth="84" Margin="0,0,8,0" IsCancel="True" Click="OnCancelClick" />
+                <Button Content="依對應表套用" Style="{StaticResource SubtleButtonStyle}" MinWidth="120" Margin="0,0,8,0" Click="OnMappingClick" AutomationProperties.AutomationId="TemplateClassMappingApplyButton" />
+                <Button Content="保留既有類別，只新增" Style="{StaticResource PrimaryButtonStyle}" MinWidth="160" IsDefault="True" Click="OnKeepClick" AutomationProperties.AutomationId="TemplateClassKeepButton" />
+            </StackPanel>
+        </DockPanel>
+    </Border>
+</Window>

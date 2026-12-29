@@ -1680,13 +1680,239 @@ public partial class MainWindow : Window
     /// <summary>在流程列下方內嵌開啟模板清單、預覽、套用與存檔。</summary>
     internal void OpenFlowTemplatesWorkspace()
     {
-        var view = new TemplateWorkspaceView(_vm.Session, () =>
-        {
-            _vm.AfterFlowTemplateApplied();
-            RefreshFlowCanvas();
-        });
+        if (!PrepareTemplateWorkspaceSwitch())
+            return;
+
+        var view = new TemplateWorkspaceView(
+            _vm.Session,
+            () =>
+            {
+                _vm.AfterFlowTemplateApplied();
+                RefreshFlowCanvas();
+            },
+            TryApplyFlowTemplate,
+            TryRestoreFlowTemplate);
         ShowEmbeddedModuleWorkspace("\u0001flow-templates", () => view);
         _vm.Session.Logs.Info("開啟流程模板工作區。");
+    }
+
+    /// <summary>切到模板工作區前：結束半筆、長時間作業中禁止、未存檔先詢問。</summary>
+    private bool PrepareTemplateWorkspaceSwitch()
+    {
+        FinishAnnotationStrokeIfNeeded("切換到流程模板");
+        if (!EnsureNoLongOperationForTemplate("切換到流程模板"))
+            return false;
+        return ConfirmUnsavedBeforeTemplate("切換到流程模板");
+    }
+
+    private bool TryApplyFlowTemplate(VzAiStudio.Core.Templates.FlowTemplateDocument template)
+    {
+        FinishAnnotationStrokeIfNeeded("套用流程模板");
+        if (!EnsureNoLongOperationForTemplate("套用流程模板"))
+            return false;
+        if (!ConfirmUnsavedBeforeTemplate("套用流程模板"))
+            return false;
+
+        var project = _vm.Session.ActiveProject;
+        if (project is null)
+        {
+            new NoticeDialog("套用模板", "請先開啟或新建工程，再套用模板。", isError: true) { Owner = this }.ShowDialog();
+            return false;
+        }
+
+        var preview = _vm.Session.FlowTemplates.DescribeOverwrite(project, template);
+        var message = preview.Summary + "\n\n" + string.Join("\n", preview.Items.Select(i => "· " + i));
+        var missing = _vm.Session.FlowTemplates.MissingExternalWeightMessages(template);
+        if (missing.Count > 0)
+            message += "\n\n外部權重提示：\n" + string.Join("\n", missing);
+
+        var confirm = new ConfirmDialog("套用模板", message) { Owner = this };
+        if (confirm.ShowDialog() != true)
+        {
+            _vm.Session.Logs.Info("取消套用流程模板：" + template.Name);
+            return false;
+        }
+
+        var options = new VzAiStudio.Core.Templates.FlowTemplateApplyOptions { BackupExisting = true };
+        var conflicts = _vm.Session.FlowTemplates.DescribeClassConflicts(project, template);
+        if (conflicts.Count > 0)
+        {
+            var classDlg = new TemplateClassConflictDialog(conflicts) { Owner = this };
+            if (classDlg.ShowDialog() != true || classDlg.Choice == TemplateClassConflictChoice.Cancel)
+            {
+                _vm.Session.Logs.Info("取消套用流程模板：類別對應未確認。");
+                return false;
+            }
+
+            if (classDlg.Choice == TemplateClassConflictChoice.ApplySuggestedMapping)
+            {
+                options.ClassPolicy = VzAiStudio.Core.Templates.FlowTemplateClassPolicy.ApplyConfirmedMapping;
+                foreach (var conflict in conflicts)
+                    options.ConfirmedMappings[conflict.NodeId] = conflict.SuggestedMapping;
+                _vm.Session.Logs.Info("套用流程模板前已確認類別對應表：" + template.Name);
+            }
+            else
+            {
+                options.ClassPolicy = VzAiStudio.Core.Templates.FlowTemplateClassPolicy.KeepExistingAndAddMissing;
+                _vm.Session.Logs.Info("套用流程模板時保留既有類別，只新增模板類別：" + template.Name);
+            }
+        }
+
+        var result = _vm.Session.FlowTemplates.Apply(project, template, options);
+        if (!result.Success)
+        {
+            new NoticeDialog("套用模板", result.Message, isError: true) { Owner = this }.ShowDialog();
+            return false;
+        }
+
+        new NoticeDialog("套用模板", result.Message, isError: false) { Owner = this }.ShowDialog();
+        return true;
+    }
+
+    private bool TryRestoreFlowTemplate()
+    {
+        FinishAnnotationStrokeIfNeeded("還原流程模板");
+        if (!EnsureNoLongOperationForTemplate("還原流程模板"))
+            return false;
+        if (!ConfirmUnsavedBeforeTemplate("還原流程模板"))
+            return false;
+
+        var project = _vm.Session.ActiveProject;
+        if (project is null)
+            return false;
+        var backup = _vm.Session.FlowTemplates.LastBackupPath(project.RootPath);
+        if (string.IsNullOrWhiteSpace(backup))
+        {
+            new NoticeDialog("還原上次套用", "目前沒有可還原的套用前備份。", isError: true) { Owner = this }.ShowDialog();
+            return false;
+        }
+
+        var confirm = new ConfirmDialog("還原上次套用", "將把流程、參數與標註還原到這次備份：\n" + backup + "\n圖片不會被改動。") { Owner = this };
+        if (confirm.ShowDialog() != true)
+        {
+            _vm.Session.Logs.Info("取消還原流程模板備份。");
+            return false;
+        }
+
+        var result = _vm.Session.FlowTemplates.RestoreLastBackup(project);
+        new NoticeDialog("還原上次套用", result.Message, isError: !result.Success) { Owner = this }.ShowDialog();
+        return result.Success;
+    }
+
+    private void FinishAnnotationStrokeIfNeeded(string reason)
+    {
+        if (_embeddedSegmentation is null || !_embeddedSegmentation.IsCanvasStrokeInProgress)
+            return;
+        _embeddedSegmentation.FinishOrCancelStroke();
+        _vm.Session.Logs.Info(reason + "前已結束或取消尚未放開的標註筆劃。");
+    }
+
+    private bool EnsureNoLongOperationForTemplate(string reason)
+    {
+        var hub = LongOperationHub.Shared;
+        if (!FlowTemplateApplyGuard.IsBlocked(hub.HasActiveOperation, hub.IsRunning))
+            return true;
+        var text = FlowTemplateApplyGuard.BlockMessage(hub.OperationName, reason);
+        _vm.Session.Logs.Info("拒絕" + reason + "：" + text);
+        new NoticeDialog("流程模板", text, isError: true) { Owner = this }.ShowDialog();
+        return false;
+    }
+
+    private bool ConfirmUnsavedBeforeTemplate(string reason)
+    {
+        bool dirty = (_embeddedSegmentation?.HasUnsavedChanges ?? false)
+            || (EmbeddedModuleAutoSave is { } saver && EmbeddedModuleNodeAlive() && saver.HasUnsavedChanges);
+        if (!dirty)
+            return true;
+
+        var dialog = new TemplateApplySaveDialog("目前有尚未儲存的標註修改。\n儲存：先寫入再" + reason + "。\n不儲存：放棄未存修改，但備份仍會留下當下標註狀態。\n取消：完全不" + reason + "。")
+        {
+            Owner = this
+        };
+        dialog.ShowDialog();
+        if (dialog.Choice == VzAiStudio.Core.Services.CloseSaveChoice.Cancel)
+        {
+            _vm.Session.Logs.Info("取消" + reason + "：未存檔標註尚未決定。");
+            return false;
+        }
+
+        if (dialog.Choice == VzAiStudio.Core.Services.CloseSaveChoice.SaveAndLeave)
+        {
+            _embeddedSegmentation?.SaveBeforeLeave();
+            if (EmbeddedModuleAutoSave is { } save && EmbeddedModuleNodeAlive())
+                save.Flush();
+            ClearUnsavedTemplateSnapshot();
+            _vm.Session.Logs.Info(reason + "前已儲存未存檔標註。");
+            return true;
+        }
+
+        // 不儲存：先把當下畫面落地並放進快照，再把工程 labels 還原成修改前，讓後續備份仍含當下標註。
+        SnapshotUnsavedAnnotationsThenRevertLive();
+        _skipFlushOnClose = true;
+        _embeddedSegmentation?.DiscardBeforeLeave();
+        EmbeddedModuleAutoSave?.Discard();
+        _vm.Session.Logs.Info(reason + "前選擇不儲存未存檔標註；備份會包含當下標註狀態。");
+        return true;
+    }
+
+    private bool _skipFlushOnClose;
+
+    private void SnapshotUnsavedAnnotationsThenRevertLive()
+    {
+        var project = _vm.Session.ActiveProject;
+        if (project is null)
+            return;
+
+        var labels = Path.Combine(project.RootPath, "labels");
+        var committed = Path.Combine(project.RootPath, "temp", "template-committed-labels");
+        if (Directory.Exists(committed))
+            Directory.Delete(committed, true);
+        if (Directory.Exists(labels))
+            CopyDirectory(labels, committed);
+
+        _embeddedSegmentation?.FlushPendingAnnotation();
+        if (EmbeddedModuleAutoSave is { } saver && EmbeddedModuleNodeAlive())
+            saver.Flush();
+
+        var snap = Path.Combine(project.RootPath, "temp", "template-unsaved-snapshot", "labels");
+        if (Directory.Exists(Path.GetDirectoryName(snap)!))
+            Directory.Delete(Path.GetDirectoryName(snap)!, true);
+        if (Directory.Exists(labels))
+            CopyDirectory(labels, snap);
+
+        if (Directory.Exists(labels))
+            Directory.Delete(labels, true);
+        if (Directory.Exists(committed))
+            CopyDirectory(committed, labels);
+    }
+
+    private void ClearUnsavedTemplateSnapshot()
+    {
+        var project = _vm.Session.ActiveProject;
+        if (project is null)
+            return;
+        try
+        {
+            var snap = Path.Combine(project.RootPath, "temp", "template-unsaved-snapshot");
+            if (Directory.Exists(snap))
+                Directory.Delete(snap, true);
+        }
+        catch
+        {
+            // 暫存快照清不掉不影響後續操作。
+        }
+    }
+
+    private static void CopyDirectory(string source, string dest)
+    {
+        Directory.CreateDirectory(dest);
+        foreach (var file in Directory.GetFiles(source, "*", SearchOption.AllDirectories))
+        {
+            var relative = Path.GetRelativePath(source, file);
+            var target = Path.Combine(dest, relative);
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.Copy(file, target, true);
+        }
     }
 
     /// <summary>
@@ -1705,6 +1931,8 @@ public partial class MainWindow : Window
         }
 
         CloseEmbeddedWorkspace();
+        if (!string.Equals(nodeId, "\u0001flow-templates", StringComparison.OrdinalIgnoreCase))
+            ClearUnsavedTemplateSnapshot();
         var view = factory();
         _embeddedModule = view;
         _embeddedModuleNodeId = nodeId;
@@ -1907,7 +2135,10 @@ public partial class MainWindow : Window
         {
             try
             {
-                seg.FlushPendingAnnotation();
+                if (_skipFlushOnClose)
+                    _skipFlushOnClose = false;
+                else
+                    seg.FlushPendingAnnotation();
             }
             catch (Exception ex)
             {

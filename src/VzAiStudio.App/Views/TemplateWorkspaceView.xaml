@@ -28,6 +28,7 @@
                 <Button Content="複製" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,6,6" Click="OnDuplicateClick" AutomationProperties.AutomationId="TemplateDuplicateButton" />
                 <Button Content="刪除" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,6,6" Click="OnDeleteClick" AutomationProperties.AutomationId="TemplateDeleteButton" />
                 <Button Content="重新整理" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,6,6" Click="OnRefreshClick" />
+                <Button x:Name="TemplateRestoreButton" Content="還原上次套用" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,6,6" Click="OnRestoreClick" AutomationProperties.AutomationId="TemplateRestoreButton" />
             </WrapPanel>
             <ListBox x:Name="TemplateList"
                      AutomationProperties.AutomationId="TemplateList"

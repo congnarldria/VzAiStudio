@@ -11,19 +11,30 @@ public partial class TemplateWorkspaceView : UserControl
 {
     private readonly StudioSession _session;
     private readonly Action _afterApplied;
+    private readonly Func<FlowTemplateDocument, bool>? _applyRequested;
+    private readonly Func<bool>? _restoreRequested;
     private FlowTemplateListItem? _selected;
 
-    public TemplateWorkspaceView(StudioSession session, Action afterApplied)
+    public TemplateWorkspaceView(
+        StudioSession session,
+        Action afterApplied,
+        Func<FlowTemplateDocument, bool>? applyRequested = null,
+        Func<bool>? restoreRequested = null)
     {
         InitializeComponent();
         _session = session;
         _afterApplied = afterApplied;
+        _applyRequested = applyRequested;
+        _restoreRequested = restoreRequested;
         ReloadList();
         _session.Logs.Info("開啟流程模板工作區。");
     }
 
     /// <summary>測試用：模板清單控制項。</summary>
     public System.Windows.Controls.ListBox ItemsList => TemplateList;
+
+    /// <summary>測試用：還原上次套用按鈕。</summary>
+    public System.Windows.Controls.Button RestoreButton => TemplateRestoreButton;
 
     /// <summary>依識別碼選取模板，供畫面測試核對預覽。</summary>
     public void SelectTemplate(string id) => SelectById(id);
@@ -75,6 +86,13 @@ public partial class TemplateWorkspaceView : UserControl
         try
         {
             var template = _session.Templates.Load(_selected.Id);
+            if (_applyRequested is not null)
+            {
+                if (_applyRequested(template))
+                    _afterApplied();
+                return;
+            }
+
             var preview = _session.FlowTemplates.DescribeOverwrite(_session.ActiveProject, template);
             var message = preview.Summary + "\n\n" + string.Join("\n", preview.Items.Select(i => "· " + i));
             var missing = _session.FlowTemplates.MissingExternalWeightMessages(template);
@@ -254,6 +272,49 @@ public partial class TemplateWorkspaceView : UserControl
     }
 
     private void OnRefreshClick(object sender, RoutedEventArgs e) => ReloadList();
+
+    private void OnRestoreClick(object sender, RoutedEventArgs e)
+    {
+        if (_session.ActiveProject is null)
+        {
+            Notice("還原上次套用", "請先開啟工程。", true);
+            return;
+        }
+
+        if (_restoreRequested is not null)
+        {
+            if (_restoreRequested())
+                _afterApplied();
+            return;
+        }
+
+        var backup = _session.FlowTemplates.LastBackupPath(_session.ActiveProject.RootPath);
+        if (string.IsNullOrWhiteSpace(backup))
+        {
+            Notice("還原上次套用", "目前沒有可還原的套用前備份。", true);
+            return;
+        }
+
+        var confirm = new ConfirmDialog("還原上次套用", "將把流程、參數與標註還原到這次備份：\n" + backup + "\n圖片不會被改動。")
+        {
+            Owner = OwnerWindow()
+        };
+        if (confirm.ShowDialog() != true)
+        {
+            _session.Logs.Info("取消還原流程模板備份。");
+            return;
+        }
+
+        var result = _session.FlowTemplates.RestoreLastBackup(_session.ActiveProject);
+        if (!result.Success)
+        {
+            Notice("還原上次套用", result.Message, true);
+            return;
+        }
+
+        _afterApplied();
+        Notice("還原上次套用", result.Message, false);
+    }
 
     private bool RequireCustom(string action)
     {
