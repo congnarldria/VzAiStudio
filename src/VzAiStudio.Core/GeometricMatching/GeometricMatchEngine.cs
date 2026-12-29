@@ -13,7 +13,8 @@ public static class GeometricMatchEngine
         int channels,
         IReadOnlyList<GeometricMatchTemplate> templates,
         GeometricMatchConfig config,
-        byte[]? searchMask = null)
+        byte[]? searchMask = null,
+        CancellationToken cancellationToken = default)
     {
         config.Clamp();
         if (templates.Count == 0)
@@ -30,6 +31,7 @@ public static class GeometricMatchEngine
             for (double ang = config.AngleMinDeg; ang <= config.AngleMaxDeg + 1e-6; ang += config.AngleStepDeg)
             for (double sc = config.ScaleMin; sc <= config.ScaleMax + 1e-6; sc += config.ScaleStep)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 int step = Math.Max(1, (int)Math.Round(Math.Min(templ.Width, templ.Height) * sc / 12.0));
                 int x0 = Math.Max(0, config.RoiW > 0 ? config.RoiX : 0);
                 int y0 = Math.Max(0, config.RoiH > 0 ? config.RoiY : 0);

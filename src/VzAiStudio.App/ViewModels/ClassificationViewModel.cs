@@ -13,7 +13,7 @@ using VzAiStudio.Core.Viewing;
 namespace VzAiStudio.App.ViewModels;
 
 /// <summary>分類標注與樣本分佈。點標籤即可，不做像素標注。</summary>
-public sealed class ClassificationViewModel : ViewModelBase
+public sealed partial class ClassificationViewModel : ViewModelBase
 {
     private readonly StudioSession _session;
     private readonly string _nodeId;
@@ -46,6 +46,7 @@ public sealed class ClassificationViewModel : ViewModelBase
         _document = session.Classifications.LoadOrCreate(project, nodeId);
         var node = FlowGraph.FindNode(project.Flow, nodeId);
         NodeTitle = (node?.DisplayName ?? "分類") + " — 分類標注與樣本分佈";
+        InitAutoSave();
         BindCommands();
         ReloadLabels();
         ReloadImages();
@@ -203,6 +204,7 @@ public sealed class ClassificationViewModel : ViewModelBase
     public void NotifyIgnoreEdited(byte[] ignore)
     {
         _ignore = ignore;
+        AutoSave.CaptureIfChanged();
         StatusText = "已更新不學習區。";
     }
 
@@ -242,6 +244,7 @@ public sealed class ClassificationViewModel : ViewModelBase
 
     private void LoadImage(ClassificationImageItem item)
     {
+        AutoSave.TryFlush();
         var project = _session.ActiveProject ?? throw new InvalidOperationException("請先開啟專案。");
         var record = project.Catalog.Images.First(i => i.Id == item.Id);
         var path = ProjectService.ResolveImagePath(project.RootPath, record);
@@ -269,6 +272,7 @@ public sealed class ClassificationViewModel : ViewModelBase
 
     private void SwitchView(ModuleViewTarget target)
     {
+        AutoSave.TryFlush();
         var project = _session.ActiveProject ?? throw new InvalidOperationException("請先開啟專案。");
         if (_sourceBitmap is null || _sourceRgb is null || SelectedImage is null)
             return;
@@ -281,6 +285,7 @@ public sealed class ClassificationViewModel : ViewModelBase
         _ignore = _session.Classifications.LoadIgnore(
             project.RootPath, _nodeId, SelectedImage.Id, target.ViewId,
             _currentBitmap.PixelWidth, _currentBitmap.PixelHeight);
+        AttachAutoSave(project.RootPath, SelectedImage.Id, target.ViewId);
         var cacheId = Views.Count(v => v.View is not null) > 1
             ? UpstreamViewResolver.MakeSampleId(SelectedImage.Id, target.ViewId)
             : SelectedImage.Id;
@@ -307,6 +312,7 @@ public sealed class ClassificationViewModel : ViewModelBase
         var project = _session.ActiveProject;
         if (project is null || SelectedImage is null)
             return;
+        AutoSave.TryFlush();
         _session.Classifications.AssignLabel(project.RootPath, _document, SelectedImage.Id, CurrentViewId, classId);
         SelectedImage.ClassId = classId;
         SelectedImage.Status = ClassificationImageStatus.Labeled;
@@ -317,12 +323,14 @@ public sealed class ClassificationViewModel : ViewModelBase
 
     private void SaveCurrent()
     {
+        AutoSave.Flush();
         var project = _session.ActiveProject ?? throw new InvalidOperationException("請先開啟專案。");
         if (SelectedImage is null || _currentBitmap is null)
             return;
         _session.Classifications.SaveIgnore(
             project.RootPath, _document, SelectedImage.Id, CurrentViewId,
             _currentBitmap.PixelWidth, _currentBitmap.PixelHeight, _ignore);
+        AutoSave.MarkCurrentAsSaved();
         StatusText = "已保存分類標注與不學習區。";
         RefreshDistribution();
     }

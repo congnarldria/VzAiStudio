@@ -11,7 +11,7 @@ using VzAiStudio.Core.Viewing;
 namespace VzAiStudio.App.ViewModels;
 
 /// <summary>OCR 標注工作區。</summary>
-public sealed class OcrViewModel : ViewModelBase
+public sealed partial class OcrViewModel : ViewModelBase
 {
     private readonly StudioSession _session;
     private readonly string _nodeId;
@@ -38,6 +38,7 @@ public sealed class OcrViewModel : ViewModelBase
         _document = session.Ocrs.LoadOrCreate(project, nodeId);
         _editor = new OcrEditorState(1, 1, _document.Palette);
         NodeTitle = (FlowGraph.FindNode(project.Flow, nodeId)?.DisplayName ?? "字元識別") + " — OCR 標注工作區";
+        InitAutoSave();
         Bind();
         ReloadImages();
         if (Images.Count > 0) SelectedImage = Images[0];
@@ -88,7 +89,7 @@ public sealed class OcrViewModel : ViewModelBase
         UndoCommand = new RelayCommand(() => { _editor.Undo(); RequestRefresh?.Invoke(); });
     }
 
-    public void NotifyCanvasEdited() => StatusText = $"字元框 {_editor.Boxes.Count}，快速待標 {_editor.PendingQuickBoxes.Count}";
+    public void NotifyCanvasEdited() { AutoSave.CaptureIfChanged(); StatusText = $"字元框 {_editor.Boxes.Count}，快速待標 {_editor.PendingQuickBoxes.Count}"; }
 
     private void ReloadImages()
     {
@@ -99,6 +100,7 @@ public sealed class OcrViewModel : ViewModelBase
 
     private void LoadImage(LocationImageItem item)
     {
+        AutoSave.TryFlush();
         var project = _session.ActiveProject!;
         _sourceBitmap = _loader.LoadFullImage(ProjectService.ResolveImagePath(project.RootPath, project.Catalog.Images.First(i => i.Id == item.Id)));
         _sourceRgb = RgbImageBufferConverter.FromBitmap(_sourceBitmap);
@@ -124,6 +126,7 @@ public sealed class OcrViewModel : ViewModelBase
 
     private void SwitchView(ModuleViewTarget target)
     {
+        AutoSave.TryFlush();
         var project = _session.ActiveProject!;
         if (_sourceBitmap is null || _sourceRgb is null || SelectedImage is null)
             return;
@@ -136,6 +139,7 @@ public sealed class OcrViewModel : ViewModelBase
         _editor = new OcrEditorState(_bitmap.PixelWidth, _bitmap.PixelHeight, _document.Palette);
         var ignore = _session.Ocrs.LoadIgnore(project.RootPath, _nodeId, SelectedImage.Id, target.ViewId, _bitmap.PixelWidth, _bitmap.PixelHeight);
         _editor.Load(_session.Ocrs.LoadBoxes(project.RootPath, _nodeId, SelectedImage.Id, target.ViewId), ignore);
+        AttachAutoSave(project.RootPath, SelectedImage.Id, target.ViewId);
         StatusText = string.IsNullOrEmpty(_upstreamNote)
             ? $"已載入 {SelectedImage.FileName}｜{target.DisplayText}（{_bitmap.PixelWidth}×{_bitmap.PixelHeight}），字元框 {_editor.Boxes.Count}"
             : $"已載入 {SelectedImage.FileName}｜{target.DisplayText}（{_bitmap.PixelWidth}×{_bitmap.PixelHeight}），字元框 {_editor.Boxes.Count}　{_upstreamNote}";
@@ -160,18 +164,20 @@ public sealed class OcrViewModel : ViewModelBase
         }
 
         _editor.EditBox(box.Id, text: text);
-        StatusText = $"已將字元框改為「{text}」，請記得按「保存」。";
+        StatusText = $"已將字元框改為「{text}」，將自動儲存。";
         RequestRefresh?.Invoke();
     }
 
     private void SaveCurrent()
     {
+        AutoSave.Flush();
         if (SelectedImage is null)
         {
             RequestNotice?.Invoke("OCR 標注", "請先選取影像。");
             return;
         }
         _session.Ocrs.SaveView(_session.ActiveProject!.RootPath, _document, SelectedImage.Id, CurrentViewId, _editor.Width, _editor.Height, _editor.Boxes, _editor.Ignore);
+        AutoSave.MarkCurrentAsSaved();
         StatusText = "已保存 OCR 標注。";
     }
 

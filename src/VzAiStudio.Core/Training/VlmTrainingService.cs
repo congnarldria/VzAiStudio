@@ -227,6 +227,7 @@ public sealed class VlmTrainingService
     {
         RequireNode(project, nodeId);
         infer.Clamp();
+        cancellationToken.ThrowIfCancellationRequested();
         VlmInferResult outcome;
         if (infer.Backend == VlmBackendKind.OpenAiCompatible)
         {
@@ -237,6 +238,8 @@ public sealed class VlmTrainingService
         {
             outcome = InferLocal(project, nodeId, image, palette, infer);
         }
+        // 被取消的推理不覆寫先前的快取。
+        cancellationToken.ThrowIfCancellationRequested();
 
         var cache = new VlmPredictionCache
         {

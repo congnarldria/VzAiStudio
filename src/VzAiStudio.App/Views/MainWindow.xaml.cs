@@ -30,6 +30,9 @@ public partial class MainWindow : Window
         var tracker = new VzAiStudio.Core.Services.UnsavedChangeTracker();
         if (dirty)
             tracker.MarkDirty("workspace", "分割標注或訓練／推理參數");
+        var moduleSave = EmbeddedModuleAutoSave;
+        if (moduleSave is not null && EmbeddedModuleNodeAlive() && moduleSave.HasUnsavedChanges)
+            tracker.MarkDirty("module", moduleSave.Description);
         var dialog = new SaveBeforeLeaveDialog(tracker.BuildCloseMessage(), tracker.IsClean) { Owner = this };
         dialog.ShowDialog();
         if (dialog.Choice == VzAiStudio.Core.Services.CloseSaveChoice.Cancel)
@@ -41,9 +44,22 @@ public partial class MainWindow : Window
         try
         {
             if (dialog.Choice == VzAiStudio.Core.Services.CloseSaveChoice.LeaveWithoutSaving)
+            {
                 _embeddedSegmentation?.DiscardBeforeLeave();
+                if (moduleSave is not null)
+                {
+                    // 記憶體中的文件也要一併丟棄，回來時重新從磁碟載入。
+                    moduleSave.Discard();
+                    CloseEmbeddedWorkspace();
+                }
+            }
             else
             {
+                if (moduleSave is not null)
+                {
+                    if (EmbeddedModuleNodeAlive()) moduleSave.Flush();
+                    else moduleSave.Discard();
+                }
                 _embeddedSegmentation?.SaveBeforeLeave();
                 _embeddedJudgment?.SaveRulesQuietly();
                 if (_vm.HasOpenProject)
@@ -287,10 +303,11 @@ public partial class MainWindow : Window
     private void WireFlowCanvas()
     {
         FlowCanvas.NodeSelected += OnFlowNodeSelected;
+        FlowCanvas.NodeLeftClicked += OnFlowNodeLeftClicked;
         _vm.ConfirmLeaveWorkspace = reason => ConfirmSaveBeforeLeave(reason);
         _vm.BeforeActiveProjectChanged += CloseEmbeddedWorkspace;
         _vm.ActiveProjectChanged += CloseEmbeddedWorkspace;
-        _vm.WelcomeHomeShown += () => { _embeddedSegmentation?.FlushPendingAnnotation(); _embeddedJudgment?.SaveRulesQuietly(); };
+        _vm.WelcomeHomeShown += () => { FlushModuleAutoSave(); _embeddedSegmentation?.FlushPendingAnnotation(); _embeddedJudgment?.SaveRulesQuietly(); };
         FlowCanvas.RequestAddNode += OnAddFlowNode;
         FlowCanvas.RequestAddChild += OnAddFlowChild;
         FlowCanvas.RequestAddIntegration += OnAddIntegration;
@@ -305,8 +322,8 @@ public partial class MainWindow : Window
         FlowCanvas.RequestNodeProperties += OnShowFlowNodeProperties;
         FlowCanvas.RequestManageTrainingSet += OnManageFlowNodeTrainingSet;
         FlowCanvas.RequestConnect += (from, to) => _vm.HandleFlowConnect(from, to);
-        FlowCanvas.RequestUndo += () => _vm.UndoFlow();
-        FlowCanvas.RequestRedo += () => _vm.RedoFlow();
+        FlowCanvas.RequestUndo += () => { FlushModuleAutoSave(); _vm.UndoFlow(); };
+        FlowCanvas.RequestRedo += () => { FlushModuleAutoSave(); _vm.RedoFlow(); };
         FlowCanvas.RequestAutoLayout += () => _vm.AutoLayoutFlow();
         FlowCanvas.DocumentEdited += () => _vm.HandleFlowEdited();
         FlowCanvas.StatusHint += hint => _vm.StatusMessage = hint;
@@ -431,6 +448,7 @@ public partial class MainWindow : Window
 
     private void OnDeleteFlowNode(string nodeId)
     {
+        FlushModuleAutoSave();
         var node = _vm.FindFlowNode(nodeId);
         if (node is null) return;
         var dlg = new DeleteNodeDialog(node.DisplayName) { Owner = this };
@@ -440,6 +458,7 @@ public partial class MainWindow : Window
 
     private void OnDeleteFlowPair(string nodeId)
     {
+        FlushModuleAutoSave();
         var pair = VzAiStudio.Core.Flow.FlowPairing.FindPairForNode(_vm.FlowEditor.Document, nodeId);
         if (pair is null)
         {
@@ -580,6 +599,7 @@ public partial class MainWindow : Window
 
     private void OnManageFlowNodeTrainingSet(string nodeId)
     {
+        FlushModuleAutoSave();
         if (!_vm.HasOpenProject || _vm.Session.ActiveProject is null)
         {
             new NoticeDialog("管理訓練集", "請先開啟或建立專案。", isError: true) { Owner = this }.ShowDialog();
@@ -607,6 +627,7 @@ public partial class MainWindow : Window
     }
     private void OnOpenSegmentationTraining(string nodeId)
     {
+        FlushModuleAutoSave();
         if (!_vm.HasOpenProject || _vm.Session.ActiveProject is null)
         {
             new NoticeDialog("訓練評估", "請先開啟或建立專案，才能訓練與評估模型。", isError: true) { Owner = this }.ShowDialog();
@@ -1348,6 +1369,24 @@ public partial class MainWindow : Window
 
     // ==================== 內嵌分割標注工作區 ====================
 
+    /// <summary>同一節點正顯示訓練畫面時，再以左鍵點該節點就回到標注畫面。</summary>
+    private void OnFlowNodeLeftClicked(string nodeId)
+    {
+        if (!string.Equals(_embeddedNodeId, nodeId, StringComparison.OrdinalIgnoreCase))
+            return;
+        if (_embeddedSegmentation is not null)
+        {
+            _embeddedSegmentation.ReturnToAnnotationStep();
+            return;
+        }
+        if (_embeddedModule is not null && !ReferenceEquals(SegmentationWorkspaceHost.Content, _embeddedModule))
+        {
+            SegmentationWorkspaceHost.Content = _embeddedModule;
+            SegmentationWorkspaceHost.Visibility = Visibility.Visible;
+        }
+    }
+
+
     private SegmentationWorkspaceView? _embeddedSegmentation;
     private ViewConverterWorkspaceView? _embeddedViewConverter;
     private JudgmentWorkspaceView? _embeddedJudgment;
@@ -1475,6 +1514,7 @@ public partial class MainWindow : Window
         var node = _vm.FindFlowNode(nodeId);
         if (node is null || _embeddedModule is null)
             return;
+        FlushModuleAutoSave();
         System.Windows.Controls.UserControl? training = node.TypeId switch
         {
             "detection" => new DetectionTrainingWindow(_vm.Session, nodeId),
@@ -1599,8 +1639,35 @@ public partial class MainWindow : Window
     }
 
     /// <summary>離開目前內嵌工作區：先安全寫回分割標注或綜合判定規則，再釋放工作區並顯示主畫布。</summary>
+    private VzAiStudio.Core.Services.ModuleAnnotationAutoSaver? EmbeddedModuleAutoSave =>
+        (_embeddedModule?.DataContext as VzAiStudio.Core.Services.IAutoSaveWorkspace)?.AutoSave;
+
+    // 節點已被刪除時不再寫回，避免重建已封存的標注資料夾。
+    private bool EmbeddedModuleNodeAlive() =>
+        _embeddedModuleNodeId is not null && _vm.FindFlowNode(_embeddedModuleNodeId) is not null;
+
+    private void FlushModuleAutoSave()
+    {
+        var saver = EmbeddedModuleAutoSave;
+        if (saver is null) return;
+        if (EmbeddedModuleNodeAlive()) saver.TryFlush();
+        else saver.Discard();
+    }
+
     private void CloseEmbeddedWorkspace()
     {
+        var saver = EmbeddedModuleAutoSave;
+        if (saver is not null)
+        {
+            try { if (EmbeddedModuleNodeAlive()) saver.Flush(); }
+            catch (Exception ex)
+            {
+                _vm.Session.Logs.Error("自動儲存", "切換工作區時保存" + saver.Description + "失敗：" + ex.Message, ex);
+                new NoticeDialog("自動儲存", "切換工作區時保存" + saver.Description + "失敗：" + ex.Message, isError: true) { Owner = this }.ShowDialog();
+            }
+            saver.Discard();
+        }
+
         var seg = _embeddedSegmentation;
         if (seg is not null)
         {

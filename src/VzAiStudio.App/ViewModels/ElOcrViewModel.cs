@@ -87,17 +87,16 @@ public sealed class ElOcrViewModel : ViewModelBase
     private async Task TrainAsync()
     {
         var samples = new List<(byte[] Image, int Width, int Height, int Channels, IReadOnlyList<OcrCharBox> Boxes)>();
+        var jobs = new List<(string Path, IReadOnlyList<OcrCharBox> Boxes)>();
         var project = _session.ActiveProject!;
         foreach (var img in project.Catalog.Images)
         {
             if (!_document.Images.TryGetValue(img.Id, out var rec) || !rec.Views.TryGetValue(ViewClipBuilder.FullViewId, out var view) || view.Boxes.Count == 0)
                 continue;
-            var bmp = _loader.LoadFullImage(ProjectService.ResolveImagePath(project.RootPath, img));
-            var rgb = RgbImageBufferConverter.FromBitmap(bmp);
-            samples.Add((rgb.Rgb, rgb.Width, rgb.Height, 3, view.Boxes));
+            jobs.Add((ProjectService.ResolveImagePath(project.RootPath, img), view.Boxes.ToList()));
         }
 
-        if (samples.Count == 0)
+        if (jobs.Count == 0)
         {
             RequestNotice?.Invoke("EL OCR", "請先加入少量字元樣本框。");
             return;
@@ -115,10 +114,28 @@ public sealed class ElOcrViewModel : ViewModelBase
         _session.Logs.Info("開始建模：EL 字元識別節點 " + _nodeId);
         try
         {
+        // 讀取與解碼影像也放到背景執行緒。
+        StatusText = "正在載入樣本影像…";
+        hub.Report(StatusText, 0, jobs.Count, $"0/{jobs.Count}", force: true);
+        await Task.Run(() =>
+        {
+            foreach (var job in jobs)
+            {
+                token.ThrowIfCancellationRequested();
+                var bmp = _loader.LoadFullImage(job.Path);
+                var rgb = RgbImageBufferConverter.FromBitmap(bmp);
+                samples.Add((rgb.Rgb, rgb.Width, rgb.Height, 3, job.Boxes));
+                hub.Report("正在載入樣本影像…", samples.Count, jobs.Count, $"{samples.Count}/{jobs.Count}");
+            }
+        }, token);
+        token.ThrowIfCancellationRequested();
+        StatusText = "正在建模（純 CPU）…";
         hub.Report("正在建模（純 CPU）…", 0, 0, "", force: true);
         var polarity = _document.Polarity;
         var rotation = _document.RotationAugment;
         var model = await Task.Run(() => ElOcrEngine.Build(samples, polarity, rotation), token);
+        token.ThrowIfCancellationRequested();
+        token.ThrowIfCancellationRequested();
         _document.RecommendedThreshold = model.RecommendedThreshold;
         RecommendedThreshold = model.RecommendedThreshold;
         _session.Ocrs.SaveElModel(project.RootPath, _nodeId, model);

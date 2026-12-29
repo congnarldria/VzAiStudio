@@ -15,7 +15,7 @@ using VzAiStudio.Core.VlmDetection;
 namespace VzAiStudio.App.ViewModels;
 
 /// <summary>第 13 階段 VLM 檢測工作區：標注、雙軌推理、過濾重算、評估與本機微調。</summary>
-public sealed class VlmDetectionViewModel : ViewModelBase
+public sealed partial class VlmDetectionViewModel : ViewModelBase
 {
     private readonly StudioSession _session;
     private readonly string _nodeId;
@@ -86,6 +86,7 @@ public sealed class VlmDetectionViewModel : ViewModelBase
         _topN = infer.TopN.ToString(CultureInfo.InvariantCulture);
         _evalIou = infer.EvalIouThreshold.ToString(CultureInfo.InvariantCulture);
         UpdateHonesty();
+        InitAutoSave();
         BindCommands();
         ReloadLabels();
         ReloadImages();
@@ -251,8 +252,9 @@ public sealed class VlmDetectionViewModel : ViewModelBase
 
     public void NotifyCanvasEdited()
     {
+        AutoSave.CaptureIfChanged();
         RefreshBoxes();
-        StatusText = "標注已變更，請保存。";
+        StatusText = "標注已變更。";
     }
 
     private void BindCommands()
@@ -319,6 +321,7 @@ public sealed class VlmDetectionViewModel : ViewModelBase
 
     private void LoadImage(VlmImageItem item)
     {
+        AutoSave.TryFlush();
         var project = _session.ActiveProject!;
         var record = project.Catalog.Images.First(i => i.Id == item.Id);
         var path = ProjectService.ResolveImagePath(project.RootPath, record);
@@ -346,6 +349,7 @@ public sealed class VlmDetectionViewModel : ViewModelBase
 
     private void SwitchView(ModuleViewTarget target)
     {
+        AutoSave.TryFlush();
         var project = _session.ActiveProject!;
         if (_sourceBitmap is null || _sourceRgb is null || SelectedImage is null)
             return;
@@ -361,6 +365,7 @@ public sealed class VlmDetectionViewModel : ViewModelBase
         var boxes = _session.VlmDetections.LoadBoxes(project.RootPath, _nodeId, SelectedImage.Id, target.ViewId);
         var ignore = _session.VlmDetections.LoadIgnore(project.RootPath, _nodeId, SelectedImage.Id, target.ViewId, w, h);
         _editor.Load(boxes, ignore);
+        AttachAutoSave(project.RootPath, SelectedImage.Id, target.ViewId);
         var cacheId = Views.Count(v => v.View is not null) > 1
             ? UpstreamViewResolver.MakeSampleId(SelectedImage.Id, target.ViewId)
             : SelectedImage.Id;
@@ -375,12 +380,14 @@ public sealed class VlmDetectionViewModel : ViewModelBase
 
     private void SaveCurrent(VlmImageStatus? status)
     {
+        AutoSave.Flush();
         var project = _session.ActiveProject!;
         if (SelectedImage is null)
             return;
         _session.VlmDetections.SaveView(
             project.RootPath, _document, SelectedImage.Id, CurrentViewId,
             _editor.Width, _editor.Height, _editor.Boxes, _editor.Ignore, status);
+        AutoSave.MarkCurrentAsSaved();
         ReloadImages();
         StatusText = status == VlmImageStatus.Ok ? "已保存為 OK 圖。" : "已保存 VLM 檢測標注。";
     }
@@ -390,6 +397,7 @@ public sealed class VlmDetectionViewModel : ViewModelBase
         try
         {
             VlmPaletteService.Add(_document.Palette, NewLabelName, NewLabelColor, SelectedPrompt);
+            AutoSave.TryFlush();
             _session.VlmDetections.SaveDocument(_session.ActiveProject!.RootPath, _document);
             ReloadLabels();
         }
@@ -404,6 +412,7 @@ public sealed class VlmDetectionViewModel : ViewModelBase
         if (SelectedLabel is null)
             return;
         VlmPaletteService.SetPrompt(_document.Palette, SelectedLabel.Id, SelectedPrompt);
+        AutoSave.TryFlush();
         _session.VlmDetections.SaveDocument(_session.ActiveProject!.RootPath, _document);
         ReloadLabels();
         StatusText = "已更新類別文字提示詞。";
@@ -426,9 +435,18 @@ public sealed class VlmDetectionViewModel : ViewModelBase
     {
         if (_busy || SelectedImage is null || _currentBitmap is null)
             return;
+        var hub = VzAiStudio.App.Services.LongOperationHub.Shared;
+        if (!hub.TryBegin("VLM 單張推理", "正在推理目前影像…", out var token))
+        {
+            StatusText = "已有長時間作業執行中，請等待完成或先按「停止」。";
+            return;
+        }
+        string outcome = "完成";
+        string? notice = null;
         _busy = true;
         try
         {
+            AutoSave.TryFlush();
             SaveEndpoint();
             var infer = CurrentInfer();
             _session.VlmTraining.SaveThresholds(_session.ActiveProject!.RootPath, _nodeId, infer);
@@ -437,15 +455,18 @@ public sealed class VlmDetectionViewModel : ViewModelBase
             var cacheId = Views.Count(v => v.View is not null) > 1
                 ? UpstreamViewResolver.MakeSampleId(SelectedImage.Id, CurrentViewId)
                 : SelectedImage.Id;
-            var result = await _session.VlmTraining.InferImageAsync(
-                _session.ActiveProject, _nodeId, cacheId, rgb, _document.Palette, infer);
+            // 本機後端是同步呼叫，放到背景才不會卡住畫面。
+            var project = _session.ActiveProject;
+            var palette = _document.Palette;
+            var result = await Task.Run(() => _session.VlmTraining.InferImageAsync(project, _nodeId, cacheId, rgb, palette, infer, token), token);
             HonestyText = result.Honesty;
             if (!result.Success)
             {
                 _predictions = [];
                 RefreshPreds();
                 RequestRefresh?.Invoke();
-                RequestNotice?.Invoke("VLM 推理失敗", result.Message);
+                outcome = "失敗";
+                notice = result.Message;
                 StatusText = result.Message;
                 return;
             }
@@ -455,14 +476,24 @@ public sealed class VlmDetectionViewModel : ViewModelBase
             RequestRefresh?.Invoke();
             StatusText = $"{result.Message} 過濾後 {_predictions.Count} 框，耗時 {result.ElapsedMs:0} ms。";
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            outcome = "已停止";
+            StatusText = "VLM 推理已停止，保留先前的結果。";
+        }
         catch (Exception ex)
         {
-            RequestNotice?.Invoke("VLM 推理失敗", ex.Message);
+            outcome = "失敗";
+            notice = ex.Message;
+            StatusText = "VLM 推理失敗：" + ex.Message;
+            _session.Logs.Error("VLM", StatusText, ex);
         }
         finally
         {
             _busy = false;
+            hub.Finish(outcome, StatusText);
         }
+        if (notice is not null) RequestNotice?.Invoke("VLM 推理失敗", notice);
     }
 
     private void RecalcCurrent()
@@ -488,6 +519,7 @@ public sealed class VlmDetectionViewModel : ViewModelBase
 
     private async void EvaluateAll()
     {
+        AutoSave.TryFlush();
         var hub = VzAiStudio.App.Services.LongOperationHub.Shared;
         if (_busy || !hub.TryBegin("VLM 檢測評估", "正在評估…", out var token))
         {
@@ -539,6 +571,7 @@ public sealed class VlmDetectionViewModel : ViewModelBase
 
     private async void Train(bool resume)
     {
+        AutoSave.TryFlush();
         var hub = VzAiStudio.App.Services.LongOperationHub.Shared;
         if (_busy || !hub.TryBegin("VLM 本機微調訓練", "正在準備訓練樣本…", out var token))
         {
@@ -734,11 +767,12 @@ public sealed class VlmDetectionViewModel : ViewModelBase
         Enum.TryParse<ComputeDeviceMode>(text, true, out var mode) ? mode : ComputeDeviceMode.Auto;
 }
 
-public sealed class VlmImageItem
+public sealed class VlmImageItem : ViewModelBase
 {
+    private string _displayText = "";
     public string Id { get; set; } = "";
     public string FileName { get; set; } = "";
-    public string DisplayText { get; set; } = "";
+    public string DisplayText { get => _displayText; set => SetProperty(ref _displayText, value); }
 }
 
 public sealed class VlmLabelItem

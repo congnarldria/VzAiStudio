@@ -40,6 +40,8 @@ public partial class FlowCanvasControl : UserControl
     }
 
     public event Action<string>? NodeSelected;
+    /// <summary>使用者以左鍵點選節點（不含右鍵選單）。</summary>
+    public event Action<string>? NodeLeftClicked;
     public event Action? RequestAddNode;
     public event Action<string>? RequestAddChild;
     public event Action<string>? RequestAddIntegration;
@@ -427,6 +429,7 @@ public partial class FlowCanvasControl : UserControl
 
         _editor.SelectedNodeId = node.Id;
         NodeSelected?.Invoke(node.Id);
+        NodeLeftClicked?.Invoke(node.Id);
         if (e.ClickCount >= 2)
         {
             RequestOpenShell?.Invoke(node.Id);

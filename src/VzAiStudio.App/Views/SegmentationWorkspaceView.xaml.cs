@@ -508,6 +508,13 @@ public partial class SegmentationWorkspaceView : UserControl
         RightSideTabControl.SelectedItem = InferenceParamsTab;
     }
 
+    /// <summary>再點一次同一節點時回到「① 標注管理」。訓練 ViewModel 會保留，進行中的訓練不受影響。</summary>
+    public void ReturnToAnnotationStep()
+    {
+        if (TrainingStepPanel.Visibility == Visibility.Visible)
+            StepAnnotationRadio.IsChecked = true;
+    }
+
     /// <summary>切到最右緣步驟「② 訓練」。只切換顯示，不會開始訓練、推理或評估。</summary>
     private void ShowTrainingStep()
     {
