@@ -353,7 +353,12 @@ public sealed class SamCudaRuntimeProbe : ISamCudaProbe
         return false;
     }
 
-    private static bool TryParseVersion(string? raw, out int major, out int minor, out string text)
+    /// <summary>
+    /// 解析 DLL 版本字串。NVIDIA Windows redist 的 cudart 版本資源是「6,14,11,12080」這種舊檔案版本慣例，
+    /// 前兩段 6.14 不是 CUDA 版本，最後一段 12080 才是 CUDA 12.8.0。LibTorch cu126 的 cudart 是 12060。
+    /// cuDNN 的「9.8.0.87」仍走一般 major.minor。
+    /// </summary>
+    internal static bool TryParseVersion(string? raw, out int major, out int minor, out string text)
     {
         major = 0;
         minor = 0;
@@ -362,6 +367,22 @@ public sealed class SamCudaRuntimeProbe : ISamCudaProbe
             return false;
         var parts = raw.Split(['.', ',', ' '], StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length < 2)
+            return false;
+        // 實機已驗證：6.14 開頭且最後一段為 5 位數 packed（10000–99999）時，以 packed 還原 CUDA 主／次版本。
+        if (parts.Length >= 4
+            && parts[0] == "6"
+            && parts[1] == "14"
+            && int.TryParse(parts[^1], out int packed)
+            && packed >= 10000
+            && packed < 100000)
+        {
+            major = packed / 1000;
+            minor = (packed % 1000) / 10;
+            text = major.ToString() + "." + minor.ToString();
+            return major > 0;
+        }
+        // 6.14 是 NVIDIA Windows 舊檔案版本慣例，不是 CUDA 6.14。packed 尾段不合時不可誤判。
+        if (parts.Length >= 4 && parts[0] == "6" && parts[1] == "14")
             return false;
         if (!int.TryParse(parts[0], out major) || !int.TryParse(parts[1], out minor))
             return false;

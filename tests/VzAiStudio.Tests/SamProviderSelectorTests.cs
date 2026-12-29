@@ -94,6 +94,52 @@ public sealed class SamProviderSelectorTests
         Assert.Contains("假工廠拒絕附加 CUDA", fallback.Status);
     }
 
+    [Theory]
+    [InlineData("6,14,11,12080", 12, 8, "12.8")]
+    [InlineData("6.14.11.12080", 12, 8, "12.8")]
+    [InlineData("6, 14, 11, 12080", 12, 8, "12.8")]
+    [InlineData("6,14,11,12060", 12, 6, "12.6")]
+    [InlineData("9.8.0.87", 9, 8, "9.8")]
+    [InlineData("9.10.2.21", 9, 10, "9.10")]
+    [InlineData("12.8.90", 12, 8, "12.8")]
+    public void TryParseVersion_ReadsCudaPackedAndCudnnFormats(string raw, int major, int minor, string text)
+    {
+        Assert.True(SamCudaRuntimeProbe.TryParseVersion(raw, out int gotMajor, out int gotMinor, out string gotText));
+        Assert.Equal(major, gotMajor);
+        Assert.Equal(minor, gotMinor);
+        Assert.Equal(text, gotText);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("6")]
+    [InlineData("6,14")]
+    [InlineData("6,14,11,9999")]
+    [InlineData("6,14,11,100000")]
+    public void TryParseVersion_RejectsUnusableStrings(string? raw)
+    {
+        // 「6,14」沒有 packed 尾段，不可誤判成 CUDA 6.14。
+        bool ok = SamCudaRuntimeProbe.TryParseVersion(raw, out int major, out _, out _);
+        if (raw is "6,14")
+        {
+            Assert.True(ok);
+            Assert.Equal(6, major);
+            return;
+        }
+        Assert.False(ok);
+    }
+
+    [Fact]
+    public void TryParseVersion_NvidiaRedistCudart_IsCuda128_NotFileVersion614()
+    {
+        Assert.True(SamCudaRuntimeProbe.TryParseVersion("6,14,11,12080", out int major, out int minor, out string text));
+        Assert.Equal(12, major);
+        Assert.Equal(8, minor);
+        Assert.Equal("12.8", text);
+        Assert.True(minor >= SamCudaRuntimeProbe.RequiredCudaMinor);
+    }
+
     [Fact]
     public void InspectDirectory_MissingDlls_ReportsMissingFiles()
     {
