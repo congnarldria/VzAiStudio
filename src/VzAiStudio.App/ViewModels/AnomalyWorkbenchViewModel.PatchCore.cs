@@ -16,11 +16,17 @@ public sealed partial class AnomalyWorkbenchViewModel
     private string _inferDeviceMessage = "";
 
     private int PatchCoreIndex => _typeId == "unsuper-segment" ? 2 : 1;
+    private int EfficientAdIndex => _typeId == "unsuper-segment" ? 3 : 2;
     private bool IsPatchCoreSelected => TrainPanelVisibility == Visibility.Visible && ModelModeIndex == PatchCoreIndex;
+    private bool IsEfficientAdSelected => TrainPanelVisibility == Visibility.Visible && ModelModeIndex == EfficientAdIndex;
+    private bool UsesNativeChannelModel => _trainedWithPatchCore || _trainedWithEfficientAd;
 
     public Visibility PatchCorePanelVisibility => IsPatchCoreSelected ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility EfficientAdPanelVisibility => IsEfficientAdSelected ? Visibility.Visible : Visibility.Collapsed;
     public Visibility IterativePanelVisibility => IsPatchCoreSelected ? Visibility.Collapsed : TrainPanelVisibility;
-    public Visibility LegacySegPanelVisibility => IsPatchCoreSelected ? Visibility.Collapsed : LogicPanelVisibility;
+    public Visibility LegacyArchitectureVisibility => IsPatchCoreSelected || IsEfficientAdSelected ? Visibility.Collapsed : IterativePanelVisibility;
+    public Visibility LegacySegPanelVisibility => IsPatchCoreSelected || IsEfficientAdSelected ? Visibility.Collapsed : LogicPanelVisibility;
+    public Visibility EfficientAdTrainButtonHintVisibility => IsEfficientAdSelected && EfficientAdSupport.FindTeacher(_ead) is null && _ead.ModelSize != EfficientAdConfig.TestSize ? Visibility.Visible : Visibility.Collapsed;
 
     public string[] PatchBackboneNames { get; } = ["ResNet18（快速，預設）", "WideResNet50（較重，建議用 GPU）"];
     public int PatchBackboneIndex
@@ -55,14 +61,15 @@ public sealed partial class AnomalyWorkbenchViewModel
 
     private void NotifyModelModeChanged()
     {
-        foreach (var n in new[] { nameof(PatchCorePanelVisibility), nameof(IterativePanelVisibility), nameof(LegacySegPanelVisibility), nameof(PatchWeightsStatus), nameof(ScoreMax) })
+        foreach (var n in new[] { nameof(PatchCorePanelVisibility), nameof(EfficientAdPanelVisibility), nameof(IterativePanelVisibility), nameof(LegacyArchitectureVisibility), nameof(LegacySegPanelVisibility), nameof(PatchWeightsStatus), nameof(EfficientAdWeightsStatus), nameof(EfficientAdTrainButtonHintVisibility), nameof(ScoreMax) })
             OnPropertyChanged(n);
+        System.Windows.Input.CommandManager.InvalidateRequerySuggested();
     }
 
     private void LoadPatchCoreState(PatchCoreConfig? saved)
     {
         bool seg = _typeId == "unsuper-segment";
-        ModelModeNames = seg ? ["快速重建模式（預設）", "高精度 DRAEM 雙子網路（Perlin 合成異常）", "PatchCore 良品記憶庫"] : ["重建自編碼器（預設）", "PatchCore 良品記憶庫"];
+        ModelModeNames = seg ? ["快速重建模式（預設）", "高精度 DRAEM 雙子網路（Perlin 合成異常）", "PatchCore 良品記憶庫", "EfficientAD"] : ["重建自編碼器（預設）", "PatchCore 良品記憶庫", "EfficientAD"];
         OnPropertyChanged(nameof(ModelModeNames));
         var info = ReadPatchInfo();
         if (saved is not null) _patch = saved;
@@ -71,6 +78,7 @@ public sealed partial class AnomalyWorkbenchViewModel
         if (!seg && info is not null) ModelModeIndex = PatchCoreIndex;
         _trainedWithPatchCore = info is not null;
         if (info is not null) ResultText = "目前模型：PatchCore。" + info.Describe();
+        LoadEfficientAdState(null);
         NotifyModelModeChanged();
     }
 
@@ -184,13 +192,13 @@ public sealed partial class AnomalyWorkbenchViewModel
         ResultText = text;
     }
 
-    /// <summary>PatchCore 送入影像原本的通道數；其他架構維持原本固定 3 通道。</summary>
-    private byte[] InferPixels(RgbImageBuffer rgb) => _trainedWithPatchCore ? rgb.ModelBytes : rgb.Rgb;
-    private int InferChannels(RgbImageBuffer rgb) => _trainedWithPatchCore ? rgb.ModelChannels : 3;
+    /// <summary>PatchCore／EfficientAD 送入影像原本的通道數；其他架構維持原本固定 3 通道。</summary>
+    private byte[] InferPixels(RgbImageBuffer rgb) => UsesNativeChannelModel ? rgb.ModelBytes : rgb.Rgb;
+    private int InferChannels(RgbImageBuffer rgb) => UsesNativeChannelModel ? rgb.ModelChannels : 3;
 
     private void ShowRegions(UnsupervisedSegPostResult post)
     {
-        if (!_trainedWithPatchCore || SelectedImage is null) return;
+        if (!UsesNativeChannelModel || SelectedImage is null) return;
         var rgb = LoadRgb(SelectedImage.Id);
         if (post.Mask.Length != rgb.Width * rgb.Height) return;
         CurrentBitmap = RgbImageBufferConverter.ToBitmap(new RgbImageBuffer(rgb.Width, rgb.Height, PatchCoreSupport.OverlayRegions(rgb.Rgb, rgb.Width, rgb.Height, post.Mask)));

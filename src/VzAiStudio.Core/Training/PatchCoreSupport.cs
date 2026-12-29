@@ -133,8 +133,9 @@ public static class PatchCoreSupport
     internal static string? CheckBeforeTrain(Request? q, NativeDeviceProbe probe, TrainMode mode, string weights)
     {
         if (q is not null) return Validate(q, probe);
-        return mode != TrainMode.Regular && IsPatchCoreFile(weights)
-            ? "目前節點的模型是 PatchCore，無法用其他架構續訓或增量訓練，請改用一般訓練。" : null;
+        if (mode != TrainMode.Regular && IsPatchCoreFile(weights))
+            return "目前節點的模型是 PatchCore，無法用其他架構續訓或增量訓練，請改用一般訓練。";
+        return EfficientAdSupport.CheckBeforeTrain(null, probe, mode, weights);
     }
 
     /// <summary>訓練前檢查；通過時回傳 null。</summary>

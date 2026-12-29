@@ -1789,6 +1789,7 @@ EngineResult probe_device() {
     os << "{"
        << "\"hasLibTorch\":true,"
        << "\"supportsPatchCore\":true,"
+       << "\"supportsEfficientAd\":true,"
        << "\"torchVersion\":\"" << json_escape(torch_version_text()) << "\","
        << "\"cudaAvailable\":" << (cuda ? "true" : "false") << ","
        << "\"deviceCount\":" << count << ","

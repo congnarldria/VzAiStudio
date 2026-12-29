@@ -60,8 +60,25 @@
                         <TextBox Text="{Binding PatchInputWidth}" />
                         <TextBox Text="{Binding PatchInputHeight}" />
                     </StackPanel>
-                    <TextBlock Text="架構 Simple／Complex" Visibility="{Binding IterativePanelVisibility}" />
-                    <ComboBox ItemsSource="{Binding ArchitectureNames}" SelectedIndex="{Binding ArchitectureIndex}" Visibility="{Binding IterativePanelVisibility}" />
+                    <StackPanel Visibility="{Binding EfficientAdPanelVisibility}" Margin="0,6,0,6">
+                        <TextBlock Text="只用已標為 OK 的影像訓練 student 與 autoencoder。teacher 為凍結的 ImageNet 蒸餾 PDN。得分 0.5 是訓練時由 OK 圖校準出的預設門檻。" TextWrapping="Wrap" Foreground="{StaticResource TextMutedBrush}" FontSize="11.5" Margin="0,0,0,6" />
+                        <Button Content="把未標注的影像全部標為 OK" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,0,6" Command="{Binding MarkAllOkCommand}" />
+                        <TextBlock Text="模型尺寸" />
+                        <ComboBox ItemsSource="{Binding EfficientAdSizeNames}" SelectedIndex="{Binding EfficientAdSizeIndex}" />
+                        <TextBlock Text="{Binding EfficientAdWeightsStatus}" TextWrapping="Wrap" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11.5" Margin="0,4,0,4" />
+                        <TextBlock Text="缺少 teacher 權重時無法開始訓練。" Visibility="{Binding EfficientAdTrainButtonHintVisibility}" TextWrapping="Wrap" Foreground="{StaticResource TextMutedBrush}" FontSize="11.5" Margin="0,0,0,4" />
+                        <DockPanel Margin="0,0,0,6">
+                            <Button DockPanel.Dock="Right" Content="改回自動尋找" Style="{StaticResource SubtleButtonStyle}" Command="{Binding ClearEfficientAdWeightsCommand}" Margin="4,0,0,0" />
+                            <Button Content="指定權重..." Style="{StaticResource SubtleButtonStyle}" Command="{Binding BrowseEfficientAdWeightsCommand}" />
+                        </DockPanel>
+                        <TextBlock Text="輸入寬／高（0＝256×256）" />
+                        <TextBox Text="{Binding EfficientAdInputWidth}" />
+                        <TextBox Text="{Binding EfficientAdInputHeight}" />
+                        <TextBlock Text="訓練步數（0＝依 Epochs × OK 圖張數）" />
+                        <TextBox Text="{Binding EfficientAdTrainSteps}" />
+                    </StackPanel>
+                    <TextBlock Text="架構 Simple／Complex" Visibility="{Binding LegacyArchitectureVisibility}" />
+                    <ComboBox ItemsSource="{Binding ArchitectureNames}" SelectedIndex="{Binding ArchitectureIndex}" Visibility="{Binding LegacyArchitectureVisibility}" />
                     <CheckBox Content="邏輯類缺陷檢測（得分上限 0..2）" IsChecked="{Binding LogicDefect}" Visibility="{Binding LegacySegPanelVisibility}" />
                     <CheckBox Content="圖像切分訓練" IsChecked="{Binding TileTrain}" Visibility="{Binding LegacySegPanelVisibility}" />
                     <TextBlock Text="最大精度 1..20" Visibility="{Binding LegacySegPanelVisibility}" />

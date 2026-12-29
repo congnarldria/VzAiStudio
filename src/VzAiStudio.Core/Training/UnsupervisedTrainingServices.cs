@@ -76,6 +76,15 @@ public sealed class UnsupervisedSegTrainingService
                         };
                         fallback.Clamp();
                     }
+                    else if (string.Equals(arch, EfficientAdConfig.NativeArchitecture, StringComparison.OrdinalIgnoreCase))
+                    {
+                        fallback.ModelMode = UnsupervisedSegModelMode.EfficientAd;
+                        fallback.EfficientAd = new EfficientAdConfig
+                        {
+                            ModelSize = root.TryGetProperty("modelSize", out var ms) ? ms.GetString() ?? EfficientAdConfig.Small : EfficientAdConfig.Small
+                        };
+                        fallback.Clamp();
+                    }
                     else if (string.Equals(arch, "draem", StringComparison.OrdinalIgnoreCase))
                         fallback.ModelMode = UnsupervisedSegModelMode.Draem;
                     else if (string.Equals(arch, "Complex", StringComparison.OrdinalIgnoreCase))
@@ -151,8 +160,13 @@ public sealed class UnsupervisedSegTrainingService
         var patch = config.ModelMode == UnsupervisedSegModelMode.PatchCore
             ? new PatchCoreSupport.Request(config.PatchCore!, config.ChannelMode, config.TrainMode, config.BatchSize, config.Seed, config.DeviceMode, config.Geometry, config.PretrainedModelPath)
             : null;
+        var ead = config.ModelMode == UnsupervisedSegModelMode.EfficientAd
+            ? new EfficientAdSupport.Request(config.EfficientAd!, config.ChannelMode, config.TrainMode, config.Epochs, config.BatchSize, config.Seed, config.DeviceMode, config.Geometry, config.PretrainedModelPath)
+            : null;
         if (PatchCoreSupport.CheckBeforeTrain(patch, probe, config.TrainMode, Path.Combine(dir, StudioFormat.UnsuperSegWeightsFileName)) is { } blocked)
             return new NativeCallResult { Success = false, Message = blocked };
+        if (EfficientAdSupport.CheckBeforeTrain(ead, probe, config.TrainMode, Path.Combine(dir, StudioFormat.UnsuperSegWeightsFileName)) is { } eadBlocked)
+            return new NativeCallResult { Success = false, Message = eadBlocked };
         SaveTrainConfig(project.RootPath, nodeId, config);
         if (config.TrainMode == TrainMode.Resume &&
             !ResumeCheckpointStore.CanResume(dir, StudioFormat.UnsuperSegWeightsFileName, StudioFormat.UnsuperSegOptimizerFileName))
@@ -170,9 +184,11 @@ public sealed class UnsupervisedSegTrainingService
         try
         {
             var used = trainIds is null ? samples : samples.Where(s => trainIds.Contains(s.ImageId)).ToList();
-            var trainJson = patch is null ? BuildTrainJson(config, dir, device, pretrained.UsedPretrained)
+            var trainJson = ead is not null ? EfficientAdSupport.BuildTrainJson(ead, used, Path.Combine(dir, StudioFormat.UnsuperSegWeightsFileName), device.CpuThreads)
+                : patch is null ? BuildTrainJson(config, dir, device, pretrained.UsedPretrained)
                 : PatchCoreSupport.BuildTrainJson(patch, used, Path.Combine(dir, StudioFormat.UnsuperSegWeightsFileName), device.CpuThreads);
-            var result = NativeProgressLog.RunTrain(project, nodeId, patch is null ? "非監督分割訓練" : "PatchCore 建模", device, shouldStop,
+            var trainTitle = ead is not null ? "EfficientAD 訓練" : patch is null ? "非監督分割訓練" : "PatchCore 建模";
+            var result = NativeProgressLog.RunTrain(project, nodeId, trainTitle, device, shouldStop,
                 () => _native.TrainUnsuperSeg(trainJson, WriteSamples(work, used), dir, shouldStop, progress));
             if (!result.Success || !NativeSegmentationBridge.DidSaveCheckpoint(result.Json)) return result;
             BestCheckpointStore.RetainAfterTrain(dir, StudioFormat.UnsuperSegWeightsFileName);
@@ -520,8 +536,12 @@ public sealed class UnsupervisedClsTrainingService
         Directory.CreateDirectory(dir);
         var patch = config.PatchCore is null ? null
             : new PatchCoreSupport.Request(config.PatchCore, config.ChannelMode, config.TrainMode, config.BatchSize, config.Seed, config.DeviceMode, config.Geometry, config.PretrainedModelPath);
+        var ead = config.EfficientAd is null ? null
+            : new EfficientAdSupport.Request(config.EfficientAd, config.ChannelMode, config.TrainMode, config.Epochs, config.BatchSize, config.Seed, config.DeviceMode, config.Geometry, config.PretrainedModelPath);
         if (PatchCoreSupport.CheckBeforeTrain(patch, probe, config.TrainMode, Path.Combine(dir, StudioFormat.UnsuperClsWeightsFileName)) is { } blocked)
             return new NativeCallResult { Success = false, Message = blocked };
+        if (EfficientAdSupport.CheckBeforeTrain(ead, probe, config.TrainMode, Path.Combine(dir, StudioFormat.UnsuperClsWeightsFileName)) is { } eadBlocked)
+            return new NativeCallResult { Success = false, Message = eadBlocked };
         if (config.TrainMode == TrainMode.Resume &&
             !ResumeCheckpointStore.CanResume(dir, StudioFormat.UnsuperClsWeightsFileName, StudioFormat.UnsuperClsOptimizerFileName))
         {
@@ -559,9 +579,12 @@ public sealed class UnsupervisedClsTrainingService
               "preprocess": { "lighting": {{config.Preprocess.Lighting.ToString(System.Globalization.CultureInfo.InvariantCulture)}} }
             }
             """;
-        if (patch is not null)
+        if (ead is not null)
+            json = EfficientAdSupport.BuildTrainJson(ead, used, Path.Combine(dir, StudioFormat.UnsuperClsWeightsFileName), device.CpuThreads);
+        else if (patch is not null)
             json = PatchCoreSupport.BuildTrainJson(patch, used, Path.Combine(dir, StudioFormat.UnsuperClsWeightsFileName), device.CpuThreads);
-        var result = NativeProgressLog.RunTrain(project, nodeId, patch is null ? "非監督分類訓練" : "PatchCore 建模", device, shouldStop,
+        var trainTitle = ead is not null ? "EfficientAD 訓練" : patch is null ? "非監督分類訓練" : "PatchCore 建模";
+        var result = NativeProgressLog.RunTrain(project, nodeId, trainTitle, device, shouldStop,
             () => _native.TrainUnsuperCls(json, WriteSamples(work, used), dir, shouldStop, progress));
         if (!result.Success || !NativeSegmentationBridge.DidSaveCheckpoint(result.Json)) return result;
         BestCheckpointStore.RetainAfterTrain(dir, StudioFormat.UnsuperClsWeightsFileName);

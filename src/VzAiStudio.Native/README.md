@@ -18,6 +18,7 @@
 - `vz_train_ocr`／`vz_infer_ocr`／`vz_run_ocr_self_test`
 - `vz_train_unsuper_seg`／`vz_infer_unsuper_seg`／`vz_run_unsuper_seg_self_test`
 - 非監督訓練組態 `"architecture":"patchcore"` 會走 `src/vz_patchcore_torch.cpp`，詳見 `docs/PATCHCORE.md`
+- 非監督訓練組態 `"architecture":"efficientad"` 會走 `src/vz_efficientad_torch.cpp`，詳見 `docs/EFFICIENTAD.md`
 - `vz_train_unsuper_cls`／`vz_infer_unsuper_cls`／`vz_run_unsuper_cls_self_test`
 - `vz_train_vlm_adapter`／`vz_infer_vlm_adapter`／`vz_run_vlm_adapter_self_test`（本機輕量視覺提示微調模型，**不是**大型 Qwen／VLM 權重）
 

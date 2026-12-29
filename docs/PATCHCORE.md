@@ -53,4 +53,4 @@
 
 - 適合外觀穩定的工件。工件在畫面中很小時應先裁切。
 - 與 OK 圖很接近的缺陷可能漏檢，請用實際 NG 圖在得分分布圖上調整閾值。
-- 不含 EfficientAD。
+- EfficientAD 是另一個可選演算法，見 `docs/EFFICIENTAD.md`。
