@@ -12,7 +12,7 @@ VzAiStudio 本身以 AGPL-3.0 授權。下列第三方元件**沒有**以原始�
 | ZXing.Net 0.16.10 | Apache-2.0 | 相容（單向相容於 GPLv3／AGPLv3） | NuGet 讀碼函式庫 |
 | Newtonsoft.Json 13.0.3 | MIT | 相容 | NuGet，供 `VzAiStudio.Runtime` 使用 |
 | Microsoft.CodeAnalysis.CSharp 4.14.0（Roslyn） | MIT | 相容 | NuGet，綜合判定／工具 C# 腳本 |
-| Microsoft.ML.OnnxRuntime 1.32.0（含 System.Numerics.Tensors 9.0.0） | MIT | 相容 | NuGet，SAM 智能標注的 ONNX 推論 |
+| Microsoft.ML.OnnxRuntime.Gpu 1.32.0（CUDA 12.8 組建；含 Managed 與 System.Numerics.Tensors 9.0.0） | MIT | 相容 | NuGet，SAM 智能標注的 ONNX 推論 |
 | Anomalib（僅參考演算法） | Apache-2.0 | 相容 | PatchCore 的 C++ 自行實作 |
 | torchvision（ResNet 結構；權重不在倉庫） | BSD-3-Clause | 相容 | PatchCore 骨幹 |
 | .NET 10 / WPF / Windows Desktop | MIT | 相容 | 執行與建置框架，未 vendored |
@@ -169,11 +169,20 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## 11. ONNX Runtime
 
-- 套件：`Microsoft.ML.OnnxRuntime` 1.32.0（相依 `Microsoft.ML.OnnxRuntime.Managed` 與 `System.Numerics.Tensors` 9.0.0）
-- 用途：`VzAiStudio.Sam` 以 ONNX Runtime 執行 SAM encoder／decoder，供分割標注產生遮罩草稿。
+- 套件：`Microsoft.ML.OnnxRuntime.Gpu` 1.32.0（相依 `Microsoft.ML.OnnxRuntime.Managed`、`Microsoft.ML.OnnxRuntime.Gpu.Windows`、`Microsoft.ML.OnnxRuntime.Gpu.Linux` 與 `System.Numerics.Tensors` 9.0.0）
+- 來源：受控組件來自 nuget.org；CUDA 12 原生套件來自 Microsoft 官方 feed <https://aiinfra.pkgs.visualstudio.com/PublicPackages/_packaging/onnxruntime-cuda-12/nuget/v3/index.json>。nuget.org 同版本 GPU 套件是 CUDA 13 組建，本倉庫不使用。
+- 用途：`VzAiStudio.Sam` 以 ONNX Runtime 執行 SAM encoder／decoder，供分割標注產生遮罩草稿。有相容 GPU 時 encoder 可走 CUDA 執行提供者，否則走 CPU。
 - 授權：MIT
 - 專案：<https://github.com/microsoft/onnxruntime>
 - Copyright (c) Microsoft Corporation。散布二進位時須附上套件內的 `LICENSE` 與 `ThirdPartyNotices.txt`。
+- 套件本身不含 CUDA／cuDNN 執行期。那些 DLL 由使用者本機的 NVIDIA 驅動、CUDA Toolkit、cuDNN，或版本相容的 LibTorch 提供。本倉庫不散布 NVIDIA 二進位。
+
+## 11.1 NVIDIA CUDA 與 cuDNN（僅在使用者啟用 SAM CUDA 時）
+
+- CUDA Toolkit 執行期：NVIDIA CUDA Toolkit EULA，可再散布檔案見 Attachment A，例如 Windows 的 `cudart64_12.dll`、`cublas64_12.dll`、`cublasLt64_12.dll`、`cufft64_11.dll`、`nvrtc64_120_0.dll`。<https://docs.nvidia.com/cuda/eula/index.html>
+- cuDNN 9：NVIDIA cuDNN Software License Agreement，可再散布執行期 `.dll`／`.so`。<https://docs.nvidia.com/deeplearning/cudnn/latest/reference/eula.html>
+- `nvcuda.dll` 屬於使用者安裝的 NVIDIA 顯示驅動，不是本程式的一部分。
+- 上述 NVIDIA 元件是專有授權，不是開源授權。本倉庫目前仍不把 CUDA／cuDNN DLL 放入 git。若日後把相容的 CUDA 12.8+ 與 cuDNN 9 執行期與產品一起散布，須遵守 NVIDIA 再散布條款，且應用程式本身須有實質功能。
 
 ## 12. SAM／MobileSAM 權重（不在本倉庫）
 
@@ -188,4 +197,4 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 放置位置、SHA256 與 `sam.json` 格式見 `docs/SAM_ANNOTATION.md`。含 CC BY-NC 或其他非商業條款的權重不會被載入。
 
-若之後新增 NuGet 套件、改為內嵌第三方原始碼，或開始散布 LibTorch／CUDA 二進位，請更新本檔。
+若之後新增 NuGet 套件、改為內嵌第三方原始碼，或開始散布 LibTorch／CUDA／cuDNN 二進位，請更新本檔。

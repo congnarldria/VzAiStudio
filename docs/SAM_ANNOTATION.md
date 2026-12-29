@@ -41,10 +41,15 @@
 
 ## 裝置
 
-- 預設 CPU 執行提供者，FP32。
-- 硬體設定為 Auto／CUDA 且偵測到 `nvcuda.dll`（Linux 為 libcuda）時才嘗試 CUDA。
-- CUDA 工作階段建立失敗會回退 CPU，並以繁體中文顯示狀態。沒有 NVIDIA 驅動不得崩潰。
-- 目前 NuGet 參考是 CPU 版 `Microsoft.ML.OnnxRuntime`。若要真的走 CUDA，需改參考 `Microsoft.ML.OnnxRuntime.Gpu`（不可與 CPU 套件同時參考），並自行安裝對應 CUDA／cuDNN。即使換成 GPU 套件，SAM 仍預設先建立 CPU；CUDA 失敗一樣回退。
+- 跟隨「設定 → 硬體選擇」的推理通道：Auto／CUDA／CPU。CPU 與回退路徑一律 FP32。
+- NuGet 參考改為 `Microsoft.ML.OnnxRuntime.Gpu` 1.32.0，不可再同時參考 CPU 版 `Microsoft.ML.OnnxRuntime`。
+- nuget.org 上的 1.32 GPU 套件是 **CUDA 13.0 + cuDNN 9** 組建。本倉庫改從 Microsoft 官方 feed `onnxruntime-cuda-12` 還原同版本的 **CUDA 12.8 + cuDNN 9** 組建，因為本機 LibTorch 是 cu126。還原需要根目錄 `nuget.config`。
+- CUDA 12.8 組建的 Windows 提供者會載入 `cudart64_12.dll`、`cublas64_12.dll`、`cublasLt64_12.dll`、`cufft64_11.dll`、`nvrtc64_120_0.dll` 與整組 cuDNN 9 DLL，以及驅動的 `nvcuda.dll`。官方說明 CUDA 12 套件需要 **CUDA 12.8 或更新的 12.x**；CUDA 12.4／12.6 缺少其匯入符號，CUDA 執行提供者無法載入。
+- 搜尋順序：程式目錄、`CUDA_PATH\bin`、`PATH`、`VZ_LIBTORCH_DIR\lib`（未設定時若存在也會看 `D:\third_party\libtorch\lib`）。
+- **不能重用** LibTorch 2.9.1+cu126 附帶的 CUDA 12.6 DLL。版本讀到低於 12.8 時會拒絕啟用 CUDA，狀態列與 `studio.log` 寫明原因，並改走 CPU。
+- 若之後改放 CUDA 12.8 或更新的 12.x 執行期（獨立安裝 Toolkit，或改用 cu128 且實際 DLL 版本 ≥ 12.8 的 LibTorch），且 cuDNN 仍是 9.x，就可以重用那些 DLL，不必再裝第二套。
+- 沒有 `nvcuda.dll`、沒有 CUDA／cuDNN DLL、或 CUDA 工作階段建立失敗時，自動回退 CPU。`onnxruntime.dll` 本身不依賴 CUDA DLL，純 CPU 電腦不得因此崩潰。
+- encoder 在條件足夠時走 CUDA；decoder 維持 CPU FP32。
 
 Linux 建置請用：
 

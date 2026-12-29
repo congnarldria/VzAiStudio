@@ -8,7 +8,7 @@ VzAiStudio 把 **CPU 當成一等公民**。任何機器即使沒有 NVIDIA 顯�
 - `CUDA`：沒有可用顯卡時誠實回報錯誤，不會假裝成功。
 - `CPU`：強制 float32，並停用 FP16。
 
-SAM 智能標注預設走 ONNX Runtime 的 CPU 執行提供者（FP32）。Auto／CUDA 只有在偵測到可用驅動時才嘗試 CUDA，失敗會回退 CPU。沒有 `nvcuda.dll` 不得崩潰。權重須由使用者自行放到 `%LOCALAPPDATA%\VzAiStudio\models\sam\`，見 [`SAM_ANNOTATION.md`](SAM_ANNOTATION.md)。
+SAM 智能標注使用 ONNX Runtime GPU 套件，但仍以 CPU 執行提供者（FP32）為完整可用路徑。Auto／CUDA 只有在偵測到 `nvcuda.dll`、且找得到 CUDA 12.8 以上與 cuDNN 9 的執行期 DLL 時，才讓 encoder 走 CUDA；失敗會回退 CPU。沒有 `nvcuda.dll` 不得崩潰。LibTorch cu126 附帶的 CUDA 12.6 DLL 不能直接給 SAM 使用。權重須由使用者自行放到 `%LOCALAPPDATA%\VzAiStudio\models\sam\`，見 [`SAM_ANNOTATION.md`](SAM_ANNOTATION.md)。
 
 「設定 → 硬體選擇」可分別設定訓練與推理的裝置模式、最大 GPU 數量、多卡優先權與 CPU 執行緒數。  
 **最大 GPU 數量設為 0 時，一律強制走 CPU（FP32，停用 FP16）。**
