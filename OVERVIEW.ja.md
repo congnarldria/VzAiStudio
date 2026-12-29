@@ -1,5 +1,7 @@
 # VzAiStudio 自動アノテーション：現状と方向
 
+バージョン 0.1.0.0
+
 言語： [繁體中文](OVERVIEW.md) · [English](OVERVIEW.en.md) · [日本語](OVERVIEW.ja.md)
 
 プロジェクトの説明： [README.ja.md](README.ja.md)
@@ -27,7 +29,7 @@
 
 クラウド下書きは、そのプロジェクトで最初に画像を送る前に同意を求め、同意をプロジェクトファイルへ記録します。API キーは Windows DPAPI で暗号化し、ローカルのユーザーディレクトリに置きます。プロジェクトファイルには書きません。キーが未設定のとき、画面は「尚未設定 API 金鑰」と表示します。
 
-ローカル Ollama は提供元一覧に出ますが、セグメンテーション下書きはそれを呼びません。VLM 検出は別の作業画面です。候補枠は出せますが、アノテーション枠へは自動では書き込みません。
+ローカル Ollama は提供元一覧に出ますが、セグメンテーション下書きはそれを呼びません。視覚言語モデルの候補枠は別の作業画面です。候補枠は出せますが、アノテーション枠へは自動では書き込みません。
 
 画面は合成画像です。顧客画像も API キーも含みません。
 
@@ -71,7 +73,7 @@
 ## 文書
 
 - 自動アノテーションの説明：[`docs/AUTO_LABELING.ja.md`](docs/AUTO_LABELING.ja.md)
-- SAM による補助アノテーション：[`docs/SAM_ANNOTATION.md`](docs/SAM_ANNOTATION.md)
+- SAM インタラクティブアノテーション：[`docs/SAM_ANNOTATION.md`](docs/SAM_ANNOTATION.md)
 - ローカル説明ページ：[`docs/help/index.html`](docs/help/index.html)
 - 推論レイテンシ：[`docs/LATENCY.md`](docs/LATENCY.md)
 - GPU なしの実行：[`docs/CPU_ONLY_GUIDE.md`](docs/CPU_ONLY_GUIDE.md)

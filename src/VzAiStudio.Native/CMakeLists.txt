@@ -12,6 +12,22 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
+# 產品版號只讀倉庫根目錄的 Directory.Build.props，與受控組件同一來源。
+set(_vz_props "${CMAKE_CURRENT_SOURCE_DIR}/../../Directory.Build.props")
+if(NOT EXISTS "${_vz_props}")
+  message(FATAL_ERROR "找不到 Directory.Build.props，無法設定 VzAiStudio.Native 版號。")
+endif()
+file(READ "${_vz_props}" _vz_props_text)
+if(NOT _vz_props_text MATCHES "<Version>([0-9]+)\\.([0-9]+)\\.([0-9]+)\\.([0-9]+)</Version>")
+  message(FATAL_ERROR "Directory.Build.props 的 Version 必須是四段數字，例如 0.1.0.0。")
+endif()
+set(VZ_VERSION_MAJOR "${CMAKE_MATCH_1}")
+set(VZ_VERSION_MINOR "${CMAKE_MATCH_2}")
+set(VZ_VERSION_PATCH "${CMAKE_MATCH_3}")
+set(VZ_VERSION_BUILD "${CMAKE_MATCH_4}")
+set(VZ_PRODUCT_VERSION "${VZ_VERSION_MAJOR}.${VZ_VERSION_MINOR}.${VZ_VERSION_PATCH}.${VZ_VERSION_BUILD}")
+message(STATUS "VzAiStudio.Native 產品版號：${VZ_PRODUCT_VERSION}")
+
 option(VZ_WITH_LIBTORCH "若找得到 LibTorch 則連結；找不到時仍建置誠實 stub" ON)
 
 if(NOT DEFINED VZ_LIBTORCH_DIR OR VZ_LIBTORCH_DIR STREQUAL "")
@@ -87,12 +103,22 @@ if(VZ_WITH_LIBTORCH)
   endif()
 endif()
 
-add_library(VzAiStudio.Native SHARED
+set(_vz_native_sources
   src/vz_json.cpp
   src/vz_native_api.cpp
   src/vz_geom_match.cpp
   src/vz_cpu_share.cpp
 )
+if(WIN32)
+  enable_language(RC)
+  configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/vz_native_version.rc.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/vz_native_version.rc"
+    @ONLY)
+  list(APPEND _vz_native_sources "${CMAKE_CURRENT_BINARY_DIR}/vz_native_version.rc")
+endif()
+
+add_library(VzAiStudio.Native SHARED ${_vz_native_sources})
 
 target_include_directories(VzAiStudio.Native
   PUBLIC

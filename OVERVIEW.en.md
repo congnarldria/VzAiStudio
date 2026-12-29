@@ -1,5 +1,7 @@
 # VzAiStudio auto labeling: current status and direction
 
+Version 0.1.0.0
+
 Languages: [繁體中文](OVERVIEW.md) · [English](OVERVIEW.en.md) · [日本語](OVERVIEW.ja.md)
 
 Project notes: [README.en.md](README.en.md)
@@ -27,7 +29,7 @@ Local and cloud sources belong to the same pre-label flow. They differ in whethe
 
 Cloud pre-label asks for consent before the first image of a project is sent, and stores that consent in the project file. The API key is encrypted with Windows DPAPI and kept in the local user directory. It is not written into the project. If no key is set, the UI shows 「尚未設定 API 金鑰」.
 
-Local Ollama appears in the provider list, but segmentation pre-label does not call it. VLM detection is a separate workspace. It can propose candidate boxes and does not write annotation boxes automatically.
+Local Ollama appears in the provider list, but segmentation pre-label does not call it. Vision-language model candidate boxes are a separate workspace. That workspace can propose candidate boxes and does not write annotation boxes automatically.
 
 The screenshots use synthetic images. They contain no customer photos and no API keys.
 
@@ -71,7 +73,7 @@ Until those problems are recorded, local inspection and assisted judgment should
 ## Documents
 
 - Auto-labeling notes: [`docs/AUTO_LABELING.en.md`](docs/AUTO_LABELING.en.md)
-- SAM assisted labeling: [`docs/SAM_ANNOTATION.md`](docs/SAM_ANNOTATION.md)
+- SAM interactive labeling: [`docs/SAM_ANNOTATION.md`](docs/SAM_ANNOTATION.md)
 - Local help page: [`docs/help/index.html`](docs/help/index.html)
 - Inference latency: [`docs/LATENCY.md`](docs/LATENCY.md)
 - CPU-only operation: [`docs/CPU_ONLY_GUIDE.md`](docs/CPU_ONLY_GUIDE.md)

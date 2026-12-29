@@ -8,7 +8,7 @@ Auto labeling produces a **draft**. Segmentation pre-label does not overwrite of
 
 Related documents:
 
-- SAM assisted labeling: [`SAM_ANNOTATION.md`](SAM_ANNOTATION.md)
+- SAM interactive labeling: [`SAM_ANNOTATION.md`](SAM_ANNOTATION.md)
 - External labeling tools (X-AnyLabeling / ISAT): [`EXTERNAL_LABELING.md`](EXTERNAL_LABELING.md)
 - CPU-only operation: [`CPU_ONLY_GUIDE.md`](CPU_ONLY_GUIDE.md)
 
@@ -19,11 +19,11 @@ Related documents:
 | Path | Entry | Output | Written into official labels? |
 |---|---|---|---|
 | Segmentation AI irregular pre-label | Top 「AI 不規則預標」 icon in the segmentation workspace | Pixel-level mask draft | Only after 「接受草稿」 |
-| SAM assisted labeling | Left 「SAM 智能標注」 tool | Mask draft from positive points, negative points, or a box | Only after 「接受草稿」 |
-| Smart label / edge snap | Matching tools on the left | Preview mask | Only after 「套用智能標注」 or Enter |
-| VLM detection | 「推理」 in the VLM workspace | Candidate boxes on the canvas and in the 「推理與過濾」 list | **Not** written into annotation boxes automatically; draw official boxes with 「自由框」 |
+| SAM interactive labeling | Left SAM button in the segmentation workspace | Mask draft from positive points, negative points, or a box | Only after 「接受草稿」 |
+| Stroke-preview labeling / edge snap | Matching tools on the left | Preview mask | Only after applying the preview, or Enter |
+| Vision-language model candidate boxes | 「推理」 in that workspace | Candidate boxes on the canvas and in the 「推理與過濾」 list | **Not** written into annotation boxes automatically; draw official boxes with 「自由框」 |
 | External labeling round trip | Right-click export/import on a flow node | JSON in an exchange folder | Overwrites only after import confirmation |
-| Judgment AI Agent | Judgment workspace | Draft judgment rules | Unrelated to image labels |
+| Judgment rule draft | Judgment workspace | Draft judgment rules | Unrelated to image labels |
 
 ### Segmentation pre-label providers (`AutoLabelProviderCatalog`)
 
@@ -43,7 +43,7 @@ SAM, VLM endpoints, and the local VLM fine-tune model are not in that catalog. S
 The “boxes / classify / OCR” column:
 
 - **Segmentation pre-label:** the first two rows and the LAN gateway can produce mask drafts.
-- **Boxes:** VLM detection can propose candidate boxes, and those boxes are not written into annotation boxes automatically. Cloud pre-label boxes are only an intermediate step toward a mask draft. Ollama segmentation pre-label is not provided yet.
+- **Boxes:** vision-language model candidate boxes can propose boxes, and those boxes are not written into annotation boxes automatically. Cloud pre-label boxes are only an intermediate step toward a mask draft. Ollama segmentation pre-label is not provided yet.
 - **Classify:** the auto-label catalog has no path that writes classify results back into classify-module labels.
 - **OCR:** the auto-label catalog has no OCR pre-label. The OCR module still trains a local model after characters are labeled by hand. The Ollama purpose text mentions OCR, but that provider is not wired.
 
@@ -163,7 +163,7 @@ Catalog text: suitable for image classify, OCR, and coarse screening; not for fi
 - **No** code reads 「本機 Ollama 端點」 to send an image or fetch classify / OCR results.
 - The hardware guard has a `forLocalLlm` flag, but startup never checks a local large model with that flag.
 
-To propose **detection boxes** with local Ollama, use the **VLM detection** workspace and set Base URL to something like `http://127.0.0.1:11434/v1` and the model name to something like `qwen2.5vl:7b`. That is a different feature and does not appear in the auto-label provider combo.
+To propose **detection boxes** with local Ollama, use the **vision-language model candidate box** workspace and set Base URL to something like `http://127.0.0.1:11434/v1` and the model name to something like `qwen2.5vl:7b`. That is a different feature and does not appear in the auto-label provider combo.
 
 ### Setup (stored, unused by pre-label)
 
@@ -347,7 +347,7 @@ SAM buttons are 「接受草稿」 and 「捨棄草稿」 (Esc). AI pre-label us
 
 ---
 
-## SAM assisted labeling (related, not in the auto-label catalog)
+## SAM interactive labeling (related, not in the auto-label catalog)
 
 SAM drafts a mask from the user’s positive points, negative points, or box. It does not run a model over the whole gallery. Weights must be placed by the user in `%LOCALAPPDATA%\VzAiStudio\models\sam\` and are not committed. Steps and devices: [`SAM_ANNOTATION.md`](SAM_ANNOTATION.md).
 
@@ -355,13 +355,13 @@ Key points: the draft is written only after 「接受草稿」; CPU can run it; 
 
 ---
 
-## VLM detection: local endpoint, cloud-compatible endpoint, local fine-tune model
+## Vision-language model candidate boxes: local endpoint, cloud-compatible endpoint, local fine-tune model
 
 This path produces **detection boxes**, not segmentation masks, and does not use `AutoLabelProviderCatalog`.
 
 ### Purpose
 
-On a VLM detection node, class prompts ask a vision-language model or a local light model for candidate boxes. A person compares them and then draws official labels.
+On a vision-language model candidate-box node, class prompts ask a vision-language model or a local light model for candidate boxes. A person compares them and then draws official labels.
 
 ### Backends
 
@@ -388,7 +388,7 @@ On failure the app shows the error and **does not invent boxes**.
 
 ### UI steps
 
-1. Add and open a VLM detection node in the flow.
+1. Add and open a vision-language model candidate-box node in the flow.
 2. On 「類別提示詞」, fill a prompt per class and click 「套用提示詞」.
 3. Set backend and endpoint.
 4. Click 「推理」. Candidate boxes appear on the canvas; the list is on 「推理與過濾」.
@@ -404,7 +404,7 @@ For `OpenAiCompatible`, `VlmOpenAiClient` POSTs the prompt and image to `{BaseUr
 
 ---
 
-## Judgment AI Agent (not image auto labeling)
+## Judgment rule draft (not image auto labeling)
 
 Judgment can use an offline Chinese rule generator, or a custom OpenAI-compatible endpoint, to draft judgment rules from a text description. Settings live in the user folder `judgment-llm-settings.json`. The key environment variable defaults to `VZ_LLM_API_KEY`; only the variable name is stored. This does not label images and is not in the auto-label provider list.
 

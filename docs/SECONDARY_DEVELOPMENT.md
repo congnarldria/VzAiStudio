@@ -2,7 +2,7 @@
 
 本文件說明如何在外部 C# 程式呼叫 `VzAiStudio.Sdk`，完成「探測硬體 → 載入專案或模型封裝 → Infer → 讀取結果」。
 
-**誠實聲明：本 SDK 僅支援 VzAiStudio 自有格式，與阿丘 `.vfmodel`／`AIDIRunner.dll` 不相容。** 請勿把本介面當成阿丘二次開發套件使用，也不要載入 `.vfmodel`。
+**誠實聲明：本 SDK 僅支援 VzAiStudio 自有格式，不讀寫 `.vfmodel`，也不載入其他產品的推理 DLL。** 請勿把本介面當成其他產品的二次開發套件使用，也不要載入 `.vfmodel`。
 
 CPU 是一等公民：沒有 NVIDIA 顯卡、也沒有 `nvcuda.dll` 的電腦，仍必須能初始化、載入 GPU 訓練出的模型，並以 CPU（FP32）完成推理與綜合判定。
 
@@ -313,7 +313,7 @@ VzAiStudio 主程式「工具 → C# 二次開發推理介面」或「幫助 →
 | --- | --- | --- |
 | 「找不到專案資料夾」 | 路徑錯誤或中文路徑權限不足 | 確認資料夾存在，並含 `project.vzproj.json` |
 | 「不是有效的 VzAiStudio 專案」 | 指到錯誤目錄 | 選專案根目錄，不要選 `models` 子資料夾 |
-| 「偵測到 .vfmodel」／「不相容」 | 誤用阿丘模型 | 改用 VzAiStudio 專案或第 14 階段匯出封裝 |
+| 「偵測到 .vfmodel」／「不相容」 | 誤用其他產品的模型封裝 | 改用 VzAiStudio 專案或第 14 階段匯出封裝 |
 | 「模型封裝缺少 manifest.json」 | 封裝不完整 | 重新用主程式「模型匯出」 |
 | 「無法啟用 CUDA：未偵測到可用 CUDA 顯卡。」 | `DeviceMode = Cuda` 但無顯卡 | 改 `Auto` 或 `Cpu`，或把 `MaxGpuCount` 設 0 |
 | 「未偵測到可用 CUDA 顯卡，自動改用 CPU 執行」 | Auto 且無 CUDA | 這是正常 fallback，不是錯誤 |
@@ -329,7 +329,7 @@ VzAiStudio 主程式「工具 → C# 二次開發推理介面」或「幫助 →
 
 ## 12. 不相容範圍
 
-- 不讀取、不寫入、不轉換阿丘 `.vfmodel`
-- 不載入 `AIDIRunner.dll`
-- 不宣稱與阿丘 SDK 或 `visionflow` API 相容
+- 不讀取、不寫入、不轉換 `.vfmodel`
+- 不載入其他產品的推理 DLL
+- 不宣稱與其他產品的 SDK 或 API 相容
 - 不提供 LabVIEW 介面

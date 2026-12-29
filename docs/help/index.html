@@ -13,7 +13,7 @@
 </head>
 <body>
   <h1>VzAiStudio 本機說明（第 15 階段）</h1>
-  <p>本頁是 VzAiStudio 自己的說明，不是阿丘官方說明書，也不含授權鎖畫面。</p>
+  <p>本頁是 VzAiStudio 自己的說明，不含外部授權鎖畫面。</p>
   <h2>如何開啟本頁</h2>
   <p>主選單「幫助 → 操作手冊」與歡迎首頁「使用手冊」都會開啟本頁。本頁會隨程式輸出複製到 <code>docs\help\index.html</code>。</p>
 
@@ -24,8 +24,8 @@
     <li><strong>內網：</strong>「遠端我的主機」把影像送到內網閘道。目前主機實際只跑特徵貼邊，不代轉雲端。</li>
     <li><strong>雲端、已提供：</strong>OpenRouter 免費與付費預標。預設端點是 OpenRouter，也可改自訂 OpenAI 相容 Base URL 與模型名稱。視覺模型只回傳缺陷框，遮罩來自 SAM 或框內特徵貼邊。未填 API 金鑰時會顯示「尚未設定 API 金鑰」，並可開啟設定頁。每個工程第一次送圖前會要求同意。金鑰以 DPAPI 加密，不進工程檔。</li>
     <li><strong>尚未提供：</strong>「本機 Ollama 視覺模型」。下拉選得到，但產生草稿會失敗，程式不會呼叫 Ollama。</li>
-    <li>SAM 智能標注是另一套依點／框產生草稿的工具，見 <a href="../SAM_ANNOTATION.md">SAM_ANNOTATION.md</a>。</li>
-    <li>VLM 檢測可用本機或自填的 OpenAI-compatible 端點產生<strong>候選框</strong>，不會自動寫入標注框。雲端 URL 會把影像送出本機。</li>
+    <li>SAM 互動標註是另一套依點／框產生草稿的工具，見 <a href="../SAM_ANNOTATION.md">SAM_ANNOTATION.md</a>。</li>
+    <li>視覺語言模型候選框可用本機或自填的 OpenAI-compatible 端點產生<strong>候選框</strong>，不會自動寫入標注框。雲端 URL 會把影像送出本機。</li>
     <li>客戶影像請優先用本機供應者。不要把 API 金鑰寫進專案或 git。</li>
   </ul>
   <p>操作摘要：開啟分割節點 → 頂部 AI 不規則預標圖示 → 選來源與影像範圍 → 「開始產生不規則草稿」→ 逐張「接受草稿」或「放棄草稿」→ 必要時筆刷修正後保存。</p>
@@ -43,9 +43,9 @@
     <li>工具／幫助 → C# 二次開發推理介面（VzAiStudio.Sdk，CPU 可跑）</li>
     <li>二次開發文件：docs/SECONDARY_DEVELOPMENT.md</li>
     <li>自動標註：docs/AUTO_LABELING.md</li>
-    <li>SAM 智能標注：docs/SAM_ANNOTATION.md</li>
+    <li>SAM 互動標註：docs/SAM_ANNOTATION.md</li>
     <li>外部標註工具：docs/EXTERNAL_LABELING.md</li>
-    <li>本 SDK 僅支援 VzAiStudio 自有格式，與阿丘 .vfmodel／AIDIRunner.dll 不相容</li>
+    <li>本 SDK 僅支援 VzAiStudio 自有格式，不讀寫 .vfmodel，也不載入其他產品的推理 DLL</li>
   </ul>
 </body>
 </html>

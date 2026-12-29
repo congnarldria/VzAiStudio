@@ -1,12 +1,14 @@
 # VzAiStudio
 
+版本 0.1.0.0
+
 語言： [繁體中文](README.md) · [English](README.en.md) · [日本語](README.ja.md)
 
 自動標註：現況與方向： [OVERVIEW.md](OVERVIEW.md) · [English](OVERVIEW.en.md) · [日本語](OVERVIEW.ja.md)
 
 VzAiStudio 是獨立開發的 Windows 工業視覺工作站，用來做螺絲等零件的缺陷檢測、標注、訓練與推論。技術棧為 C# WPF（`net10.0-windows`）、C／C++ 原生 DLL，以及 LibTorch C++。
 
-本程式並非阿丘科技官方軟體，不含官方授權鎖，也不讀寫 `.vfmodel`。模型與專案格式為 VzAiStudio 自有格式。
+本程式為獨立開發的工作站，不含外部授權鎖，也不讀寫 `.vfmodel`。模型與專案格式為 VzAiStudio 自有格式。
 
 ## 授權
 
@@ -29,7 +31,7 @@ Copyright (C) 2026 仁杰 盧 (congnarldria)
 - 本機說明頁：[`docs/help/index.html`](docs/help/index.html)
 - 自動標註：現況與方向：[`OVERVIEW.md`](OVERVIEW.md)
 - 自動標註說明：[`docs/AUTO_LABELING.md`](docs/AUTO_LABELING.md)
-- SAM 智能標注：[`docs/SAM_ANNOTATION.md`](docs/SAM_ANNOTATION.md)
+- SAM 互動標註：[`docs/SAM_ANNOTATION.md`](docs/SAM_ANNOTATION.md)
 - 外部標註工具（X-AnyLabeling／ISAT）：[`docs/EXTERNAL_LABELING.md`](docs/EXTERNAL_LABELING.md)
 - 專案格式：[`docs/project-format.md`](docs/project-format.md)
 - 無顯卡／CPU 執行：[`docs/CPU_ONLY_GUIDE.md`](docs/CPU_ONLY_GUIDE.md)
@@ -41,4 +43,5 @@ Copyright (C) 2026 仁杰 盧 (congnarldria)
 - PatchCore：[`docs/PATCHCORE.md`](docs/PATCHCORE.md)
 - EfficientAD：[`docs/EFFICIENTAD.md`](docs/EFFICIENTAD.md)
 - 推論延遲：[`docs/LATENCY.md`](docs/LATENCY.md)
+- 變更紀錄：[`CHANGELOG.md`](CHANGELOG.md)
 - 授權受限資源移除指南：[`docs/授權受限資源移除指南.md`](docs/授權受限資源移除指南.md)

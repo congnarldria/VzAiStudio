@@ -16,7 +16,7 @@ public partial class App : Application
     {
         AttachDiagnostics();
         base.OnStartup(e);
-        StudioLogService.Default.Info("VzAiStudio 應用程式啟動。");
+        StudioLogService.Default.Info(VzAiStudio.Core.Services.StudioProductVersion.StartupLogMessage(typeof(App).Assembly));
         VzAiStudio.Runtime.VzCpuShare.PrepareBeforeNativeLoad();
         StudioLogService.Default.Info("CPU 拓樸：實體核心 " + VzAiStudio.Runtime.VzCpuShare.PhysicalCores +
             (VzAiStudio.Runtime.VzCpuShare.EnvLocked

@@ -10,7 +10,6 @@
     <RootNamespace>VzAiStudio.App</RootNamespace>
     <Product>VzAiStudio</Product>
     <Description>VzAiStudio 獨立工業視覺工作站（第 15 階段：二次開發 SDK）</Description>
-    <Version>0.15.0</Version>
     <Platforms>AnyCPU;x64</Platforms>
     <!-- 應用程式圖示：暖琥珀橘圓角六邊形吉祥物（多解析度 16～256px） -->
     <ApplicationIcon>Assets\vz_app.ico</ApplicationIcon>

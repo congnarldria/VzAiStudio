@@ -1,0 +1,13 @@
+<Project>
+  <!--
+    產品版號的單一來源。各 csproj 不要再各自寫 Version。
+    不要在這裡設定 TargetFramework。VzAiStudio.Runtime 仍同時建置 net472 與 net10.0。
+  -->
+  <PropertyGroup>
+    <Version>0.1.0.0</Version>
+    <AssemblyVersion>0.1.0.0</AssemblyVersion>
+    <FileVersion>0.1.0.0</FileVersion>
+    <InformationalVersion>0.1.0.0</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+</Project>

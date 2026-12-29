@@ -10,7 +10,6 @@
     <AssemblyName>VzAiStudio.Runtime</AssemblyName>
     <Product>VzAiStudio</Product>
     <Description>VzAiStudio 原生 .NET Framework 4.7.2 / .NET 10 產線推論執行期 SDK：無 OpenMP 互搶、無綁核、無全域鎖的多 .vzmodel 並發排程器與 Batch 推論。</Description>
-    <Version>0.16.0</Version>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);CS1591</NoWarn>
   </PropertyGroup>

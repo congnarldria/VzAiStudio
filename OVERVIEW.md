@@ -1,5 +1,7 @@
 # VzAiStudio 自動標註：現況與方向
 
+版本 0.1.0.0
+
 語言： [繁體中文](OVERVIEW.md) · [English](OVERVIEW.en.md) · [日本語](OVERVIEW.ja.md)
 
 專案說明： [README.md](README.md)
@@ -27,7 +29,7 @@
 
 雲端預標在每個工程第一次送圖前會要求同意，並把同意記在工程檔。API 金鑰以 Windows DPAPI 加密，存在本機使用者目錄，不寫入工程檔。未填金鑰時，介面顯示「尚未設定 API 金鑰」。
 
-本機 Ollama 出現在供應者清單中，但分割預標尚未呼叫它。VLM 檢測是另一個工作區，可以產生候選框，不會自動寫入標注框。
+本機 Ollama 出現在供應者清單中，但分割預標尚未呼叫它。視覺語言模型候選框是另一個工作區，可以產生候選框，不會自動寫入標注框。
 
 畫面使用合成圖，不含客戶影像與金鑰。
 
@@ -71,7 +73,7 @@
 ## 文件
 
 - 自動標註說明：[`docs/AUTO_LABELING.md`](docs/AUTO_LABELING.md)
-- SAM 智能標注：[`docs/SAM_ANNOTATION.md`](docs/SAM_ANNOTATION.md)
+- SAM 互動標註：[`docs/SAM_ANNOTATION.md`](docs/SAM_ANNOTATION.md)
 - 本機說明頁：[`docs/help/index.html`](docs/help/index.html)
 - 推論延遲：[`docs/LATENCY.md`](docs/LATENCY.md)
 - 無顯卡執行：[`docs/CPU_ONLY_GUIDE.md`](docs/CPU_ONLY_GUIDE.md)
