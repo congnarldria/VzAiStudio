@@ -2,30 +2,59 @@
 <html lang="zh-Hant">
 <head>
   <meta charset="utf-8" />
-  <title>VzAiStudio 本機說明</title>
+  <title>VzAiStudio 本機說明 / Local Help</title>
   <style>
-    body { font-family: "Microsoft JhengHei", sans-serif; background: #1b1f24; color: #e8edf2; padding: 24px; line-height: 1.6; }
+    body { font-family: "Microsoft JhengHei", "Segoe UI", sans-serif; background: #1b1f24; color: #e8edf2; padding: 24px; line-height: 1.6; }
     h1, h2 { color: #7ec8ff; }
     code { color: #f0c674; }
+    nav { margin-bottom: 20px; }
+    nav a { color: #7ec8ff; margin-right: 12px; }
+    section { margin-bottom: 36px; }
+    hr { border: 0; border-top: 1px solid #3a4450; margin: 28px 0; }
   </style>
 </head>
 <body>
-  <h1>VzAiStudio 本機說明（第 15 階段）</h1>
-  <p>本頁是 VzAiStudio 自己的說明，不是阿丘官方說明書，也不含授權鎖畫面。</p>
-  <h2>找不到 AIDI 3.1.0 `_sources` 時</h2>
-  <p>操作手冊會先嘗試開啟：</p>
-  <p><code>C:\Program Files (x86)\AIDI-3.1.0-stable-20231208\documents\usage_doc\aidi_zh_TW\_sources</code></p>
-  <p>若該路徑不存在，就改開本頁，並提示上述路徑。</p>
-  <h2>本階段可用功能</h2>
-  <ul>
-    <li>工具 → 工廠模式（驗證專用，禁止標注）</li>
-    <li>工具 → 匯出報表（HTML + CSV）</li>
-    <li>影像 → 資料包、標注互轉、Labelme／LabelImg 匯入</li>
-    <li>訓練推理佇列、一鍵推理、模型匯出（VzAiStudio 格式，與 .vfmodel 不相容）</li>
-    <li>設定 → 硬體選擇：無顯卡時 Auto 會改用 CPU</li>
-    <li>工具／幫助 → C# 二次開發推理介面（VzAiStudio.Sdk，CPU 可跑）</li>
-    <li>二次開發文件：docs/SECONDARY_DEVELOPMENT.md</li>
-    <li>本 SDK 僅支援 VzAiStudio 自有格式，與阿丘 .vfmodel／AIDIRunner.dll 不相容</li>
-  </ul>
+  <nav>
+    <a href="#zh-hant">繁體中文</a>
+    <a href="#english">English</a>
+  </nav>
+
+  <section id="zh-hant" lang="zh-Hant">
+    <h1>VzAiStudio 本機說明（第 15 階段）</h1>
+    <p>本頁是 VzAiStudio 自己的說明，不含授權鎖畫面。</p>
+    <h2>找不到本機外部操作手冊時</h2>
+    <p>操作手冊會先嘗試開啟本機其他說明來源。若該路徑不存在，就改開本頁，並提示找不到外部手冊。</p>
+    <h2>本階段可用功能</h2>
+    <ul>
+      <li>工具 → 工廠模式（驗證專用，禁止標注）</li>
+      <li>工具 → 匯出報表（HTML + CSV）</li>
+      <li>影像 → 資料包、標注互轉、Labelme／LabelImg 匯入</li>
+      <li>訓練推理佇列、一鍵推理、模型匯出（VzAiStudio 專用格式，不能被其他軟體載入）</li>
+      <li>設定 → 硬體選擇：無顯卡時 Auto 會改用 CPU</li>
+      <li>工具／幫助 → C# 二次開發推理介面（VzAiStudio.Sdk，CPU 可跑）</li>
+      <li>二次開發文件：docs/SECONDARY_DEVELOPMENT.md</li>
+      <li>本 SDK 僅支援 VzAiStudio 自有格式，不能載入其他商用軟體的模型或推理執行庫</li>
+    </ul>
+  </section>
+
+  <hr />
+
+  <section id="english" lang="en">
+    <h1>VzAiStudio Local Help (Phase 15)</h1>
+    <p>This page is VzAiStudio’s own help. It does not include a license-lock screen.</p>
+    <h2>When the local external manual is unavailable</h2>
+    <p>The user-manual command first tries another local documentation source. If that path does not exist, the application opens this page and reports that the external manual was not found.</p>
+    <h2>Features available in this phase</h2>
+    <ul>
+      <li>Tools → Factory mode (validation only; labeling is disabled)</li>
+      <li>Tools → Export report (HTML + CSV)</li>
+      <li>Images → Data packages, annotation conversion, Labelme / LabelImg import</li>
+      <li>Training/inference queue, one-click inference, and model export (VzAiStudio’s own format, which other software cannot load)</li>
+      <li>Settings → Hardware: Auto falls back to CPU when no GPU is available</li>
+      <li>Tools / Help → C# secondary-development inference API (VzAiStudio.Sdk; runs on CPU)</li>
+      <li>Secondary-development guide: docs/SECONDARY_DEVELOPMENT.md</li>
+      <li>This SDK supports only VzAiStudio’s own format and cannot load models or inference runtimes from other commercial software</li>
+    </ul>
+  </section>
 </body>
 </html>

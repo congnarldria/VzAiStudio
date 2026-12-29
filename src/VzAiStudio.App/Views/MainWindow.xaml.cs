@@ -880,7 +880,7 @@ public partial class MainWindow : Window
                     var targetModuleId = pairedAfter.Module.Id;
                     _vm.SelectFlowNode(targetModuleId);
                     RefreshFlowCanvas();
-                    // 照 AIDI 成對動線：視圖轉換器按套用後自動跳進配對的 AI 模組工作區。
+                    // 成對動線：視圖轉換器按套用後自動跳進配對的 AI 模組工作區。
                     Dispatcher.BeginInvoke(() => OnOpenNodeShell(targetModuleId));
                 }
                 else

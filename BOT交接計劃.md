@@ -2,36 +2,36 @@
 
 給 Bot 用。Bot 收到這份後，請把整份交給寫程式的代理，從第 1 階段開始做。不要一次把全部功能塞進同一個階段。
 
-本計劃對齊的產品版本是阿丘 AIDI **3.4.1**（官網安裝包日期 2026-09-21）。3.4 於 2026-07-17 發布。3.4.1 沒有單獨的公開功能說明，功能以 3.4 發布說明為準，並補上 VisionFlow 0.13.0（2026-09-14）已公開的工具。
+本計劃對齊的產品版本是其他商用視覺軟體 **3.4.1**（官網安裝包日期 2026-09-21）。3.4 於 2026-07-17 發布。3.4.1 沒有單獨的公開功能說明，功能以 3.4 發布說明為準，並補上外部 SDK 0.13.0（2026-09-14）已公開的工具。
 
 ## 使用者要什麼
 
-要一個獨立 Windows 程式，畫面和操作對齊阿丘 AIDI 最新版，功能對齊最新版已公開的全部項目。不是只做一個訓練腳本。
+要一個獨立 Windows 程式，畫面和操作對齊其他商用視覺軟體最新版，功能對齊最新版已公開的全部項目。不是只做一個訓練腳本。
 
 截圖上的主畫面是：上方工程與模組流程列、中間影像畫布（十字線、左下角 OK／NG）、右邊圖庫縮圖與 Tag、結果統計。最新版仍是這種工作站，只是流程列上的工具比 3.1 多。
 
 ## 版本與資料從哪裡來
 
-這台電腦目前裝的是 AIDI 3.1.0。`D:\AIDI_3.3.1` 是空資料夾。`D:\AIDI_release_3.3.1_stable_20251130.zip` 是 3.3.1 安裝包，沒有安裝，也不要為了寫計劃去安裝或解開裡面的程式。
+這台電腦目前裝的是其他商用軟體 3.1.0。`D:\ExternalVision_3.3.1` 是空資料夾。`D:\ExternalVision_release_3.3.1.zip` 是 3.3.1 安裝包，沒有安裝，也不要為了寫計劃去安裝或解開裡面的程式。
 
-官網目前公開的使用手冊停在 3.2（中文）和 AIDI v3.x（英文，2025-09-09）。**沒有公開的 3.4 使用手冊。** 所以：
+官網目前公開的使用手冊停在 3.2（中文）和其他商用軟體 v3.x（英文，2025-09-09）。**沒有公開的 3.4 使用手冊。** 所以：
 
 1. 畫面區塊、選單、3.1 已有的八個模組，仍對照本機 3.1.0 繁中說明。
-2. 3.2、3.3、3.4 新增的功能，對照下面的官方發布頁和 VisionFlow 工具說明。
+2. 3.2、3.3、3.4 新增的功能，對照下面的官方發布頁和外部 SDK 工具說明。
 3. 若之後這台裝了 3.4.1，先打開它的 `documents`，用那份說明修正本計劃，再繼續寫程式。沒裝之前，不要假裝看過 3.4 的逐頁操作說明。
 
 本機 3.1.0 繁中使用說明原文：
 
-`C:\Program Files (x86)\AIDI-3.1.0-stable-20231208\documents\usage_doc\aidi_zh_TW\_sources\`
+`C:\Program Files (x86)\ExternalVision-3.1.0\documents\usage_doc\zh_TW\_sources\`
 
 對照頁：
 
 | 檔 | 內容 |
 |---|---|
 | index.rst.txt | 整本目錄 |
-| AIDIintroduce.md.txt | 軟體定位、頁面佈局 |
-| AIDIedition.md.txt | 3.0／3.1 功能升級清單 |
-| AIDIsystem.md.txt | 執行版／開發版系統要求 |
+| Introduce.md.txt | 軟體定位、頁面佈局 |
+| Edition.md.txt | 3.0／3.1 功能升級清單 |
+| System.md.txt | 執行版／開發版系統要求 |
 | UserGuide.md.txt | GPU、低時延、鎖定頻率、極速推理 |
 | Hardware.md.txt | 硬體選擇 |
 | terms.md.txt | 術語 |
@@ -48,7 +48,7 @@
 | factory.md.txt | 工廠模式 |
 | ViewConverter.md.txt | 視圖轉換器 |
 | ProjectManagement.md.txt | 工作區、專案、版本 |
-| ImageManagement.md.txt | 資料包匯入匯出、舊版 aqlabel、Labelme／Labelimage |
+| ImageManagement.md.txt | 資料包匯入匯出、舊版外部標注格式、Labelme／Labelimage |
 | LabelManagement.md.txt | 標籤、圖像 Tag、視圖 Tag、標注篩選與分佈 |
 | ListOfImages.md.txt | 圖庫篩選、排序、右鍵、重置 |
 | trainandtest.md.txt | 訓練推理入口、資料劃分、訓練集推薦、參數預覽 |
@@ -59,24 +59,24 @@
 
 另外還有：
 
-- 判定腳本說明：`C:\Program Files (x86)\AIDI-3.1.0-stable-20231208\config\CodeGuide_aidi_en_US.md`
-- 開發文件：`C:\Program Files (x86)\AIDI-3.1.0-stable-20231208\documents\develop_doc\`
-- 版本說明：`C:\Program Files (x86)\AIDI-3.1.0-stable-20231208\documents\version_info_doc\`
-- 簡中、英文使用說明在同層 `aidi_zh_CN`、`aidi_en_US`。3.1 的畫面與舊模組以繁中 `_sources` 為準。
+- 判定腳本說明：`C:\Program Files (x86)\ExternalVision-3.1.0\config\CodeGuide_en_US.md`
+- 開發文件：`C:\Program Files (x86)\ExternalVision-3.1.0\documents\develop_doc\`
+- 版本說明：`C:\Program Files (x86)\ExternalVision-3.1.0\documents\version_info_doc\`
+- 簡中、英文使用說明在同層 `zh_CN`、`en_US`。3.1 的畫面與舊模組以繁中 `_sources` 為準。
 
 最新版公開資料（實作新工具前要再打開）：
 
 | 資料 | 網址 | 用來對什麼 |
 |---|---|---|
-| AIDI 3.2 發布 | https://cn.aqrose.com/id48358475.html | 算法畫布、CPU 推理、良品學習 |
-| AIDI 3.3 發布 | https://cn.aqrose.com/id45769575.html | 三重檢測網路、EL 非監督分割、幾何匹配、智能標注、區域建模 |
-| AIDI 3.4 發布 | https://cn.aqrose.com/id01782145.html | 智能標注重構、AI Agent、VLM 檢測、EL 異常分類、分割自動切分視圖 |
-| 官網下載頁 | https://cn.aqrose.com/dc224548.html | 確認最新安裝包仍是 3.4.1 |
-| VisionFlow 0.13 工具清單 | https://aidi-sdk.cn-bj.ufileos.com/v0.13.0-release/auto_docs/tools.html | 最新 SDK 工具名稱 |
-| VisionFlow 0.13 工具說明 | https://aidi-sdk.cn-bj.ufileos.com/v0.13.0-release/tool_introduction/index.html | 幾何匹配、EL、VLM、測量、斑點、自訂區域 |
-| VisionFlow 0.13 更新 | https://aidi-sdk.cn-bj.ufileos.com/v0.13.0-release/relnotes.html | 中斷續訓、EL 分類、VLM 續訓 |
+| 其他商用軟體 3.2 發布 | （公開發布頁，網址已省略） | 算法畫布、CPU 推理、良品學習 |
+| 其他商用軟體 3.3 發布 | （公開發布頁，網址已省略） | 三重檢測網路、EL 非監督分割、幾何匹配、智能標注、區域建模 |
+| 其他商用軟體 3.4 發布 | （公開發布頁，網址已省略） | 智能標注重構、AI Agent、VLM 檢測、EL 異常分類、分割自動切分視圖 |
+| 官網下載頁 | （公開下載頁，網址已省略） | 確認最新安裝包仍是 3.4.1 |
+| 外部 SDK 0.13 工具清單 | （外部 SDK 工具清單，網址已省略） | 最新 SDK 工具名稱 |
+| 外部 SDK 0.13 工具說明 | （外部 SDK 工具說明，網址已省略） | 幾何匹配、EL、VLM、測量、斑點、自訂區域 |
+| 外部 SDK 0.13 更新 | （外部 SDK 更新說明，網址已省略） | 中斷續訓、EL 分類、VLM 續訓 |
 
-AQVision、AIDG、AQCloud 是另外的產品。這支程式不做相機通訊、PLC、產線 UI、缺陷生成、雲端訓練。
+其他產線通訊、缺陷生成與雲端訓練產品是另外的產品。這支程式不做相機通訊、PLC、產線 UI、缺陷生成、雲端訓練。
 
 ## 技術棧
 
@@ -118,8 +118,8 @@ AQVision、AIDG、AQCloud 是另外的產品。這支程式不做相機通訊、
 配合 GitHub 私人倉庫 `https://github.com/congnarldria/VzAiStudio`。
 
 - 雲端代理：固定使用 `grok-4.7`、`fast=false`。負責 `VzAiStudio.Core`、測試、資料模型、演算法介面，以及大部分 ViewModel／XAML 的撰寫。每次開分支，推回 GitHub（分支／PR）。
-- 本機 `DESKTOP-VBD690S`：編譯 `net10.0-windows` WPF 並實際開啟程式驗收畫面；對照本機 AIDI 3.1.0 繁中說明書微調；執行 RTX 2080 Ti／CUDA 11.2／LibTorch 的訓練與推理。
-- 雲端環境是 Linux，無法編譯或開啟 WPF 視窗，也讀不到本機 AIDI 說明書與 GPU。畫面與 GPU 相關功能最後仍要在本機驗收。
+- 本機 `DESKTOP-VBD690S`：編譯 `net10.0-windows` WPF 並實際開啟程式驗收畫面；對照本機其他商用軟體 3.1.0 繁中說明書微調；執行 RTX 2080 Ti／CUDA 11.2／LibTorch 的訓練與推理。
+- 雲端環境是 Linux，無法編譯或開啟 WPF 視窗，也讀不到本機其他商用軟體說明書與 GPU。畫面與 GPU 相關功能最後仍要在本機驗收。
 
 ## 已準備的環境
 
@@ -129,17 +129,17 @@ AQVision、AIDG、AQCloud 是另外的產品。這支程式不做相機通訊、
 - GPU：NVIDIA GeForce RTX 2080 Ti。本機 `nvcc` 是 CUDA 11.2。LibTorch 的 CUDA 版本要能在這張卡和這套驅動上跑，不要假設能用更新的 CUDA。
 - 程式原始碼還沒寫。
 - 不要改 `D:\VizionVisionServer64-master` 和 `D:\VizionVisionServer-master`。那兩個是現場檢測程式。
-- 不要複製、反編譯、改寫 AIDI 的 exe、dll、vfmodel、授權鎖、說明書圖片。
+- 不要複製、反編譯、改寫其他商用軟體的 exe、dll、外部模型格式、授權鎖、說明書圖片。
 
-## 做不到「跟阿丘同一套權重」
+## 做不到「跟其他商用軟體同一套權重」
 
-最新版的每個工具都要有相同的操作和結果形態（區域、框、點、字元、OK／NG、分數、面積）。演算法用公開模型自己訓練，不讀阿丘的 `.vfmodel`，也不呼叫 `visionflow.dll`。
+最新版的每個工具都要有相同的操作和結果形態（區域、框、點、字元、OK／NG、分數、面積）。演算法用公開模型自己訓練，不讀其他商用軟體的外部模型格式，也不呼叫 `外部視覺執行庫`。
 
-阿丘的 VLM、智能標注、AI Agent 是他們自己的模型和服務。這支程式要做出同樣的操作：滑鼠點一下出輪廓、用中文描述產生判定、用大模型做檢測。權重和服務用公開模型或本機可設定的模型，不接阿丘雲端，也不宣稱跟阿丘同一套結果。
+其他商用軟體的 VLM、智能標注、AI Agent 是他們自己的模型和服務。這支程式要做出同樣的操作：滑鼠點一下出輪廓、用中文描述產生判定、用大模型做檢測。權重和服務用公開模型或本機可設定的模型，不接其他廠商雲端，也不宣稱跟其他商用軟體同一套結果。
 
-現場已有的阿丘模型仍由現有 Vizion 主程式跑。這支新程式是另一套工作站。以後若要接到 Vizion，另開一階段，不要現在混進去。
+現場已有的其他廠商模型仍由現有 Vizion 主程式跑。這支新程式是另一套工作站。以後若要接到 Vizion，另開一階段，不要現在混進去。
 
-## 畫面必須長得像說明書的區塊，不是去貼 AIDI 的圖
+## 畫面必須長得像說明書的區塊，不是去貼其他商用軟體的圖
 
 用 WPF 做深色工業介面，區塊對齊說明書：
 
@@ -150,7 +150,7 @@ AQVision、AIDG、AQCloud 是另外的產品。這支程式不做相機通訊、
 5. 右側功能：標籤、圖像 Tag、視圖 Tag、快捷鍵、圖片數、結果統計、單圖耗時。
 6. 每個演算法節點自己的標注工具列、訓練參數、測試參數、評估（綜合指標、混淆矩陣、類別概覽、模型詳情、訓練曲線）。
 
-文字用繁體中文。不要抄 AIDI 的圖示檔。
+文字用繁體中文。不要抄其他商用軟體的圖示檔。
 
 ## 最新版工具清單
 
@@ -173,7 +173,7 @@ AQVision、AIDG、AQCloud 是另外的產品。這支程式不做相機通訊、
 | EL 異常分類 | 3.4 | 少量 OK 圖訓練，輸出 OK／NG，並給出正常結果的得分。適合錯料、明顯結構異常。 |
 | EL 字元識別 | SDK 已有 | 少量樣本的輕量 OCR。 |
 | EL 裝配檢查 | SDK 已有 | 約 5 張代表標注，約 10 秒建模。外接矩形，同類框一樣大。每類設數量範圍，全部落在範圍內才 OK。不同視圖可有不同數量規則。可開旋轉增廣。得分閾值 0 表示用推薦值。 |
-| VLM 檢測 | 3.4 | 面向複雜、長尾、換型的檢測。可設推理尺寸、類別、過濾、指標。可微調、可中斷續訓、可繼承上次模型。這台 2080 Ti 只做能跑的公開模型，不接阿丘訓練平台。 |
+| VLM 檢測 | 3.4 | 面向複雜、長尾、換型的檢測。可設推理尺寸、類別、過濾、指標。可微調、可中斷續訓、可繼承上次模型。這台 2080 Ti 只做能跑的公開模型，不接其他廠商訓練平台。 |
 | 區域計算／區域建模 | 3.3 區域建模；SDK 區域計算 | 把上游多個工具的區域做交集、聯集、差集、篩選，輸出新區域。用來把不同型號裡相同零件的 ROI 抽出來共用。 |
 | 影像預處理 | SDK 已有 | 在演算法前做亮度、對比、濾波、二值化等，輸出仍是圖。 |
 | 斑點分析 | SDK 0.12 | 二值化、形態學、連通、依面積等特徵篩選。也可改寫 C#，輸入圖和視圖，輸出區域。 |
@@ -184,7 +184,7 @@ AQVision、AIDG、AQCloud 是另外的產品。這支程式不做相機通訊、
 | 智能標注 | 3.3 新增；3.4 重構 | 滑鼠停在目標上時預覽輪廓，點一下完成。分割和檢測都要有。可標前景點、背景點。 |
 | AI Agent | 3.4 | 用中文描述判定或計算需求，產生綜合判定條件或腳本。旁邊保留圖形化編輯。沒有可用模型時，圖形化編輯仍要能單獨用。 |
 
-3.1 說明書沒寫、但最新 SDK 已公開的工具，也算最新版功能，要做。某個工具若之後裝上的 3.4.1 畫面證明 AIDI 沒有把它放進工作站，再從選單拿掉，並在回報裡寫原因。
+3.1 說明書沒寫、但最新 SDK 已公開的工具，也算最新版功能，要做。某個工具若之後裝上的 3.4.1 畫面證明其他商用軟體 沒有把它放進工作站，再從選單拿掉，並在回報裡寫原因。
 
 ## 功能清單（3.1 說明書有的仍要做，最新版加上面那張表）
 
@@ -201,7 +201,7 @@ AQVision、AIDG、AQCloud 是另外的產品。這支程式不做相機通訊、
 - 匯入單張、匯入資料夾。
 - 以模組為單位的資料包：匯出原圖、標注、渲染圖；匯入時可按 Tag 篩（最多三個且條件），可只匯入標注並對到已有圖。
 - 標注互轉：分割與檢測、OCR 與檢測、檢測與定位／裝配檢查。
-- 舊版 aqlabel：source 與 label 同層，加到輸入後的第一個模組，經視圖轉換器套用。
+- 舊版外部標注格式：source 與 label 同層，加到輸入後的第一個模組，經視圖轉換器套用。
 - 第三方：分割與檢測吃 Labelme json；檢測再吃 Labelimage xml／json。
 - 圖像 Tag、視圖 Tag：新增、刪除、改、快捷設定、快速刪除。
 - 標注管理：目前圖、目前清單、全部圖；點一列跳到該標注。
@@ -250,7 +250,7 @@ AQVision、AIDG、AQCloud 是另外的產品。這支程式不做相機通訊、
 6. 分類：點標籤即可，不做像素標注。不學習區。樣本分布直方圖（訓練集綠、測試集紅）。快速模型、高精度模型、精細分類。對比學習只用於「樣本圖加缺陷圖」的混合圖。訓練集推薦。
 7. 非監督分類：只學 OK，輸出整張 OK 或 NG。NG 閾值。得分分布圖。樣本分布。
 8. 裝配檢查：精確點（方形點，可複製貼上）。布局模板：多個矩形區，每區各類別應有的點數，數量不符就判不符合。可預測角度、可預測寬高。過濾參數。
-9. 其餘最新版工具：操作和參數照上面「最新版工具清單」，以及對應的 VisionFlow 工具說明。EL 工具的共同點是樣本少、建模快，畫面仍要有標注、訓練、推理、閾值、評估。
+9. 其餘最新版工具：操作和參數照上面「最新版工具清單」，以及對應的 外部 SDK 工具說明。EL 工具的共同點是樣本少、建模快，畫面仍要有標注、訓練、推理、閾值、評估。
 
 ### 綜合判定
 
@@ -283,7 +283,7 @@ AQVision、AIDG、AQCloud 是另外的產品。這支程式不做相機通訊、
 ### 視窗與幫助
 
 - 標尺、輔助線、座標、影像資訊、進階參數、左下角 OK／NG，各自可開關。
-- 幫助裡開本機 3.1 說明路徑、本計劃列出的最新版公開資料、開發文件路徑、日誌、快捷鍵、關於。不要做假的阿丘授權畫面。
+- 幫助裡開本機 3.1 說明路徑、本計劃列出的最新版公開資料、開發文件路徑、日誌、快捷鍵、關於。不要做假的其他廠商授權畫面。
 
 ### 二次開發（最後做）
 
@@ -295,9 +295,9 @@ Bot 每次只派一個階段。該階段可獨立打開使用後，再派下一�
 
 1. 主殼：選單、深色佈局、空的流程列、畫布（開圖、縮放、拖曳、十字線、座標）、圖庫縮圖。用 C# WPF，`net10.0-windows`。
    - （2026-12-23 進度）第 1 階段（`VzAiStudio.App` 初始主殼）已完成，並已推上 `main`。
-2. 工作區、專案、版本、匯入圖。專案存成一個資料夾，不要用阿丘專案格式。
+2. 工作區、專案、版本、匯入圖。專案存成一個資料夾，不要用其他廠商專案格式。
    - （2026-12-23 進度）第 2 階段在實作工作區、專案、版本、匯入圖的同時，把共用、與畫面無關的邏輯整理到 `VzAiStudio.Core` 與 `VzAiStudio.Tests`。
-   - （2026-12-23 雲端進度）雲端已完成第 2 階段程式與單元測試，並已開 PR。`VzAiStudio.Core`（`net10.0`）與 `VzAiStudio.Tests` 已在雲端 Linux 編譯、測試通過。WPF 主畫面仍待本機 `DESKTOP-VBD690S` 以 Visual Studio 18 編譯，並手動驗收 UI。雲端**沒有**實測開啟桌面視窗。資料包匯入匯出、舊版 `aqlabel`、Labelme／LabelImg 互轉本階段未做，選單維持「這一階段還沒做」。
+   - （2026-12-23 雲端進度）雲端已完成第 2 階段程式與單元測試，並已開 PR。`VzAiStudio.Core`（`net10.0`）與 `VzAiStudio.Tests` 已在雲端 Linux 編譯、測試通過。WPF 主畫面仍待本機 `DESKTOP-VBD690S` 以 Visual Studio 18 編譯，並手動驗收 UI。雲端**沒有**實測開啟桌面視窗。資料包匯入匯出、舊版外部標注格式、Labelme／LabelImg 互轉本階段未做，選單維持「這一階段還沒做」。
 3. 圖庫篩選排序、Tag、右鍵。
    - （2026-12-23 雲端進度）雲端已完成第 3 階段程式與單元測試：圖庫且／或／非篩選、排序、一鍵重置、圖像／視圖 Tag 定義與圖像 Tag 批次操作、右鍵選單。`VzAiStudio.Core`（`net10.0`）與 `VzAiStudio.Tests` 已在雲端 Linux 編譯、測試通過；WPF 專案已用 `EnableWindowsTargeting` 做編譯檢查。主畫面仍待本機 `DESKTOP-VBD690S` 以 Visual Studio 18 編譯，並手動驗收 UI。雲端**沒有**實測開啟桌面視窗，也**沒有**完成本機 Windows 驗收。標注管理、標注篩選、標注分佈、流程節點、視圖轉換器畫框、訓練與推理本階段未做，相關選單維持「這一階段還沒做」。
 4. 流程節點：輸入、視圖轉換、最新版工具清單裡的每個工具、綜合判定。可新增、刪除、串接、分支、匯總。
@@ -316,27 +316,27 @@ Bot 每次只派一個階段。該階段可獨立打開使用後，再派下一�
 10. 非監督分割、非監督分類、EL 非監督分割、EL 分類、EL 非監督分類、EL 異常分類、得分分布圖。
    - （2026-12-23 雲端進度）雲端已完成第 10 階段程式與單元測試：共用互動式得分分布圖（OK 綠／NG 紅／未標注灰，一般 `0..1`、邏輯類缺陷 `0..2`，拖曳閾值即時重算 TP/FP/TN/FN 與 P/R，不重跑 GPU）、非監督分割只用 OK 圖訓練／邏輯類缺陷／切分訓練／最大精度／9+6 增強／中斷續訓（`model.vzuseg.pt`＋`optim.vzuseg.pt`＋`resume-meta.json`）／像素與區域閾值與無類別統計、非監督分類 NG 閾值與缺陷半徑、EL 非監督分割多尺度原型與配準誤差鄰域容錯、EL 分類少量樣本與閾值 0 推薦、EL 非監督分類、EL 異常分類分塊空間網格與 NormalScore。四個 EL 模組純 C#，無顯卡、無 LibTorch 可秒跑。原生 C ABI 升為 `4`，仍維持單一 `VzAiStudio.Native.dll`。`VzAiStudio.Core` 與測試已在雲端 Linux 編譯、測試通過；WPF 已用 `EnableWindowsTargeting` 做編譯檢查；Linux 已驗證無 LibTorch stub。主畫面、RTX 2080 Ti、CPU 模式與 `D:\third_party\libtorch` 實測仍待 `DESKTOP-VBD690S`。雲端**沒有**實測開啟桌面視窗，也**沒有**在本機跑 CUDA 或 CPU 的 LibTorch 非監督訓練。
 11. 綜合判定條件 UI、C# 腳本、判定函數庫、AI Agent、圖形化編輯。
-   - （2026-12-23 雲端進度）雲端已完成第 11 階段程式與單元測試：綜合判定可掛在任意節點後、輸入節點固定參與、最終類別新增／刪除／重新命名／優先順序／顯示色、14 種條件欄位（含位置多區與聚集度兩點圓）、條件內與條件之間預設且、支援非／存在、條件 UI 與 C# 腳本嚴格二選一、從 UI 自動產生 C#、Roslyn 沙箱（危險 API 封鎖、逾時、編譯錯誤繁中行號、collectible AssemblyLoadContext）、判定標準函數庫 CRUD／註冊並於腳本編譯時併入、AI Agent 預設離線中文規則產生器（誠實標示未連接阿丘雲端、未假裝已接 LLM）、可選本機 OpenAI-compatible 端點（金鑰只讀環境變數或本機設定）、圖形化編輯可在無 AI 時獨立使用、主畫布疊合相連模組結果、空白鍵輪切全部疊圖與單模組、左下角顯示最終類別。綜合判定腳本一律 C#，沒有 Python 腳本編輯器。原生層維持單一 `VzAiStudio.Native.dll` 與 `vz_get_api_version() == 4`。`VzAiStudio.Core` 與測試已在雲端 Linux 編譯、測試通過；WPF 已用 `EnableWindowsTargeting` 做編譯檢查。主畫面仍待本機 `DESKTOP-VBD690S` 以 Visual Studio 18 編譯，並手動驗收綜合判定工作區、繪製工具、Space 輪切與左下角類別。雲端**沒有**實測開啟桌面視窗。
+   - （2026-12-23 雲端進度）雲端已完成第 11 階段程式與單元測試：綜合判定可掛在任意節點後、輸入節點固定參與、最終類別新增／刪除／重新命名／優先順序／顯示色、14 種條件欄位（含位置多區與聚集度兩點圓）、條件內與條件之間預設且、支援非／存在、條件 UI 與 C# 腳本嚴格二選一、從 UI 自動產生 C#、Roslyn 沙箱（危險 API 封鎖、逾時、編譯錯誤繁中行號、collectible AssemblyLoadContext）、判定標準函數庫 CRUD／註冊並於腳本編譯時併入、AI Agent 預設離線中文規則產生器（誠實標示未連接其他廠商雲端、未假裝已接 LLM）、可選本機 OpenAI-compatible 端點（金鑰只讀環境變數或本機設定）、圖形化編輯可在無 AI 時獨立使用、主畫布疊合相連模組結果、空白鍵輪切全部疊圖與單模組、左下角顯示最終類別。綜合判定腳本一律 C#，沒有 Python 腳本編輯器。原生層維持單一 `VzAiStudio.Native.dll` 與 `vz_get_api_version() == 4`。`VzAiStudio.Core` 與測試已在雲端 Linux 編譯、測試通過；WPF 已用 `EnableWindowsTargeting` 做編譯檢查。主畫面仍待本機 `DESKTOP-VBD690S` 以 Visual Studio 18 編譯，並手動驗收綜合判定工作區、繪製工具、Space 輪切與左下角類別。雲端**沒有**實測開啟桌面視窗。
 12. 區域計算、影像預處理、斑點分析、測量、讀碼、相機標定、自訂區域。
    - （2026-12-23 雲端進度）雲端已完成第 12 階段程式與單元測試：區域計算聯集／交集／差集／對稱差集與特徵篩選、可排序預處理步驟鏈（含 Otsu）、斑點二值化／形態學／4-8 連通與 C# 腳本模式、測量找線／找圓／卡尺／凹凸點（單項遮罩、異常抑制、C# 條件腳本）、ZXing.Net 讀碼（Code 128／39、EAN-13、QR、DataMatrix，純 byte[]、無 System.Drawing）、相機標定（棋盤格／手動對應、DLT 單應性、k1/k2/p1/p2、Pixel↔World、校正影像、JSON 匯入匯出）、自訂區域 C# Train／Infer 與原生插件 ABI 規格（不自動載入未驗證 DLL）。七個工具皆為傳統視覺，不套用深度學習訓練曲線；腳本複用第 11 階段 Roslyn 沙箱與 collectible AssemblyLoadContext。原生層維持單一 `VzAiStudio.Native.dll` 與 `vz_get_api_version() == 4`。`VzAiStudio.Core` 與測試已在雲端 Linux 編譯、測試通過；WPF 已用 `EnableWindowsTargeting` 做編譯檢查。主畫面仍待本機 `DESKTOP-VBD690S` 以 Visual Studio 18 編譯，並手動驗收七個工具工作視窗。雲端**沒有**實測開啟桌面視窗。VLM、工廠模式、二次開發本階段未做，相關選單維持「這一階段還沒做」。
 13. VLM 檢測：標注、推理、過濾、指標。微調只做這台機器跑得動的公開模型。
    - （2026-12-23 雲端進度）雲端已完成第 13 階段程式與單元測試：VLM 框選標注、獨特類別色、不學習區、類別文字提示詞（繁中／英文）；雙軌誠實推理——外部／本機 OpenAI-compatible VLM 端點（Base URL、模型名稱、逾時、API Key 只讀環境變數或本機設定，真正 HTTP POST 影像 base64 與結構化 Prompt，嚴格解析 JSON／markdown code fence，座標夾限，失敗誠實報錯、絕不產生假框）與本機輕量視覺提示微調模型（LibTorch，非大型 Qwen/VLM 權重；Simple／Complex、推理尺寸 128..1024、中斷續訓 `model.vzvlm.pt`＋`optim.vzvlm.pt`＋`resume-meta.json`、繼承上次模型 `inheritWeightsPath`、Auto／CUDA／CPU，CPU 強制 float32）。過濾（每類分數、NMS IoU、面積、長寬比、Top-N）變更只重算快取，不重跑 GPU 或 VLM API。評估含 IoU 匹配、TP／FP／TN／FN、P／R／F1、簡易 mAP、圖片級與區域級混淆矩陣。綜合判定可讀取 VLM 檢測框。原生 C ABI 升為 `5`，仍維持單一 `VzAiStudio.Native.dll`，第 7～10 階段 API 完全相容。`VzAiStudio.Core` 與測試已在雲端 Linux 編譯、測試通過；WPF 已用 `EnableWindowsTargeting` 做編譯檢查；Linux 已驗證無 LibTorch stub。主畫面、本機 Ollama／LM Studio 端點、RTX 2080 Ti、CPU 模式與 `D:\third_party\libtorch` 實測仍待 `DESKTOP-VBD690S`。雲端**沒有**實測開啟桌面視窗，也**沒有**在本機跑 CUDA 或 CPU 的 LibTorch VLM 微調。工廠模式、二次開發本階段未做，相關選單維持「這一階段還沒做」。
 14. 工廠模式、報表、模型匯出、GPU 設定、快捷鍵、說明選單。
-   - （2026-12-23 雲端進度）雲端已完成第 14 階段程式與單元測試：工廠模式驗證專用且禁止標注、本機／常規 Input 匯入、整批 Tag、立即／稍後推理、分支／全域推理、問題圖加回常規 Input、完整篩選與各模組統計、預測專用混淆矩陣；HTML／CSV 報表、模組資料包與最多 3 個且 Tag、標注互轉、Labelme／LabelImg 匯入；模型匯出誠實標示與 `.vfmodel` 不相容、訓練佇列、一鍵推理全部／新增圖、真實曲線／耗時／資訊（無資料不畫假曲線）、參數預覽；硬體選擇訓練／推理分開設定，GPU=0 強制 CPU，Auto 無 CUDA 自動改用 CPU；視窗開關、偏好設定、專案體積最佳化、快捷鍵、說明選單；全原生模組 Windows 中文路徑改走 `utf8_to_path`。版本 `0.14.0`。第 15 階段二次開發仍誠實顯示「這一階段還沒做」。主畫面與 `DESKTOP-VBD690S` 實機驗收仍待本機。
+   - （2026-12-23 雲端進度）雲端已完成第 14 階段程式與單元測試：工廠模式驗證專用且禁止標注、本機／常規 Input 匯入、整批 Tag、立即／稍後推理、分支／全域推理、問題圖加回常規 Input、完整篩選與各模組統計、預測專用混淆矩陣；HTML／CSV 報表、模組資料包與最多 3 個且 Tag、標注互轉、Labelme／LabelImg 匯入；模型匯出誠實標示為 VzAiStudio 專用格式、不能被其他軟體載入、訓練佇列、一鍵推理全部／新增圖、真實曲線／耗時／資訊（無資料不畫假曲線）、參數預覽；硬體選擇訓練／推理分開設定，GPU=0 強制 CPU，Auto 無 CUDA 自動改用 CPU；視窗開關、偏好設定、專案體積最佳化、快捷鍵、說明選單；全原生模組 Windows 中文路徑改走 `utf8_to_path`。版本 `0.14.0`。第 15 階段二次開發仍誠實顯示「這一階段還沒做」。主畫面與 `DESKTOP-VBD690S` 實機驗收仍待本機。
 15. C# 可呼叫的推理介面。
-   - （2026-12-23 雲端進度）雲端已完成第 15 階段：獨立 `VzAiStudio.Sdk`（`net10.0`）、`VzInferenceRunner`（Probe／LoadProject／LoadModelPackage／Infer／InferAsync／InferBatch／Dispose）、`VzImageInput`（FromFile／FromRawPixels／FromEncodedBytes）、可序列化 JSON 結果、CPU／CUDA／Auto 與 `MaxGpuCount=0` 強制 CPU、範例 `VzAiStudio.SdkSample`、`docs/SECONDARY_DEVELOPMENT.md`、主程式二次開發測試視窗。版本 `0.15.0`。本 SDK 僅支援 VzAiStudio 自有格式，與阿丘 `.vfmodel`／`AIDIRunner.dll` 不相容。不要求 LabVIEW。主畫面與 `DESKTOP-VBD690S` 實機驗收仍待本機。
+   - （2026-12-23 雲端進度）雲端已完成第 15 階段：獨立 `VzAiStudio.Sdk`（`net10.0`）、`VzInferenceRunner`（Probe／LoadProject／LoadModelPackage／Infer／InferAsync／InferBatch／Dispose）、`VzImageInput`（FromFile／FromRawPixels／FromEncodedBytes）、可序列化 JSON 結果、CPU／CUDA／Auto 與 `MaxGpuCount=0` 強制 CPU、範例 `VzAiStudio.SdkSample`、`docs/SECONDARY_DEVELOPMENT.md`、主程式二次開發測試視窗。版本 `0.15.0`。本 SDK 僅支援 VzAiStudio 自有格式，與其他廠商外部模型格式／`外部推理執行庫` 不相容。不要求 LabVIEW。主畫面與 `DESKTOP-VBD690S` 實機驗收仍待本機。
 
 每階段結束要能手動開程式操作該階段功能。不要只寫單元測試就交差。
 
 ## 不要做的事
 
-- 不要複製 AIDI 安裝目錄的程式、模型、圖示、說明圖片。
+- 不要複製其他商用軟體安裝目錄的程式、模型、圖示、說明圖片。
 - 不要用 Python、PySide6、Rust 來寫這支程式。
-- 不要用 AIDI 自帶的 python.exe。
+- 不要用其他商用軟體自帶的 python.exe。
 - 不要改 Vizion 主程式、不升 Vizion 版號、不編譯 Vizion、不提交 Vizion。
-- 不要把這支程式的權重說成跟阿丘 vfmodel 相容。
-- 不要安裝 `D:\AIDI_release_3.3.1_stable_20251130.zip`，也不要下載或安裝 3.4.1，除非使用者當次明確要求。
-- 不要做 AQVision、AIDG、AQCloud。
+- 不要把這支程式的權重說成跟其他廠商外部模型格式相容。
+- 不要安裝 `D:\ExternalVision_release_3.3.1.zip`，也不要下載或安裝 3.4.1，除非使用者當次明確要求。
+- 不要做其他產線通訊、缺陷生成與雲端訓練產品。
 - 不要在一個階段裡把後面階段的空按鈕假裝已經做好。沒做的選單項可以在，但點下去要寫「這一階段還沒做」。
 
 ## 交給代理的第一句
@@ -362,7 +362,7 @@ Bot 每次只派一個階段。該階段可獨立打開使用後，再派下一�
 | 編號 | 項目 | 狀態 |
 |---|---|---|
 | P0-1 | 分割結果連通域後處理與缺陷過濾（形態學開閉、最小／最大面積、平均信心、長寬比、背景灰階差） | 已完成 |
-| P0-2 | 半自動「貼邊」標注（對標 AIDI 智能標注） | 已完成 |
+| P0-2 | 半自動「貼邊」標注（對標其他商用軟體智能標注） | 已完成 |
 | P0-3 | 監督分割高解析切片訓練＋羽化融合推理 | 已完成 |
 | P0-4 | 缺陷印章庫 Copy-Paste 合成增強（預設關閉） | 已完成 |
 | P0-5 | EMA 權重＋驗證集最佳檢查點保留 | 已完成 |
@@ -388,7 +388,7 @@ Bot 每次只派一個階段。該階段可獨立打開使用後，再派下一�
 **實測方式**
 
 - 在 `%TEMP%\vz-real-screw-bench\` 以臨時 C# console runner 呼叫正式 Release 編譯的 `VzAiStudio.Core.dll`（2026-12-28 06:17）與 `VzAiStudio.Native.dll`（1,170,432 bytes），跑完已完整刪除暫存目錄。
-- 資料來源為先前已整理好的真實螺絲小批次（Linux 端 `rust-seg-lab`、`thread-seg-lab`），本次**完全沒有讀寫** `D:\AQROSE Training Only`。
+- 資料來源為先前已整理好的真實螺絲小批次（Linux 端 `rust-seg-lab`、`thread-seg-lab`），本次**完全沒有讀寫** `D:\External Training Only`。
 - **重要限制**：原本的「10 張驗證／測試圖」只有圖級 OK／NG 標籤，**沒有像素級遮罩**，無法計算像素 F1／IoU。因此本次從有像素標註的訓練樣本中固定切出 5 張作為像素級驗證集：
   - 彩色生鏽：訓練 12 張（NG 10、OK 2），像素級驗證 5 張（NG 4、OK 1），另以原 10 張（NG 8、OK 2）做圖級評估。
   - 螺牙破損：訓練 15 張（NG 12、OK 3），像素級驗證 5 張（NG 4、OK 1），另以原 10 張（NG 8、OK 2）做圖級評估。
@@ -486,6 +486,6 @@ Bot 每次只派一個階段。該階段可獨立打開使用後，再派下一�
 - `git HEAD`：`3b9d257`，未 commit、未 push。
 - `Projects\test`：72 檔。
 - `recent-projects.json` SHA256：`6FB025529CC7DC916150EE4ABBFF7527A12667DB8F67AB58CD32C5BD7D05D2D9`。
-- `D:\AQROSE Training Only`：11,728 檔，本次未讀寫。
+- `D:\External Training Only`：11,728 檔，本次未讀寫。
 - `.csproj` 無 `net11.0` 或 `EnableWindowsTargeting`。
 - `%TEMP%\vz-real-screw-bench\` 已完整刪除。
