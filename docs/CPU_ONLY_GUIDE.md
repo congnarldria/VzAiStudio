@@ -27,6 +27,8 @@ SAM 智能標注使用 ONNX Runtime GPU 套件，但仍以 CPU 執行提供者�
 
 偏好設定與 `.vzmodel` 的 `runtime_config.json` 提供「CPU 執行緒：自動（核心÷模型數）／固定 N」，預設為自動。
 
+SDK `VzModelSession.Open` 的 `cpuIntraThreads` 預設是 `0`，同樣表示自動，不是 1。工作站推理在模組與硬體都未指定執行緒時，也走自動分配。`FlowCli bench` 未指定 `--threads` 時必須與 SDK 一致，使用 auto；`--threads N` 才固定 N。`bench.json` 的 `cpuIntraOp` 記錄實際套用的 intra-op 執行緒數，`cpuThreadMode` 記錄 `auto` 或 `fixed`。
+
 LibTorch 2.9.1 的 `at::set_num_threads` 會寫入行程共用設定，新執行緒之後會吃到最後一次的值。因此推論路徑改在該執行緒呼叫 `omp_set_num_threads`，讓兩條推論執行緒各自保有自己的數字。
 
 ## 建置
