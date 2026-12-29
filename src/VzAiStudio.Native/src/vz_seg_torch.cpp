@@ -4,6 +4,7 @@
 #include "vz_conv_bn_fusion.h"
 #include "vz_reparam_conv.h"
 #include "vz_partial_load.h"
+#include "vz_cpu_share.h"
 
 #include <torch/torch.h>
 
@@ -196,31 +197,21 @@ bool cuda_available_safe() {
 #endif
 }
 
-int default_cpu_threads() {
-    unsigned n = std::thread::hardware_concurrency();
-    return n == 0 ? 1 : static_cast<int>(n);
-}
-
-std::atomic<int> g_explicit_intra_threads{0};
-std::mutex g_cpu_threads_mutex;
-
 void apply_cpu_threads(int threads) {
-    if (threads <= 0) {
-        int exp = g_explicit_intra_threads.load();
-        threads = exp > 0 ? exp : default_cpu_threads();
+    cpu_share_ensure_init();
+    cpu_share_pin_interop_once();
+    if (cpu_share_env_locked() || threads <= 0) {
+        cpu_share_apply_infer_threads();
+        return;
     }
     threads = std::max(1, std::min(threads, 256));
-    if (at::get_num_threads() != threads) {
-        std::lock_guard<std::mutex> lk(g_cpu_threads_mutex);
-        if (at::get_num_threads() != threads)
-            at::set_num_threads(threads);
-    }
+    cpu_share_set_this_thread_threads(threads);
 }
 
 DeviceChoice resolve_device(const std::string& mode_in, bool prefer_cuda, bool want_fp16, int cpu_threads) {
     DeviceChoice c;
     c.requested = normalize_device_mode(mode_in, prefer_cuda);
-    c.cpu_threads = cpu_threads <= 0 ? default_cpu_threads() : std::max(1, std::min(cpu_threads, 256));
+    c.cpu_threads = cpu_threads <= 0 ? 0 : std::max(1, std::min(cpu_threads, 256));
     const bool cuda = cuda_available_safe();
 
     if (c.requested == "cpu") {
@@ -3161,31 +3152,23 @@ EngineResult benchmark_inference_speed(const std::string& config_json) {
 
 
 int set_cpu_threads(int intra_op, int inter_op) {
-    std::lock_guard<std::mutex> lk(g_cpu_threads_mutex);
-    if (intra_op > 0) {
-        int target = std::max(1, std::min(intra_op, 256));
-        g_explicit_intra_threads.store(target);
-        if (at::get_num_threads() != target)
-            at::set_num_threads(target);
-    } else if (intra_op == 0) {
-        g_explicit_intra_threads.store(0);
-    }
-    if (inter_op > 0) {
-        int target = std::max(1, std::min(inter_op, 64));
-        if (at::get_num_interop_threads() != target) {
-            try {
-                at::set_num_interop_threads(target);
-            } catch (...) {
-                // LibTorch 已開始 inter-op 並行工作後不允許修改 interop 執行緒數，安全忽略。
-            }
-        }
-    }
+    cpu_share_ensure_init();
+    cpu_share_set_mode(intra_op);
+    cpu_share_pin_interop_once();
+    (void)inter_op;
     return 0;
 }
 
 void get_cpu_threads(int& intra_op, int& inter_op) {
-    intra_op = at::get_num_threads();
-    inter_op = at::get_num_interop_threads();
+    intra_op = cpu_share_this_thread_threads();
+    inter_op = 1;
+#ifdef VZ_WITH_LIBTORCH
+    try {
+        inter_op = at::get_num_interop_threads();
+    } catch (...) {
+        inter_op = 1;
+    }
+#endif
 }
 
 }  // namespace vz

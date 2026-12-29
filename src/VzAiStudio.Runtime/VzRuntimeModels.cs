@@ -179,6 +179,12 @@ namespace VzAiStudio.Runtime
         public VzDeviceMode DeviceMode { get; set; } = VzDeviceMode.Auto;
         public int GpuIndex { get; set; }
         public bool EnableFp16 { get; set; }
+
+        /// <summary>CPU 執行緒模式：auto（實體核心÷CPU 模型數）或 fixed（固定 N）。預設 auto。</summary>
+        public string CpuThreadMode { get; set; } = "auto";
+
+        /// <summary>固定模式下的 CPU 執行緒數。自動模式忽略此值。</summary>
+        public int CpuThreads { get; set; }
         public bool FastDecisionMode { get; set; }
         public int BatchSize { get; set; } = 1;
         public int InputWidth { get; set; } = 256;
@@ -232,6 +238,8 @@ namespace VzAiStudio.Runtime
             DeviceMode = DeviceMode,
             GpuIndex = GpuIndex,
             EnableFp16 = EnableFp16,
+            CpuThreadMode = CpuThreadMode,
+            CpuThreads = CpuThreads,
             FastDecisionMode = FastDecisionMode,
             BatchSize = BatchSize,
             InputWidth = InputWidth,
@@ -268,6 +276,8 @@ namespace VzAiStudio.Runtime
             MorphologyRadius = Math.Max(0, Math.Min(64, MorphologyRadius));
             CropPadding = Math.Max(0, CropPadding);
             GpuIndex = Math.Max(0, GpuIndex);
+            CpuThreadMode = string.Equals(CpuThreadMode, "fixed", StringComparison.OrdinalIgnoreCase) ? "fixed" : "auto";
+            CpuThreads = CpuThreads < 0 ? 0 : Math.Min(CpuThreads, 256);
             ScoreThreshold = Math.Max(0.01, Math.Min(0.99, ScoreThreshold));
             MinDefectArea = Math.Max(1, MinDefectArea);
             if (Roi == null) Roi = new VzRoiRect();

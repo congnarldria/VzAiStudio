@@ -12,6 +12,12 @@ public sealed class StudioPreferencesDocument
     public int FormatVersion { get; set; } = 1;
     public string ThemeName { get; set; } = "深色工業";
     public ComputeDeviceMode DefaultDeviceMode { get; set; } = ComputeDeviceMode.Auto;
+
+    /// <summary>CPU 執行緒模式：auto（實體核心÷CPU 模型數）或 fixed（固定 N）。預設 auto。</summary>
+    public string CpuThreadMode { get; set; } = "auto";
+
+    /// <summary>固定模式下的 CPU 執行緒數。自動模式忽略此值。</summary>
+    public int CpuThreads { get; set; }
     public bool ShowAutoSaveVersionHint { get; set; } = true;
     public string DefaultWorkspaceFolder { get; set; } = "";
     public string DefaultProjectFolder { get; set; } = "";
@@ -66,6 +72,8 @@ public sealed class StudioPreferencesDocument
             LogLevel = "資訊";
         DefaultWorkspaceFolder ??= "";
         DefaultProjectFolder ??= "";
+        CpuThreadMode = string.Equals(CpuThreadMode, "fixed", StringComparison.OrdinalIgnoreCase) ? "fixed" : "auto";
+        CpuThreads = CpuThreads < 0 ? 0 : Math.Min(CpuThreads, 256);
         AnnotationFillOpacity = Segmentation.AnnotationOverlayComposer.ClampOpacity(AnnotationFillOpacity);
         SegmentationBrushSize = Segmentation.BrushSizePresets.ResolveRemembered(SegmentationBrushSize);
         AllowUnrecordedWeightsNote ??= "";

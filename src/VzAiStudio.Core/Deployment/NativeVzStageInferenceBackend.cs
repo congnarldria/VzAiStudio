@@ -143,7 +143,7 @@ public sealed class NativeVzStageInferenceBackend : IVzStageInferenceBackend
               "stableTransform": {{(request.Config.FastDecisionMode ? "false" : "true")}},
               "preferCuda": {{(cuda ? "true" : "false")}},
               "deviceMode": "{{device}}",
-              "cpuThreads": {{Math.Max(1, Environment.ProcessorCount)}},
+              "cpuThreads": {{HardwareRuntime.Current.Infer.CpuThreads}},
               "gpuIndex": {{request.Config.GpuIndex}}
             }
             """;

@@ -585,7 +585,7 @@ public sealed class HardwareSettingsDialog : Window
         panel.Children.Add(inferGpu);
         panel.Children.Add(Phase14Ui.Label("推理多卡優先權"));
         panel.Children.Add(inferPriority);
-        panel.Children.Add(Phase14Ui.Label("推理 CPU 執行緒數（0＝自動偵測）"));
+        panel.Children.Add(Phase14Ui.Label("推理 CPU 執行緒數（0＝自動：實體核心÷CPU 模型數）"));
         panel.Children.Add(inferThreads);
         panel.Children.Add(Phase14Ui.Btn("儲存並套用", (_, _) =>
         {
@@ -624,7 +624,7 @@ public sealed class PreferencesDialog : Window
     {
         Title = "偏好設定";
         Width = 560;
-        Height = 640;
+        Height = 760;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = Phase14Ui.Bg;
         var pref = session.Preferences.LoadPreferences();
@@ -670,6 +670,15 @@ public sealed class PreferencesDialog : Window
         panel.Children.Add(project);
         panel.Children.Add(Phase14Ui.Label("日誌層級"));
         panel.Children.Add(log);
+        var cpuMode = new ComboBox { Margin = new Thickness(0, 0, 0, 6) };
+        cpuMode.Items.Add("自動（核心÷模型數）");
+        cpuMode.Items.Add("固定 N");
+        cpuMode.SelectedIndex = string.Equals(pref.CpuThreadMode, "fixed", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+        var cpuThreads = new TextBox { Text = pref.CpuThreads > 0 ? pref.CpuThreads.ToString() : "1", Margin = new Thickness(0, 0, 0, 6) };
+        panel.Children.Add(Phase14Ui.Label("CPU 執行緒"));
+        panel.Children.Add(cpuMode);
+        panel.Children.Add(Phase14Ui.Label("固定執行緒數 N（僅「固定 N」時生效）"));
+        panel.Children.Add(cpuThreads);
         panel.Children.Add(allowUnrecorded);
         panel.Children.Add(unrecordedHint);
         panel.Children.Add(batchLog);
@@ -681,6 +690,12 @@ public sealed class PreferencesDialog : Window
             pref.DefaultWorkspaceFolder = workspace.Text;
             pref.DefaultProjectFolder = project.Text;
             pref.LogLevel = log.SelectedItem as string ?? "資訊";
+            pref.CpuThreadMode = cpuMode.SelectedIndex == 1 ? "fixed" : "auto";
+            pref.CpuThreads = int.TryParse(cpuThreads.Text, out var cn) ? cn : 0;
+            if (pref.CpuThreadMode == "fixed" && pref.CpuThreads > 0)
+                VzAiStudio.Runtime.VzCpuShare.SetFixedThreads(pref.CpuThreads);
+            else
+                VzAiStudio.Runtime.VzCpuShare.SetFixedThreads(0);
             bool allow = allowUnrecorded.IsChecked == true;
             if (allow && !pref.AllowUnrecordedWeightsForReleaseExport)
             {

@@ -241,6 +241,12 @@ public sealed class VzModelRuntimeConfig
     /// <summary>FP16 極速開關。CPU 路徑會強制關閉。</summary>
     public bool EnableFp16 { get; set; }
 
+    /// <summary>CPU 執行緒模式：auto（實體核心÷CPU 模型數）或 fixed（固定 N）。預設 auto。</summary>
+    public string CpuThreadMode { get; set; } = "auto";
+
+    /// <summary>固定模式下的 CPU 執行緒數。自動模式忽略此值。</summary>
+    public int CpuThreads { get; set; }
+
     /// <summary>極速判定模式：略過較重的後處理以換取速度。</summary>
     public bool FastDecisionMode { get; set; }
 
@@ -310,6 +316,8 @@ public sealed class VzModelRuntimeConfig
         DeviceMode = DeviceMode,
         GpuIndex = GpuIndex,
         EnableFp16 = EnableFp16,
+        CpuThreadMode = CpuThreadMode,
+        CpuThreads = CpuThreads,
         FastDecisionMode = FastDecisionMode,
         BatchSize = BatchSize,
         InputWidth = InputWidth,
@@ -344,6 +352,8 @@ public sealed class VzModelRuntimeConfig
         MorphologyRadius = Math.Clamp(MorphologyRadius, 0, 64);
         CropPadding = Math.Max(0, CropPadding);
         GpuIndex = Math.Max(0, GpuIndex);
+        CpuThreadMode = string.Equals(CpuThreadMode, "fixed", StringComparison.OrdinalIgnoreCase) ? "fixed" : "auto";
+        CpuThreads = CpuThreads < 0 ? 0 : Math.Min(CpuThreads, 256);
         Roi ??= new VzRoiRect();
     }
 }

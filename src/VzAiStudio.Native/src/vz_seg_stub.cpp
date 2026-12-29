@@ -1,4 +1,5 @@
 #include "vz_seg_engine.h"
+#include "vz_cpu_share.h"
 
 namespace vz {
 namespace {
@@ -252,12 +253,13 @@ EngineResult infer_segmentation_fast(
 }
 
 
-int set_cpu_threads(int, int) {
+int set_cpu_threads(int intra_op, int) {
+    cpu_share_set_mode(intra_op);
     return 0;
 }
 
 void get_cpu_threads(int& intra_op, int& inter_op) {
-    intra_op = 1;
+    intra_op = cpu_share_this_thread_threads();
     inter_op = 1;
 }
 

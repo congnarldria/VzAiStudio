@@ -1,5 +1,6 @@
 #include "vz_torch_runtime.h"
 #include "vz_json.h"
+#include "vz_cpu_share.h"
 
 #include <algorithm>
 #include <cctype>
@@ -65,22 +66,29 @@ bool cuda_available_safe() {
 }
 
 int default_cpu_threads() {
-    unsigned n = std::thread::hardware_concurrency();
-    return n == 0 ? 1 : static_cast<int>(n);
+    cpu_share_ensure_init();
+    return cpu_share_physical_cores();
 }
 
 void apply_cpu_threads(int threads) {
-    if (threads <= 0)
-        threads = default_cpu_threads();
+    cpu_share_ensure_init();
+    cpu_share_pin_interop_once();
+    if (cpu_share_env_locked()) {
+        cpu_share_apply_infer_threads();
+        return;
+    }
+    if (threads <= 0) {
+        cpu_share_apply_infer_threads();
+        return;
+    }
     threads = std::max(1, std::min(threads, 256));
-    if (at::get_num_threads() != threads)
-        at::set_num_threads(threads);
+    cpu_share_set_this_thread_threads(threads);
 }
 
 DeviceChoice resolve_device(const std::string& mode_in, bool prefer_cuda, bool want_fp16, int cpu_threads) {
     DeviceChoice c;
     c.requested = normalize_device_mode(mode_in, prefer_cuda);
-    c.cpu_threads = cpu_threads <= 0 ? default_cpu_threads() : std::max(1, std::min(cpu_threads, 256));
+    c.cpu_threads = cpu_threads <= 0 ? 0 : std::max(1, std::min(cpu_threads, 256));
     const bool cuda = cuda_available_safe();
 
     if (c.requested == "cpu") {

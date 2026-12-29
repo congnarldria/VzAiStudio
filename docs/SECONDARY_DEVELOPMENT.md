@@ -54,7 +54,7 @@ session.UpdateRuntimeConfig(cfg =>
 session.SaveRuntimeConfig();
 ```
 
-可調欄位在 `runtime_config.json` 的 `stageConfigs`：`inputWidth/inputHeight`、`batchSize`、`pixelThreshold`、`regionThreshold`、`minArea`、`confidenceThreshold`、`advanced`（其餘後處理）、`cropPadding`、`enableRotationDeskew`、`minComponentArea`、`largestComponentOnly`、`maxComponents`、`fixedCropWidth/fixedCropHeight`、`judgmentRules`。全域只有 `deviceMode`、`enableFp16`、`roi`、`ngWhenNoInstance` 有效，舊的全域 `scoreThreshold` 等不作用。manifest 中的結構唯讀。
+可調欄位在 `runtime_config.json` 的 `stageConfigs`：`inputWidth/inputHeight`、`batchSize`、`pixelThreshold`、`regionThreshold`、`minArea`、`confidenceThreshold`、`advanced`（其餘後處理）、`cropPadding`、`enableRotationDeskew`、`minComponentArea`、`largestComponentOnly`、`maxComponents`、`fixedCropWidth/fixedCropHeight`、`judgmentRules`。全域有效欄位為 `deviceMode`、`enableFp16`、`roi`、`ngWhenNoInstance`、`cpuThreadMode`（`auto`／`fixed`，預設 `auto`）、`cpuThreads`（固定模式的 N）。舊的「多模型 CPU 時 intra=1」已改為自動分配（實體核心÷CPU 模型數）。舊的全域 `scoreThreshold` 等不作用。manifest 中的結構唯讀。
 
 ### 封裝格式（版本 2）
 
@@ -134,7 +134,9 @@ screw.vzmodel (zip)
 | `DeviceMode = Cuda` | 沒有可用顯卡時誠實失敗，絕不假裝成功 |
 | `DeviceMode = Cpu` | 強制 float32，`UsedFp16` 必為 `false` |
 | `MaxGpuCount = 0` | 無論 Auto／CUDA／CPU，一律強制走 CPU |
-| `CpuThreads = 0` | 自動使用邏輯核心數 |
+| `CpuThreadMode = auto`（預設）且 `CpuThreads = 0` | 自動：`max(1, 實體核心 ÷ 目前開著的 CPU 模型數)`。GPU 模型不計入。這取代舊的「多模型 CPU 時 intra=1」。 |
+| `CpuThreadMode = fixed` 且 `CpuThreads = N` | 每個 CPU 推論固定使用 N 條 intra-op 執行緒 |
+| 機器已設 `OMP_NUM_THREADS`／`MKL_NUM_THREADS` | 依機器設定，不自動分配 |
 
 ## 3. 灰階 1 通道與彩色 3 通道
 
@@ -152,6 +154,7 @@ var options = new VzInferenceOptions
 {
     DeviceMode = VzDeviceMode.Auto,
     MaxGpuCount = 1,
+    CpuThreadMode = "auto",
     CpuThreads = 0,
     StrictVerifyWeights = true
 };

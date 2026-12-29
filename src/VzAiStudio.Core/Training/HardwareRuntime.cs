@@ -39,7 +39,26 @@ public static class HardwareRuntime
         bool cudaAvailable,
         bool requestedFp16,
         int cpuThreads = 0)
-        => Resolve(Current.Infer, requested, cudaAvailable, requestedFp16, cpuThreads);
+    {
+        var channel = Current.Infer;
+        channel.Clamp();
+        int threads = cpuThreads > 0 ? cpuThreads : channel.CpuThreads;
+        var mode = channel.DeviceMode == ComputeDeviceMode.Cpu ? ComputeDeviceMode.Cpu : requested;
+        if (channel.MaxGpuCount == 0)
+            mode = ComputeDeviceMode.Cpu;
+        var decision = ComputeDeviceSelector.Resolve(mode, cudaAvailable, requestedFp16, threads > 0 ? threads : 1, channel.MaxGpuCount);
+        // 推論 0 表示自動分配，不要改寫成邏輯核心數。
+        return new ComputeDeviceDecision
+        {
+            Success = decision.Success,
+            Requested = decision.Requested,
+            Resolved = decision.Resolved,
+            UseCuda = decision.UseCuda,
+            UseFp16 = decision.UseFp16,
+            CpuThreads = threads > 0 ? threads : 0,
+            Message = decision.Message
+        };
+    }
 
     public static ComputeDeviceDecision Resolve(
         HardwareChannelSettings channel,
