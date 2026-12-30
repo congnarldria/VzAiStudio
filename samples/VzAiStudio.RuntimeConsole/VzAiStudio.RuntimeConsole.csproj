@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net472</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <LangVersion>12.0</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <RootNamespace>VzAiStudio.RuntimeConsole</RootNamespace>
+    <AssemblyName>VzAiStudio.RuntimeConsole</AssemblyName>
+    <Product>VzAiStudio</Product>
+    <Description>.NET Framework 4.7.2 x64 產線主控台：載入 .vzmodel、選裝置、預熱、Run、批次 CSV。</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\VzAiStudio.Runtime\VzAiStudio.Runtime.csproj" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
+    <Compile Include="..\VzAiStudio.Runtime.Shared\SampleBmp.cs" Link="SampleBmp.cs" />
+    <Compile Include="..\VzAiStudio.Runtime.Shared\SampleHost.cs" Link="SampleHost.cs" />
+  </ItemGroup>
+</Project>

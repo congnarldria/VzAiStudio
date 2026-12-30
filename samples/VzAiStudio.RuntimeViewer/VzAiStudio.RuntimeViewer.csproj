@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <PlatformTarget>x64</PlatformTarget>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <RootNamespace>VzAiStudio.RuntimeViewer</RootNamespace>
+    <AssemblyName>VzAiStudio.RuntimeViewer</AssemblyName>
+    <Product>VzAiStudio</Product>
+    <Description>net10.0-windows WinForms：開圖、推論，並以綠色框畫出個體與缺陷。</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\VzAiStudio.Runtime\VzAiStudio.Runtime.csproj" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+    <Compile Include="..\VzAiStudio.Runtime.Shared\SampleBmp.cs" Link="SampleBmp.cs" />
+    <Compile Include="..\VzAiStudio.Runtime.Shared\SampleHost.cs" Link="SampleHost.cs" />
+  </ItemGroup>
+</Project>
