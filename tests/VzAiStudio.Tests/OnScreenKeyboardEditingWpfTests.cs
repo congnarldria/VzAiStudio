@@ -96,7 +96,7 @@ public sealed class OnScreenKeyboardEditingWpfTests
                              (true, false, false)
                          })
                 {
-                    var combo = new ComboBox { IsEditable = editable, IsReadOnly = readOnly };
+                    var combo = new ComboBox { IsEditable = editable, IsReadOnly = readOnly, Style = (Style)theme[typeof(ComboBox)] };
                     combo.ApplyTemplate();
                     OnScreenKeyboardAssist.SetSuppressAutoShow(combo, suppressed);
                     var expected = editable && !readOnly && !suppressed;
@@ -111,7 +111,7 @@ public sealed class OnScreenKeyboardEditingWpfTests
                 var writableText = new TextBox();
                 Assert.Same(writableText, find.Invoke(null, new object[] { writableText }));
 
-                var expander = new Expander { Header = "資料增強設定", Content = new TextBlock { Text = "內容" } };
+                var expander = new Expander { Header = "資料增強設定", Content = new TextBlock { Text = "內容" }, Style = (Style)theme[typeof(Expander)] };
                 expander.ApplyTemplate();
                 expander.Measure(new Size(400, 400));
                 expander.Arrange(new Rect(0, 0, 400, 100));
