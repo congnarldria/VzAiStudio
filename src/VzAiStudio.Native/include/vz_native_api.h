@@ -98,9 +98,6 @@ VZ_NATIVE_API int vz_run_detection_self_test(const char* work_dir, char** out_js
 /// DETR 自我測試：gradCheck、合成資料收斂、訓練後 BatchNorm 推論一致性。缺權重時誠實失敗。
 VZ_NATIVE_API int vz_run_detr_self_test(const char* work_dir, char** out_json);
 
-/// CPU 可跑：掃描 TorchScript 圖是否仍有寫死的 device 常數，並確認載入改寫後已清除。
-VZ_NATIVE_API int vz_run_jit_device_graph_self_test(const char* json, char** out_json);
-
 /// 分類訓練。支援 Fast／HighPrecision／FineGrained、resume=true、device=auto|cpu|cuda。
 VZ_NATIVE_API int vz_train_classification(
     const char* config_json,

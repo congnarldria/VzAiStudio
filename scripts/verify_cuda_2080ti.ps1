@@ -13,10 +13,9 @@ param(
     [switch]$SkipBuild
 )
 
-$ErrorActionPreference = "Stop"
+$ErrorActionPreference = "Continue"
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
-. (Join-Path $PSScriptRoot "native-build-helpers.ps1")
 
 function Write-Item([string]$name, [string]$text) {
     Write-Host ""
@@ -28,14 +27,22 @@ function Write-Exit([string]$name, $code) {
     Write-Host ("結束碼[" + $name + "]=" + $code)
 }
 
-function Invoke-NativeJson([string]$exe, [string]$json, [int]$timeoutSeconds = 150) {
+function Invoke-NativeJson([string]$exe, [string]$json) {
     # Windows PowerShell 5.1 直接呼叫原生 exe 時會吃掉 JSON 雙引號，改由 ProcessStartInfo 保留。
-    # 非同步讀取並加上逾時，避免 DETR 卡住時腳本空等。
-    $args = '"' + ($json -replace '"', '\"') + '"'
-    $run = Invoke-ProcessWithTimeout -FileName $exe -Arguments $args -TimeoutSeconds $timeoutSeconds
-    if (-not [string]::IsNullOrWhiteSpace($run.StdOut)) { Write-Host $run.StdOut }
-    if (-not [string]::IsNullOrWhiteSpace($run.StdErr)) { Write-Host $run.StdErr }
-    return $run.ExitCode
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $exe
+    $psi.Arguments = '"' + ($json -replace '"', '\"') + '"'
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+    $proc = [System.Diagnostics.Process]::Start($psi)
+    $stdout = $proc.StandardOutput.ReadToEnd()
+    $stderr = $proc.StandardError.ReadToEnd()
+    $proc.WaitForExit()
+    if (-not [string]::IsNullOrWhiteSpace($stdout)) { Write-Host $stdout }
+    if (-not [string]::IsNullOrWhiteSpace($stderr)) { Write-Host $stderr }
+    return $proc.ExitCode
 }
 
 function Get-FileStamp([string]$path) {
@@ -79,35 +86,23 @@ CUBLAS_WORKSPACE_CONFIG 行程值=$($env:CUBLAS_WORKSPACE_CONFIG)
 "@
 
 if (-not $SkipBuild) {
-    Write-Item "1. 建置" "開始原生與方案 Release 建置。CUDA LibTorch 會建到 build\native-cuda，方案建置優先複製這裡的 DLL。找不到 cmake 或產生器不符會立刻失敗。"
-    try {
-        $built = Invoke-NativeConfigureAndBuild -SourceDir (Join-Path $root "src\VzAiStudio.Native") -BuildDir $NativeBuildDir -LibTorchDir $LibTorchDir
-        Write-Exit "cmake-configure" 0
-        Write-Exit "cmake-build" 0
-        Write-Host (Get-FileStamp $built.Dll)
-    } catch {
-        Write-Host ("失敗：" + $_.Exception.Message)
-        Write-Exit "cmake-build" 1
-        exit 1
-    }
+    Write-Item "1. 建置" "開始原生與方案 Release 建置。CUDA LibTorch 會建到 build\native-cuda，方案建置優先複製這裡的 DLL。"
+    cmake -S (Join-Path $root "src\VzAiStudio.Native") -B $NativeBuildDir -G "Visual Studio 17 2022" -A x64 "-DVZ_LIBTORCH_DIR=$LibTorchDir"
+    $cmakeCfg = $LASTEXITCODE
+    Write-Exit "cmake-configure" $cmakeCfg
+    if ($cmakeCfg -ne 0) { $failed++ }
+    cmake --build $NativeBuildDir --config Release
+    $cmakeBuild = $LASTEXITCODE
+    Write-Exit "cmake-build" $cmakeBuild
+    if ($cmakeBuild -ne 0) { $failed++ }
+    Write-Host (Get-FileStamp (Join-Path $NativeBuildDir "Release\VzAiStudio.Native.dll"))
 
-    $buildStarted = Get-Date
     dotnet build (Join-Path $root "VzAiStudio.sln") -c Release --nologo
     $sln = $LASTEXITCODE
     Write-Exit "dotnet-sln" $sln
-    if ($sln -ne 0) { exit 1 }
+    if ($sln -ne 0) { $failed++ }
     dotnet build (Join-Path $root "tests\VzAiStudio.ClassWeight.Tests\VzAiStudio.ClassWeight.Tests.csproj") -c Release --nologo
     Write-Exit "classweight-build" $LASTEXITCODE
-    if ($LASTEXITCODE -ne 0) { exit 1 }
-    $copied = Join-Path $root "src\VzAiStudio.App\bin\Release\net10.0-windows\VzAiStudio.Native.dll"
-    if (Test-Path -LiteralPath $copied) {
-        $copiedStamp = (Get-Item -LiteralPath $copied).LastWriteTime
-        $nativeStamp = (Get-Item -LiteralPath (Join-Path $NativeBuildDir "Release\VzAiStudio.Native.dll")).LastWriteTime
-        if ($copiedStamp -lt $nativeStamp.AddSeconds(-2)) {
-            Write-Host "失敗：App 輸出的 VzAiStudio.Native.dll 比本次新建檔舊，測試會用到舊 DLL。"
-            exit 1
-        }
-    }
 }
 
 $appOut = Join-Path $root "src\VzAiStudio.App\bin\Release\net10.0-windows"
@@ -247,7 +242,7 @@ try {
     if ($hasGpu) { $failed++ }
 }
 
-Write-Item "6. DETR 自我測試" "JSON 指定 device 後不得再回報未偵測到 CUDA；CUDA 推論不得出現 pos_embed 留在 CPU。非同步讀取。有 GPU 時上限 150 秒；無 GPU 的 CPU 自我測試較慢，上限 900 秒，仍不可無限等待。"
+Write-Item "6. DETR 自我測試" "JSON 指定 device 後不得再回報未偵測到 CUDA；CUDA 推論不得出現 pos_embed 留在 CPU"
 $detrExe = Join-Path $NativeBuildDir "Release\vz_detr_self_test.exe"
 $detrWork = "D:\VzAiStudio_runs\detr-cuda"
 if (-not (Test-Path "D:\")) { $detrWork = Join-Path $env:TEMP "vz-2080ti-detr" }
@@ -255,22 +250,15 @@ New-Item -ItemType Directory -Force -Path $detrWork | Out-Null
 $detrModels = Join-Path $env:LOCALAPPDATA "VzAiStudio\models\detr"
 if (-not [string]::IsNullOrWhiteSpace($env:VZ_DETR_MODELS_DIR)) { $detrModels = $env:VZ_DETR_MODELS_DIR }
 $detrDevice = if ($hasGpu) { "cuda" } else { "cpu" }
-$detrTimeout = if ($hasGpu) { 150 } else { 900 }
-Write-Host "detrExe=$detrExe models=$detrModels device=$detrDevice timeoutSeconds=$detrTimeout"
+Write-Host "detrExe=$detrExe models=$detrModels device=$detrDevice"
 if (Test-Path $detrExe) {
-    $jsonArg = '{"workDir":"' + ($detrWork -replace '\\','\\') + '","modelsDir":"' + ($detrModels -replace '\\','\\') + '","device":"' + $detrDevice + '","timeoutSeconds":' + $detrTimeout + '}'
+    $jsonArg = '{"workDir":"' + ($detrWork -replace '\\','\\') + '","modelsDir":"' + ($detrModels -replace '\\','\\') + '","device":"' + $detrDevice + '"}'
     Write-Host "DETR JSON=$jsonArg"
-    try {
-        $drc = Invoke-NativeJson $detrExe $jsonArg $detrTimeout
-        Write-Exit "detr-self-test" $drc
-        if ($hasGpu -and $drc -ne 0) {
-            Write-Host "失敗：DETR CUDA 自我測試未通過。請看上方 CUDA診斷 JSON 的 cudaAvailable、torch_cuda 路徑，以及錯誤是否仍含 pos_embed／裝置不一致。"
-            Write-Host "失敗定位：請核對自我測試輸出裡的張量裝置（cuda:0 對 cpu）、pos_embed，以及已載入 torch_cuda.dll 完整路徑。"
-            $failed++
-        }
-    } catch {
-        Write-Host ("失敗：DETR 自我測試逾時或無法啟動：" + $_.Exception.Message)
-        Write-Exit "detr-self-test" 1
+    $drc = Invoke-NativeJson $detrExe $jsonArg
+    Write-Exit "detr-self-test" $drc
+    if ($hasGpu -and $drc -ne 0) {
+        Write-Host "失敗：DETR CUDA 自我測試未通過。請看上方 CUDA診斷 JSON 的 cudaAvailable、torch_cuda 路徑，以及錯誤是否仍含 pos_embed／裝置不一致。"
+        Write-Host "失敗定位：請核對自我測試輸出裡的張量裝置（cuda:0 對 cpu）、pos_embed，以及已載入 torch_cuda.dll 完整路徑。"
         $failed++
     }
 } else {

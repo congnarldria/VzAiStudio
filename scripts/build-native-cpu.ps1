@@ -1,4 +1,4 @@
-﻿# 在無顯卡或無 NVIDIA 驅動的 Windows 環境建置／檢查 VzAiStudio.Native.dll。
+# 在無顯卡或無 NVIDIA 驅動的 Windows 環境建置／檢查 VzAiStudio.Native.dll。
 # 只產出單一原生 DLL，不啟用 CUDA 語言，不編譯 .cu。
 param(
     [string]$LibTorchDir = $env:VZ_LIBTORCH_DIR,
@@ -7,7 +7,6 @@ param(
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
-. (Join-Path $PSScriptRoot "native-build-helpers.ps1")
 if ([string]::IsNullOrWhiteSpace($BuildDir)) {
     $BuildDir = Join-Path $root "build\native-cpu"
 }
@@ -31,7 +30,13 @@ if ([string]::IsNullOrWhiteSpace($LibTorchDir)) {
     }
 }
 
+$cmakeArgs = @(
+    "-S", (Join-Path $root "src\VzAiStudio.Native"),
+    "-B", $BuildDir,
+    "-DVZ_WITH_LIBTORCH=ON"
+)
 if (-not [string]::IsNullOrWhiteSpace($LibTorchDir)) {
+    $cmakeArgs += "-DVZ_LIBTORCH_DIR=$LibTorchDir"
     $cudaLib = Join-Path $LibTorchDir "lib\torch_cuda.lib"
     if (Test-Path $cudaLib) {
         Write-Host "此 LibTorch 含 torch_cuda.lib。MSVC 會 delay-load torch_cuda.dll；這是延遲載入，不是錯誤。"
@@ -41,9 +46,16 @@ if (-not [string]::IsNullOrWhiteSpace($LibTorchDir)) {
     }
 } else {
     Write-Host "找不到 LibTorch。將建置誠實 stub（hasLibTorch=false），訓練／推理會失敗，不會假裝成功。"
+    $cmakeArgs = @(
+        "-S", (Join-Path $root "src\VzAiStudio.Native"),
+        "-B", $BuildDir,
+        "-DVZ_WITH_LIBTORCH=OFF"
+    )
 }
 
-$built = Invoke-NativeConfigureAndBuild -SourceDir (Join-Path $root "src\VzAiStudio.Native") -BuildDir $BuildDir -LibTorchDir $LibTorchDir
-if (-not (Test-Path -LiteralPath $built.Dll)) { throw "原生 DLL 建置失敗。" }
+cmake @cmakeArgs
+if ($LASTEXITCODE -ne 0) { throw "CMake 設定失敗。" }
+cmake --build $BuildDir --config Release
+if ($LASTEXITCODE -ne 0) { throw "原生 DLL 建置失敗。" }
 
 Write-Host "完成。請確認輸出只有 VzAiStudio.Native.dll，沒有第二顆原生 DLL。"

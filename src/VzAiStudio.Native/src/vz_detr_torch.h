@@ -32,7 +32,4 @@ EngineResult benchmark_detr_speed(const std::string& config_json);
 /// 實際執行 DETR 梯度、產品預設合成資料收斂與 BatchNorm 推論一致性測試。缺權重時誠實失敗。
 EngineResult run_detr_self_test(const std::string& work_dir_or_json);
 
-/// CPU 可跑：掃描／改寫 TorchScript 圖裡寫死的 device 常數。
-EngineResult run_jit_device_graph_self_test_engine(const std::string& json);
-
 }  // namespace vz

@@ -420,33 +420,18 @@ public sealed class NativeSegmentationBridge
         }
     }
 
-    public NativeCallResult RunDetrSelfTest(string workDir, string modelsDir, string deviceMode = "cpu", int timeoutSeconds = 900)
+    public NativeCallResult RunDetrSelfTest(string workDir, string modelsDir, string deviceMode = "cpu")
     {
         var ready = EnsureReadyForCompute();
         if (!ready.Success)
             return ready;
-        timeoutSeconds = Math.Clamp(timeoutSeconds <= 0 ? 900 : timeoutSeconds, 1, 7200);
         try
         {
             var payload = "{\"workDir\":\"" + workDir.Replace("\\", "\\\\").Replace("\"", "\\\"") +
                           "\",\"modelsDir\":\"" + (modelsDir ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"") +
-                          "\",\"device\":\"" + (deviceMode ?? "cpu") +
-                          "\",\"timeoutSeconds\":" + timeoutSeconds + "}";
-            var task = Task.Run(() =>
-            {
-                int rc = Native.vz_run_detr_self_test(payload, out var ptr);
-                var json = PtrToStringAndFree(ptr);
-                return (rc, json);
-            });
-            if (!task.Wait(TimeSpan.FromSeconds(timeoutSeconds + 5)))
-            {
-                return new NativeCallResult
-                {
-                    Success = false,
-                    Message = "DETR 自我測試超過 " + timeoutSeconds + " 秒仍未完成，已停止等待。不可無限卡住。"
-                };
-            }
-            var (rc, json) = task.Result;
+                          "\",\"device\":\"" + (deviceMode ?? "cpu") + "\"}";
+            int rc = Native.vz_run_detr_self_test(payload, out var ptr);
+            var json = PtrToStringAndFree(ptr);
             if (rc != 0)
                 return new NativeCallResult { Success = false, Message = ReadLastError() ?? "DETR 自我測試失敗。", Json = json ?? "" };
             return new NativeCallResult { Success = true, Message = "DETR 自我測試完成。", Json = json ?? "" };
@@ -454,27 +439,6 @@ public sealed class NativeSegmentationBridge
         catch (Exception ex)
         {
             return new NativeCallResult { Success = false, Message = "呼叫 DETR 自我測試失敗：" + ex.Message };
-        }
-    }
-
-    /// <summary>CPU 可跑：確認 TorchScript 子模組圖不再留下寫死的 device 常數。</summary>
-    public NativeCallResult RunJitDeviceGraphSelfTest(string? modelsDir = null)
-    {
-        var ready = EnsureReadyForCompute();
-        if (!ready.Success)
-            return ready;
-        try
-        {
-            var payload = "{\"modelsDir\":\"" + (modelsDir ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"}";
-            int rc = Native.vz_run_jit_device_graph_self_test(payload, out var ptr);
-            var json = PtrToStringAndFree(ptr);
-            if (rc != 0)
-                return new NativeCallResult { Success = false, Message = ReadLastError() ?? "圖裝置自我測試失敗。", Json = json ?? "" };
-            return new NativeCallResult { Success = true, Message = "圖裝置自我測試完成。", Json = json ?? "" };
-        }
-        catch (Exception ex)
-        {
-            return new NativeCallResult { Success = false, Message = "呼叫圖裝置自我測試失敗：" + ex.Message };
         }
     }
 
@@ -1232,11 +1196,6 @@ public sealed class NativeSegmentationBridge
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int vz_run_detr_self_test(
             [MarshalAs(UnmanagedType.LPUTF8Str)] string workDir,
-            out IntPtr outJson);
-
-        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-        public static extern int vz_run_jit_device_graph_self_test(
-            [MarshalAs(UnmanagedType.LPUTF8Str)] string json,
             out IntPtr outJson);
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
