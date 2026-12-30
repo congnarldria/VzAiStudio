@@ -642,7 +642,7 @@ public sealed class PreferencesDialog : Window
     {
         Title = "偏好設定";
         Width = 560;
-        Height = 460;
+        Height = 620;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = Phase14Ui.Bg;
         var pref = session.Preferences.LoadPreferences();
@@ -658,6 +658,18 @@ public sealed class PreferencesDialog : Window
         var log = new ComboBox { Margin = new Thickness(0, 0, 0, 6) };
         foreach (var level in new[] { "除錯", "資訊", "警告", "錯誤" }) log.Items.Add(level);
         log.SelectedItem = pref.LogLevel;
+        var memoryEnabled = new CheckBox
+        {
+            Content = "開專案與匯入後，把影像預先載入記憶體",
+            IsChecked = pref.ImageMemoryCacheEnabled,
+            Foreground = Phase14Ui.Text,
+            Margin = new Thickness(0, 0, 0, 6)
+        };
+        var memoryLimit = new TextBox
+        {
+            Text = pref.ImageMemoryCacheLimitMb <= 0 ? "0" : pref.ImageMemoryCacheLimitMb.ToString(),
+            Margin = new Thickness(0, 0, 0, 6)
+        };
         var panel = new StackPanel { Margin = new Thickness(16) };
         panel.Children.Add(Phase14Ui.Label("主題資訊"));
         panel.Children.Add(theme);
@@ -670,6 +682,9 @@ public sealed class PreferencesDialog : Window
         panel.Children.Add(project);
         panel.Children.Add(Phase14Ui.Label("日誌層級"));
         panel.Children.Add(log);
+        panel.Children.Add(memoryEnabled);
+        panel.Children.Add(Phase14Ui.Label("影像記憶體上限（MB，0＝自動，使用可用 RAM 的 50%）"));
+        panel.Children.Add(memoryLimit);
         panel.Children.Add(Phase14Ui.Btn("儲存", (_, _) =>
         {
             pref.ThemeName = theme.Text;
@@ -678,6 +693,8 @@ public sealed class PreferencesDialog : Window
             pref.DefaultWorkspaceFolder = workspace.Text;
             pref.DefaultProjectFolder = project.Text;
             pref.LogLevel = log.SelectedItem as string ?? "資訊";
+            pref.ImageMemoryCacheEnabled = memoryEnabled.IsChecked == true;
+            pref.ImageMemoryCacheLimitMb = int.TryParse(memoryLimit.Text, out int limitMb) ? Math.Max(0, limitMb) : 0;
             session.Preferences.SavePreferences(pref);
             var hw = session.Hardware.Load(session.WorkspaceRoot);
             hw.Train.DeviceMode = pref.DefaultDeviceMode;
@@ -686,7 +703,7 @@ public sealed class PreferencesDialog : Window
             Phase14Ui.Info(this, "偏好設定", "已儲存偏好設定。");
             Close();
         }));
-        Content = panel;
+        Content = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     }
 }
 

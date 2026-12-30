@@ -18,7 +18,8 @@ public sealed partial class SegmentationViewModel
     private readonly AnnotationSaveQueue _saveQueue = new();
     private readonly object _documentGate = new();
     private readonly Dictionary<string, MaskCanvas> _pendingCanvases = new(StringComparer.OrdinalIgnoreCase);
-    private readonly FullImageCache _fullImageCache = new();
+    private readonly FullImageCache _fullImageCache;
+    private PixelLease? _displayLease;
     private readonly LatestWinsGate _imageLoadGate = new();
     private readonly LatestWinsGate _prefetchGate = new();
     private ThumbnailService _thumbnailService = new();
@@ -77,9 +78,14 @@ public sealed partial class SegmentationViewModel
         if (!IsThumbnailImageList)
             return;
 
-        try { _visibleThumbCts?.Cancel(); } catch { }
-        _visibleThumbCts?.Dispose();
-        _visibleThumbCts = new CancellationTokenSource();
+        bool keepAll = _session.Preferences.LoadPreferences().ImageMemoryCacheEnabled;
+        // 全部縮圖常駐時，捲動不可取消尚未完成的縮圖載入。
+        if (!keepAll || _visibleThumbCts is null)
+        {
+            try { _visibleThumbCts?.Cancel(); } catch { }
+            _visibleThumbCts?.Dispose();
+            _visibleThumbCts = new CancellationTokenSource();
+        }
         var token = _visibleThumbCts.Token;
         if (Images.Count == 0)
             return;
@@ -92,11 +98,11 @@ public sealed partial class SegmentationViewModel
             end = Math.Min(Images.Count - 1, 11);
         }
 
-        var keep = new HashSet<SegmentationImageItem>();
-        for (int i = start; i <= end && i < Images.Count; i++)
+        int loadStart = keepAll ? 0 : start;
+        int loadEnd = keepAll ? Images.Count - 1 : end;
+        for (int i = loadStart; i <= loadEnd && i < Images.Count; i++)
         {
             var item = Images[i];
-            keep.Add(item);
             if (item.Thumbnail is null && !string.IsNullOrWhiteSpace(item.FilePath) && File.Exists(item.FilePath))
                 _ = LoadThumbnailAsync(item, token);
         }
@@ -128,9 +134,9 @@ public sealed partial class SegmentationViewModel
         CurrentImagePath = path;
         CurrentImageFileName = string.IsNullOrWhiteSpace(record.FileName) ? Path.GetFileName(path) : record.FileName;
 
-        if (_fullImageCache.TryGet(path, out var cached))
+        if (_fullImageCache.TryAcquire(path, out var cachedLease))
         {
-            ApplyLoadedImage(item, cached, generation);
+            ShowDisplayLease(item, cachedLease, generation);
             _ = PrefetchNeighborImagesAsync(token);
             return;
         }
@@ -151,17 +157,23 @@ public sealed partial class SegmentationViewModel
     {
         try
         {
-            var bmp = await Task.Run(() =>
+            var loaded = await Task.Run(() =>
             {
                 token.ThrowIfCancellationRequested();
-                return _loader.LoadFullImage(path);
+                return _loader.LoadForCache(path);
             }, token).ConfigureAwait(false);
 
             if (!_imageLoadGate.IsCurrent(generation) || token.IsCancellationRequested)
+            {
+                loaded.ReleaseCreationRef();
+                return;
+            }
+
+            _fullImageCache.Adopt(path, loaded);
+            if (!_fullImageCache.TryAcquire(path, out var lease))
                 return;
 
-            _fullImageCache.Set(path, bmp);
-            void Apply() => ApplyLoadedImage(item, bmp, generation);
+            void Apply() => ShowDisplayLease(item, lease, generation);
             // 一律回到開始載入時的 UI 執行緒，避免背景執行緒直接改畫面繫結。
             if (dispatcher.CheckAccess())
                 Apply();
@@ -189,6 +201,29 @@ public sealed partial class SegmentationViewModel
             else
                 dispatcher.Invoke(Fail);
         }
+    }
+
+    /// <summary>工作區關閉時釋放目前畫面的影像租約。快取若已清空，區段會在這裡歸還。</summary>
+    public void ReleaseDisplayLease()
+    {
+        CurrentBitmap = null;
+        var lease = _displayLease;
+        _displayLease = null;
+        lease?.Dispose();
+    }
+
+    private void ShowDisplayLease(SegmentationImageItem item, PixelLease lease, int generation)
+    {
+        if (!_imageLoadGate.IsCurrent(generation) || !ReferenceEquals(item, SelectedImage))
+        {
+            lease.Dispose();
+            return;
+        }
+
+        var previous = _displayLease;
+        _displayLease = lease;
+        ApplyLoadedImage(item, lease.Bitmap, generation);
+        previous?.Dispose();
     }
 
     private void ApplyLoadedImage(SegmentationImageItem item, BitmapSource bitmap, int generation)
@@ -222,17 +257,19 @@ public sealed partial class SegmentationViewModel
             if (ct.IsCancellationRequested || !_prefetchGate.IsCurrent(generation))
                 return;
             var item = Images[n];
-            if (string.IsNullOrWhiteSpace(item.FilePath) || _fullImageCache.TryGet(item.FilePath, out _))
+            if (string.IsNullOrWhiteSpace(item.FilePath) || _fullImageCache.Contains(item.FilePath))
                 continue;
             try
             {
-                var bmp = await Task.Run(() =>
+                var loaded = await Task.Run(() =>
                 {
                     ct.ThrowIfCancellationRequested();
-                    return _loader.LoadFullImage(item.FilePath);
+                    return _loader.LoadForCache(item.FilePath);
                 }, ct).ConfigureAwait(false);
                 if (!ct.IsCancellationRequested)
-                    _fullImageCache.Set(item.FilePath, bmp);
+                    _fullImageCache.Adopt(item.FilePath, loaded);
+                else
+                    loaded.ReleaseCreationRef();
             }
             catch (OperationCanceledException)
             {

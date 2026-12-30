@@ -53,7 +53,7 @@
             <!-- 3. 主工作區（中間畫布 + 右側圖庫與功能區） -->
             <RowDefinition Height="*" />
             <!-- 4. 底部狀態列 -->
-            <RowDefinition Height="26" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
         <!-- ==================== 1. 選單列（對齊 MenuBar.md.txt 九大主選單） ==================== -->
@@ -913,8 +913,64 @@
                 Background="{StaticResource BgPanelBrush}"
                 BorderBrush="{StaticResource BorderSubtleBrush}"
                 BorderThickness="0,1,0,0"
-                Padding="10,0">
+                Padding="10,2"
+                MinHeight="26"
+                SizeChanged="OnStatusBarSizeChanged">
             <DockPanel VerticalAlignment="Center">
+                <!-- 長時間作業：開專案或匯入後把影像載入記憶體。空間不足時文字換行，停止鈕仍留在右側。 -->
+                <DockPanel DockPanel.Dock="Top"
+                           Margin="0,0,0,2"
+                           Visibility="{Binding IsImageMemoryLoadVisible, Converter={StaticResource BoolToVis}}">
+                    <Button DockPanel.Dock="Right"
+                            Content="停止"
+                            Margin="8,0,0,0"
+                            Padding="8,0"
+                            Height="22"
+                            Style="{StaticResource SubtleButtonStyle}"
+                            Command="{Binding StopImageMemoryLoadCommand}"
+                            ToolTip="停止把影像載入記憶體。已載入的圖會留在記憶體，其餘換圖時再從硬碟讀取。" />
+                    <ProgressBar DockPanel.Dock="Right"
+                                 Width="120"
+                                 Height="8"
+                                 Margin="8,0,0,0"
+                                 Minimum="0"
+                                 Maximum="100"
+                                 VerticalAlignment="Center"
+                                 Value="{Binding ImageMemoryLoadPercent}" />
+                    <TextBlock Text="{Binding ImageMemoryLoadText}"
+                               FontSize="11.5"
+                               Foreground="{StaticResource TextSecondaryBrush}"
+                               TextWrapping="Wrap"
+                               VerticalAlignment="Center" />
+                </DockPanel>
+                <!-- 混合格式警告是獨立小區塊，不佔用狀態文字，也不依賴硬體使用狀態頁籤。 -->
+                <Border x:Name="MixedFormatWarningBadge"
+                        DockPanel.Dock="Right"
+                        Margin="8,0,0,0"
+                        Padding="6,1"
+                        CornerRadius="3"
+                        Background="#33F2C04C"
+                        BorderBrush="#FFF2C04C"
+                        BorderThickness="1"
+                        VerticalAlignment="Center"
+                        Visibility="{Binding IsMixedFormatWarningVisible, Converter={StaticResource BoolToVis}}"
+                        ToolTip="{Binding MixedFormatWarningTooltip}"
+                        ToolTipService.InitialShowDelay="150"
+                        ToolTipService.ShowDuration="20000">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="{Binding MixedFormatWarningText}"
+                                   FontSize="11.5"
+                                   Foreground="#FFF2C04C"
+                                   VerticalAlignment="Center"
+                                   Visibility="{Binding IsMixedFormatWarningTextVisible, Converter={StaticResource BoolToVis}}" />
+                        <TextBlock Text="⚠"
+                                   FontSize="12"
+                                   Foreground="#FFF2C04C"
+                                   VerticalAlignment="Center"
+                                   Visibility="{Binding IsMixedFormatWarningCompact, Converter={StaticResource BoolToVis}}" />
+                    </StackPanel>
+                </Border>
+
                 <!-- 右側：座標、像素值、縮放與圖庫數 -->
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal"

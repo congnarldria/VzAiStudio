@@ -22,6 +22,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="VzAiStudio.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <None Include="..\..\docs\SECONDARY_DEVELOPMENT.md" Link="docs\SECONDARY_DEVELOPMENT.md" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

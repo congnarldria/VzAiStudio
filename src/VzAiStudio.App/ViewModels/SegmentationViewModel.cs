@@ -101,10 +101,11 @@ public sealed partial class SegmentationViewModel : ViewModelBase
     private byte[]? _currentPredictionMask;
     private IReadOnlyList<PredictedRegion> _currentPredictionRegions = Array.Empty<PredictedRegion>();
 
-    public SegmentationViewModel(StudioSession session, string nodeId)
+    public SegmentationViewModel(StudioSession session, string nodeId, VzAiStudio.App.Services.FullImageCache? sharedImages = null)
     {
         _session = session;
         _nodeId = nodeId;
+        _fullImageCache = sharedImages ?? new VzAiStudio.App.Services.FullImageCache();
         var project = session.ActiveProject ?? throw new InvalidOperationException("請先開啟專案。");
         _document = session.Segmentations.LoadOrCreate(project, nodeId);
         _editor = new SegmentationEditorState(_document, new MaskCanvas(1, 1));

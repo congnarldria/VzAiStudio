@@ -30,12 +30,12 @@ public partial class SegmentationWorkspaceView : UserControl
     public SegmentationViewModel ViewModel => _vm;
     public SegmentationTrainingViewModel TrainingViewModel => EnsureTrainingViewModel();
 
-    public SegmentationWorkspaceView(StudioSession session, string nodeId)
+    public SegmentationWorkspaceView(StudioSession session, string nodeId, VzAiStudio.App.Services.FullImageCache? sharedImages = null)
     {
         InitializeComponent();
         _session = session;
         _nodeId = nodeId;
-        _vm = new SegmentationViewModel(session, nodeId);
+        _vm = new SegmentationViewModel(session, nodeId, sharedImages);
         // 延遲建立訓練／推理 ViewModel：切到「訓練參數」或「推理參數」分頁時才載入，避免單擊分割節點時卡住。
         DataContext = _vm;
         _vm.RequestRefresh += RefreshCanvas;
@@ -138,6 +138,9 @@ public partial class SegmentationWorkspaceView : UserControl
 
     /// <summary>離開工作區前，把目前畫布的標注寫回（與切換圖像時的自動保存行為一致）。</summary>
     public void FlushPendingAnnotation() => _vm.FlushPendingAnnotation();
+
+    /// <summary>離開工作區時釋放目前畫面持有的影像租約。</summary>
+    public void ReleaseDisplayLease() => _vm.ReleaseDisplayLease();
 
     /// <summary>畫布正在畫筆劃或平移時，上下鍵不應切換影像。</summary>
     public bool IsCanvasStrokeInProgress => Canvas.IsStrokeInProgress;

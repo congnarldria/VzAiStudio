@@ -31,6 +31,15 @@ public sealed class StudioPreferencesDocument
     /// <summary>分割標注工作區影像清單模式：「縮圖」或「詳細」。預設縮圖，選擇會記住。</summary>
     public string SegmentationImageListMode { get; set; } = Gallery.GalleryViewSettings.ThumbnailMode;
 
+    /// <summary>是否在開專案與匯入後，把影像預先解碼進記憶體。關閉後改回換圖時預讀。</summary>
+    public bool ImageMemoryCacheEnabled { get; set; } = true;
+
+    /// <summary>
+    /// 影像記憶體快取上限（MB）。0 表示自動，使用可用實體記憶體的 50%。
+    /// 實際載入時仍不會超過可用 RAM 的 50%。
+    /// </summary>
+    public int ImageMemoryCacheLimitMb { get; set; }
+
     public void Clamp()
     {
         if (string.IsNullOrWhiteSpace(ThemeName))
@@ -43,6 +52,8 @@ public sealed class StudioPreferencesDocument
         GalleryViewMode = Gallery.GalleryViewSettings.NormalizeMode(GalleryViewMode);
         GalleryThumbnailDecodeWidth = Gallery.GalleryViewSettings.NormalizeDecodeWidth(GalleryThumbnailDecodeWidth);
         SegmentationImageListMode = Gallery.GalleryViewSettings.NormalizeSegmentationListMode(SegmentationImageListMode);
+        if (ImageMemoryCacheLimitMb < 0)
+            ImageMemoryCacheLimitMb = 0;
     }
 }
 

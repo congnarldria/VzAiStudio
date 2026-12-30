@@ -26,6 +26,7 @@ public partial class MainWindow : Window
         _vm = new MainViewModel();
         DataContext = _vm;
 
+        SizeChanged += (_, _) => UpdateMixedFormatWarningCompact();
         ImageCanvas.ZoomChanged += z => _vm.Zoom = z;
         ImageCanvas.CursorPixelChanged += (x, y, val) => _vm.UpdateCursorPixel(x, y, val);
         ImageCanvas.FilesDropped += files => _vm.AddImages(files, selectFirstNew: true);
@@ -1566,7 +1567,7 @@ public partial class MainWindow : Window
 
         CloseEmbeddedWorkspace();
 
-        var view = new SegmentationWorkspaceView(_vm.Session, nodeId);
+        var view = new SegmentationWorkspaceView(_vm.Session, nodeId, _vm.SharedFullImages);
         view.RequestClose += CloseEmbeddedWorkspace;
         _embeddedSegmentation = view;
         _embeddedNodeId = nodeId;
@@ -1607,6 +1608,15 @@ public partial class MainWindow : Window
         view.Focus();
     }
 
+    private void OnStatusBarSizeChanged(object sender, SizeChangedEventArgs e) => UpdateMixedFormatWarningCompact();
+
+    /// <summary>狀態列不夠寬時，混合格式警告只留 ⚠，完整內容仍在 tooltip。</summary>
+    private void UpdateMixedFormatWarningCompact()
+    {
+        // 1600×900 在 125% 縮放附近的邏輯寬度會低於這個門檻，此時收成圖示，避免蓋到狀態文字。
+        _vm.IsMixedFormatWarningCompact = ActualWidth > 0 && ActualWidth < 1500;
+    }
+
     /// <summary>離開目前內嵌工作區：先安全寫回分割標注或綜合判定規則，再釋放工作區並顯示主畫布。</summary>
     private void CloseEmbeddedWorkspace()
     {
@@ -1616,6 +1626,7 @@ public partial class MainWindow : Window
             try
             {
                 seg.FlushPendingAnnotation();
+                seg.ReleaseDisplayLease();
             }
             catch (Exception ex)
             {
