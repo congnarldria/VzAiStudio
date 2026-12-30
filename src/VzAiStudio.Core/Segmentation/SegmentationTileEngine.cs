@@ -399,6 +399,7 @@ public static class SegmentationTileEngine
     }
 
     /// <summary>讀取專案切片設定；沒有設定檔時回傳 null。</summary>
+#if !VZ_SHARED_RUNTIME // 以下只在工作站使用，產線 SDK 不編入
     public static SegmentationTileSettings? TryLoadProjectSettings(string nodeDir)
     {
         var path = Path.Combine(nodeDir, ProjectSettingsFileName);
@@ -418,4 +419,5 @@ public static class SegmentationTileEngine
         Directory.CreateDirectory(nodeDir);
         JsonFileStore.Write(Path.Combine(nodeDir, ProjectSettingsFileName), copy);
     }
+#endif
 }

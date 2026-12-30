@@ -12,15 +12,19 @@ VzAiStudio 本身以 AGPL-3.0 授權。下列第三方元件**沒有**以原始�
 | ZXing.Net 0.16.10 | Apache-2.0 | 相容（單向相容於 GPLv3／AGPLv3） | NuGet 讀碼函式庫 |
 | Newtonsoft.Json 13.0.3 | MIT | 相容 | NuGet，供 `VzAiStudio.Runtime` 使用 |
 | Microsoft.CodeAnalysis.CSharp 4.14.0（Roslyn） | MIT | 相容 | NuGet，綜合判定／工具 C# 腳本 |
+| Microsoft.ML.OnnxRuntime.Gpu 1.32.0（CUDA 12.8 組建；含 Managed 與 System.Numerics.Tensors 9.0.0） | MIT | 相容 | NuGet，SAM 智能標注的 ONNX 推論 |
+| Anomalib（僅參考演算法） | Apache-2.0 | 相容 | PatchCore 的 C++ 自行實作 |
+| torchvision（ResNet 結構；權重不在倉庫） | BSD-3-Clause | 相容 | PatchCore 骨幹 |
+| Ultralytics YOLO11 程式碼與官方權重（不在倉庫） | AGPL-3.0 | 相容（本倉庫亦為 AGPL-3.0） | 使用者自行下載後以一次性腳本轉成 TorchScript；產品執行時不呼叫 Python／ultralytics |
+| RT-DETR（lyuwenyu/RT-DETR） | Apache-2.0 | 相容 | 檢測可選架構；原始碼與權重不進倉庫 |
+| D-FINE（Peterande/D-FINE） | Apache-2.0 | 相容 | 檢測可選架構；原始碼與權重不進倉庫 |
 | .NET 10 / WPF / Windows Desktop | MIT | 相容 | 執行與建置框架，未 vendored |
 | xunit 2.9.3 | Apache-2.0 | 相容 | 僅測試 |
 | xunit.runner.visualstudio 3.1.4 | Apache-2.0 | 相容 | 僅測試 |
 | Microsoft.NET.Test.Sdk 17.14.1 | MIT | 相容 | 僅測試 |
 | NVIDIA CUDA 執行期（若使用 CUDA 版 LibTorch） | NVIDIA CUDA Toolkit EULA（專有） | **不是**開源授權；本倉庫未散布 CUDA 二進位 | 使用者自行安裝驅動／LibTorch CUDA 套件時適用 |
-| NVIDIA cuDNN（若 LibTorch CUDA 建置需要） | NVIDIA cuDNN SLA（專有） | **不是**開源授權；本倉庫未散布 cuDNN | 再散布時須遵守二進位與條款下傳要求 |
-| NVIDIA TensorRT（若使用） | NVIDIA TensorRT 授權（專有） | **不是**開源授權；本倉庫未散布 TensorRT | 僅在實際使用並再散布時適用 |
 
-未發現 CC BY-NC、僅限非商業、或禁止再散布的資料集與權重。未發現其他商用視覺軟體的 exe、dll、模型或說明書圖片。
+未發現 CC BY-NC、僅限非商業、或禁止再散布的資料集與權重。未發現阿丘 AIDI 的 exe、dll、模型或說明書圖片。
 
 ---
 
@@ -30,8 +34,7 @@ VzAiStudio 本身以 AGPL-3.0 授權。下列第三方元件**沒有**以原始�
 - 倉庫狀態：`.gitignore` 已排除 `libtorch/`、`third_party/`、`*.dll`、`*.lib`。歷史中從未提交 LibTorch 檔案。
 - 授權：PyTorch / LibTorch 以 BSD-3-Clause 風格授權釋出。完整條文見 <https://github.com/pytorch/pytorch/blob/main/LICENSE>。
 - BSD-3-Clause 與 AGPL-3.0 相容。若日後把 LibTorch DLL 與本程式一起散布，須保留 PyTorch 的著作權與授權聲明，並遵守其 NOTICE（若該套件附帶）。
-- CUDA 版 LibTorch 會再依賴 NVIDIA 函式庫。NVIDIA CUDA Toolkit 受專有 EULA 拘束。本倉庫目前不包含那些檔案。CPU-only 部署可不使用 CUDA。
-- 若要把 VzAiStudio 與 CUDA 版 LibTorch 或 NVIDIA 執行期一起散布，另見 [`AGPL-LINKING-EXCEPTION.md`](AGPL-LINKING-EXCEPTION.md) 與下方「NVIDIA」一節。AGPL 額外許可不能取代 NVIDIA 自己的再散布條件。
+- CUDA 版 LibTorch 會再依賴 NVIDIA 函式庫。NVIDIA CUDA Toolkit 受專有 EULA 拘束，與「把 CUDA DLL 放進本開源倉庫」不是同一件事。本倉庫目前不包含那些檔案。CPU-only 部署可不使用 CUDA。
 
 PyTorch 授權摘要（BSD-3-Clause）：
 
@@ -111,30 +114,135 @@ MIT 授權允許與 AGPL-3.0 程式一併使用與散布，須保留著作權與
 
 提交說明記載為原創歡迎主視覺與吉祥物圖示。內容為插畫風格機械手臂與零件圖示，不是現場相機拍攝的客戶零件照片。這兩份檔案隨本專案以 AGPL-3.0 提供。
 
-## 8. NVIDIA CUDA、cuDNN 與 TensorRT
-
-本倉庫**沒有**放入 NVIDIA 驅動、CUDA Toolkit、cuDNN 或 TensorRT 的任何檔案。下列條件只在有人把這些元件與 VzAiStudio 一起散布時適用。實際權利義務以 NVIDIA 當時有效的授權全文為準：
-
-- CUDA Toolkit EULA：<https://docs.nvidia.com/cuda/eula/index.html>
-- cuDNN SLA：<https://docs.nvidia.com/deeplearning/cudnn/latest/reference/eula.html>
-- TensorRT：以該版本隨附的 NVIDIA 授權為準
-
-再散布時至少須遵守：
-
-1. **只能以二進位／目的碼形式散布** CUDA Toolkit EULA Attachment A 所列的可再散布執行期元件，以及 cuDNN 的 runtime 檔（例如 `.dll`／`.so`）。不可把這些 SDK 當原始碼再散布，也不可移除著作權或其他專有聲明。
-2. **必須保留 NVIDIA 著作權聲明**與隨附的專有權利聲明。
-3. **僅限用於配備 NVIDIA GPU 的系統。** CUDA 與 cuDNN 的授權範圍是開發並使用於具有 NVIDIA GPU 的系統。
-4. 應用程式本身須具備超出這些 SDK 元件的實質附加功能；可再散布部分應只由該應用程式存取。
-5. **cuDNN 條款必須下傳給客戶。** 若散布含有 cuDNN runtime 的應用程式，須與客戶訂立可執行的約定，把 cuDNN 授權中關於授權授予、限制、保密與保護 NVIDIA 智慧財產權等條款，以不低於原授權的限制程度傳遞下去。客戶若再散布，也只能以二進位形式、並在同等限制下為之。
-6. 散布條件須與 NVIDIA 授權一致。若知悉或懷疑有不合規的散布或使用，應依 NVIDIA 授權要求處理。
-
-VzAiStudio 著作權人依 AGPLv3 第 7 條提供的連結例外，只處理 AGPL 對應原始碼是否必須包含這些函式庫原始碼的問題，**不會**放寬上述 NVIDIA 條件。詳見 [`AGPL-LINKING-EXCEPTION.md`](AGPL-LINKING-EXCEPTION.md)。
-
-## 9. 明確未納入的項目
+## 8. 明確未納入的項目
 
 - 未 vendored OpenCV、nlohmann/json、stb、CUDA 原始碼或任何 `.cu`。原生 JSON 為自寫的 `vz_json`。
-- 未包含預先訓練的 ImageNet／偵測骨幹權重。訓練從本程式自己的網路結構開始，或由使用者指定本機 `.pt`／`.vzmodel`。
+- 倉庫內未包含預先訓練的 ImageNet／偵測骨幹權重。一般訓練從本程式自己的網路結構開始，或由使用者指定本機 `.pt`／`.vzmodel`；PatchCore 讀取使用者另外放在本機的 torchvision 預訓練骨幹（見第 10 節）。
 - 未包含 MVTec Anomaly Detection（CC BY-NC-SA 4.0，非商業）或其他公開瑕疵資料集。
-- 讀取 Labelme、LabelImg、舊版外部標注格式僅為格式互通的自行實作，未複製那些工具的原始碼。
+- 讀取 Labelme、LabelImg、舊版 aqlabel 僅為格式互通的自行實作，未複製那些工具的原始碼。
 
-若之後新增 NuGet 套件、改為內嵌第三方原始碼，或開始散布 LibTorch／CUDA／cuDNN／TensorRT 二進位，請更新本檔。
+## 9. Anomalib
+
+- 來源：https://github.com/open-edge-platform/anomalib
+- 著作權：Copyright (C) 2022-2026 Intel Corporation
+- 授權：Apache License 2.0，全文見 https://www.apache.org/licenses/LICENSE-2.0
+- 使用方式：`src/VzAiStudio.Native/src/vz_patchcore_torch.cpp` 參考其 PatchCore 流程（layer2／layer3 特徵、3×3 平均池化、串接、greedy k-center coreset、最近鄰距離、熱圖平滑），以 C++ 自行撰寫，沒有複製原始碼。降維、留一校準與分數映射為本專案自行設計。
+- 原始論文：Roth et al., "Towards Total Recall in Industrial Anomaly Detection", CVPR 2022。
+- EfficientAD：`src/VzAiStudio.Native/src/vz_efficientad_torch.cpp` 參考其 EfficientAd 流程（PDN teacher／student、autoencoder、分位數正規化），以 C++ 自行撰寫，沒有複製原始碼。論文：Batzner et al., arXiv 2303.14535。
+- 預訓練權重不放在儲存庫內，來源與 SHA256 見 `docs/PATCHCORE.md` 與 `docs/EFFICIENTAD.md`。
+
+## 9.1 EfficientAD teacher 權重（不在本倉庫）
+
+| 項目 | 來源 URL | 授權 | SHA256 |
+|---|---|---|---|
+| efficientad_pretrained_weights.zip | https://github.com/open-edge-platform/anomalib/releases/download/efficientad_pretrained_weights/efficientad_pretrained_weights.zip | Apache-2.0（Anomalib GitHub Release） | c09aeaa2b33f244b3261a5efdaeae8f8284a949470a4c5a526c61275fe62684a |
+| pretrained_teacher_small.pth | 上述 zip | Apache-2.0 | a16ded54719674435576aee641152616a640dfc6dc2b83115dab6e226610ae7d |
+| pretrained_teacher_medium.pth | 上述 zip | Apache-2.0 | f7356663c8e00ada12ae01fb8c8aad0a1de2f800f8eadf252a46d29bbdfdf718 |
+| 權重原始實作 | https://github.com/nelson1425/EfficientAD | Apache-2.0 | （儲存庫授權，不是另一份權重檔） |
+
+使用者須自行下載，並用 `tools/convert_efficientad_teacher.py` 轉成 `.vzead`。ImageNet-1K 蒸餾資料另有條款，與 PatchCore 使用的 torchvision ImageNet 權重相同，出貨前建議由負責授權的人員確認。
+
+## 10. torchvision
+
+- 來源：https://github.com/pytorch/vision
+- 授權：BSD 3-Clause
+- 使用方式：C++ 骨幹網路的層結構對應 torchvision ResNet18 與 WideResNet50_2。預訓練權重 `resnet18-f37072fd.pth`、`wide_resnet50_2-95faca4d.pth` 經轉檔（去除 layer4 與 fc、折疊 BatchNorm）後使用，並會內嵌在訓練完成的模型與 .vzmodel 中。
+- 注意：torchvision README 說明預訓練模型可能帶有源自訓練資料集的授權或條款，需由使用者自行判斷。這兩個權重以 ImageNet-1K 訓練，出貨前建議由負責授權的人員確認。
+
+```
+BSD 3-Clause License
+
+Copyright (c) Soumith Chintala 2016, 
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this
+  list of conditions and the following disclaimer.
+
+* Redistributions in binary form must reproduce the above copyright notice,
+  this list of conditions and the following disclaimer in the documentation
+  and/or other materials provided with the distribution.
+
+* Neither the name of the copyright holder nor the names of its
+  contributors may be used to endorse or promote products derived from
+  this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+## 11. ONNX Runtime
+
+- 套件：`Microsoft.ML.OnnxRuntime.Gpu` 1.32.0（相依 `Microsoft.ML.OnnxRuntime.Managed`、`Microsoft.ML.OnnxRuntime.Gpu.Windows`、`Microsoft.ML.OnnxRuntime.Gpu.Linux` 與 `System.Numerics.Tensors` 9.0.0）
+- 來源：受控組件來自 nuget.org；CUDA 12 原生套件來自 Microsoft 官方 feed <https://aiinfra.pkgs.visualstudio.com/PublicPackages/_packaging/onnxruntime-cuda-12/nuget/v3/index.json>。nuget.org 同版本 GPU 套件是 CUDA 13 組建，本倉庫不使用。
+- 用途：`VzAiStudio.Sam` 以 ONNX Runtime 執行 SAM encoder／decoder，供分割標注產生遮罩草稿。有相容 GPU 時 encoder 可走 CUDA 執行提供者，否則走 CPU。
+- 授權：MIT
+- 專案：<https://github.com/microsoft/onnxruntime>
+- Copyright (c) Microsoft Corporation。散布二進位時須附上套件內的 `LICENSE` 與 `ThirdPartyNotices.txt`。
+- 套件本身不含 CUDA／cuDNN 執行期。那些 DLL 由使用者本機的 NVIDIA 驅動、CUDA Toolkit、cuDNN，或版本相容的 LibTorch 提供。本倉庫不散布 NVIDIA 二進位。
+
+## 11.1 NVIDIA CUDA 與 cuDNN（僅在使用者啟用 SAM CUDA 時）
+
+- CUDA Toolkit 執行期：NVIDIA CUDA Toolkit EULA，可再散布檔案見 Attachment A，例如 Windows 的 `cudart64_12.dll`、`cublas64_12.dll`、`cublasLt64_12.dll`、`cufft64_11.dll`、`nvrtc64_120_0.dll`。<https://docs.nvidia.com/cuda/eula/index.html>
+- cuDNN 9：NVIDIA cuDNN Software License Agreement，可再散布執行期 `.dll`／`.so`。<https://docs.nvidia.com/deeplearning/cudnn/latest/reference/eula.html>
+- `nvcuda.dll` 屬於使用者安裝的 NVIDIA 顯示驅動，不是本程式的一部分。
+- 上述 NVIDIA 元件是專有授權，不是開源授權。本倉庫目前仍不把 CUDA／cuDNN DLL 放入 git。若日後把相容的 CUDA 12.8+ 與 cuDNN 9 執行期與產品一起散布，須遵守 NVIDIA 再散布條款，且應用程式本身須有實質功能。
+
+## 12. SAM／MobileSAM 權重（不在本倉庫）
+
+本倉庫**不含**任何 `.onnx`／`.pt` 權重。使用者若要使用 SAM 智能標注，須自行下載授權允許商用的權重。建議來源：
+
+| 項目 | 來源 URL | 授權 |
+|---|---|---|
+| MobileSAM 原始碼與 `mobile_sam.pt` | https://github.com/ChaoningZhang/MobileSAM | Apache-2.0 |
+| MobileSAM ONNX encoder／decoder（建議） | https://huggingface.co/enzim/MobileSAM-ONNX | Apache-2.0（衍生自 MobileSAM） |
+| Segment Anything（SAM） | https://github.com/facebookresearch/segment-anything | Apache-2.0 |
+| EfficientSAM | https://github.com/yformer/EfficientSAM | Apache-2.0 |
+
+放置位置、SHA256 與 `sam.json` 格式見 `docs/SAM_ANNOTATION.md`。含 CC BY-NC 或其他非商業條款的權重不會被載入。
+
+## 13. 外部標註工具（不下載、不內嵌、不散布）
+
+下列程式為 GPL-3.0，**沒有**放入本倉庫，也不是 VzAiStudio 的執行期相依。使用者若要使用，須自行安裝，並只透過交換資料夾的影像與 JSON 往返。本程式不複製其原始碼或二進位。
+
+| 工具 | 來源 URL | 授權 |
+|---|---|---|
+| X-AnyLabeling | https://github.com/CVHub520/X-AnyLabeling | GPL-3.0 |
+| ISAT（ISAT_with_segment_anything） | https://github.com/yatengLG/ISAT_with_segment_anything | GPL-3.0 |
+
+操作與格式說明見 `docs/EXTERNAL_LABELING.md`。
+
+## 14. Ultralytics YOLO11（權重不在本倉庫）
+
+- 用途：檢測節點可選 YOLO11n／YOLO11s；分割節點可選 YOLO11n-seg／YOLO11s-seg。推論與微調在 `VzAiStudio.Native` 以 LibTorch C++ 執行。
+- 倉庫狀態：**不含** `yolo11*.pt`、TorchScript 或 ultralytics 原始碼。
+- 授權：Ultralytics 程式碼與官方權重為 **AGPL-3.0**。本倉庫也是 AGPL-3.0。使用者下載、轉換與再散布時須遵守 AGPL-3.0。
+- 程式：<https://github.com/ultralytics/ultralytics>
+- 權重：<https://github.com/ultralytics/assets/releases/tag/v8.3.0>
+- 放置位置、SHA256 與轉檔指令見 [`docs/YOLO11.md`](docs/YOLO11.md)。
+- 轉檔腳本 `tools/convert_yolo_torchscript.py` 可在開發機安裝 ultralytics；產品執行期不得依賴 Python 或 ultralytics。
+
+## 15. RT-DETR 與 D-FINE 權重（不在本倉庫）
+
+檢測節點可選 RT-DETR-R18 與 D-FINE-N。本倉庫**不含**這些 `.pth`／TorchScript 權重，也不內嵌官方訓練原始碼。使用者須自行下載官方 Apache-2.0 COCO 權重，再用 `tools/convert_detr_torchscript.py` 轉成保留 80 類的推論用與訓練用 TorchScript。類別數與灰階由 LibTorch 載入時處理。產品執行時只以 LibTorch 載入轉換結果。
+
+| 項目 | 來源 URL | 授權 | SHA256 |
+|---|---|---|---|
+| RT-DETR 原始碼 | https://github.com/lyuwenyu/RT-DETR | Apache-2.0 | （原始碼不進倉庫） |
+| RT-DETR-R18 COCO 權重 | https://github.com/lyuwenyu/storage/releases/download/v0.1/rtdetr_r18vd_dec3_6x_coco_from_paddle.pth | Apache-2.0 | `3ba8b5c909c9a1c4f21e96d0a7251ab1a485093955ca327d0061fef8d33c66f0` |
+| D-FINE 原始碼 | https://github.com/Peterande/D-FINE | Apache-2.0 | （原始碼不進倉庫） |
+| D-FINE-N COCO 權重 | https://github.com/Peterande/storage/releases/download/dfinev1.0/dfine_n_coco.pth | Apache-2.0 | `41973938d2784d38a9836990d805b8392855ebf611aba55f0f7add90e110744c` |
+
+Objects365 預訓練權重不列入允許清單。放置位置見 `docs/DETR_DETECTION.md`。
+
+若之後新增 NuGet 套件、改為內嵌第三方原始碼，或開始散布 LibTorch／CUDA／cuDNN 二進位，請更新本檔。

@@ -256,6 +256,13 @@ public partial class MainWindow
                 new NoticeDialog("建立合成示範專案", error, isError: true) { Owner = this }.ShowDialog();
                 return;
             }
+            // TryOpenProject 在使用者取消切換、或長操作尚未結束時也會回傳 null，此時專案並未開啟。
+            if (_vm.Session.ActiveProject is null ||
+                !string.Equals(_vm.Session.ActiveProject.RootPath, root, StringComparison.OrdinalIgnoreCase))
+            {
+                new NoticeDialog("建立合成示範專案", "合成示範專案已建立，但尚未開啟，因此沒有匯入影像。", isError: true) { Owner = this }.ShowDialog();
+                return;
+            }
             _vm.Session.ImportImages(new[] { okPath, ngPath });
             _vm.OpenProjectFrom(root);
             try { Directory.Delete(tempDir, true); } catch { /* 暫存檔清除失敗不影響專案 */ }

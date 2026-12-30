@@ -13,7 +13,7 @@ using VzAiStudio.Core.Viewing;
 namespace VzAiStudio.App.ViewModels;
 
 /// <summary>第 10 階段六個模組共用工作台。業務邏輯在 Core，畫面只負責互動。</summary>
-public sealed class AnomalyWorkbenchViewModel : ViewModelBase
+public sealed partial class AnomalyWorkbenchViewModel : ViewModelBase
 {
     private readonly StudioSession _session;
     private readonly string _nodeId;
@@ -79,8 +79,8 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
         if (Images.Count > 0) _selectedImage = Images[0];
         MarkOkCommand = new RelayCommand(() => Mark(UnsupervisedImageStatus.Ok));
         MarkNgCommand = new RelayCommand(() => Mark(UnsupervisedImageStatus.Ng));
-        TrainCommand = new RelayCommand(Train);
-        InferCommand = new RelayCommand(Infer);
+        TrainCommand = new RelayCommand(() => _ = TrainAsync(), CanStartTrain);
+        InferCommand = new RelayCommand(() => _ = InferAsync(), () => !_busy);
         RecalcCommand = new RelayCommand(Recalc);
         SuggestCommand = new RelayCommand(ApplySuggested);
         SaveCommand = new RelayCommand(Save);
@@ -100,8 +100,18 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
     public event Action? RequestOpenMask;
     public event Action<string, string>? RequestNotice;
     public string NodeTitle { get => _nodeTitle; set => SetProperty(ref _nodeTitle, value); }
-    public string StatusText { get => _statusText; set => SetProperty(ref _statusText, value); }
-    public string ResultText { get => _resultText; set => SetProperty(ref _resultText, value); }
+    public string StatusText { get => _statusText; set => OnUi(() => SetProperty(ref _statusText, value)); }
+    /// <summary>訓練與推理在背景執行緒執行，屬性變更通知必須回到 UI 執行緒。</summary>
+    private static void OnUi(Action action)
+    {
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher is null || dispatcher.CheckAccess())
+            action();
+        else
+            dispatcher.BeginInvoke(action);
+    }
+
+    public string ResultText { get => _resultText; set => OnUi(() => SetProperty(ref _resultText, value)); }
     public string MetricsText { get => _metricsText; set => SetProperty(ref _metricsText, value); }
     public string ChartCaption { get => _chartCaption; set => SetProperty(ref _chartCaption, value); }
     public BitmapSource? CurrentBitmap { get => _bitmap; set => SetProperty(ref _bitmap, value); }
@@ -118,6 +128,13 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
         get => _threshold;
         set
         {
+            // 建模完成後可能從背景執行緒寫入建議閾值，統一回到 UI 執行緒更新與重算。
+            var dispatcher = System.Windows.Application.Current?.Dispatcher;
+            if (dispatcher is not null && !dispatcher.CheckAccess())
+            {
+                dispatcher.Invoke(() => Threshold = value);
+                return;
+            }
             if (SetProperty(ref _threshold, value))
                 Recalc();
         }
@@ -135,7 +152,11 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
             }
         }
     }
-    public int ModelModeIndex { get => _modelModeIndex; set => SetProperty(ref _modelModeIndex, value); }
+    public int ModelModeIndex
+    {
+        get => _modelModeIndex;
+        set { if (SetProperty(ref _modelModeIndex, value)) NotifyModelModeChanged(); }
+    }
     public int ArchitectureIndex { get => _architectureIndex; set => SetProperty(ref _architectureIndex, value); }
     public bool TileTrain { get => _tileTrain; set => SetProperty(ref _tileTrain, value); }
     public int MaxPrecision { get => _maxPrecision; set => SetProperty(ref _maxPrecision, value); }
@@ -170,7 +191,7 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
     public bool RotationAugment { get => _rotationAugment; set => SetProperty(ref _rotationAugment, value); }
     public int ClassId { get => _classId; set => SetProperty(ref _classId, value); }
     public string ClassName { get => _className; set => SetProperty(ref _className, value); }
-    public double ScoreMax => LogicDefect && _typeId == "unsuper-segment" ? 2 : 1;
+    public double ScoreMax => LogicDefect && _typeId == "unsuper-segment" && !IsPatchCoreSelected && !IsEfficientAdSelected ? 2 : 1;
     public Visibility TrainPanelVisibility => _typeId is "unsuper-segment" or "unsuper-classify" ? Visibility.Visible : Visibility.Collapsed;
     public Visibility LogicPanelVisibility => _typeId is "unsuper-segment" ? Visibility.Visible : Visibility.Collapsed;
     public Visibility ElSegPanelVisibility => _typeId is "el-unsuper-segment" ? Visibility.Visible : Visibility.Collapsed;
@@ -179,7 +200,7 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
     public Visibility ClsPanelVisibility => _typeId is "unsuper-classify" ? Visibility.Visible : Visibility.Collapsed;
     public Visibility MaskButtonVisibility => _typeId is "unsuper-segment" or "el-unsuper-segment" ? Visibility.Visible : Visibility.Collapsed;
     public string[] DeviceModeNames { get; } = ["Auto", "CUDA", "CPU"];
-    public string[] ModelModeNames { get; } = ["快速重建模式（預設）", "高精度 DRAEM 雙子網路（Perlin 合成異常）"];
+    public string[] ModelModeNames { get; private set; } = ["快速重建模式（預設）", "高精度 DRAEM 雙子網路（Perlin 合成異常）"];
     public string[] ArchitectureNames { get; } = ["Simple", "Complex"];
 
     public ICommand MarkOkCommand { get; }
@@ -209,6 +230,7 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
         if (SelectedImage is null) return;
         var project = _session.ActiveProject!;
         CurrentBitmap = _loader.LoadFullImage(ProjectService.ResolveImagePath(project.RootPath, project.Catalog.Images.First(i => i.Id == SelectedImage.Id)));
+        if (UsesNativeChannelModel && _typeId == "unsuper-segment") Recalc();
     }
 
     public void JumpToBin(int binIndex)
@@ -246,7 +268,9 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
             RegionThreshold = infer.RegionThreshold;
             MinDefectDiameter = infer.MinDefectDiameter;
             LogicDefect = infer.LogicDefect || trainCfg.LogicDefect;
-            ModelModeIndex = trainCfg.ModelMode == UnsupervisedSegModelMode.Draem ? 1 : 0;
+            LoadPatchCoreState(trainCfg.PatchCore);
+            LoadEfficientAdState(trainCfg.EfficientAd);
+            ModelModeIndex = trainCfg.ModelMode == UnsupervisedSegModelMode.EfficientAd ? 3 : trainCfg.ModelMode == UnsupervisedSegModelMode.PatchCore ? 2 : trainCfg.ModelMode == UnsupervisedSegModelMode.Draem ? 1 : 0;
             ArchitectureIndex = trainCfg.Architecture == UnsupervisedArchitecture.Complex ? 1 : 0;
             TileTrain = trainCfg.TileTrain;
             MaxPrecision = trainCfg.MaxPrecision;
@@ -258,6 +282,8 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
         else if (_typeId == "unsuper-classify")
         {
             Threshold = _session.UnsuperClsTraining.LoadInferOrDefault(project.RootPath, _nodeId).NgThreshold;
+            LoadPatchCoreState(null);
+            LoadEfficientAdState(null);
         }
     }
 
@@ -312,19 +338,52 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
         }
     }
 
-    private void Train()
+    private bool _busy;
+
+    private async Task TrainAsync()
     {
+        var hub = VzAiStudio.App.Services.LongOperationHub.Shared;
+        if (_busy || !hub.TryBegin(TitleOf(_typeId) + "訓練／建模", "正在準備訓練樣本…", out var token))
+        {
+            StatusText = "已有長時間作業執行中，請等待完成或先按底部進度區塊旁的「停止」。";
+            return;
+        }
+
         _session.Logs.Info("開始訓練：非監督節點 " + _nodeId);
+        _busy = true;
+        System.Windows.Input.CommandManager.InvalidateRequerySuggested();
+        string outcome = "完成";
+        string finalStatus = "訓練完成。";
         try
         {
+            hub.Report("正在準備訓練樣本…", 0, 0, "", force: true);
             if (_typeId is "unsuper-segment" or "unsuper-classify")
-                TrainDeep();
+                await Task.Run(() => TrainDeep(token, hub), token);
             else
-                TrainEl();
+                await Task.Run(() => TrainEl(token, hub), token);
+            finalStatus = StatusText;
+            if (token.IsCancellationRequested)
+                outcome = "已停止";
+        }
+        catch (OperationCanceledException)
+        {
+            StatusText = "訓練已停止。尚未完成的建模結果不會寫入，既有模型未被修改。";
+            outcome = "已停止";
+            finalStatus = StatusText;
         }
         catch (Exception ex)
         {
+            _session.Logs.Error("非監督訓練", "訓練發生例外：" + ex.Message, ex);
             RequestNotice?.Invoke(TitleOf(_typeId), ex.Message);
+            StatusText = "訓練失敗：" + ex.Message;
+            outcome = "失敗";
+            finalStatus = StatusText;
+        }
+        finally
+        {
+            _busy = false;
+            System.Windows.Input.CommandManager.InvalidateRequerySuggested();
+            hub.Finish(outcome, finalStatus);
         }
         _session.Logs.Info("結束訓練：非監督節點 " + _nodeId + "，狀態：" + StatusText);
     }
@@ -344,10 +403,14 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
         }
     }
 
-    private void TrainDeep()
+    private void TrainDeep(CancellationToken token, VzAiStudio.App.Services.LongOperationHub hub)
     {
+        if (IsPatchCoreSelected) { TrainPatchCore(token, hub); return; }
+        if (IsEfficientAdSelected) { TrainEfficientAd(token, hub); return; }
         var project = _session.ActiveProject!;
         var samples = CollectTrainSamples();
+        token.ThrowIfCancellationRequested();
+        hub.Report("正在訓練…", 0, 0, "", force: true);
         var trainIds = samples.Where(s => s.Status != UnsupervisedImageStatus.Ng).Select(s => s.ImageId).ToList();
         if (_typeId == "unsuper-segment")
         {
@@ -367,7 +430,18 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
                 Preprocess = BuildPreprocess(),
                 PretrainedModelPath = string.IsNullOrWhiteSpace(PretrainedModelPath) ? null : PretrainedModelPath.Trim()
             };
-            var result = _session.UnsuperSegTraining.Train(project, _nodeId, cfg, samples, trainIds);
+            var result = _session.UnsuperSegTraining.Train(project, _nodeId, cfg, samples, trainIds,
+                () => token.IsCancellationRequested,
+                (epoch, total, loss, rec, prec) => hub.Report($"正在訓練 第 {epoch}/{total} 輪  Loss={loss:0.####}", epoch, Math.Max(1, total), $"第 {epoch}/{total} 輪"));
+            if (token.IsCancellationRequested || (result.Json?.Contains("\"stopped\":true", StringComparison.Ordinal) ?? false))
+            {
+                bool saved = NativeSegmentationBridge.DidSaveCheckpoint(result.Json);
+                StatusText = saved
+                    ? "非監督分割訓練已停止。已保留最後一個完整輪次的檢查點。"
+                    : "非監督分割訓練已停止。尚未完成任何新的完整輪次，既有模型未被覆寫。";
+                return;
+            }
+            if (result.Success) { _trainedWithPatchCore = false; _trainedWithEfficientAd = false; }
             StatusText = result.Success ? "非監督分割訓練完成。" : result.Message;
             if (!result.Success) RequestNotice?.Invoke("非監督分割", result.Message);
         }
@@ -386,15 +460,25 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
                 Preprocess = BuildPreprocess(),
                 PretrainedModelPath = string.IsNullOrWhiteSpace(PretrainedModelPath) ? null : PretrainedModelPath.Trim()
             };
-            var result = _session.UnsuperClsTraining.Train(project, _nodeId, cfg, samples, trainIds);
+            var result = _session.UnsuperClsTraining.Train(project, _nodeId, cfg, samples, trainIds,
+                () => token.IsCancellationRequested,
+                (epoch, total, loss, rec, prec) => hub.Report($"正在訓練 第 {epoch}/{total} 輪  Loss={loss:0.####}", epoch, Math.Max(1, total), $"第 {epoch}/{total} 輪"));
+            if (token.IsCancellationRequested || (result.Json?.Contains("\"stopped\":true", StringComparison.Ordinal) ?? false))
+            {
+                StatusText = "非監督分類訓練已停止。已完成的完整輪次結果以原生訓練寫出的權重為準。";
+                return;
+            }
+            if (result.Success) { _trainedWithPatchCore = false; _trainedWithEfficientAd = false; }
             StatusText = result.Success ? "非監督分類訓練完成。" : result.Message;
             if (!result.Success) RequestNotice?.Invoke("非監督分類", result.Message);
         }
     }
 
-    private void TrainEl()
+    private void TrainEl(CancellationToken token, VzAiStudio.App.Services.LongOperationHub hub)
     {
+        hub.Report("正在建模（純 CPU）…", 0, 0, "", force: true);
         var ok = CollectOkImages();
+        token.ThrowIfCancellationRequested();
         var project = _session.ActiveProject!;
         if (_typeId == "el-unsuper-segment")
         {
@@ -451,32 +535,92 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
         }
     }
 
-    private void Infer()
+    private async Task InferAsync()
     {
+        var hub = VzAiStudio.App.Services.LongOperationHub.Shared;
+        if (_busy || !hub.TryBegin(TitleOf(_typeId) + "全資料夾推論", "正在準備推理…", out var token))
+        {
+            StatusText = "已有長時間作業執行中，請等待完成或先按底部進度區塊旁的「停止」。";
+            return;
+        }
+
+        _busy = true;
+        System.Windows.Input.CommandManager.InvalidateRequerySuggested();
+        _session.Logs.Info("開始推論：非監督節點 " + _nodeId);
+        string outcome = "完成";
+        string finalStatus = "推理完成。";
         try
         {
-            _samples.Clear();
             var project = _session.ActiveProject!;
-            foreach (var img in project.Catalog.Images)
+            var images = project.Catalog.Images.ToList();
+            int total = images.Count;
+            var computed = await Task.Run(() =>
             {
-                var rgb = LoadRgb(img.Id);
-                double score = InferOne(img.Id, rgb);
-                _samples.Add(new ScoreSample
+                var list = new List<ScoreSample>();
+                int done = 0;
+                foreach (var img in images)
                 {
-                    ImageId = img.Id,
-                    DisplayName = img.FileName,
-                    Score = score,
-                    Label = LabelOf(img.Id)
-                });
+                    if (token.IsCancellationRequested)
+                        return (list, true);
+                    done++;
+                    hub.Report($"正在推理 影像 {done}/{total}：{img.FileName}", done - 1, total, $"影像 {done}/{total}");
+                    var rgb = LoadRgb(img.Id);
+                    double score = InferOne(img.Id, rgb);
+                    list.Add(new ScoreSample
+                    {
+                        ImageId = img.Id,
+                        DisplayName = img.FileName,
+                        Score = score,
+                        Label = LabelOf(img.Id)
+                    });
+                    hub.Report($"正在推理 影像 {done}/{total}：{img.FileName}", done, total, $"影像 {done}/{total}");
+                }
+                return (list, false);
+            }, token);
+
+            if (computed.Item2)
+            {
+                // 停止時不覆蓋原本的得分清單，避免只剩部分結果。
+                outcome = "已停止";
+                StatusText = $"推理已停止：已完成 {computed.list.Count}/{total} 張。原本顯示的得分分布未被取代，可再次啟動推理。";
+                finalStatus = StatusText;
+                return;
             }
 
+            hub.Report("正在整理推理結果…", total, Math.Max(1, total), $"影像 {total}/{total}", force: true);
+            if (_typeId is "unsuper-segment" or "unsuper-classify")
+            {
+                _trainedWithPatchCore = ReadPatchInfo() is not null;
+                _trainedWithEfficientAd = !_trainedWithPatchCore && ReadEfficientAdInfo() is not null;
+            }
+            _samples.Clear();
+            foreach (var sample in computed.list)
+                _samples.Add(sample);
             Recalc();
-            StatusText = "推理完成。變更閾值只重算統計，不會重跑 GPU。";
+            StatusText = "推理完成。變更閾值只重算統計，不會重跑 GPU。" + _inferDeviceMessage;
+            finalStatus = StatusText;
+        }
+        catch (OperationCanceledException)
+        {
+            StatusText = "推理已停止。原本顯示的得分分布未被取代。";
+            outcome = "已停止";
+            finalStatus = StatusText;
         }
         catch (Exception ex)
         {
+            _session.Logs.Error("非監督推論", "推理發生例外：" + ex.Message, ex);
             RequestNotice?.Invoke(TitleOf(_typeId), ex.Message);
+            StatusText = "推理失敗：" + ex.Message;
+            outcome = "失敗";
+            finalStatus = StatusText;
         }
+        finally
+        {
+            _busy = false;
+            System.Windows.Input.CommandManager.InvalidateRequerySuggested();
+            hub.Finish(outcome, finalStatus);
+        }
+        _session.Logs.Info("結束推論：非監督節點 " + _nodeId + "，狀態：" + StatusText);
     }
 
     private double InferOne(string imageId, RgbImageBuffer rgb)
@@ -493,8 +637,9 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
                 LogicDefect = LogicDefect,
                 DeviceMode = (ComputeDeviceMode)Math.Clamp(DeviceModeIndex, 0, 2)
             };
-            var call = _session.UnsuperSegTraining.InferImage(project, _nodeId, imageId, rgb.Rgb, rgb.Width, rgb.Height, 3, infer);
+            var call = _session.UnsuperSegTraining.InferImage(project, _nodeId, imageId, InferPixels(rgb), rgb.Width, rgb.Height, InferChannels(rgb), infer);
             if (!call.Success) throw new InvalidOperationException(call.Message);
+            _inferDeviceMessage = PatchCoreSupport.DeviceMessage(call.Json);
             return _session.UnsuperSegTraining.TryLoadScoreCache(project.RootPath, _nodeId, imageId)?.ImageScore ?? 0;
         }
 
@@ -507,8 +652,9 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
                 DefectRadius = DefectRadius,
                 DeviceMode = (ComputeDeviceMode)Math.Clamp(DeviceModeIndex, 0, 2)
             };
-            var call = _session.UnsuperClsTraining.InferImage(project, _nodeId, imageId, rgb.Rgb, rgb.Width, rgb.Height, 3, infer);
+            var call = _session.UnsuperClsTraining.InferImage(project, _nodeId, imageId, InferPixels(rgb), rgb.Width, rgb.Height, InferChannels(rgb), infer);
             if (!call.Success) throw new InvalidOperationException(call.Message);
+            _inferDeviceMessage = PatchCoreSupport.DeviceMessage(call.Json);
             return _session.UnsuperClsTraining.TryLoadPrediction(project.RootPath, _nodeId, imageId)?.Score ?? 0;
         }
 
@@ -569,6 +715,7 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
                 {
                     var post = _session.UnsuperSegTraining.RecalcFromCache(project.RootPath, _nodeId, SelectedImage.Id, infer);
                     ResultText = $"區域 {post.Regions.Count}（不含類別），影像得分 {post.ImageScore:0.000}，判定 {(post.IsNg ? "NG" : "OK")}";
+                    ShowRegions(post);
                 }
                 catch
                 {

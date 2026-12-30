@@ -4,8 +4,8 @@ using VzAiStudio.Core.Classification;
 using VzAiStudio.Core.Detection;
 using VzAiStudio.Core.Factory;
 using VzAiStudio.Core.Flow;
-using VzAiStudio.Core.Location;
 using VzAiStudio.Core.Models;
+using VzAiStudio.Core.Location;
 using VzAiStudio.Core.Ocr;
 using VzAiStudio.Core.Services;
 using VzAiStudio.Core.Training;
@@ -17,6 +17,9 @@ public sealed partial class MainViewModel
     private bool _factoryMode;
     private bool _showAdvancedParameters;
     private bool _windowLayoutLoaded;
+    private bool _showLiveLogPanel;
+    private double _liveLogPanelHeight = VzAiStudio.Core.Services.StudioLogLiveLimits.DefaultPanelHeight;
+    private bool _liveLogPreferencesLoaded;
 
     public event Action? RequestOpenFactoryMode;
     public event Action? RequestExportReport;
@@ -25,6 +28,8 @@ public sealed partial class MainViewModel
     public event Action? RequestThirdPartyImport;
     public event Action? RequestLabelmeExport;
     public event Action? RequestAnnotationInterchange;
+    public event Action? RequestExternalLabelingExport;
+    public event Action? RequestExternalLabelingImport;
     public event Action? RequestTrainingQueue;
     public event Action? RequestModelExport;
     public event Action? RequestModelInsight;
@@ -44,6 +49,8 @@ public sealed partial class MainViewModel
     public ICommand ThirdPartyImportCommand { get; private set; } = null!;
     public ICommand LabelmeExportCommand { get; private set; } = null!;
     public ICommand AnnotationInterchangeCommand { get; private set; } = null!;
+    public ICommand ExternalLabelingExportCommand { get; private set; } = null!;
+    public ICommand ExternalLabelingImportCommand { get; private set; } = null!;
     public ICommand TrainingQueueCommand { get; private set; } = null!;
     public ICommand InferAllImagesCommand { get; private set; } = null!;
     public ICommand InferNewImagesCommand { get; private set; } = null!;
@@ -53,6 +60,7 @@ public sealed partial class MainViewModel
     public ICommand PreferencesCommand { get; private set; } = null!;
     public ICommand DeviceWidgetCommand { get; private set; } = null!;
     public ICommand LogViewerCommand { get; private set; } = null!;
+    public ICommand ToggleLiveLogPanelCommand { get; private set; } = null!;
     public ICommand ParameterPreviewCommand { get; private set; } = null!;
     public ICommand SaveProjectCommand { get; private set; } = null!;
     public ICommand SendToFactoryCommand { get; private set; } = null!;
@@ -99,6 +107,29 @@ public sealed partial class MainViewModel
         }
     }
 
+    /// <summary>主視窗下方即時記錄面板是否開啟。寫入偏好設定，下次啟動還原。</summary>
+    public bool ShowLiveLogPanel
+    {
+        get => _showLiveLogPanel;
+        set
+        {
+            if (SetProperty(ref _showLiveLogPanel, value))
+                PersistLiveLogPreferences();
+        }
+    }
+
+    /// <summary>即時記錄面板高度（像素）。拖曳分隔列後寫入偏好設定。</summary>
+    public double LiveLogPanelHeight
+    {
+        get => _liveLogPanelHeight;
+        set
+        {
+            var clamped = VzAiStudio.Core.Services.StudioLogLiveLimits.ClampPanelHeight(value);
+            if (SetProperty(ref _liveLogPanelHeight, clamped))
+                PersistLiveLogPreferences();
+        }
+    }
+
     public void InitializePhase14()
     {
         LoadWindowLayout();
@@ -109,6 +140,8 @@ public sealed partial class MainViewModel
         ThirdPartyImportCommand = new RelayCommand(() => RequestThirdPartyImport?.Invoke(), () => HasOpenProject);
         LabelmeExportCommand = new RelayCommand(() => RequestLabelmeExport?.Invoke(), () => HasOpenProject);
         AnnotationInterchangeCommand = new RelayCommand(() => RequestAnnotationInterchange?.Invoke(), () => HasOpenProject);
+        ExternalLabelingExportCommand = new RelayCommand(() => RequestExternalLabelingExport?.Invoke(), () => HasOpenProject);
+        ExternalLabelingImportCommand = new RelayCommand(() => RequestExternalLabelingImport?.Invoke(), () => HasOpenProject);
         TrainingQueueCommand = new RelayCommand(() => RequestTrainingQueue?.Invoke());
         InferAllImagesCommand = new RelayCommand(() => RunBatchInfer(onlyNew: false), () => HasOpenProject);
         InferNewImagesCommand = new RelayCommand(() => RunBatchInfer(onlyNew: true), () => HasOpenProject);
@@ -118,6 +151,8 @@ public sealed partial class MainViewModel
         PreferencesCommand = new RelayCommand(() => RequestPreferences?.Invoke());
         DeviceWidgetCommand = new RelayCommand(() => RequestDeviceWidget?.Invoke());
         LogViewerCommand = new RelayCommand(() => RequestLogViewer?.Invoke());
+        ToggleLiveLogPanelCommand = new RelayCommand(() => ShowLiveLogPanel = !ShowLiveLogPanel);
+        LoadLiveLogPreferences();
         ParameterPreviewCommand = new RelayCommand(() => RequestParameterPreview?.Invoke());
         SaveProjectCommand = new RelayCommand(SaveCurrentProject, () => HasOpenProject);
         SendToFactoryCommand = new RelayCommand(SendSelectionToFactory, () => HasOpenProject);
@@ -187,9 +222,10 @@ public sealed partial class MainViewModel
         });
     }
 
-    private void RunBatchInfer(bool onlyNew)
+    private async void RunBatchInfer(bool onlyNew)
     {
         if (!HasOpenProject) return;
+        var hub = VzAiStudio.App.Services.LongOperationHub.Shared;
         var node = ResolveCurrentModule();
         if (node is null)
         {
@@ -199,7 +235,7 @@ public sealed partial class MainViewModel
 
         var plan = onlyNew
             ? BatchInferenceService.PlanNewOnly(_session.ActiveProject!, node.Id, node.TypeId)
-            : BatchInferenceService.PlanAll(_session.ActiveProject!);
+            : BatchInferenceService.PlanAll(_session.ActiveProject!, node.Id);
         if (plan.Targets.Count == 0)
         {
             RequestShowNotice?.Invoke("一鍵推理", onlyNew
@@ -208,30 +244,69 @@ public sealed partial class MainViewModel
             return;
         }
 
-        int ok = 0, fail = 0;
-        foreach (var image in plan.Targets)
+        string opName = onlyNew ? "一鍵推理新增影像" : "一鍵推理所有影像";
+        if (!hub.TryBegin(opName, "正在準備" + opName + "…", out var token))
         {
-            var result = InferOneImage(node, image);
-            if (result) ok++;
-            else fail++;
+            StatusMessage = "已有長時間作業執行中，請等待完成或先按「停止」。";
+            return;
         }
 
-        StatusMessage = onlyNew
-            ? $"一鍵推理新增影像完成：成功 {ok}、失敗 {fail}、略過已推理 {plan.SkippedAlreadyInferred}。"
-            : $"一鍵推理所有影像完成：成功 {ok}、失敗 {fail}。";
-        RequestShowInfo?.Invoke("一鍵推理", StatusMessage + "\n失敗通常是尚未訓練模型或原生引擎未就緒，不會假裝成功。");
+        var project = _session.ActiveProject!;
+        var targets = plan.Targets.ToList();
+        int total = targets.Count;
+        int ok = 0, fail = 0, done = 0;
+        string outcome = "完成";
+        try
+        {
+            await Task.Run(() =>
+            {
+                foreach (var image in targets)
+                {
+                    if (token.IsCancellationRequested)
+                        break;
+                    done++;
+                    hub.Report($"正在推理 影像 {done}/{total}：{image.FileName}", done - 1, total, $"影像 {done}/{total}");
+                    if (InferOneImage(node, image, project)) ok++;
+                    else fail++;
+                    hub.Report($"正在推理 影像 {done}/{total}：{image.FileName}", done, total, $"影像 {done}/{total}");
+                }
+            });
+
+            if (token.IsCancellationRequested)
+            {
+                outcome = "已停止";
+                StatusMessage = $"{opName}已停止：已處理 {ok + fail}/{total} 張（成功 {ok}、失敗 {fail}）。已完成的推理結果都已保存。";
+            }
+            else
+            {
+                StatusMessage = onlyNew
+                    ? $"一鍵推理新增影像完成：成功 {ok}、失敗 {fail}、略過已推理 {plan.SkippedAlreadyInferred}。"
+                    : $"一鍵推理所有影像完成：成功 {ok}、失敗 {fail}。";
+            }
+        }
+        catch (Exception ex)
+        {
+            outcome = "失敗";
+            _session.Logs.Error("一鍵推理", "一鍵推理發生例外：" + ex.Message, ex);
+            StatusMessage = "一鍵推理失敗：" + ex.Message;
+        }
+        finally
+        {
+            hub.Finish(outcome, StatusMessage);
+        }
     }
 
-    private bool InferOneImage(FlowNodeRecord node, ProjectImageRecord image)
+    private bool InferOneImage(FlowNodeRecord node, ProjectImageRecord image, OpenProjectState? capturedProject = null)
     {
         try
         {
-            var path = System.IO.Path.Combine(_session.ActiveProject!.RootPath, image.RelativePath.Replace('/', System.IO.Path.DirectorySeparatorChar));
+            var project = capturedProject ?? _session.ActiveProject!;
+            var path = System.IO.Path.Combine(project.RootPath, image.RelativePath.Replace('/', System.IO.Path.DirectorySeparatorChar));
             if (!System.IO.File.Exists(path))
                 return false;
             // 交由 Core 一鍵推理流程：先把影像檔解碼成 RGB 緩衝區、依上游已套用「視圖轉換」裁切，
             // 推理成功時寫入該影像的推理快取，供標注視窗「保存測試結果為標注」讀回。
-            var result = new VzAiStudio.Core.Inference.OneClickInferenceService(_session).InferImage(_session.ActiveProject!, node, image);
+            var result = new VzAiStudio.Core.Inference.OneClickInferenceService(_session).InferImage(project, node, image);
             if (!result.Success)
                 _session.Logs.Write("警告", $"一鍵推理失敗（{node.DisplayName}／{image.FileName}）：{result.Message}");
             return result.Success;
@@ -291,5 +366,25 @@ public sealed partial class MainViewModel
             ShowOkNgBadge = ShowOkNgBadge,
             ShowAdvancedParameters = ShowAdvancedParameters
         });
+    }
+
+    private void LoadLiveLogPreferences()
+    {
+        var pref = _session.Preferences.LoadPreferences();
+        _showLiveLogPanel = pref.ShowLiveLogPanel;
+        _liveLogPanelHeight = VzAiStudio.Core.Services.StudioLogLiveLimits.ClampPanelHeight(pref.LiveLogPanelHeight);
+        _liveLogPreferencesLoaded = true;
+        OnPropertyChanged(nameof(ShowLiveLogPanel));
+        OnPropertyChanged(nameof(LiveLogPanelHeight));
+    }
+
+    private void PersistLiveLogPreferences()
+    {
+        if (!_liveLogPreferencesLoaded)
+            return;
+        var pref = _session.Preferences.LoadPreferences();
+        pref.ShowLiveLogPanel = _showLiveLogPanel;
+        pref.LiveLogPanelHeight = _liveLogPanelHeight;
+        _session.Preferences.SavePreferences(pref);
     }
 }

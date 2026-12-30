@@ -28,6 +28,7 @@ public sealed class RgbImageBuffer
     public int Height { get; }
     public byte[] Rgb { get; }
     public bool IsGrayscale { get; }
+    private byte[]? _grayCache;
 
     /// <summary>送入模型訓練與推論的原生通道數：灰階圖為 1，彩色圖為 3。</summary>
     public int ModelChannels => IsGrayscale ? 1 : 3;
@@ -42,6 +43,9 @@ public sealed class RgbImageBuffer
     /// </summary>
     public byte[] ToGrayscaleBytes()
     {
+        if (_grayCache is not null)
+            return _grayCache;
+
         int count = checked(Width * Height);
         var gray = new byte[count];
         if (IsGrayscale)
@@ -58,7 +62,7 @@ public sealed class RgbImageBuffer
             }
         }
 
-        return gray;
+        return _grayCache = gray;
     }
 
     /// <summary>

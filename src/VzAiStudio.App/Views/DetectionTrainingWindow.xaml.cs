@@ -9,7 +9,7 @@ using VzAiStudio.Core.Training;
 namespace VzAiStudio.App.Views;
 
 /// <summary>第 8 階段檢測訓練、推理、閾值與評估視窗。</summary>
-public partial class DetectionTrainingWindow : Window
+public partial class DetectionTrainingWindow : UserControl
 {
     private readonly DetectionTrainingViewModel _vm;
 
@@ -18,8 +18,8 @@ public partial class DetectionTrainingWindow : Window
         InitializeComponent();
         _vm = new DetectionTrainingViewModel(session, nodeId);
         DataContext = _vm;
-        _vm.RequestClose += Close;
-        _vm.RequestNotice += (title, message) => new NoticeDialog(title, message, isError: false) { Owner = this }.ShowDialog();
+        _vm.RequestClose += () => RequestCloseView?.Invoke();
+        _vm.RequestNotice += (title, message) => new NoticeDialog(title, message, isError: false) { Owner = OwnerWindow() }.ShowDialog();
         _vm.RequestRefreshCurves += DrawCurves;
         Loaded += (_, _) => DrawCurves();
         CurveCanvas.SizeChanged += (_, _) => DrawCurves();

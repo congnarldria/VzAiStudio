@@ -129,7 +129,7 @@ public static class HardwareUsageFormatter
         if (peakRamWorkingSetBytes is long peakWs)
             lines.Add("本次執行峰值工作集：" + FormatBytes(peakWs));
         if (sample.RamOverNinetyPercent)
-            lines.Add("提醒：本程式 RAM 已超過系統實體記憶體的 90%。");
+            lines.Add("⚠ 本程式 RAM 已超過系統實體記憶體的 90%。");
 
         lines.Add("");
         switch (sample.VramState)
@@ -162,7 +162,7 @@ public static class HardwareUsageFormatter
                 if (peakVramProcessBytes is long peakVram)
                     lines.Add("本次執行峰值 VRAM：" + FormatBytes(peakVram));
                 if (sample.VramOverNinetyPercent)
-                    lines.Add("提醒：本程序 VRAM 已超過預算或全卡總量的 90%。");
+                    lines.Add("⚠ 本程序 VRAM 已超過預算或全卡總量的 90%。");
                 break;
         }
 

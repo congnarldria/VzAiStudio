@@ -240,6 +240,31 @@ float score_at(const GradField& field, const TemplateModel& templ, float cx, flo
     return static_cast<float>(acc / used);
 }
 
+float parabola_offset(float left, float center, float right) {
+    float denom = left - 2.f * center + right;
+    if (std::fabs(denom) < 1e-9f)
+        return 0.f;
+    float d = 0.5f * (left - right) / denom;
+    return clampf(d, -0.75f, 0.75f);
+}
+
+void refine_subpixel(const GradField& field, const TemplateModel& templ, MatchHit& hit) {
+    float cx = score_at(field, templ, hit.x, hit.y, hit.angle_deg, hit.scale);
+    float xm = score_at(field, templ, hit.x - 1.f, hit.y, hit.angle_deg, hit.scale);
+    float xp = score_at(field, templ, hit.x + 1.f, hit.y, hit.angle_deg, hit.scale);
+    float ym = score_at(field, templ, hit.x, hit.y - 1.f, hit.angle_deg, hit.scale);
+    float yp = score_at(field, templ, hit.x, hit.y + 1.f, hit.angle_deg, hit.scale);
+    float nx = hit.x + parabola_offset(xm, cx, xp);
+    float ny = hit.y + parabola_offset(ym, cx, yp);
+    float refined = score_at(field, templ, nx, ny, hit.angle_deg, hit.scale);
+    // 次像素取樣仍走最近鄰，分數變差時保留整數峰值，避免 NMS 改選錯誤角度。
+    if (refined + 1e-6f >= hit.score) {
+        hit.x = nx;
+        hit.y = ny;
+        hit.score = refined;
+    }
+}
+
 float iou_box(const MatchHit& a, const MatchHit& b) {
     float ax0 = a.x - a.box_w * 0.5f, ay0 = a.y - a.box_h * 0.5f;
     float ax1 = a.x + a.box_w * 0.5f, ay1 = a.y + a.box_h * 0.5f;
@@ -468,6 +493,7 @@ EngineResult geom_match_find(
                 }
             }
             if (best.score >= cfg.min_score) {
+                refine_subpixel(fine_field, templ, best);
                 best.x = clampf(best.x, 0.f, static_cast<float>(width));
                 best.y = clampf(best.y, 0.f, static_cast<float>(height));
                 hits.push_back(best);

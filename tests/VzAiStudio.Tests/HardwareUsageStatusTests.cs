@@ -69,6 +69,14 @@ public sealed class HardwareUsageStatusTests
             VramBudgetBytes = 100
         };
         Assert.True(vramHot.VramOverNinetyPercent);
+
+        string ramTip = HardwareUsageFormatter.FormatTooltip(ramHot, ramHot.RamPrivateBytes, null, null);
+        Assert.Contains("⚠ 本程式 RAM 已超過系統實體記憶體的 90%。", ramTip);
+        Assert.DoesNotContain("提醒：", ramTip);
+
+        string vramTip = HardwareUsageFormatter.FormatTooltip(vramHot, null, null, vramHot.VramProcessBytes);
+        Assert.Contains("⚠ 本程序 VRAM 已超過預算或全卡總量的 90%。", vramTip);
+        Assert.DoesNotContain("提醒：", vramTip);
     }
 
     [Fact]

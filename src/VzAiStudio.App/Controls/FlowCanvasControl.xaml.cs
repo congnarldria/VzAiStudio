@@ -40,6 +40,13 @@ public partial class FlowCanvasControl : UserControl
     }
 
     public event Action<string>? NodeSelected;
+    public event Action<string, FlowNodeRole?>? RequestSetRole;
+    /// <summary>分割節點右鍵設定判定方式。參數為節點識別碼與模式（null 表示沿用推理參數）。</summary>
+    public event Action<string, VzAiStudio.Core.Training.SegmentationLabelDecisionMode?>? RequestSetLabelDecisionMode;
+    /// <summary>由主視窗填入「此節點使用的影像」選單。</summary>
+    public event Action<string, MenuItem>? FillImageScopeMenu;
+    /// <summary>使用者以左鍵點選節點（不含右鍵選單）。</summary>
+    public event Action<string>? NodeLeftClicked;
     public event Action? RequestAddNode;
     public event Action<string>? RequestAddChild;
     public event Action<string>? RequestAddIntegration;
@@ -53,6 +60,8 @@ public partial class FlowCanvasControl : UserControl
     public event Action<string>? RequestOpenTraining;
     public event Action<string>? RequestNodeProperties;
     public event Action<string>? RequestManageTrainingSet;
+    public event Action<string>? RequestExportExternalLabeling;
+    public event Action<string>? RequestImportExternalLabeling;
     public event Action<string, string>? RequestConnect;
     public event Action? RequestUndo;
     public event Action? RequestRedo;
@@ -324,7 +333,9 @@ public partial class FlowCanvasControl : UserControl
         };
         var typeLine = new TextBlock
         {
-            Text = descriptor is null ? node.TypeId : $"{descriptor.DisplayName} · {descriptor.VersionSourceDisplayName}",
+            Text = descriptor is null ? node.TypeId
+                : node.Role == FlowNodeRole.LocateTarget ? $"{descriptor.DisplayName} · 定位目標"
+                : $"{descriptor.DisplayName} · {descriptor.VersionSourceDisplayName}",
             FontSize = 10.5,
             Foreground = (Brush)FindResource("TextSecondaryBrush"),
             Margin = new Thickness(0, 2, 0, 0),
@@ -427,6 +438,7 @@ public partial class FlowCanvasControl : UserControl
 
         _editor.SelectedNodeId = node.Id;
         NodeSelected?.Invoke(node.Id);
+        NodeLeftClicked?.Invoke(node.Id);
         if (e.ClickCount >= 2)
         {
             RequestOpenShell?.Invoke(node.Id);
@@ -622,6 +634,51 @@ public partial class FlowCanvasControl : UserControl
             string.Equals(node.TypeId, "classify", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(node.TypeId, "vlm-detection", StringComparison.OrdinalIgnoreCase))
             menu.Items.Add(CreateMenu("開啟訓練／測試／評估", () => RequestOpenTraining?.Invoke(node.Id)));
+        if (string.Equals(node.TypeId, "segment", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(node.TypeId, "detection", StringComparison.OrdinalIgnoreCase))
+        {
+            menu.Items.Add(new Separator());
+            menu.Items.Add(CreateMenu("匯出到外部標註工具（X-AnyLabeling／ISAT）", () => RequestExportExternalLabeling?.Invoke(node.Id)));
+            menu.Items.Add(CreateMenu("從外部標註工具匯入", () => RequestImportExternalLabeling?.Invoke(node.Id)));
+        }
+        if (FlowNodeRoles.Supports(node.TypeId))
+        {
+            var roles = new MenuItem { Header = "節點角色" };
+            foreach (var (role, text) in new (FlowNodeRole?, string)[]
+            {
+                (null, "自動（下游依它動態裁切時為定位目標）"),
+                (FlowNodeRole.Defect, "找缺陷"),
+                (FlowNodeRole.LocateTarget, "定位目標（找個體，不算缺陷）")
+            })
+            {
+                var item = CreateMenu(text, () => RequestSetRole?.Invoke(node.Id, role));
+                item.IsChecked = node.Role == role;
+                roles.Items.Add(item);
+            }
+            menu.Items.Add(roles);
+        }
+        if (string.Equals(node.TypeId, "segment", StringComparison.OrdinalIgnoreCase))
+        {
+            var modes = new MenuItem { Header = "分割判定方式" };
+            foreach (var (mode, text) in new (VzAiStudio.Core.Training.SegmentationLabelDecisionMode?, string)[]
+            {
+                (null, "沿用推理參數（預設 argmax）"),
+                (VzAiStudio.Core.Training.SegmentationLabelDecisionMode.ArgMax, "argmax（先取最高類別）"),
+                (VzAiStudio.Core.Training.SegmentationLabelDecisionMode.ClassProbabilityThreshold, "類別機率門檻（不必贏過背景）")
+            })
+            {
+                var item = CreateMenu(text, () => RequestSetLabelDecisionMode?.Invoke(node.Id, mode));
+                item.IsChecked = node.LabelDecisionMode == mode;
+                modes.Items.Add(item);
+            }
+            menu.Items.Add(modes);
+        }
+        if (FillImageScopeMenu is not null && FlowNodeImageScopes.Supports(node.TypeId))
+        {
+            var scopeMenu = new MenuItem { Header = "此節點使用的影像" };
+            FillImageScopeMenu(node.Id, scopeMenu);
+            if (scopeMenu.Items.Count > 0) menu.Items.Add(scopeMenu);
+        }
         menu.IsOpen = true;
         e.Handled = true;
     }

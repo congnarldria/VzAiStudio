@@ -9,7 +9,7 @@ namespace VzAiStudio.Core.IO;
 /// </summary>
 public static class JsonFileStore
 {
-    public static readonly JsonSerializerOptions Options = new()
+    public static readonly JsonSerializerOptions Options = new JsonSerializerOptions
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         WriteIndented = true,
@@ -18,7 +18,7 @@ public static class JsonFileStore
         AllowTrailingCommas = true,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         Converters = { new JsonStringEnumConverter() }
-    };
+    }.WithFiniteNumbers();
 
     public static T Read<T>(string path, string roleName)
     {

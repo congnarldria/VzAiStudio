@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 
 namespace VzAiStudio.Core.Hardware;
@@ -79,8 +80,26 @@ public sealed class ProcessHardwareSampler
         };
         if (!GetProcessMemoryInfo(GetCurrentProcess(), ref counters, counters.cb))
         {
-            error = "GetProcessMemoryInfo 失敗（Win32 " + Marshal.GetLastWin32Error() + "）。";
-            return false;
+            // 與 stage5 硬體對話框相同，改讀 Process.WorkingSet64；私有位元組用 PrivateMemorySize64。
+            try
+            {
+                using var proc = Process.GetCurrentProcess();
+                proc.Refresh();
+                privateBytes = proc.PrivateMemorySize64;
+                workingSet = proc.WorkingSet64;
+                if (privateBytes <= 0)
+                {
+                    error = "GetProcessMemoryInfo 失敗（Win32 " + Marshal.GetLastWin32Error() + "），且 PrivateMemorySize64 無效。";
+                    return false;
+                }
+
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = "GetProcessMemoryInfo 失敗（Win32 " + Marshal.GetLastWin32Error() + "）：" + ex.Message;
+                return false;
+            }
         }
 
         privateBytes = (long)counters.PrivateUsage.ToUInt64();

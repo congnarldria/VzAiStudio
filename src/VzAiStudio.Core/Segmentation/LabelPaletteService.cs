@@ -9,16 +9,72 @@ namespace VzAiStudio.Core.Segmentation;
 /// </summary>
 public static class LabelPaletteService
 {
-    public static readonly IReadOnlyList<string> DefaultColors = TagColorPalette.Colors;
+    /// <summary>
+    /// 新建缺陷類別的預設綠色。在深色底圖上對比約 8:1，比舊預設紅色亮；
+    /// 比純綠柔和，長時間看不刺眼，而且和綠色的「智能增加筆」筆跡（#00E676）能區分。
+    /// </summary>
+    public const string DefaultDefectColor = "#2ECC71";
+
+    /// <summary>舊版的預設缺陷紅色，開啟舊工程時只遷移這一個顏色。</summary>
+    public const string LegacyDefaultDefectColor = "#E74C3C";
+
+    /// <summary>目前的配色版本。低於此版本的調色盤會做一次舊預設色遷移。</summary>
+    public const int CurrentColorSchemeVersion = 1;
+
+    /// <summary>自動配色順序：先給預設綠色，其餘沿用原本順序（避開與預設綠太接近的 #58D68D）。</summary>
+    public static readonly IReadOnlyList<string> DefaultColors =
+    [
+        DefaultDefectColor,
+        .. TagColorPalette.Colors.Where(c => c != DefaultDefectColor && c != "#58D68D"),
+        "#58D68D"
+    ];
+
+    /// <summary>內嵌調色盤提供的 12 種常用色。</summary>
+    public static readonly IReadOnlyList<string> CommonColors =
+    [
+        DefaultDefectColor, "#00E676", "#A3E635", "#00D8FF", "#3B9EFF", "#9B59B6",
+        "#FF40FF", "#FF6B9D", "#E74C3C", "#FF8C00", "#F1C40F", "#FFFFFF"
+    ];
+
+    /// <summary>
+    /// 一次性遷移：仍使用舊預設紅色 #E74C3C 的類別改成綠色，使用者自訂的其他顏色不動。
+    /// 若綠色已被別的類別占用，改用另一個綠色。遷移後記下版本，之後使用者刻意選回紅色不會再被改掉。
+    /// </summary>
+    /// <returns>是否有類別的顏色被改變。</returns>
+    public static bool MigrateLegacyColors(LabelPalette palette)
+    {
+        ArgumentNullException.ThrowIfNull(palette);
+        if (palette.ColorSchemeVersion >= CurrentColorSchemeVersion)
+            return false;
+        palette.ColorSchemeVersion = CurrentColorSchemeVersion;
+        palette.Classes ??= [];
+
+        bool changed = false;
+        var used = new HashSet<string>(palette.Classes.Select(c => NormalizeColorOrDefault(c.Color, "")), StringComparer.OrdinalIgnoreCase);
+        foreach (var item in palette.Classes)
+        {
+            if (!string.Equals(NormalizeColorOrDefault(item.Color, ""), LegacyDefaultDefectColor, StringComparison.OrdinalIgnoreCase))
+                continue;
+            string[] greens = [DefaultDefectColor, "#00C853", "#00E676", "#58D68D", "#A3E635"];
+            item.Color = greens.FirstOrDefault(g => !used.Contains(g)) ?? AllocateColor(used);
+            used.Add(item.Color);
+            changed = true;
+        }
+        return changed;
+    }
+
+    /// <summary>下一個新增類別會自動分配到的顏色。</summary>
+    public static string SuggestColor(LabelPalette palette) =>
+        AllocateColor((palette.Classes ?? []).Select(c => c.Color));
 
     public static LabelPalette CreateDefault()
     {
-        var palette = new LabelPalette();
+        var palette = new LabelPalette { ColorSchemeVersion = CurrentColorSchemeVersion };
         palette.Classes.Add(new LabelClass
         {
             Id = 1,
             Name = "缺陷",
-            Color = DefaultColors[2],
+            Color = DefaultDefectColor,
             Visible = true
         });
         palette.DefaultLabelId = 1;

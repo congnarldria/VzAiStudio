@@ -1,0 +1,288 @@
+﻿# RTX 2080 Ti 一次跑完的 CUDA 診斷腳本。
+# 雲端無 GPU 時仍會逐項印出狀態與結束碼；有 nvcuda 時 CUDA 項失敗即停並印定位資訊。
+# 用法：
+#   powershell -ExecutionPolicy Bypass -File .\scripts\verify_cuda_2080ti.ps1
+# 可選參數：
+#   -LibTorchDir D:\third_party\libtorch
+#   -SkipFullTests
+#   -SkipBuild
+param(
+    [string]$LibTorchDir = "",
+    [string]$NativeBuildDir = "",
+    [switch]$SkipFullTests,
+    [switch]$SkipBuild
+)
+
+$ErrorActionPreference = "Continue"
+$root = Split-Path -Parent $PSScriptRoot
+Set-Location $root
+
+function Write-Item([string]$name, [string]$text) {
+    Write-Host ""
+    Write-Host ("==== " + $name + " ====")
+    if (-not [string]::IsNullOrWhiteSpace($text)) { Write-Host $text }
+}
+
+function Write-Exit([string]$name, $code) {
+    Write-Host ("結束碼[" + $name + "]=" + $code)
+}
+
+function Invoke-NativeJson([string]$exe, [string]$json) {
+    # Windows PowerShell 5.1 直接呼叫原生 exe 時會吃掉 JSON 雙引號，改由 ProcessStartInfo 保留。
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $exe
+    $psi.Arguments = '"' + ($json -replace '"', '\"') + '"'
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+    $proc = [System.Diagnostics.Process]::Start($psi)
+    $stdout = $proc.StandardOutput.ReadToEnd()
+    $stderr = $proc.StandardError.ReadToEnd()
+    $proc.WaitForExit()
+    if (-not [string]::IsNullOrWhiteSpace($stdout)) { Write-Host $stdout }
+    if (-not [string]::IsNullOrWhiteSpace($stderr)) { Write-Host $stderr }
+    return $proc.ExitCode
+}
+
+function Get-FileStamp([string]$path) {
+    if (-not (Test-Path -LiteralPath $path)) { return "缺少" }
+    $item = Get-Item -LiteralPath $path
+    $ver = ""
+    try { $ver = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($path).FileVersion } catch { }
+    return ($path + " 大小=" + $item.Length + " 版本=" + $ver + " 時間=" + $item.LastWriteTime.ToString("yyyy-MM-dd HH:mm:ss"))
+}
+
+if ([string]::IsNullOrWhiteSpace($LibTorchDir)) {
+    if (-not [string]::IsNullOrWhiteSpace($env:VZ_LIBTORCH_DIR)) { $LibTorchDir = $env:VZ_LIBTORCH_DIR }
+    elseif (Test-Path "D:\third_party\libtorch\lib") { $LibTorchDir = "D:\third_party\libtorch" }
+    elseif (Test-Path "C:\third_party\libtorch-cpu\lib") { $LibTorchDir = "C:\third_party\libtorch-cpu" }
+}
+if ([string]::IsNullOrWhiteSpace($NativeBuildDir)) {
+    if (Test-Path (Join-Path $LibTorchDir "lib\torch_cuda.lib")) {
+        $NativeBuildDir = Join-Path $root "build\native-cuda"
+    } else {
+        $NativeBuildDir = Join-Path $root "build\native-cpu"
+    }
+}
+
+$env:VZ_LIBTORCH_DIR = $LibTorchDir
+$torchLib = Join-Path $LibTorchDir "lib"
+if (Test-Path $torchLib) {
+    $env:PATH = $torchLib + ";" + $env:PATH
+}
+
+$nvcuda = Join-Path $env:SystemRoot "System32\nvcuda.dll"
+$hasGpu = Test-Path $nvcuda
+$failed = 0
+
+Write-Item "0. 環境" @"
+HEAD=$(git rev-parse HEAD)
+分支=$(git rev-parse --abbrev-ref HEAD)
+LibTorch=$LibTorchDir
+原生建置目錄=$NativeBuildDir
+nvcuda=$(if ($hasGpu) { "存在 $nvcuda" } else { "不存在（CPU-only，不得崩潰）" })
+CUBLAS_WORKSPACE_CONFIG 行程值=$($env:CUBLAS_WORKSPACE_CONFIG)
+"@
+
+if (-not $SkipBuild) {
+    Write-Item "1. 建置" "開始原生與方案 Release 建置。CUDA LibTorch 會建到 build\native-cuda，方案建置優先複製這裡的 DLL。"
+    cmake -S (Join-Path $root "src\VzAiStudio.Native") -B $NativeBuildDir -G "Visual Studio 17 2022" -A x64 "-DVZ_LIBTORCH_DIR=$LibTorchDir"
+    $cmakeCfg = $LASTEXITCODE
+    Write-Exit "cmake-configure" $cmakeCfg
+    if ($cmakeCfg -ne 0) { $failed++ }
+    cmake --build $NativeBuildDir --config Release
+    $cmakeBuild = $LASTEXITCODE
+    Write-Exit "cmake-build" $cmakeBuild
+    if ($cmakeBuild -ne 0) { $failed++ }
+    Write-Host (Get-FileStamp (Join-Path $NativeBuildDir "Release\VzAiStudio.Native.dll"))
+
+    dotnet build (Join-Path $root "VzAiStudio.sln") -c Release --nologo
+    $sln = $LASTEXITCODE
+    Write-Exit "dotnet-sln" $sln
+    if ($sln -ne 0) { $failed++ }
+    dotnet build (Join-Path $root "tests\VzAiStudio.ClassWeight.Tests\VzAiStudio.ClassWeight.Tests.csproj") -c Release --nologo
+    Write-Exit "classweight-build" $LASTEXITCODE
+}
+
+$appOut = Join-Path $root "src\VzAiStudio.App\bin\Release\net10.0-windows"
+$cliOut = Join-Path $root "samples\VzAiStudio.FlowCli\bin\Release\net10.0"
+$testOut = Join-Path $root "tests\VzAiStudio.Tests\bin\Release\net10.0-windows"
+Write-Item "2. 輸出 DLL" @"
+App Native: $(Get-FileStamp (Join-Path $appOut "VzAiStudio.Native.dll"))
+FlowCli Native: $(Get-FileStamp (Join-Path $cliOut "VzAiStudio.Native.dll"))
+Tests Native: $(Get-FileStamp (Join-Path $testOut "VzAiStudio.Native.dll"))
+App onnxruntime.dll: $(Get-FileStamp (Join-Path $appOut "onnxruntime.dll"))
+App onnxruntime_providers_shared.dll: $(Get-FileStamp (Join-Path $appOut "onnxruntime_providers_shared.dll"))
+repo native-cuda: $(Get-FileStamp (Join-Path $root "build\native-cuda\Release\VzAiStudio.Native.dll"))
+repo native-cpu: $(Get-FileStamp (Join-Path $root "build\native-cpu\Release\VzAiStudio.Native.dll"))
+legacy vz-native-build: $(Get-FileStamp "D:\third_party\vz-native-build\Release\VzAiStudio.Native.dll")
+"@
+if (-not (Test-Path (Join-Path $appOut "VzAiStudio.Native.dll"))) { Write-Host "失敗：App 輸出沒有 VzAiStudio.Native.dll"; $failed++ }
+if (-not (Test-Path (Join-Path $cliOut "VzAiStudio.Native.dll"))) { Write-Host "失敗：FlowCli 輸出沒有 VzAiStudio.Native.dll"; $failed++ }
+if (-not (Test-Path (Join-Path $testOut "VzAiStudio.Native.dll"))) { Write-Host "失敗：Tests 輸出沒有 VzAiStudio.Native.dll"; $failed++ }
+if (-not (Test-Path (Join-Path $appOut "onnxruntime.dll"))) { Write-Host "失敗：App 輸出根目錄沒有 onnxruntime.dll"; $failed++ }
+
+if (-not $SkipFullTests) {
+    Write-Item "3. 完整測試" "無 nvcuda 時也必須跑完且不崩潰"
+    $suites = @(
+        "tests\VzAiStudio.Tests\VzAiStudio.Tests.csproj",
+        "tests\VzAiStudio.ClassWeight.Tests\VzAiStudio.ClassWeight.Tests.csproj",
+        "tests\VzAiStudio.YoloTests\VzAiStudio.YoloTests.csproj",
+        "tests\VzAiStudio.HeadlessTests\VzAiStudio.HeadlessTests.csproj",
+        "tests\VzAiStudio.CoreHostTests\VzAiStudio.CoreHostTests.csproj",
+        "tests\VzAiStudio.CpuShare.Tests\VzAiStudio.CpuShare.Tests.csproj"
+    )
+    foreach ($suite in $suites) {
+        dotnet test (Join-Path $root $suite) -c Release --nologo --no-build
+        $code = $LASTEXITCODE
+        Write-Exit $suite $code
+        if ($code -ne 0) { $failed++ }
+    }
+}
+
+Write-Item "4. CUBLAS 與原生探測" "呼叫 vz_prepare_cuda_runtime 與診斷 API，核對 CRT getenv 是否看得到 :4096:8"
+$probeDll = Join-Path $appOut "VzAiStudio.Native.dll"
+if (-not (Test-Path $probeDll)) { $probeDll = Join-Path $NativeBuildDir "Release\VzAiStudio.Native.dll" }
+$diagCs = @"
+using System;
+using System.Runtime.InteropServices;
+public static class VzCudaDiag {
+    [DllImport("kernel32", CharSet = CharSet.Unicode)] public static extern bool SetDllDirectory(string p);
+    [DllImport("VzAiStudio.Native.dll", CallingConvention = CallingConvention.Cdecl)] public static extern int vz_prepare_cuda_runtime();
+    [DllImport("VzAiStudio.Native.dll", CallingConvention = CallingConvention.Cdecl)] public static extern int vz_cuda_runtime_diagnostics(out IntPtr json);
+    [DllImport("VzAiStudio.Native.dll", CallingConvention = CallingConvention.Cdecl)] public static extern int vz_probe_device(out IntPtr json);
+    [DllImport("VzAiStudio.Native.dll", CallingConvention = CallingConvention.Cdecl)] public static extern void vz_free_string(IntPtr p);
+    [DllImport("ucrtbase.dll", CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr getenv(string name);
+    public static string Ptr(IntPtr p) { return p == IntPtr.Zero ? "" : Marshal.PtrToStringAnsi(p); }
+}
+"@
+try { Add-Type -TypeDefinition $diagCs -ErrorAction Stop } catch { Write-Host "Add-Type：$($_.Exception.Message)" }
+try {
+    [VzCudaDiag]::SetDllDirectory($torchLib) | Out-Null
+    $env:PATH = (Split-Path $probeDll) + ";" + $torchLib + ";" + $env:PATH
+    [VzCudaDiag]::vz_prepare_cuda_runtime() | Out-Null
+    $p = [IntPtr]::Zero
+    [VzCudaDiag]::vz_cuda_runtime_diagnostics([ref]$p) | Out-Null
+    $diag = [VzCudaDiag]::Ptr($p)
+    if ($p -ne [IntPtr]::Zero) { [VzCudaDiag]::vz_free_string($p) }
+    Write-Host "診斷JSON=$diag"
+    $crt = [VzCudaDiag]::Ptr([VzCudaDiag]::getenv("CUBLAS_WORKSPACE_CONFIG"))
+    Write-Host "CRT getenv CUBLAS_WORKSPACE_CONFIG=$crt"
+    Write-Host "Win32 CUBLAS_WORKSPACE_CONFIG=$($env:CUBLAS_WORKSPACE_CONFIG)"
+    if ($crt -ne ":4096:8") {
+        Write-Host "失敗：CRT getenv 看不到 :4096:8。YOLO BN 決定性演算法會在 2080 Ti 上以 0xC0000409 結束。"
+        Write-Host "請核對診斷 JSON 的 cublasWin32／cublasCrt，以及已載入 cublas 完整路徑。"
+        $failed++
+    }
+    $q = [IntPtr]::Zero
+    $prc = [VzCudaDiag]::vz_probe_device([ref]$q)
+    $probeJson = [VzCudaDiag]::Ptr($q)
+    if ($q -ne [IntPtr]::Zero) { [VzCudaDiag]::vz_free_string($q) }
+    Write-Host "probe結束碼=$prc JSON=$probeJson"
+    Write-Exit "probe" $prc
+    if ($prc -ne 0) { $failed++ }
+    if ($hasGpu -and ($probeJson -notmatch '"cudaAvailable":true')) {
+        Write-Host "失敗：有 nvcuda 但探測不到 CUDA。請核對 torch_cuda.dll 與 cudart 完整路徑。"
+        $failed++
+    }
+    if (-not $hasGpu) {
+        Write-Host "無 nvcuda：探測應回報 CUDA 不可用，且行程不可崩潰。"
+    }
+} catch {
+    Write-Host "失敗：原生探測例外 $($_.Exception.Message)"
+    Write-Host "Native.dll=$probeDll"
+    Write-Host "PATH 前段=$($env:PATH.Substring(0, [Math]::Min(240, $env:PATH.Length)))"
+    $failed++
+}
+
+Write-Item "5. YOLO BN" "有 GPU 時跑 CUDA；無 GPU 時跑 CPU 對照，不得 0xC0000409"
+$yoloWork = Join-Path $env:TEMP "vz-2080ti-yolo-bn"
+New-Item -ItemType Directory -Force -Path $yoloWork | Out-Null
+$yoloDevice = if ($hasGpu) { "cuda" } else { "cpu" }
+$yoloModels = Join-Path $env:LOCALAPPDATA "VzAiStudio\models\yolo"
+if (-not [string]::IsNullOrWhiteSpace($env:VZ_YOLO_MODELS_DIR)) { $yoloModels = $env:VZ_YOLO_MODELS_DIR }
+Write-Host "YOLO models=$yoloModels device=$yoloDevice"
+$bnCs = @"
+using System;
+using System.Runtime.InteropServices;
+public static class VzYoloBn {
+    [DllImport("VzAiStudio.Native.dll", CallingConvention = CallingConvention.Cdecl)]
+    public static extern int vz_run_detection_self_test([MarshalAs(UnmanagedType.LPUTF8Str)] string work, out IntPtr json);
+    [DllImport("VzAiStudio.Native.dll", CallingConvention = CallingConvention.Cdecl)]
+    public static extern IntPtr vz_get_last_error();
+    [DllImport("VzAiStudio.Native.dll", CallingConvention = CallingConvention.Cdecl)]
+    public static extern void vz_free_string(IntPtr p);
+}
+"@
+try { Add-Type -TypeDefinition $bnCs -ErrorAction SilentlyContinue } catch { }
+try {
+    $payload = '{"workDir":"' + ($yoloWork -replace '\\','\\') + '","device":"' + $yoloDevice + '","yolo":true,"bnEval":true}'
+    $jp = [IntPtr]::Zero
+    $yrc = [VzYoloBn]::vz_run_detection_self_test($payload, [ref]$jp)
+    $yjson = if ($jp -eq [IntPtr]::Zero) { "" } else { [Runtime.InteropServices.Marshal]::PtrToStringAnsi($jp) }
+    if ($jp -ne [IntPtr]::Zero) { [VzYoloBn]::vz_free_string($jp) }
+    $yerr = [Runtime.InteropServices.Marshal]::PtrToStringAnsi([VzYoloBn]::vz_get_last_error())
+    Write-Host "YOLO BN JSON=$yjson"
+    Write-Host "YOLO BN last_error=$yerr"
+    Write-Exit "yolo-bn" $yrc
+    if ($hasGpu -and $yrc -ne 0) {
+        Write-Host "失敗：YOLO BN CUDA 未通過。請核對 CRT CUBLAS、已載入 cublas 路徑、以及 Native.dll 是否為本次新建。"
+        try {
+            $p2 = [IntPtr]::Zero
+            [VzCudaDiag]::vz_cuda_runtime_diagnostics([ref]$p2) | Out-Null
+            Write-Host ("失敗定位 診斷JSON=" + [VzCudaDiag]::Ptr($p2))
+            if ($p2 -ne [IntPtr]::Zero) { [VzCudaDiag]::vz_free_string($p2) }
+            Write-Host ("失敗定位 CRT CUBLAS=" + [VzCudaDiag]::Ptr([VzCudaDiag]::getenv("CUBLAS_WORKSPACE_CONFIG")))
+        } catch { }
+        $failed++
+    }
+} catch {
+    Write-Host "YOLO BN 呼叫例外：$($_.Exception.Message)"
+    if ($hasGpu) { $failed++ }
+}
+
+Write-Item "6. DETR 自我測試" "JSON 指定 device 後不得再回報未偵測到 CUDA；CUDA 推論不得出現 pos_embed 留在 CPU"
+$detrExe = Join-Path $NativeBuildDir "Release\vz_detr_self_test.exe"
+$detrWork = "D:\VzAiStudio_runs\detr-cuda"
+if (-not (Test-Path "D:\")) { $detrWork = Join-Path $env:TEMP "vz-2080ti-detr" }
+New-Item -ItemType Directory -Force -Path $detrWork | Out-Null
+$detrModels = Join-Path $env:LOCALAPPDATA "VzAiStudio\models\detr"
+if (-not [string]::IsNullOrWhiteSpace($env:VZ_DETR_MODELS_DIR)) { $detrModels = $env:VZ_DETR_MODELS_DIR }
+$detrDevice = if ($hasGpu) { "cuda" } else { "cpu" }
+Write-Host "detrExe=$detrExe models=$detrModels device=$detrDevice"
+if (Test-Path $detrExe) {
+    $jsonArg = '{"workDir":"' + ($detrWork -replace '\\','\\') + '","modelsDir":"' + ($detrModels -replace '\\','\\') + '","device":"' + $detrDevice + '"}'
+    Write-Host "DETR JSON=$jsonArg"
+    $drc = Invoke-NativeJson $detrExe $jsonArg
+    Write-Exit "detr-self-test" $drc
+    if ($hasGpu -and $drc -ne 0) {
+        Write-Host "失敗：DETR CUDA 自我測試未通過。請看上方 CUDA診斷 JSON 的 cudaAvailable、torch_cuda 路徑，以及錯誤是否仍含 pos_embed／裝置不一致。"
+        Write-Host "失敗定位：請核對自我測試輸出裡的張量裝置（cuda:0 對 cpu）、pos_embed，以及已載入 torch_cuda.dll 完整路徑。"
+        $failed++
+    }
+} else {
+    Write-Host "找不到 $detrExe"
+    if ($hasGpu) { $failed++ }
+}
+
+Write-Item "7. sam.json 巢狀格式" "讀取器必須接受 vzsam 巢狀清單"
+dotnet test (Join-Path $root "tests\VzAiStudio.Tests\VzAiStudio.Tests.csproj") -c Release --nologo --no-build --filter "FullyQualifiedName~Probe_AcceptsNestedVzsamManifestAndFlatManifest"
+$src = $LASTEXITCODE
+Write-Exit "sam-json" $src
+if ($src -ne 0) { $failed++ }
+
+Write-Item "8. SAM 獨立行程與同行程" @"
+有 GPU 時：
+  - 另開尚未載入 LibTorch 的行程做 SAM，狀態列應顯示 CUDA 12.8 與實際裝置。
+  - 不可因為 SamCudaRuntime 預載 LibTorch 12.6 而退回 CPU。
+  - 同一工作站行程若已跑過 LibTorch CUDA，SAM 應以繁中說明退回 CPU，結束碼 0，不可 Error 127。
+無 GPU 時：SAM 必須走 CPU，不得因缺少 onnxruntime.dll 以 0xE0434352 崩潰。
+App 啟動後請核對 studio.log 是否印出 Native／onnxruntime 的完整路徑、大小與版本。
+sam-cuda=$([IO.Path]::Combine($env:LOCALAPPDATA, 'VzAiStudio\runtime\sam-cuda'))
+sam.json=$([IO.Path]::Combine($env:LOCALAPPDATA, 'VzAiStudio\models\sam\sam.json'))
+"@
+
+Write-Item "9. 總結" ("失敗項數=" + $failed)
+if ($failed -ne 0) { exit 1 }
+exit 0

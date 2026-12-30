@@ -43,6 +43,8 @@ public sealed class OneClickPreparedImage
     public bool AlignmentActive { get; init; }
     /// <summary>上游定位／幾何匹配命中的目標數量。</summary>
     public int MatchedTargetCount { get; init; }
+    /// <summary>動態裁切的個體；非動態裁切時為 null。</summary>
+    public List<DynamicCropInstance>? Instances { get; init; }
     /// <summary>定位對齊狀態說明（供日誌與無目標回報使用）。</summary>
     public string AlignmentNote { get; init; } = "";
 }
@@ -83,6 +85,29 @@ public sealed class OneClickInferenceService
         if (upstreamVcId is not null)
         {
             var vcDoc = _session.ViewConverters.PeekOrDefault(project.RootPath, upstreamVcId);
+            if (DynamicCropResolver.IsActive(project.RootPath, project.Flow, upstreamVcId, vcDoc))
+            {
+                // 依上游結果即時裁切；與產線 SDK 共用同一個裁切規劃器。
+                var dyn = DynamicCropResolver.Resolve(project, upstreamVcId, vcDoc, imageId, decoded,
+                    src => InferDecoded(project, src, imageId, lookupId, lookupId, decoded, writeProbCache: true));
+                return new OneClickPreparedImage
+                {
+                    Original = decoded,
+                    Views = dyn.Views.Select(v => new OneClickViewInput
+                    {
+                        ViewId = v.ViewId,
+                        View = v,
+                        CacheId = dyn.Views.Count == 1 ? imageId : UpstreamViewResolver.MakeSampleId(imageId, v.ViewId),
+                        Image = ViewImageCropper.Crop(decoded, v)
+                    }).ToList(),
+                    UsedUpstreamViews = dyn.Views.Count > 0,
+                    Instances = dyn.Instances,
+                    AlignmentActive = true,
+                    MatchedTargetCount = dyn.Views.Count,
+                    AlignmentNote = dyn.StatusNote
+                };
+            }
+
             if (vcDoc.LocationAlign is { Enabled: true })
             {
                 var aligned = LocationAlignmentResolver.Resolve(
@@ -210,6 +235,21 @@ public sealed class OneClickInferenceService
         }
 
         return InferPrepared(project, node, cacheImageId, annotationImageId, prepared, writeProbCache);
+    }
+
+    /// <summary>分割訓練畫面用：依動態裁切視圖逐一推理並映回原圖，沿用畫面上的推理參數。</summary>
+    public NativeCallResult InferSegmentationInDynamicViews(OpenProjectState project, string nodeId, string imageId, RgbImageBuffer decoded, SegmentationInferConfig infer)
+    {
+        var node = FlowGraph.FindNode(project.Flow, nodeId) ?? throw new InvalidOperationException("找不到指定的分割節點。");
+        try
+        {
+            var prepared = Prepare(project, nodeId, imageId, decoded);
+            return InferSegmentation(project, node, imageId, prepared, writeProbCache: true, inferOverride: infer);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return new NativeCallResult { Success = false, Message = "動態裁切推理失敗：" + ex.Message };
+        }
     }
 
     internal NativeCallResult InferPrepared(OpenProjectState project, FlowNodeRecord node, string cacheImageId, string annotationImageId, OneClickPreparedImage prepared, bool writeProbCache = true)
@@ -349,7 +389,7 @@ public sealed class OneClickInferenceService
         {
             Success = true,
             Message = judge.Summary,
-            Json = payload.ToJsonString()
+            Json = payload.ToFiniteJsonString()
         };
     }
 
@@ -425,7 +465,7 @@ public sealed class OneClickInferenceService
         {
             Success = true,
             Message = $"{last.Message}（已套用 {prepared.Views.Count} 個視圖並映回原圖）",
-            Json = combined.ToJsonString()
+            Json = combined.ToFiniteJsonString()
         };
     }
 
@@ -447,9 +487,16 @@ public sealed class OneClickInferenceService
         return new NativeCallResult { Success = last?.Success ?? false, Message = last?.Message ?? "沒有可推理的視圖。" };
     }
 
-    private NativeCallResult InferSegmentation(OpenProjectState project, FlowNodeRecord node, string imageId, OneClickPreparedImage prepared, bool writeProbCache)
+    private NativeCallResult InferSegmentation(OpenProjectState project, FlowNodeRecord node, string imageId, OneClickPreparedImage prepared, bool writeProbCache, SegmentationInferConfig? inferOverride = null)
     {
-        var infer = _session.Training.LoadThresholdsOrDefault(project.RootPath, node.Id);
+        var infer = inferOverride ?? _session.Training.LoadThresholdsOrDefault(project.RootPath, node.Id);
+        void KeepInstances(List<ProbabilityMap> each)
+        {
+            if (prepared.Instances is null) { InstancePredictionStore.Clear(project.RootPath, node.Id, imageId); return; }
+            InstancePredictionStore.Save(_session.Training, project.RootPath, node.Id,
+                new InstancePredictionRecord { ImageId = imageId, Width = prepared.Original.Width, Height = prepared.Original.Height, Instances = prepared.Instances },
+                each, writeProbCache);
+        }
         if (prepared.AlignmentActive && prepared.Views.Count == 0)
         {
             int numClasses = Math.Max(2, _session.Segmentations.LoadOrCreate(project, node.Id).Palette.Classes.Count + 1);
@@ -461,6 +508,7 @@ public sealed class OneClickInferenceService
                 _session.Training.SavePrediction(project.RootPath, node.Id, imageId, empty);
             else
                 _session.Training.StoreMemoryPrediction(project.RootPath, node.Id, imageId, empty);
+            KeepInstances([]);
             return new NativeCallResult
             {
                 Success = true,
@@ -474,7 +522,9 @@ public sealed class OneClickInferenceService
         {
             var full = prepared.Original;
             var (segBytes, segCh) = full.GetModelInput(targetSegCh);
-            return _session.Training.InferImage(project, node.Id, imageId, segBytes, full.Width, full.Height, segCh, infer, writeProbCache: writeProbCache);
+            var whole = _session.Training.InferImage(project, node.Id, imageId, segBytes, full.Width, full.Height, segCh, infer, writeProbCache: writeProbCache);
+            if (whole.Success) KeepInstances([]);
+            return whole;
         }
 
         var maps = new List<(ViewItem View, ProbabilityMap Map)>();
@@ -505,6 +555,7 @@ public sealed class OneClickInferenceService
             _session.Training.SavePrediction(project.RootPath, node.Id, imageId, merged);
         else
             _session.Training.StoreMemoryPrediction(project.RootPath, node.Id, imageId, merged);
+        KeepInstances(maps.Select(m => m.Map).ToList());
         DeleteSegmentationTemp(project.RootPath, node.Id, prepared, imageId);
         return new NativeCallResult
         {
@@ -667,7 +718,7 @@ public sealed class OneClickInferenceService
         var msg = mergedHits.Count == 0
             ? "幾何匹配推理完成，未命中模板。"
             : $"幾何匹配推理完成，命中 {mergedHits.Count} 筆。";
-        return new NativeCallResult { Success = true, Message = msg, Json = payload.ToJsonString() };
+        return new NativeCallResult { Success = true, Message = msg, Json = payload.ToFiniteJsonString() };
     }
 
     private NativeCallResult InferElUnsuperSeg(OpenProjectState project, FlowNodeRecord node, string imageId, OneClickPreparedImage prepared)
@@ -750,7 +801,7 @@ public sealed class OneClickInferenceService
         {
             Success = true,
             Message = post.IsNg ? $"EL 非監督分割推理完成，檢出 {post.Regions.Count} 個缺陷區域。" : "EL 非監督分割推理完成，判定 OK。",
-            Json = payload.ToJsonString()
+            Json = payload.ToFiniteJsonString()
         };
     }
 
@@ -788,7 +839,7 @@ public sealed class OneClickInferenceService
             ["score"] = chosen.Score,
             ["accepted"] = chosen.Accepted
         };
-        var json = payload.ToJsonString();
+        var json = payload.ToFiniteJsonString();
         SavePredictionJson(project.RootPath, node.Id, imageId, ".elcls.json", json);
         return new NativeCallResult
         {
@@ -828,7 +879,7 @@ public sealed class OneClickInferenceService
             ["score"] = chosen.Score,
             ["judgment"] = chosen.Judgment
         };
-        var json = payload.ToJsonString();
+        var json = payload.ToFiniteJsonString();
         SavePredictionJson(project.RootPath, node.Id, imageId, ".elucls.json", json);
         return new NativeCallResult
         {
@@ -869,7 +920,7 @@ public sealed class OneClickInferenceService
             ["normalScore"] = chosen.NormalScore,
             ["judgment"] = chosen.Judgment
         };
-        var json = payload.ToJsonString();
+        var json = payload.ToFiniteJsonString();
         SavePredictionJson(project.RootPath, node.Id, imageId, ".elanom.json", json);
         return new NativeCallResult
         {
@@ -923,7 +974,7 @@ public sealed class OneClickInferenceService
             ["elapsedMs"] = sw.Elapsed.TotalMilliseconds,
             ["chars"] = arr
         };
-        var json = payload.ToJsonString();
+        var json = payload.ToFiniteJsonString();
         SavePredictionJson(project.RootPath, node.Id, imageId, ".elocr.json", json);
         return new NativeCallResult
         {
@@ -985,7 +1036,7 @@ public sealed class OneClickInferenceService
             ["details"] = detailText,
             ["boxes"] = boxes
         };
-        var json = payload.ToJsonString();
+        var json = payload.ToFiniteJsonString();
         SavePredictionJson(project.RootPath, node.Id, imageId, ".elasm.json", json);
         return new NativeCallResult
         {
@@ -1011,7 +1062,7 @@ public sealed class OneClickInferenceService
             {
                 Success = true,
                 Message = string.IsNullOrWhiteSpace(executed.Message) ? $"{node.DisplayName} 推理完成。" : executed.Message,
-                Json = JsonSerializer.Serialize(executed)
+                Json = JsonSerializer.Serialize(executed, JsonFinite.Compact)
             };
         }
 
@@ -1130,7 +1181,7 @@ public sealed class OneClickInferenceService
         {
             Success = true,
             Message = merged.Message,
-            Json = JsonSerializer.Serialize(merged)
+            Json = JsonSerializer.Serialize(merged, JsonFinite.Compact)
         };
     }
 
