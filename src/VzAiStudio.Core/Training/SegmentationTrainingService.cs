@@ -1406,7 +1406,7 @@ public sealed class SegmentationTrainingService
               "classWeightCap": {{lossJson.ClassWeightCap.ToString("R", System.Globalization.CultureInfo.InvariantCulture)}},
               "diceMix": {{lossJson.DiceMix.ToString("R", System.Globalization.CultureInfo.InvariantCulture)}},
               "preferCuda": {{(device.UseCuda ? "true" : "false")}},
-              "deviceMode": "{{DeviceModeName(config.DeviceMode)}}",
+              "deviceMode": "{{DeviceModeName(device.Resolved)}}",
               "cpuThreads": {{device.CpuThreads}},
               "weightsIn": "{{Escape(weightsInPath)}}",
               "weightsOut": "{{Escape(weightsOut)}}",

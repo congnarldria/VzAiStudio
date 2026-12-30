@@ -857,6 +857,10 @@ public sealed class NativeDeviceProbe
     public bool SupportsEfficientAd { get; set; }
     public string LoadFailureKind { get; set; } = "";
     public string ResolvedDevice { get; set; } = "";
+    /// <summary>實際載入的 VzAiStudio.Native.dll 完整路徑；尚未載入時為空。</summary>
+    public string NativePath { get; set; } = "";
+    /// <summary>實際載入的原生 DLL 位元組數；找不到檔案時為 0。</summary>
+    public long NativeBytes { get; set; }
 }
 
 /// <summary>原生呼叫結果。</summary>

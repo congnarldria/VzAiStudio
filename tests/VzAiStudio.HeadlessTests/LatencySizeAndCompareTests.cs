@@ -15,7 +15,7 @@ public sealed class LatencySizeAndCompareTests(ITestOutputHelper log)
     [InlineData(true)]
     public void 寬度不是4倍數的灰階與RGB_工作站與SDK一致(bool color)
     {
-        if (SyntheticFlow.NativeDir is null) return;
+        SyntheticFlow.RequireNative();
         using var f = SyntheticFlow.Create(color, FlowShape.TwoStage);
         f.WriteImage("w123.bmp", 123, 90, 3, color);
         f.WriteImage("w125.bmp", 125, 91, 5, color);
@@ -29,7 +29,7 @@ public sealed class LatencySizeAndCompareTests(ITestOutputHelper log)
     [Fact]
     public void Bench_每張不同尺寸會寫出逐次CSV且摘要含尾部分位數()
     {
-        if (SyntheticFlow.NativeDir is null) return;
+        SyntheticFlow.RequireNative();
         using var f = SyntheticFlow.Create(false, FlowShape.TwoStage);
         // 每張圖尺寸都不同，避免同一張重複跑掩蓋新尺寸成本。
         f.WriteImage("a.bmp", 123, 90, 1);
@@ -52,7 +52,7 @@ public sealed class LatencySizeAndCompareTests(ITestOutputHelper log)
     [Fact]
     public void Cpu_新尺寸第一次與穩態_以及分桶補邊差異()
     {
-        if (SyntheticFlow.NativeDir is null) return;
+        SyntheticFlow.RequireNative();
         using var f = SyntheticFlow.Create(false, FlowShape.TwoStage);
         // 兩段流程：每張原圖尺寸都不同，第一段 ROI／第二段裁切也會跟著變。
         int[] widths = [123, 131, 140, 149, 157, 166, 174, 183];

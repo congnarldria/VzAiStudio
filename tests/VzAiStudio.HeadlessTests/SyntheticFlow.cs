@@ -9,6 +9,7 @@ using VzAiStudio.Core.Services;
 using VzAiStudio.Core.Tooling;
 using VzAiStudio.Core.Training;
 using VzAiStudio.Runtime;
+using Xunit;
 
 namespace VzAiStudio.HeadlessTests;
 
@@ -59,9 +60,24 @@ internal sealed class SyntheticFlow : IDisposable
     /// <summary>原生 DLL 所在目錄；沒有含 LibTorch 的原生引擎時回傳 null。</summary>
     public static string? NativeDir { get; } = FindNative();
 
+    /// <summary>找不到含 LibTorch 的原生引擎時失敗，避免測試靜默當成通過。</summary>
+    public static void RequireNative()
+    {
+        Assert.False(NativeDir is null, "找不到含 LibTorch 的 VzAiStudio.Native。請先建置原生引擎並複製到測試輸出目錄。");
+    }
+
     private static string? FindNative()
     {
+        // 優先使用測試輸出目錄裡剛複製的 DLL，避免搜尋到 PATH 或舊的 vz-native-build。
+        var ordered = new List<string>();
+        string local = Path.Combine(AppContext.BaseDirectory, "VzAiStudio.Native.dll");
+        if (File.Exists(local)) ordered.Add(local);
         foreach (var path in NativeSegmentationBridge.CandidateNativePaths())
+        {
+            if (!ordered.Contains(path, StringComparer.OrdinalIgnoreCase))
+                ordered.Add(path);
+        }
+        foreach (var path in ordered)
         {
             if (!File.Exists(path)) continue;
             string dir = Path.GetDirectoryName(path)!;
@@ -88,6 +104,7 @@ internal sealed class SyntheticFlow : IDisposable
         }
         flow.Add("judge", "integration", "綜合判定", "seg2");
         flow.InstallModels(shape);
+        flow.PinInferCpu();
         flow.Session.SaveActiveProjectFlow();
 
         if (shape == FlowShape.TwoStage)
@@ -225,7 +242,23 @@ internal sealed class SyntheticFlow : IDisposable
 
     public (int ExitCode, string Output) ExportCli() => RunCli("export-flow", "--project", Project.RootPath, "--out", ModelPath, "--eval");
 
-    public (int ExitCode, string Output) CompareCli() => RunCli("compare", "--project", Project.RootPath, "--images", ImageDir, "--model", ModelPath, "--out", OutDir, "--device", "cpu");
+    public (int ExitCode, string Output) CompareCli(string device = "cpu") =>
+        RunCli("compare", "--project", Project.RootPath, "--images", ImageDir, "--model", ModelPath, "--out", OutDir, "--device", device);
+
+    /// <summary>把各分割節點的推論裝置固定為 CPU、單執行緒，避免 Auto 在有 GPU 時改走 CUDA。</summary>
+    public void PinInferCpu()
+    {
+        foreach (var id in new[] { "seg1", "seg2" })
+        {
+            if (!Project.Flow.Nodes.Any(n => n.Id == id)) continue;
+            SaveInfer(id, infer =>
+            {
+                infer.DeviceMode = ComputeDeviceMode.Cpu;
+                infer.PreferCuda = false;
+                infer.CpuThreads = 1;
+            });
+        }
+    }
 
     /// <summary>合成場景：暗背景上有三個工件，其中兩個帶亮點或暗點。</summary>
     internal sealed class Scene

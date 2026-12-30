@@ -25,16 +25,9 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\Shared\StudioTestIsolation.cs" Link="StudioTestIsolation.cs" />
+    <Compile Include="..\Shared\NativeRuntimeDiag.cs" Link="NativeRuntimeDiag.cs" />
   </ItemGroup>
 
-  <!-- 類別權重測試需要真正跑原生訓練；建置時把找得到的 VzAiStudio.Native.dll 複製到輸出目錄。 -->
-  <Target Name="CopyVzAiStudioNativeDll" AfterTargets="Build">
-    <PropertyGroup>
-      <_VzNativeDll Condition="Exists('$(MSBuildThisFileDirectory)..\..\src\VzAiStudio.App\bin\$(Configuration)\net10.0-windows\VzAiStudio.Native.dll')">$(MSBuildThisFileDirectory)..\..\src\VzAiStudio.App\bin\$(Configuration)\net10.0-windows\VzAiStudio.Native.dll</_VzNativeDll>
-      <_VzNativeDll Condition="'$(_VzNativeDll)' == '' and Exists('$(MSBuildThisFileDirectory)..\..\build\native-cpu\Release\VzAiStudio.Native.dll')">$(MSBuildThisFileDirectory)..\..\build\native-cpu\Release\VzAiStudio.Native.dll</_VzNativeDll>
-      <_VzNativeDll Condition="'$(_VzNativeDll)' == '' and Exists('D:\third_party\vz-native-build\Release\VzAiStudio.Native.dll')">D:\third_party\vz-native-build\Release\VzAiStudio.Native.dll</_VzNativeDll>
-    </PropertyGroup>
-    <Copy SourceFiles="$(_VzNativeDll)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" Condition="'$(_VzNativeDll)' != '' and '$(OutDir)' != ''" />
-  </Target>
+  <Import Project="..\Shared\CopyNewestNativeDll.targets" />
 
 </Project>
