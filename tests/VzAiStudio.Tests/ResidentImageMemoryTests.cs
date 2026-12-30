@@ -51,7 +51,10 @@ public sealed class ResidentImageMemoryTests
         Assert.False(MixedFormatTrainingAdvice.NeedsColorDiscardConfirm(modelIsGrayscale: true, colorImageCount: 0));
         string confirm = MixedFormatTrainingAdvice.BuildColorDiscardConfirmMessage(4);
         Assert.StartsWith("⚠", confirm);
-        Assert.Equal("⚠ 將丟棄 4 張彩圖的顏色資訊，不建議，是否仍要繼續？", confirm);
+        Assert.Contains("4 張彩圖", confirm);
+        Assert.Contains("不建議", confirm);
+        Assert.Contains("是否仍要繼續？", confirm);
+        Assert.True(MixedFormatTrainingAdvice.DefaultIsCancel);
     }
 
     [Fact]

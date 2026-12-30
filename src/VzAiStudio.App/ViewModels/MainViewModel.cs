@@ -160,6 +160,9 @@ public sealed partial class MainViewModel : ViewModelBase
             return new VzAiStudio.Core.Imaging.Sources.PinnedPixelLease(
                 rgb.Rgb, rgb.Width, rgb.Height, rgb.Width * 3, 3, VzAiStudio.Core.Imaging.Sources.ImagePixelFormat.Rgb24);
         };
+        VzAiStudio.App.Services.TrainingImageCacheBridge.Attach(
+            _fullImageCache,
+            () => _session.Preferences.LoadPreferences().ImageMemoryCacheEnabled);
         InitializeDefaultProjectDirectory();
         _aiGatewayServer = new VzAiStudio.Core.AutoLabeling.AiLabelGatewayServer(_aiGatewayHardwareGuard);
         InitializeAiGateway();

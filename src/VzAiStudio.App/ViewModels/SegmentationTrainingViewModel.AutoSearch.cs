@@ -99,6 +99,17 @@ public sealed partial class SegmentationTrainingViewModel
             token.ThrowIfCancellationRequested();
             var valSamples = await Task.Run(() => BuildValidationSamples(project));
             token.ThrowIfCancellationRequested();
+            if (!GrayColorTrainUi.ConfirmIfNeeded(
+                    System.Windows.Application.Current?.MainWindow,
+                    _train.ChannelMode == ChannelMode.Grayscale,
+                    samples.Concat(valSamples).Select(s => s.Channels),
+                    _session.Logs))
+            {
+                outcome = "已取消";
+                SearchProgressText = "已取消自動參數搜尋。";
+                StatusText = SearchProgressText;
+                return;
+            }
 
             var lrList = AutoHyperparameterSearchService.ParseNumberList(SearchLearningRatesText);
             var epochNumbers = AutoHyperparameterSearchService.ParseNumberList(SearchEpochsText);

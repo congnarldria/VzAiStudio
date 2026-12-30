@@ -410,6 +410,8 @@ public sealed partial class AnomalyWorkbenchViewModel : ViewModelBase
         var project = _session.ActiveProject!;
         var samples = CollectTrainSamples();
         token.ThrowIfCancellationRequested();
+        if (!ConfirmMixedFormatOnUi(samples.Select(s => s.Channels), modelIsGrayscale: false))
+            return;
         hub.Report("正在訓練…", 0, 0, "", force: true);
         var trainIds = samples.Where(s => s.Status != UnsupervisedImageStatus.Ng).Select(s => s.ImageId).ToList();
         if (_typeId == "unsuper-segment")
@@ -479,6 +481,8 @@ public sealed partial class AnomalyWorkbenchViewModel : ViewModelBase
         hub.Report("正在建模（純 CPU）…", 0, 0, "", force: true);
         var ok = CollectOkImages();
         token.ThrowIfCancellationRequested();
+        if (!ConfirmMixedFormatOnUi(ok.Select(s => s.Channels), modelIsGrayscale: false))
+            return;
         var project = _session.ActiveProject!;
         if (_typeId == "el-unsuper-segment")
         {
@@ -510,6 +514,8 @@ public sealed partial class AnomalyWorkbenchViewModel : ViewModelBase
                 });
             }
 
+            if (!ConfirmMixedFormatOnUi(samples.Select(s => s.Channels), modelIsGrayscale: false))
+                return;
             var model = ElClassificationEngine.Build(samples, RotationAugment);
             doc.RecommendedThreshold = model.RecommendedThreshold;
             _session.ElLightweight.SaveDocument(project.RootPath, _nodeId, Core.Format.StudioFormat.ElClassifyDocumentFileName, doc);
@@ -842,11 +848,28 @@ public sealed partial class AnomalyWorkbenchViewModel : ViewModelBase
         };
     }
 
+
+    /// <summary>非監督訓練在背景執行緒準備樣本，提示對話框切回 UI 執行緒顯示。回傳 false 表示使用者取消。</summary>
+    private bool ConfirmMixedFormatOnUi(IEnumerable<int> sampleChannels, bool modelIsGrayscale)
+    {
+        bool ok = true;
+        void Run() => ok = VzAiStudio.App.Services.GrayColorTrainUi.ConfirmIfNeeded(
+            System.Windows.Application.Current?.MainWindow, modelIsGrayscale, sampleChannels, _session.Logs);
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher is not null && !dispatcher.CheckAccess())
+            dispatcher.Invoke(Run);
+        else
+            Run();
+        if (!ok)
+            StatusText = "已取消訓練。";
+        return ok;
+    }
+
     private RgbImageBuffer LoadRgb(string imageId)
     {
         var project = _session.ActiveProject!;
-        var bmp = _loader.LoadFullImage(ProjectService.ResolveImagePath(project.RootPath, project.Catalog.Images.First(i => i.Id == imageId)));
-        return RgbImageBufferConverter.FromBitmap(bmp);
+        return VzAiStudio.App.Services.TrainingImageCacheBridge.LoadForTraining(
+            ProjectService.ResolveImagePath(project.RootPath, project.Catalog.Images.First(i => i.Id == imageId)), _loader);
     }
 
     private void MaybeWarnViewChange()

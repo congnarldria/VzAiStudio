@@ -156,6 +156,8 @@ public sealed partial class AnomalyWorkbenchViewModel
             var rgb = LoadRgb(img.Id);
             samples.Add(new UnsupervisedTrainSample { ImageId = img.Id, Width = rgb.Width, Height = rgb.Height, Channels = rgb.ModelChannels, Image = rgb.ModelBytes, Status = UnsupervisedImageStatus.Ok });
         }
+        if (!ConfirmMixedFormatOnUi(samples.Select(s => s.Channels), modelIsGrayscale: false))
+            return;
         hub.Report("正在載入 PatchCore 骨幹權重…", 0, 0, "", force: true);
         var device = (ComputeDeviceMode)Math.Clamp(DeviceModeIndex, 0, 2);
         Func<bool> stop = () => token.IsCancellationRequested;

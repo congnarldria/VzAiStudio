@@ -644,10 +644,10 @@ public sealed class ClassificationTrainingViewModel : ViewModelBase
             var path = ProjectService.ResolveImagePath(project.RootPath, image);
             if (!File.Exists(path))
                 continue;
-            BitmapSource bmp;
-            try { bmp = _loader.LoadFullImage(path); }
-            catch { continue; }
-            var rgb = RgbImageBufferConverter.FromBitmap(bmp);
+            var loadedRgb = VzAiStudio.App.Services.TrainingImageCacheBridge.TryLoadForTraining(path, _loader);
+            if (loadedRgb is null)
+                continue;
+            var rgb = loadedRgb;
             byte[]? reference = null;
             if (!string.IsNullOrWhiteSpace(rec.ReferenceImageId))
             {
@@ -657,7 +657,7 @@ public sealed class ClassificationTrainingViewModel : ViewModelBase
                     var refPath = ProjectService.ResolveImagePath(project.RootPath, refImg);
                     if (File.Exists(refPath))
                     {
-                        try { reference = RgbImageBufferConverter.FromBitmap(_loader.LoadFullImage(refPath)).Rgb; }
+                        try { reference = VzAiStudio.App.Services.TrainingImageCacheBridge.LoadForTraining(refPath, _loader).Rgb; }
                         catch { /* 參考圖讀取失敗則略過對比輸入 */ }
                     }
                 }

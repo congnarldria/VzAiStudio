@@ -131,11 +131,23 @@ public sealed class OcrTrainingViewModel : ViewModelBase
                     if (img is null) return null;
                     var path = ProjectService.ResolveImagePath(project.RootPath, img);
                     if (!File.Exists(path)) return null;
-                    try { return RgbImageBufferConverter.FromBitmap(_loader.LoadFullImage(path)); }
+                    try { return VzAiStudio.App.Services.TrainingImageCacheBridge.LoadForTraining(path, _loader); }
                     catch { return null; }
                 },
                 _session.Ocrs,
                 _session.ViewConverters), token);
+
+            if (!VzAiStudio.App.Services.GrayColorTrainUi.ConfirmIfNeeded(
+                    System.Windows.Application.Current?.MainWindow,
+                    _train.ChannelMode == VzAiStudio.Core.Training.ChannelMode.Grayscale,
+                    samples.Select(s => s.Channels),
+                    _session.Logs))
+            {
+                outcome = "已取消";
+                finalStatus = "已取消訓練。";
+                StatusText = finalStatus;
+                return;
+            }
 
             _stopRequested = false;
             hub.Report($"正在訓練 準備中（訓練樣本 {samples.Count} 個）…", 0, 0, "", force: true);
