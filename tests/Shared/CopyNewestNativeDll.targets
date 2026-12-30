@@ -1,5 +1,5 @@
 <Project>
-  <!-- 測試輸出複製最新的 VzAiStudio.Native.dll，避免 App 目錄或 vz-native-build 裡的舊檔蓋過剛重編的版本。 -->
+  <!-- 測試輸出複製 repo 內最新的 VzAiStudio.Native.dll。舊的 vz-native-build 不可覆蓋 repo 新建檔。 -->
   <Target Name="CopyVzAiStudioNativeDll" AfterTargets="Build">
     <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)CopyNewestNativeDll.ps1&quot; -OutDir &quot;$(OutDir.TrimEnd('\'))&quot; -Configuration &quot;$(Configuration)&quot; -RepoRoot &quot;$(MSBuildThisFileDirectory)..\..&quot;"
           Condition="'$(OutDir)' != ''" />

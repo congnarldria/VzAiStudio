@@ -2,6 +2,35 @@
 
 寫於 2026-12-29（Windows 雲端機，無 GPU）。分支 `stage5-nightly` 以一般 push 推上 `origin/stage5-nightly`。沒有開 PR，沒有 force push，沒有動 `main`。
 
+## stage5-nightly2：合併 cudafix2、testfix2、samworker
+
+本段寫於 2026-12-29。分支 `stage5-nightly2` 從 `stage5-nightly` 的 `427adc6` 開出。依序用 `git merge --no-ff` 併入：
+
+| 順序 | 分支 | 合併時的遠端 SHA | 合併 commit |
+|---|---|---|---|
+| 1 | `stage5-cudafix2` | `9846967` | `c05b70a` |
+| 2 | `cursor/stage5-testfix2-5e53` | `1f320b7` | `c26449d` |
+| 3 | `stage5-samworker` | `eda228b` | `3150c14` |
+
+沒有 rebase，沒有 force push，沒有開 PR，沒有動 `main`。目標框架維持 `net10.0-windows`，沒有把 `EnableWindowsTargeting` 寫進 csproj。
+
+### 衝突與解法
+
+- `tests/VzAiStudio.Tests/VzAiStudio.Tests.csproj`、`tests/VzAiStudio.ClassWeight.Tests/VzAiStudio.ClassWeight.Tests.csproj`：cudafix2 已拿掉舊的 vz-native-build 複製目標；testfix2 新增 `NativeRuntimeDiag.cs` 與 `CopyNewestNativeDll.targets`。兩邊都保留。
+- `src/VzAiStudio.Core/Segmentation/Sam/SamManifest.cs`：cudafix2 的 `ParseManifest` 與 samworker 的 `SamManifestReader` 整合成單一實作。實際解析只留在 `SamManifestReader.Parse`；`ParseManifest` 轉呼叫同一處。巢狀 `source`／`encoder`／`decoder`／`resizeMode` 優先，仍接受扁平 `sourceUrl`／`encoderSha256`。兩邊測試都保留。
+- `App.xaml.cs`、`SamCudaRuntime.cs` 自動合併：啟動不預載 LibTorch 12.6；標註預設走獨立 worker 的 CUDA 12.8；行程內路徑只有尚未使用 LibTorch CUDA 時才可用 CUDA，否則以繁中狀態退回 CPU。
+- DLL 複製：`Directory.Build.targets` 仍以 repo 內 `build\native-cuda`／`build\native-cpu` 優先，並把 `onnxruntime*.dll` 放到輸出根目錄。測試的 `CopyNewestNativeDll.ps1` 改成只從 repo 新建檔挑選；舊的 `D:\third_party\vz-native-build` 不可覆蓋。App 輸出另複製 SamWorker 與其 DLL。
+
+### 2080 Ti 一次跑完
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\verify_nightly2_2080ti.ps1 -OutputDir .\artifacts\nightly2-2080ti
+```
+
+腳本以 `scripts` 的上一層當倉庫根目錄，可在任意路徑的 git worktree 執行，不會 `git checkout`，也不寫死 `D:\VzAiStudio`。建置只做一次，後面的 `verify_cuda_2080ti.ps1`、`verify_tests_2080ti.ps1`、`verify_samworker_2080ti.ps1` 加 `-SkipBuild`。每段輸出寫到 `-OutputDir`，最後印總表（通過／失敗／略過與原因）。整段超過 40 分鐘時改用 `-Segment Cuda`、`-Segment Tests`、`-Segment SamWorker`。無 `nvcuda.dll` 時 SAM worker CUDA 段標示略過，行程不得崩潰。
+
+雲端無 GPU 的建置與測試結果寫在本段之後的驗證紀錄；CUDA 是否修好仍須在 RTX 2080 Ti 複驗。
+
 ## stage5-cudafix2：2080 Ti 五項修正與診斷腳本
 
 本段寫於 2026-12-29。分支 `stage5-cudafix2` 從 `stage5-nightly` 的 `427adc6` 開出。雲端這台沒有 GPU，也沒有 `nvcuda.dll`。下面的無 GPU 結果只能證明 CPU-only 不崩潰、讀取器與建置輸出正確；CUDA 是否修好必須在 RTX 2080 Ti 用 `scripts/verify_cuda_2080ti.ps1` 複驗，不可只靠雲端測試宣稱 GPU 已修好。

@@ -45,6 +45,7 @@
 
 - 標注預設走獨立 `VzAiStudio.SamWorker` 行程的 GPU（Auto／CUDA）。該行程只載入 ONNX Runtime 與 `sam-cuda` 的 CUDA 12.8 DLL，不載入 LibTorch，因此不會和主程式的 CUDA 12.6 搶同一份 `cudart64_12.dll`。
 - worker 啟動失敗、沒有 GPU 或沒有 `nvcuda.dll` 時，退回原本的行程內 CPU（FP32），不崩潰。狀態列顯示實際裝置與退回原因；`studio.log` 記錄 worker 啟動、裝置與每次耗時。
+- 行程內 SAM 路徑只有在尚未使用 LibTorch CUDA 時才可用 CUDA。若行程已載入或即將使用 LibTorch CUDA 12.6，以繁中狀態退回 CPU，不可混用 12.8。App 啟動時不預載 LibTorch 12.6。
 - 主程式關閉或切換專案時會結束 worker，不留下孤兒行程。
 - 跟隨「設定 → 硬體選擇」的推理通道：Auto／CUDA／CPU。CPU 與回退路徑一律 FP32。
 - NuGet 參考改為 `Microsoft.ML.OnnxRuntime.Gpu` 1.32.0，不可再同時參考 CPU 版 `Microsoft.ML.OnnxRuntime`。
