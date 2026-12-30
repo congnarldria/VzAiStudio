@@ -1,3 +1,5 @@
+using VzAiStudio.Core.Detection;
+using VzAiStudio.Core.Flow;
 using VzAiStudio.Core.Format;
 using VzAiStudio.Core.Models;
 using VzAiStudio.Core.Services;
@@ -19,7 +21,12 @@ public static class VzModuleModelExporter
     ];
 
     /// <summary>依節點類型匯出單一階段 .vzmodel。</summary>
-    public static void ExportNode(OpenProjectState project, string nodeId, string destinationPath)
+    public static void ExportNode(OpenProjectState project, string nodeId, string destinationPath) =>
+        ExportNode(project, nodeId, destinationPath, CancellationToken.None);
+
+    /// <summary>匯出節點產線模型；<paramref name="cancellationToken"/> 會傳到封裝寫入的各段之間。</summary>
+    /// <summary>回傳實際寫入的路徑；評估用匯出的檔名會加上「_僅評估」。</summary>
+    public static string ExportNode(OpenProjectState project, string nodeId, string destinationPath, CancellationToken cancellationToken, bool allowEvaluationOnly = false)
     {
         ArgumentNullException.ThrowIfNull(project);
         var node = project.Flow.Nodes.FirstOrDefault(n => string.Equals(n.Id, nodeId, StringComparison.OrdinalIgnoreCase))
@@ -28,6 +35,7 @@ public static class VzModuleModelExporter
             throw new VzModelException($"節點「{node.DisplayName}」不是八大原生 AI 模組，無法匯出產線 .vzmodel。");
 
         var (kind, weightsName, backbone) = ResolveModule(node.TypeId);
+        // backbone 稍後若 model-meta 有 architecture 會覆寫，讓 RT-DETR／D-FINE 匯出後仍走 TorchScript。
         string nodeDir = Path.Combine(project.RootPath, StudioFormat.ModelsFolderName, node.Id);
         string weightsPath = BestCheckpointStore.ResolveInferWeights(nodeDir, weightsName);
         if (!File.Exists(weightsPath) || new FileInfo(weightsPath).Length <= 0)
@@ -35,6 +43,8 @@ public static class VzModuleModelExporter
 
         int channels = 3;
         int inputW = 256, inputH = 256;
+        var provenance = ExternalData.TrainingProvenanceStore.ForExport(project, nodeDir, node.Id);
+        if (!ExternalData.TrainingProvenanceStore.AuthorizeExport(provenance, allowEvaluationOnly)) throw new VzModelException(ExternalData.TrainingProvenanceStore.BlockMessage(provenance));
         var metaPath = Path.Combine(nodeDir, StudioFormat.ModelMetaFileName);
         if (File.Exists(metaPath))
         {
@@ -48,6 +58,12 @@ public static class VzModuleModelExporter
                     inputW = iwVal;
                 if (root.TryGetProperty("inputHeight", out var ih) && ih.TryGetInt32(out var ihVal) && ihVal > 0)
                     inputH = ihVal;
+                if (root.TryGetProperty("architecture", out var archEl) && archEl.ValueKind == System.Text.Json.JsonValueKind.String)
+                {
+                    var archName = archEl.GetString();
+                    if (!string.IsNullOrWhiteSpace(archName))
+                        backbone = archName;
+                }
             }
             catch (System.Text.Json.JsonException)
             {
@@ -55,11 +71,13 @@ public static class VzModuleModelExporter
             }
         }
 
-        string weightsFile = Path.GetFileName(weightsPath);
+        string weightsFile = Path.GetFileName(weightsPath).Replace(ExternalData.DataLicense.EvaluationOnlyLabel, ExternalData.DataLicense.EvaluationOnlyAscii);
         var request = new VzModelExportRequest
         {
+            AllowEvaluationOnly = allowEvaluationOnly,
             Manifest = new VzModelManifest
             {
+                TrainingData = provenance,
                 Backbone = backbone,
                 InputChannels = channels,
                 TrainInputWidth = inputW,
@@ -84,7 +102,10 @@ public static class VzModuleModelExporter
                 DeviceMode = VzDeviceMode.Auto,
                 InputWidth = inputW,
                 InputHeight = inputH,
-                EnableRotationDeskew = false
+                EnableRotationDeskew = false,
+                // 版本 1 預設維持類別機率門檻；若流程節點或推理參數指定了判定方式則寫入。
+                LabelDecisionMode = ResolveV1LabelMode(project, node),
+                KeepRawNativeJson = true
             },
             Weights = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
             {
@@ -92,7 +113,9 @@ public static class VzModuleModelExporter
             }
         };
 
-        VzModelPackager.Export(request, destinationPath);
+        if (provenance.EvaluationOnly) destinationPath = ExternalData.DataLicense.MarkFileName(destinationPath);
+        VzModelPackager.Export(request, destinationPath, cancellationToken);
+        return destinationPath;
     }
 
     /// <summary>對應模組種類、權重檔名與骨幹名稱。</summary>
@@ -108,4 +131,20 @@ public static class VzModuleModelExporter
         "unsuper-segment" => (VzPipelineStageKind.UnsupervisedSegmentation, StudioFormat.UnsuperSegWeightsFileName, "Simple"),
         _ => throw new VzModelException($"不支援的模組類型：{typeId}")
     };
+
+    /// <summary>版本 1 匯出時決定分割判定方式。未指定時維持類別機率門檻。</summary>
+    private static VzAiStudio.Runtime.VzLabelDecisionMode ResolveV1LabelMode(OpenProjectState project, FlowNodeRecord node)
+    {
+        if (node.LabelDecisionMode == SegmentationLabelDecisionMode.ArgMax)
+            return VzAiStudio.Runtime.VzLabelDecisionMode.ArgMax;
+        if (node.LabelDecisionMode == SegmentationLabelDecisionMode.ClassProbabilityThreshold)
+            return VzAiStudio.Runtime.VzLabelDecisionMode.ClassProbabilityThreshold;
+        if (string.Equals(node.TypeId, "segment", StringComparison.OrdinalIgnoreCase))
+        {
+            var infer = new SegmentationTrainingService().LoadThresholdsOrDefault(project.RootPath, node.Id);
+            if (infer.LabelDecisionMode == SegmentationLabelDecisionMode.ArgMax)
+                return VzAiStudio.Runtime.VzLabelDecisionMode.ArgMax;
+        }
+        return VzAiStudio.Runtime.VzLabelDecisionMode.ClassProbabilityThreshold;
+    }
 }

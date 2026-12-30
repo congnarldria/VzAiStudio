@@ -17,9 +17,13 @@ public partial class SegmentationWindow : Window
     {
         InitializeComponent();
         _view = new SegmentationWorkspaceView(session, nodeId);
-        Content = _view;
+        WorkspaceHost.Content = _view;
         _view.RequestClose += Close;
         // 關閉視窗前，把目前畫布的標注寫回（與切換圖像時的自動保存行為一致）。
-        Closing += (_, _) => _view.FlushPendingAnnotation();
+        Closing += (_, _) =>
+        {
+            _view.FlushPendingAnnotation();
+            _view.ReleaseSam();
+        };
     }
 }

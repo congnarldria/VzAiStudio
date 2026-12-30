@@ -20,6 +20,23 @@ public static class ViewImageCropper
         if (view is null)
             return source;
 
+        // 灰階圖三通道相同，只裁 1ch 再展開，結果與逐通道雙線性一致。
+        if (source.IsGrayscale)
+        {
+            var gray = source.ToGrayscaleBytes();
+            var (cropped, gw, gh) = CropRgb(gray, source.Width, source.Height, 1, view);
+            var rgbGray = new byte[checked(gw * gh * 3)];
+            for (int i = 0; i < cropped.Length; i++)
+            {
+                byte v = cropped[i];
+                int p = i * 3;
+                rgbGray[p] = v;
+                rgbGray[p + 1] = v;
+                rgbGray[p + 2] = v;
+            }
+            return new RgbImageBuffer(gw, gh, rgbGray, true);
+        }
+
         var (rgb, outW, outH) = CropRgb(source.Rgb, source.Width, source.Height, 3, view);
         return new RgbImageBuffer(outW, outH, rgb, source.IsGrayscale);
     }
@@ -46,6 +63,10 @@ public static class ViewImageCropper
         var (effW, effH) = ViewGeometry.EffectiveSize(view);
         int outW = Math.Clamp((int)Math.Round(effW), 1, MaxOutputSide);
         int outH = Math.Clamp((int)Math.Round(effH), 1, MaxOutputSide);
+        // 動態裁切視圖直接使用與產線 SDK 相同的取樣。
+        if (view.Source == ViewSourceKind.DynamicCrop && channels is 1 or 3)
+            return (DynamicCropResolver.Extract(source, srcWidth, srcHeight, channels, view), outW, outH);
+
         var dst = new byte[outW * outH * channels];
 
         double rad = ViewGeometry.DegToRad(view.AngleDeg);
@@ -91,13 +112,24 @@ public static class ViewImageCropper
                 double w01 = (1.0 - fx) * fy;
                 double w11 = fx * fy;
 
-                for (int c = 0; c < channels; c++)
+                if (channels == 1)
                 {
-                    double val = source[idx00 + c] * w00
-                               + source[idx10 + c] * w10
-                               + source[idx01 + c] * w01
-                               + source[idx11 + c] * w11;
-                    dst[dstIdx + c] = (byte)Math.Clamp((int)Math.Round(val), 0, 255);
+                    double val = source[idx00] * w00
+                               + source[idx10] * w10
+                               + source[idx01] * w01
+                               + source[idx11] * w11;
+                    dst[dstIdx] = (byte)Math.Clamp((int)Math.Round(val), 0, 255);
+                }
+                else
+                {
+                    for (int c = 0; c < channels; c++)
+                    {
+                        double val = source[idx00 + c] * w00
+                                   + source[idx10 + c] * w10
+                                   + source[idx01 + c] * w01
+                                   + source[idx11 + c] * w11;
+                        dst[dstIdx + c] = (byte)Math.Clamp((int)Math.Round(val), 0, 255);
+                    }
                 }
             }
         }

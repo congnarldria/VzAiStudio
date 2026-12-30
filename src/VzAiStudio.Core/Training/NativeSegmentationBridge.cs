@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using VzAiStudio.Runtime.Pipeline;
 
 namespace VzAiStudio.Core.Training;
 
@@ -50,6 +51,7 @@ public sealed class NativeSegmentationBridge
                 probe.DllLoaded = true;
                 probe.HasLibTorch = false;
                 probe.Message = ReadLastError() ?? "探測原生裝置失敗。";
+                FillLoadedNative(probe);
                 return probe;
             }
 
@@ -65,8 +67,11 @@ public sealed class NativeSegmentationBridge
             probe.VramFreeMb = root.TryGetProperty("vramFreeMb", out var vf) ? vf.GetDouble() : 0;
             probe.Message = root.TryGetProperty("message", out var m) ? m.GetString() ?? "" : "";
             probe.LibTorchHasCuda = root.TryGetProperty("libtorchHasCuda", out var hc) && hc.GetBoolean();
+            probe.SupportsPatchCore = root.TryGetProperty("supportsPatchCore", out var spc) && spc.GetBoolean();
+            probe.SupportsEfficientAd = root.TryGetProperty("supportsEfficientAd", out var sea) && sea.GetBoolean();
             probe.ResolvedDevice = root.TryGetProperty("resolvedDevice", out var rd) ? rd.GetString() ?? "" : "";
             probe.NvCudaPresent = IsNvCudaPresent();
+            FillLoadedNative(probe);
             if (!probe.HasLibTorch && string.IsNullOrWhiteSpace(probe.Message))
                 probe.Message = "已載入 VzAiStudio.Native，但未連結 LibTorch，無法訓練或推理。";
             if (probe.HasLibTorch && !probe.CudaAvailable)
@@ -86,6 +91,7 @@ public sealed class NativeSegmentationBridge
             probe.NvCudaPresent = IsNvCudaPresent();
             probe.Message = DescribeLoadFailure(ex);
             probe.LoadFailureKind = ClassifyLoadFailure();
+            FillLoadedNative(probe);
             return probe;
         }
         catch (Exception ex)
@@ -95,6 +101,7 @@ public sealed class NativeSegmentationBridge
             probe.NvCudaPresent = IsNvCudaPresent();
             probe.LoadFailureKind = ClassifyLoadFailure();
             probe.Message = "載入原生引擎失敗：" + ex.Message + "。" + DescribeLoadFailure(ex);
+            FillLoadedNative(probe);
             return probe;
         }
     }
@@ -114,7 +121,8 @@ public sealed class NativeSegmentationBridge
         string samplesJson,
         string outputDir,
         Func<bool>? shouldStop,
-        Action<int, int, double, double, double>? progress)
+        Action<int, int, double, double, double>? progress,
+        Action<NativeTrainProgress>? detailedProgress = null)
     {
         var ready = EnsureReadyForCompute();
         if (!ready.Success)
@@ -124,11 +132,16 @@ public sealed class NativeSegmentationBridge
         if (shouldStop?.Invoke() == true)
             stop[0] = 1;
         Native.vz_progress_cb? cb = null;
-        if (progress is not null || shouldStop is not null)
+        if (progress is not null || shouldStop is not null || detailedProgress is not null || NativeProgressLog.HasActiveSession)
         {
             cb = (epoch, total, loss, recall, precision, json, user) =>
             {
+                string text = json == IntPtr.Zero ? "" : (System.Runtime.InteropServices.Marshal.PtrToStringUTF8(json) ?? "");
+                // 回呼執行緒只把進度交給記錄器入列，不在這裡寫檔。
+                NativeProgressLog.ReportNative(epoch, total, loss, recall, precision, text);
                 progress?.Invoke(epoch, total, loss, recall, precision);
+                if (detailedProgress is not null)
+                    detailedProgress(NativeTrainProgress.Parse(epoch, total, loss, recall, precision, text));
                 if (shouldStop?.Invoke() == true)
                     stop[0] = 1;
             };
@@ -168,6 +181,26 @@ public sealed class NativeSegmentationBridge
         }
     }
 
+    /// <summary>以給定 logits 計算分割損失，供類別權重與舊版一致性測試使用。</summary>
+    public NativeCallResult EvalSegmentationLoss(string configJson, float[] logits, int batch, int classes, int height, int width, int[] labels)
+    {
+        var ready = EnsureReadyForCompute();
+        if (!ready.Success)
+            return ready;
+        try
+        {
+            int rc = Native.vz_eval_segmentation_loss(configJson, logits, batch, classes, height, width, labels, out var ptr);
+            var json = PtrToStringAndFree(ptr);
+            if (rc != 0)
+                return new NativeCallResult { Success = false, Message = ReadLastError() ?? "分割損失評估失敗。", Json = json ?? "" };
+            return new NativeCallResult { Success = true, Message = "分割損失評估完成。", Json = json ?? "" };
+        }
+        catch (Exception ex)
+        {
+            return new NativeCallResult { Success = false, Message = "呼叫原生分割損失評估失敗：" + ex.Message };
+        }
+    }
+
     public NativeCallResult Infer(string configJson, byte[] image, int width, int height, int channels, float[] outProb)
     {
         var ready = EnsureReadyForCompute();
@@ -176,7 +209,7 @@ public sealed class NativeSegmentationBridge
         try
         {
             int rc = Native.vz_infer_segmentation(configJson, image, width, height, channels, outProb, outProb.Length, out var ptr);
-            var json = PtrToStringAndFree(ptr);
+            var json = VzJsonSafe.Sanitize(PtrToStringAndFree(ptr));
             if (rc != 0)
                 return new NativeCallResult { Success = false, Message = ReadLastError() ?? "推理失敗。", Json = json ?? "" };
             return new NativeCallResult { Success = true, Message = "推理完成。", Json = json ?? "" };
@@ -208,7 +241,7 @@ public sealed class NativeSegmentationBridge
                 outProbs,
                 outProbs?.Length ?? 0,
                 out var ptr);
-            var json = PtrToStringAndFree(ptr);
+            var json = VzJsonSafe.Sanitize(PtrToStringAndFree(ptr));
             if (rc != 0)
                 return new NativeCallResult { Success = false, Message = ReadLastError() ?? "批次推理失敗。", Json = json ?? "" };
             return new NativeCallResult { Success = true, Message = "批次推理完成。", Json = json ?? "" };
@@ -230,7 +263,7 @@ public sealed class NativeSegmentationBridge
         try
         {
             int rc = Native.vz_infer_segmentation_fast(configJson, image, width, height, channels, out var ptr);
-            var json = PtrToStringAndFree(ptr);
+            var json = VzJsonSafe.Sanitize(PtrToStringAndFree(ptr));
             if (rc != 0)
                 return new NativeCallResult { Success = false, Message = ReadLastError() ?? "極速判定推理失敗。", Json = json ?? "" };
             return new NativeCallResult { Success = true, Message = "極速判定推理完成。", Json = json ?? "" };
@@ -314,7 +347,7 @@ public sealed class NativeSegmentationBridge
         try
         {
             int rc = Native.vz_infer_detection(configJson, image, width, height, channels, out var ptr);
-            var json = PtrToStringAndFree(ptr);
+            var json = VzJsonSafe.Sanitize(PtrToStringAndFree(ptr));
             if (rc != 0)
                 return new NativeCallResult { Success = false, Message = ReadLastError() ?? "檢測推理失敗。", Json = json ?? "" };
             return new NativeCallResult { Success = true, Message = "檢測推理完成。", Json = json ?? "" };
@@ -327,6 +360,58 @@ public sealed class NativeSegmentationBridge
 
     public NativeCallResult RunDetectionSelfTest(string workDir, string deviceMode = "auto") =>
         RunNamedSelfTest(Native.vz_run_detection_self_test, workDir, deviceMode, "檢測自我測試");
+
+    /// <summary>YOLO11 梯度、合成收斂、1／3 通道推論與 CPU 計時。缺 TorchScript 時誠實失敗。</summary>
+    public NativeCallResult RunYoloSelfTest(string workDir, string deviceMode = "cpu") =>
+        RunYoloSelfTest(workDir, deviceMode, bnEvalOnly: false);
+
+    /// <summary>訓練數步後檢查 BatchNorm：batch 1／2 logits 差與 running_mean 是否被改寫。</summary>
+    public NativeCallResult RunYoloBnEvalTest(string workDir, string deviceMode = "cpu") =>
+        RunYoloSelfTest(workDir, deviceMode, bnEvalOnly: true);
+
+    NativeCallResult RunYoloSelfTest(string workDir, string deviceMode, bool bnEvalOnly)
+    {
+        var ready = EnsureReadyForCompute();
+        if (!ready.Success)
+            return ready;
+        try
+        {
+            var payload = "{\"workDir\":\"" + workDir.Replace("\\", "\\\\").Replace("\"", "\\\"") +
+                          "\",\"device\":\"" + (deviceMode ?? "cpu") + "\",\"yolo\":true" +
+                          (bnEvalOnly ? ",\"bnEval\":true" : "") + "}";
+            int rc = Native.vz_run_detection_self_test(payload, out var ptr);
+            var json = PtrToStringAndFree(ptr);
+            if (rc != 0)
+                return new NativeCallResult { Success = false, Message = ReadLastError() ?? "YOLO 自我測試失敗。", Json = json ?? "" };
+            return new NativeCallResult { Success = true, Message = "YOLO 自我測試完成。", Json = json ?? "" };
+        }
+        catch (Exception ex)
+        {
+            return new NativeCallResult { Success = false, Message = "呼叫 YOLO 自我測試失敗：" + ex.Message };
+        }
+    }
+
+    public NativeCallResult RunDetrSelfTest(string workDir, string modelsDir, string deviceMode = "cpu")
+    {
+        var ready = EnsureReadyForCompute();
+        if (!ready.Success)
+            return ready;
+        try
+        {
+            var payload = "{\"workDir\":\"" + workDir.Replace("\\", "\\\\").Replace("\"", "\\\"") +
+                          "\",\"modelsDir\":\"" + (modelsDir ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"") +
+                          "\",\"device\":\"" + (deviceMode ?? "cpu") + "\"}";
+            int rc = Native.vz_run_detr_self_test(payload, out var ptr);
+            var json = PtrToStringAndFree(ptr);
+            if (rc != 0)
+                return new NativeCallResult { Success = false, Message = ReadLastError() ?? "DETR 自我測試失敗。", Json = json ?? "" };
+            return new NativeCallResult { Success = true, Message = "DETR 自我測試完成。", Json = json ?? "" };
+        }
+        catch (Exception ex)
+        {
+            return new NativeCallResult { Success = false, Message = "呼叫 DETR 自我測試失敗：" + ex.Message };
+        }
+    }
 
     public NativeCallResult TrainClassification(
         string configJson,
@@ -344,7 +429,7 @@ public sealed class NativeSegmentationBridge
         try
         {
             int rc = Native.vz_infer_classification(configJson, image, width, height, channels, cam, cam.Length, out var ptr);
-            var json = PtrToStringAndFree(ptr);
+            var json = VzJsonSafe.Sanitize(PtrToStringAndFree(ptr));
             if (rc != 0)
                 return new NativeCallResult { Success = false, Message = ReadLastError() ?? "分類推理失敗。", Json = json ?? "" };
             return new NativeCallResult { Success = true, Message = "分類推理完成。", Json = json ?? "" };
@@ -366,7 +451,7 @@ public sealed class NativeSegmentationBridge
             EnsureResolver();
             var config = BuildGeomMatchJson(document);
             int rc = Native.vz_geom_match_find(config, image, width, height, channels, out var ptr);
-            var json = PtrToStringAndFree(ptr);
+            var json = VzJsonSafe.Sanitize(PtrToStringAndFree(ptr));
             if (rc != 0)
                 return new NativeCallResult { Success = false, Message = ReadLastError() ?? "幾何匹配失敗。", Json = json ?? "" };
             return new NativeCallResult { Success = true, Message = "幾何匹配完成。", Json = json ?? "" };
@@ -388,7 +473,7 @@ public sealed class NativeSegmentationBridge
         try
         {
             int rc = Native.vz_infer_location(configJson, image, width, height, channels, out var ptr);
-            var json = PtrToStringAndFree(ptr);
+            var json = VzJsonSafe.Sanitize(PtrToStringAndFree(ptr));
             if (rc != 0)
                 return new NativeCallResult { Success = false, Message = ReadLastError() ?? "定位推理失敗。", Json = json ?? "" };
             return new NativeCallResult { Success = true, Message = "定位推理完成。", Json = json ?? "" };
@@ -413,7 +498,7 @@ public sealed class NativeSegmentationBridge
         try
         {
             int rc = Native.vz_infer_ocr(configJson, image, width, height, channels, out var ptr);
-            var json = PtrToStringAndFree(ptr);
+            var json = VzJsonSafe.Sanitize(PtrToStringAndFree(ptr));
             if (rc != 0)
                 return new NativeCallResult { Success = false, Message = ReadLastError() ?? "OCR 推理失敗。", Json = json ?? "" };
             return new NativeCallResult { Success = true, Message = "OCR 推理完成。", Json = json ?? "" };
@@ -438,7 +523,7 @@ public sealed class NativeSegmentationBridge
         try
         {
             int rc = Native.vz_infer_unsuper_seg(configJson, image, width, height, channels, scores, scores.Length, out var ptr);
-            var json = PtrToStringAndFree(ptr);
+            var json = VzJsonSafe.Sanitize(PtrToStringAndFree(ptr));
             if (rc != 0)
                 return new NativeCallResult { Success = false, Message = ReadLastError() ?? "非監督分割推理失敗。", Json = json ?? "" };
             return new NativeCallResult { Success = true, Message = "非監督分割推理完成。", Json = json ?? "" };
@@ -464,7 +549,7 @@ public sealed class NativeSegmentationBridge
         {
             var buf = scores ?? [];
             int rc = Native.vz_infer_unsuper_cls(configJson, image, width, height, channels, buf.Length == 0 ? null : buf, buf.Length, out var ptr);
-            var json = PtrToStringAndFree(ptr);
+            var json = VzJsonSafe.Sanitize(PtrToStringAndFree(ptr));
             if (rc != 0)
                 return new NativeCallResult { Success = false, Message = ReadLastError() ?? "非監督分類推理失敗。", Json = json ?? "" };
             return new NativeCallResult { Success = true, Message = "非監督分類推理完成。", Json = json ?? "" };
@@ -494,7 +579,7 @@ public sealed class NativeSegmentationBridge
         try
         {
             int rc = Native.vz_infer_vlm_adapter(configJson, image, width, height, channels, out var ptr);
-            var json = PtrToStringAndFree(ptr);
+            var json = VzJsonSafe.Sanitize(PtrToStringAndFree(ptr));
             if (rc != 0)
                 return new NativeCallResult { Success = false, Message = ReadLastError() ?? "本機輕量視覺提示微調推理失敗。", Json = json ?? "" };
             return new NativeCallResult { Success = true, Message = "本機輕量視覺提示微調推理完成。", Json = json ?? "" };
@@ -563,10 +648,12 @@ public sealed class NativeSegmentationBridge
         if (shouldStop?.Invoke() == true)
             stop[0] = 1;
         Native.vz_progress_cb? cb = null;
-        if (progress is not null || shouldStop is not null)
+        if (progress is not null || shouldStop is not null || NativeProgressLog.HasActiveSession)
         {
             cb = (epoch, total, loss, recall, precision, json, user) =>
             {
+                string text = json == IntPtr.Zero ? "" : (System.Runtime.InteropServices.Marshal.PtrToStringUTF8(json) ?? "");
+                NativeProgressLog.ReportNative(epoch, total, loss, recall, precision, text);
                 progress?.Invoke(epoch, total, loss, recall, precision);
                 if (shouldStop?.Invoke() == true)
                     stop[0] = 1;
@@ -638,6 +725,74 @@ public sealed class NativeSegmentationBridge
         out IntPtr outJson);
 
     private delegate int SelfTestFn(string workDir, out IntPtr outJson);
+
+    /// <summary>讀取目前行程已載入的 VzAiStudio.Native 路徑與檔案大小，供測試診斷。</summary>
+    public static void FillLoadedNative(NativeDeviceProbe probe)
+    {
+        string? path = TryGetLoadedNativePath();
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            foreach (var candidate in CandidateNativePaths())
+            {
+                if (!File.Exists(candidate)) continue;
+                path = candidate;
+                break;
+            }
+        }
+        probe.NativePath = path ?? "";
+        try
+        {
+            probe.NativeBytes = !string.IsNullOrWhiteSpace(path) && File.Exists(path) ? new FileInfo(path).Length : 0;
+        }
+        catch
+        {
+            probe.NativeBytes = 0;
+        }
+    }
+
+    public static string DescribeLoadedNative()
+    {
+        var probe = new NativeDeviceProbe();
+        FillLoadedNative(probe);
+        string size = probe.NativeBytes > 0 ? probe.NativeBytes.ToString() : "未知";
+        return string.IsNullOrWhiteSpace(probe.NativePath)
+            ? "尚未找到已載入的 VzAiStudio.Native。"
+            : $"原生 DLL：{probe.NativePath}，大小 {size} bytes";
+    }
+
+    private static string? TryGetLoadedNativePath()
+    {
+        try
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                IntPtr handle = GetModuleHandleW("VzAiStudio.Native.dll");
+                if (handle == IntPtr.Zero)
+                    return null;
+                var buf = new char[1024];
+                uint n = GetModuleFileNameW(handle, buf, (uint)buf.Length);
+                if (n == 0) return null;
+                return new string(buf, 0, (int)n);
+            }
+
+            foreach (var asmPath in CandidateNativePaths())
+            {
+                if (File.Exists(asmPath))
+                    return asmPath;
+            }
+        }
+        catch
+        {
+            // 診斷失敗不影響探測。
+        }
+        return null;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr GetModuleHandleW(string lpModuleName);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint GetModuleFileNameW(IntPtr hModule, char[] lpFilename, uint nSize);
 
     public static IEnumerable<string> CandidateNativePaths()
     {
@@ -755,6 +910,8 @@ public sealed class NativeSegmentationBridge
         {
             if (_resolverSet)
                 return;
+            VzAiStudio.Runtime.VzCpuShare.PrepareBeforeNativeLoad();
+            VzAiStudio.Runtime.LibTorchCudaPin.PrepareProcessCudaRuntime();
             NativeLibrary.SetDllImportResolver(typeof(Native).Assembly, Resolve);
             TryPrependTorchPath();
             _resolverSet = true;
@@ -772,7 +929,10 @@ public sealed class NativeSegmentationBridge
         foreach (var path in CandidateNativePaths())
         {
             if (File.Exists(path) && NativeLibrary.TryLoad(path, out var handle))
+            {
+                VzAiStudio.Runtime.NativeDllLoadLog.WriteOne("VzAiStudio.Native.dll");
                 return handle;
+            }
         }
 
         return IntPtr.Zero;
@@ -962,6 +1122,11 @@ public sealed class NativeSegmentationBridge
             [MarshalAs(UnmanagedType.LPUTF8Str)] string workDir,
             out IntPtr outJson);
 
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int vz_run_detr_self_test(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string workDir,
+            out IntPtr outJson);
+
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
         public static extern int vz_train_classification(
             [MarshalAs(UnmanagedType.LPUTF8Str)] string configJson,
@@ -1116,6 +1281,17 @@ public sealed class NativeSegmentationBridge
             int channels,
             out IntPtr outJson);
 
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int vz_eval_segmentation_loss(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string configJson,
+            float[] logits,
+            int batch,
+            int classes,
+            int height,
+            int width,
+            int[] labels,
+            out IntPtr outJson);
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int vz_benchmark_inference_speed(

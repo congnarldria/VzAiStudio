@@ -41,21 +41,42 @@ public static class SegmentationThresholdEngine
         int pixels = w * h;
         int classes = map.NumClasses;
         bool scoresOk = scores.Length >= classes * pixels;
+        bool classThreshold = config.LabelDecisionMode == SegmentationLabelDecisionMode.ClassProbabilityThreshold;
         for (int i = 0; i < pixels; i++)
         {
             int bestC = 0;
-            float best = classes > 0 && scoresOk ? scores[i] : 0;
-            for (int c = 1; c < classes; c++)
+            float best = 0;
+            if (classThreshold)
             {
-                float sv = scoresOk ? scores[c * pixels + i] : map.At(c, i % w, i / w);
-                if (sv > best)
+                // 類別機率門檻：只看前景類別自身機率，不必贏過背景。多個前景都過門檻時取較高者。
+                for (int c = 1; c < classes; c++)
                 {
-                    best = sv;
-                    bestC = c;
+                    float sv = scoresOk ? scores[c * pixels + i] : map.At(c, i % w, i / w);
+                    if (sv >= config.PixelThreshold && sv > best)
+                    {
+                        best = sv;
+                        bestC = c;
+                    }
                 }
             }
+            else
+            {
+                // argmax：先取含背景在內的最高類別，最高者若是背景或未達像素門檻則維持背景。
+                best = classes > 0 && scoresOk ? scores[i] : 0;
+                for (int c = 1; c < classes; c++)
+                {
+                    float sv = scoresOk ? scores[c * pixels + i] : map.At(c, i % w, i / w);
+                    if (sv > best)
+                    {
+                        best = sv;
+                        bestC = c;
+                    }
+                }
+                if (!(bestC > 0 && best >= config.PixelThreshold))
+                    bestC = 0;
+            }
 
-            if (bestC > 0 && best >= config.PixelThreshold)
+            if (bestC > 0)
             {
                 mask[i] = (ushort)bestC;
                 score[i] = best;

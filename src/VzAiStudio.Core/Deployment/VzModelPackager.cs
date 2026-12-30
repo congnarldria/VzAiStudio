@@ -31,7 +31,11 @@ public static class VzModelPackager
     private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
     /// <summary>匯出單一 .vzmodel 檔。</summary>
-    public static void Export(VzModelExportRequest request, string destinationPath)
+    public static void Export(VzModelExportRequest request, string destinationPath) =>
+        Export(request, destinationPath, CancellationToken.None);
+
+    /// <summary>匯出單一 .vzmodel 檔；可在寫入各段資料之間檢查取消，取消時刪除暫存檔且不覆蓋既有檔案。</summary>
+    public static void Export(VzModelExportRequest request, string destinationPath, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(request.Manifest);
@@ -40,6 +44,10 @@ public static class VzModelPackager
             throw new VzModelException("匯出路徑不可空白。");
 
         var manifest = request.Manifest.Clone();
+        if (!ExternalData.TrainingProvenanceStore.AuthorizeExport(manifest.TrainingData, request.AllowEvaluationOnly))
+            throw new VzModelException(ExternalData.TrainingProvenanceStore.BlockMessage(manifest.TrainingData!));
+        if (manifest.TrainingData is { EvaluationOnly: true } || ExternalData.TrainingProvenanceStore.BlocksUnrecordedRelease(manifest.TrainingData))
+            destinationPath = ExternalData.DataLicense.MarkFileName(destinationPath);
         NormalizeManifest(manifest);
         var runtime = request.RuntimeConfig.Clone();
         runtime.Clamp();
@@ -64,11 +72,17 @@ public static class VzModelPackager
         string tempPath = fullPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            WriteArchive(tempPath, manifest, runtime, request.Weights);
+            WriteArchive(tempPath, manifest, runtime, request.Weights, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
             if (File.Exists(fullPath))
                 File.Replace(tempPath, fullPath, destinationBackupFileName: null, ignoreMetadataErrors: true);
             else
                 File.Move(tempPath, fullPath);
+        }
+        catch (OperationCanceledException)
+        {
+            TryDelete(tempPath);
+            throw;
         }
         catch (Exception ex) when (ex is not VzModelException)
         {
@@ -223,7 +237,12 @@ public static class VzModelPackager
 
     internal static VzModelManifest ReadManifest(ZipArchive zip)
     {
-        var manifest = VzModelJson.Deserialize<VzModelManifest>(ReadEntryText(zip, ManifestFileName), "manifest.json");
+    string manifestText = ReadEntryText(zip, ManifestFileName);
+        // 整條流程封裝的階段結構不同，舊版單模組載入器明確拒絕，避免誤跑或回存時遺失欄位。
+        int version = VzFlowModelExporter.PeekFormatVersion(manifestText);
+        if (version > FormatVersion)
+            throw new VzModelException($"此 .vzmodel 為整條流程格式（版本 {version}），請改用 VzAiStudio.Runtime 的 VzModelSession.Open 載入並以 Run 執行。");
+        var manifest = VzModelJson.Deserialize<VzModelManifest>(manifestText, "manifest.json");
         if (!string.Equals(manifest.Format, FormatId, StringComparison.OrdinalIgnoreCase))
             throw new VzModelException($"manifest.json 格式識別不正確，預期 {FormatId}。");
         if (manifest.FormatVersion <= 0)
@@ -260,14 +279,18 @@ public static class VzModelPackager
         string path,
         VzModelManifest manifest,
         VzModelRuntimeConfig runtime,
-        IReadOnlyDictionary<string, byte[]> weights)
+        IReadOnlyDictionary<string, byte[]> weights,
+        CancellationToken cancellationToken = default)
     {
         using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         using var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: false, entryNameEncoding: Utf8NoBom);
+        cancellationToken.ThrowIfCancellationRequested();
         WriteText(zip, ManifestFileName, VzModelJson.Serialize(manifest));
+        cancellationToken.ThrowIfCancellationRequested();
         WriteText(zip, RuntimeConfigFileName, VzModelJson.Serialize(runtime));
         foreach (var pair in weights.OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (string.IsNullOrWhiteSpace(pair.Key) || pair.Key.IndexOfAny(['/', '\\']) >= 0)
                 throw new VzModelException($"權重檔名無效：{pair.Key}");
             var entry = zip.CreateEntry(WeightsFolderName + "/" + pair.Key, CompressionLevel.NoCompression);

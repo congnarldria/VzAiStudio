@@ -35,9 +35,36 @@ public sealed class ImageLoaderService
             throw new InvalidDataException("影像檔案不包含任何有效影格。");
 
         var frame = decoder.Frames[0];
-        if (frame.CanFreeze)
-            frame.Freeze();
-        return frame;
+        // BitmapFrame 即使 Freeze，仍綁在建立它的解碼器執行緒上。
+        // 背景執行緒載入後，UI 執行緒對 FormatConvertedBitmap.Freeze 會丟
+        // 「The calling thread cannot access this object because a different thread owns it」。
+        // 複製成獨立 BitmapSource 再 Freeze，才能安全跨執行緒給畫布與綜合判定使用。
+        return CopyFrozen(frame);
+    }
+
+    /// <summary>把解碼影格複製成與解碼器無關、已 Freeze 的點陣圖。</summary>
+    internal static BitmapSource CopyFrozen(BitmapSource frame)
+    {
+        ArgumentNullException.ThrowIfNull(frame);
+        int width = frame.PixelWidth;
+        int height = frame.PixelHeight;
+        int bits = frame.Format.BitsPerPixel;
+        int stride = (width * bits + 7) / 8;
+        var pixels = new byte[Math.Max(1, stride * height)];
+        frame.CopyPixels(pixels, stride, 0);
+        double dpiX = frame.DpiX > 0 ? frame.DpiX : 96;
+        double dpiY = frame.DpiY > 0 ? frame.DpiY : 96;
+        var copy = BitmapSource.Create(
+            width,
+            height,
+            dpiX,
+            dpiY,
+            frame.Format,
+            frame.Palette,
+            pixels,
+            stride);
+        copy.Freeze();
+        return copy;
     }
 
     /// <summary>

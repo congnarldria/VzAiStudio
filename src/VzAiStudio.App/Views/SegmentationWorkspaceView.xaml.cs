@@ -26,12 +26,12 @@ public partial class SegmentationWorkspaceView : UserControl
 
     /// <summary>使用者按下「← 返回主流程」時觸發，由宿主（主視窗或薄外殼視窗）決定如何關閉。</summary>
     public event Action? RequestClose;
+    public event Action? RequestOpenExternalData;
+    /// <summary>訓練／推理 ViewModel 建立完成時通知主視窗，讓流程列重用同一份狀態。</summary>
+    public event Action<SegmentationTrainingViewModel>? TrainingViewModelReady;
 
     public SegmentationViewModel ViewModel => _vm;
     public SegmentationTrainingViewModel TrainingViewModel => EnsureTrainingViewModel();
-
-    /// <summary>訓練狀態第一次建立時通知主視窗，讓流程列圖示接到同一份。</summary>
-    public event Action<SegmentationTrainingViewModel>? TrainingViewModelReady;
 
     public SegmentationWorkspaceView(StudioSession session, string nodeId)
     {
@@ -42,6 +42,7 @@ public partial class SegmentationWorkspaceView : UserControl
         // 延遲建立訓練／推理 ViewModel：切到「訓練參數」或「推理參數」分頁時才載入，避免單擊分割節點時卡住。
         DataContext = _vm;
         _vm.RequestRefresh += RefreshCanvas;
+        InitBrushSizeCombo();
         _vm.RequestFit += () => Canvas.FitToWindow();
         _vm.RequestClose += () => RequestClose?.Invoke();
         _vm.RequestConfirm += (title, message) =>
@@ -104,6 +105,7 @@ public partial class SegmentationWorkspaceView : UserControl
                 SegmentationCanvasToolKind.Pan => SegmentationCanvasTool.Pan,
                 SegmentationCanvasToolKind.EdgeSnapBox => SegmentationCanvasTool.EdgeSnapBox,
                 SegmentationCanvasToolKind.EdgeSnapPoint => SegmentationCanvasTool.EdgeSnapPoint,
+                SegmentationCanvasToolKind.Sam => SegmentationCanvasTool.Sam,
                 _ => SegmentationCanvasTool.CircleBrush
             };
             // 選了任何繪圖工具，就離開腐蝕膨脹屬性面板。
@@ -114,6 +116,8 @@ public partial class SegmentationWorkspaceView : UserControl
         Canvas.DocumentEdited += () => _vm.NotifyCanvasEdited();
         Canvas.EdgeSnapBoxSelected += rect => _vm.PreviewEdgeSnapBox(rect);
         Canvas.EdgeSnapPointClicked += pt => _vm.PreviewEdgeSnapPoint(pt.X, pt.Y);
+        Canvas.SamPointClicked += async (pt, positive) => await _vm.HandleSamPointAsync(pt.X, pt.Y, positive);
+        Canvas.SamBoxSelected += async rect => await _vm.HandleSamBoxAsync(rect);
         Canvas.StatusHint += hint => _vm.StatusText = hint;
         Canvas.ZoomChanged += zoom => _vm.UpdateZoom(zoom);
         Canvas.HoverPixelChanged += (pt, r, g, b, isGray) => _vm.UpdateHoverPixel(pt, r, g, b, isGray);
@@ -127,6 +131,9 @@ public partial class SegmentationWorkspaceView : UserControl
             _initialized = true;
             // 事件都接好之後才載入第一張圖，確保需要詢問時會跳出三選一對話框。
             _vm.LoadInitialImage();
+            _vm.RefreshSamAvailability();
+            if (!_vm.SamReady)
+                _vm.StatusText = _vm.SamUnavailableReason;
             RefreshCanvas();
             // 開啟時預設工具為「平移／檢視」，要畫時再選筆刷，避免誤點畫出缺陷點；預設圖層為「缺陷標注」。
             Canvas.Tool = SegmentationCanvasTool.Pan;
@@ -141,6 +148,51 @@ public partial class SegmentationWorkspaceView : UserControl
 
     /// <summary>離開工作區前，把目前畫布的標注寫回（與切換圖像時的自動保存行為一致）。</summary>
     public void FlushPendingAnnotation() => _vm.FlushPendingAnnotation();
+
+    /// <summary>結束 SAM worker 與行程內引擎。切換專案或關閉工作區時呼叫。</summary>
+    public void ReleaseSam() => _vm.ReleaseSam();
+
+    /// <summary>畫布正在畫筆劃或平移時，主視窗不應以方向鍵切換圖庫。</summary>
+    public bool IsCanvasStrokeInProgress => Canvas.IsStrokeInProgress;
+
+    /// <summary>依專案影像識別碼切換標注畫布。切換前會先寫回目前標注。</summary>
+    public bool TrySelectImageByProjectId(string imageId)
+    {
+        if (string.IsNullOrWhiteSpace(imageId))
+            return false;
+        var item = _vm.Images.FirstOrDefault(i => string.Equals(i.ImageId, imageId, StringComparison.OrdinalIgnoreCase));
+        if (item is null)
+            return false;
+        if (ReferenceEquals(_vm.SelectedImage, item))
+            return true;
+        _vm.SelectedImage = item;
+        return true;
+    }
+
+    /// <summary>是否還有尚未寫入的標注或訓練／推理參數。</summary>
+    public bool HasUnsavedChanges => _vm.HasUnsavedAnnotation || (_trainingVm?.ParametersDirty ?? false);
+
+    /// <summary>切換流程節點而釋放工作區前，把已修改但尚未寫入的訓練／推理參數存檔。</summary>
+    public void SaveParametersIfDirty()
+    {
+        if (_trainingVm is not null && _trainingVm.ParametersDirty)
+            _trainingVm.SaveUiParameters();
+    }
+
+    /// <summary>離開前保存：寫回標注，並保存已開啟的訓練／推理參數。</summary>
+    public void SaveBeforeLeave()
+    {
+        _vm.FlushPendingAnnotation();
+        if (_trainingVm is not null && _trainingVm.ParametersDirty)
+            _trainingVm.SaveUiParameters();
+    }
+
+    /// <summary>離開前不保存：丟棄尚未寫入的自動儲存。</summary>
+    public void DiscardBeforeLeave()
+    {
+        _vm.DiscardPendingAutoSave();
+        _trainingVm?.DiscardUiParameterChanges();
+    }
 
     private void RefreshCanvas()
     {
@@ -167,7 +219,7 @@ public partial class SegmentationWorkspaceView : UserControl
     private void OnHelpClick(object sender, RoutedEventArgs e)
     {
         // 點擊「?」時把操作說明顯示在狀態列；滑鼠移上則由 ToolTip 顯示。
-        _vm.StatusText = "操作提示：A 放大／D 縮小畫筆，Ctrl+Z 復原，Ctrl+Y 重做，Enter 完成多邊形或套用貼邊，Esc 取消預覽。" + _vm.SmartHint;
+        _vm.StatusText = "操作提示：A 放大／D 縮小畫筆，Ctrl+Z 復原，Ctrl+Y 重做，Enter 完成多邊形或套用貼邊／SAM 草稿，Esc 取消預覽。" + _vm.SmartHint + " " + _vm.SamHint;
     }
 
     /// <summary>把目前選取的圖層與繪圖工具按鈕換成醒目的選取樣式，其餘按鈕恢復一般樣式，並更新單行動態屬性列。</summary>
@@ -198,7 +250,8 @@ public partial class SegmentationWorkspaceView : UserControl
             (ToolEraserButton, SegmentationCanvasTool.Eraser),
             (ToolPanButton, SegmentationCanvasTool.Pan),
             (ToolEdgeSnapBoxButton, SegmentationCanvasTool.EdgeSnapBox),
-            (ToolEdgeSnapPointButton, SegmentationCanvasTool.EdgeSnapPoint)
+            (ToolEdgeSnapPointButton, SegmentationCanvasTool.EdgeSnapPoint),
+            (ToolSamButton, SegmentationCanvasTool.Sam)
         ];
         foreach (var (button, tool) in tools)
             button.Style = !_morphPanelOpen && Canvas.Tool == tool ? iconActive : iconNormal;
@@ -216,6 +269,7 @@ public partial class SegmentationWorkspaceView : UserControl
             or SegmentationCanvasTool.PencilFill;
         bool smart = tool is SegmentationCanvasTool.SmartForeground or SegmentationCanvasTool.SmartBackground;
         bool edge = tool is SegmentationCanvasTool.EdgeSnapBox or SegmentationCanvasTool.EdgeSnapPoint;
+        bool sam = tool is SegmentationCanvasTool.Sam;
         bool hint = tool is SegmentationCanvasTool.Pan or SegmentationCanvasTool.PenFill or SegmentationCanvasTool.TwoPointCircle;
 
         PropBrushPanel.Visibility = !_morphPanelOpen && brush ? Visibility.Visible : Visibility.Collapsed;
@@ -223,6 +277,7 @@ public partial class SegmentationWorkspaceView : UserControl
         PropEraserPanel.Visibility = !_morphPanelOpen && tool == SegmentationCanvasTool.Eraser ? Visibility.Visible : Visibility.Collapsed;
         PropSmartPanel.Visibility = !_morphPanelOpen && smart ? Visibility.Visible : Visibility.Collapsed;
         PropEdgePanel.Visibility = !_morphPanelOpen && edge ? Visibility.Visible : Visibility.Collapsed;
+        PropSamPanel.Visibility = !_morphPanelOpen && sam ? Visibility.Visible : Visibility.Collapsed;
         PropHintPanel.Visibility = !_morphPanelOpen && hint ? Visibility.Visible : Visibility.Collapsed;
         PropMorphPanel.Visibility = _morphPanelOpen ? Visibility.Visible : Visibility.Collapsed;
 
@@ -243,6 +298,138 @@ public partial class SegmentationWorkspaceView : UserControl
 
     private void OnPreviewKeyDown(object sender, KeyEventArgs e) => HandleShortcut(e);
 
+    // ───────────── 可編輯的筆刷大小下拉選單 ─────────────
+    private bool _syncingBrushCombo;
+    private string _brushComboCommitted = "";
+
+    private void InitBrushSizeCombo()
+    {
+        _vm.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(SegmentationViewModel.BrushSizeEditText))
+                SyncBrushSizeCombo();
+            else if (args.PropertyName == nameof(SegmentationViewModel.HasBrushSizeHint))
+                BrushSizeHintText.Visibility = _vm.HasBrushSizeHint ? Visibility.Visible : Visibility.Collapsed;
+        };
+        Loaded += (_, _) => SyncBrushSizeCombo();
+        SyncBrushSizeCombo();
+    }
+
+    /// <summary>把 ViewModel 目前的筆刷大小寫回下拉選單的選取項目與輸入框。</summary>
+    private void SyncBrushSizeCombo()
+    {
+        bool previous = _syncingBrushCombo;
+        _syncingBrushCombo = true;
+        try
+        {
+            BrushSizePresetCombo.SelectedItem = _vm.SelectedBrushSizePreset;
+            _brushComboCommitted = _vm.BrushSizeEditText;
+            BrushSizePresetCombo.Text = _brushComboCommitted;
+        }
+        finally
+        {
+            _syncingBrushCombo = previous;
+        }
+    }
+
+    private TextBox? BrushSizeComboEditor() =>
+        BrushSizePresetCombo.Template?.FindName("PART_EditableTextBox", BrushSizePresetCombo) as TextBox;
+
+    /// <summary>套用框內輸入的文字。沒有改動時不處理。</summary>
+    private void CommitBrushSizeInput()
+    {
+        if (_vm is null || _syncingBrushCombo)
+            return;
+        string text = BrushSizePresetCombo.Text ?? "";
+        if (text == _brushComboCommitted)
+            return;
+        _syncingBrushCombo = true;
+        try
+        {
+            _vm.ApplyBrushSizeInput(text);
+        }
+        finally
+        {
+            _syncingBrushCombo = false;
+        }
+        SyncBrushSizeCombo();
+        RefreshCanvas();
+    }
+
+    private void OnBrushSizeComboSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_vm is null || _syncingBrushCombo || e.AddedItems.Count == 0)
+            return;
+        if (e.AddedItems[0] is not BrushSizePresetItem item)
+            return;
+        // 延後套用，避免在 SelectionChanged 進行中移除清單裡的「自訂」項目。
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            _vm.BrushSize = item.Size;
+            SyncBrushSizeCombo();
+            RefreshCanvas();
+        }));
+    }
+
+    private void OnBrushSizeComboDropDownClosed(object? sender, EventArgs e)
+    {
+        // 選完後把焦點交回畫布，A／D 快捷鍵才能繼續使用。排在套用選取之後執行。
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() =>
+        {
+            CommitBrushSizeInput();
+            ReleaseBrushSizeComboFocus();
+        }));
+    }
+
+    private void OnBrushSizeComboFocusChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (e.NewValue is true)
+        {
+            // 進入輸入框時全選，直接打數字就會取代原本的文字。
+            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, new Action(() =>
+            {
+                if (BrushSizePresetCombo.IsKeyboardFocusWithin && BrushSizePresetCombo.Text == _brushComboCommitted)
+                    BrushSizeComboEditor()?.SelectAll();
+            }));
+        }
+        else if (!BrushSizePresetCombo.IsDropDownOpen)
+        {
+            CommitBrushSizeInput();
+        }
+    }
+
+    private void ReleaseBrushSizeComboFocus()
+    {
+        if (!BrushSizePresetCombo.IsKeyboardFocusWithin)
+            return;
+        if (!Canvas.Focus())
+            Keyboard.ClearFocus();
+    }
+
+    /// <summary>在筆刷大小輸入框內：Enter 套用、Esc 還原，其餘按鍵交給輸入框。</summary>
+    private bool HandleBrushSizeComboKey(KeyEventArgs e, Key key)
+    {
+        if (!BrushSizePresetCombo.IsKeyboardFocusWithin)
+            return false;
+        bool edited = (BrushSizePresetCombo.Text ?? "") != _brushComboCommitted;
+        if (key == Key.Enter && (!BrushSizePresetCombo.IsDropDownOpen || edited))
+        {
+            e.Handled = true;
+            CommitBrushSizeInput();
+            BrushSizePresetCombo.IsDropDownOpen = false;
+            ReleaseBrushSizeComboFocus();
+            return true;
+        }
+        if (key == Key.Escape && !BrushSizePresetCombo.IsDropDownOpen)
+        {
+            e.Handled = true;
+            SyncBrushSizeCombo();
+            ReleaseBrushSizeComboFocus();
+            return true;
+        }
+        return false;
+    }
+
     /// <summary>
     /// 處理工作區快捷鍵：Ctrl+Z 復原、Ctrl+Y 重做、A／D 調整畫筆大小、Enter 套用貼邊或完成多邊形、Esc 取消預覽。
     /// 內嵌在主視窗時，由主視窗的 PreviewKeyDown 轉呼叫此方法，避免被主視窗的 Ctrl+Z（流程復原）等快捷鍵搶走。
@@ -253,6 +440,17 @@ public partial class SegmentationWorkspaceView : UserControl
             return false;
 
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (HandleBrushSizeComboKey(e, key))
+            return true;
+        // 焦點還在筆刷大小輸入區時，不觸發復原、A／D 調整等畫布快捷鍵。
+        if (BrushSizePresetCombo.IsKeyboardFocusWithin)
+            return false;
+        // 調色盤開著時，按鍵只給調色盤用。
+        if (_colorPopup is { IsOpen: true })
+        {
+            if (key == Key.Escape) { _colorPopup.IsOpen = false; e.Handled = true; return true; }
+            return false;
+        }
         if (Keyboard.Modifiers == ModifierKeys.Control && key == Key.Z)
         {
             _vm.UndoCommand.Execute(null);
@@ -290,7 +488,15 @@ public partial class SegmentationWorkspaceView : UserControl
         if (key == Key.Enter && Keyboard.FocusedElement is not TextBox)
         {
             // 有貼邊預覽時，Enter 代表「套用貼邊」；否則維持原本完成多邊形的行為。
-            if (_vm.HasEdgeSnapPreview)
+            if (_vm.HasSamPreview)
+            {
+                if (Keyboard.Modifiers == ModifierKeys.Shift)
+                    _vm.SubtractSamCommand.Execute(null);
+                else
+                    _vm.AcceptSamCommand.Execute(null);
+                Canvas.CancelPreview();
+            }
+            else if (_vm.HasEdgeSnapPreview)
             {
                 _vm.ApplyEdgeSnap();
                 Canvas.CancelPreview();
@@ -306,7 +512,9 @@ public partial class SegmentationWorkspaceView : UserControl
 
         if (key == Key.Escape)
         {
-            // Esc 同時清除多邊形預覽與貼邊預覽；貼邊預覽取消時不改動正式標注。
+            // Esc 同時清除多邊形預覽、貼邊預覽與 SAM 草稿；取消時不改動正式標注。
+            if (_vm.HasSamPreview || _vm.HasSamPrompt)
+                _vm.DiscardSamCommand.Execute(null);
             _vm.CancelEdgeSnap();
             Canvas.CancelPreview();
             e.Handled = true;
@@ -317,26 +525,6 @@ public partial class SegmentationWorkspaceView : UserControl
     }
 
 
-    /// <summary>沿用流程列已經建立的訓練狀態，讓節點圖示與右側「開始訓練／全資料夾推論」走同一份指令。</summary>
-    public void UseTrainingViewModel(SegmentationTrainingViewModel vm)
-    {
-        ArgumentNullException.ThrowIfNull(vm);
-        _trainingVm = vm;
-        TrainingParamsTab.DataContext = vm;
-        InferenceParamsTab.DataContext = vm;
-        vm.RequestNotice -= OnTrainingNotice;
-        vm.RequestNotice += OnTrainingNotice;
-        vm.RequestRefreshCurves -= DrawEmbeddedCurves;
-        vm.RequestRefreshCurves += DrawEmbeddedCurves;
-        TrainingViewModelReady?.Invoke(vm);
-    }
-
-    private void OnTrainingNotice(string title, string message)
-    {
-        new NoticeDialog(title, message, isError: false) { Owner = OwnerWindow() }.ShowDialog();
-        RefreshCanvas();
-    }
-
     private SegmentationTrainingViewModel EnsureTrainingViewModel()
     {
         if (_trainingVm is not null)
@@ -344,7 +532,14 @@ public partial class SegmentationWorkspaceView : UserControl
         _trainingVm = new SegmentationTrainingViewModel(_session, _nodeId);
         TrainingParamsTab.DataContext = _trainingVm;
         InferenceParamsTab.DataContext = _trainingVm;
-        _trainingVm.RequestNotice += OnTrainingNotice;
+        // 「訓練」「推理」大按鈕與模型訓練助手面板也綁定同一個訓練 ViewModel。
+        TrainingStepHeader.DataContext = _trainingVm;
+        _trainingVm.RequestOpenExternalData += () => RequestOpenExternalData?.Invoke();
+        _trainingVm.RequestNotice += (title, message) =>
+        {
+            new NoticeDialog(title, message, isError: false) { Owner = OwnerWindow() }.ShowDialog();
+            RefreshCanvas();
+        };
         _trainingVm.RequestRefreshCurves += DrawEmbeddedCurves;
         TrainingViewModelReady?.Invoke(_trainingVm);
         return _trainingVm;
@@ -355,6 +550,7 @@ public partial class SegmentationWorkspaceView : UserControl
     {
         _vm.FlushPendingAnnotation();
         EnsureTrainingViewModel();
+        ShowTrainingStep();
         RightSideTabControl.SelectedItem = TrainingParamsTab;
     }
 
@@ -363,7 +559,86 @@ public partial class SegmentationWorkspaceView : UserControl
     {
         _vm.FlushPendingAnnotation();
         EnsureTrainingViewModel();
+        ShowTrainingStep();
         RightSideTabControl.SelectedItem = InferenceParamsTab;
+    }
+
+    /// <summary>節點角色變更後更新顯示。</summary>
+    public void RefreshNodeRole()
+    {
+        _vm.RefreshNodeRole();
+        RefreshCanvas();
+    }
+
+    /// <summary>再點一次同一節點時回到「① 標注管理」。訓練 ViewModel 會保留，進行中的訓練不受影響。</summary>
+    public void ReturnToAnnotationStep()
+    {
+        if (TrainingStepPanel.Visibility == Visibility.Visible)
+            StepAnnotationRadio.IsChecked = true;
+    }
+
+    /// <summary>切到最右緣步驟「② 訓練」。只切換顯示，不會開始訓練、推理或評估。</summary>
+    private void ShowTrainingStep()
+    {
+        EnsureTrainingViewModel();
+        StepTrainingRadio.IsChecked = true;
+        AnnotationStepTabControl.Visibility = Visibility.Collapsed;
+        TrainingStepPanel.Visibility = Visibility.Visible;
+    }
+
+    private void OnStepAnnotationChecked(object sender, RoutedEventArgs e)
+    {
+        if (AnnotationStepTabControl is null || TrainingStepPanel is null)
+            return;
+        AnnotationStepTabControl.Visibility = Visibility.Visible;
+        TrainingStepPanel.Visibility = Visibility.Collapsed;
+    }
+
+    private void OnStepTrainingChecked(object sender, RoutedEventArgs e)
+    {
+        if (AnnotationStepTabControl is null || TrainingStepPanel is null)
+            return;
+        // 延遲建立訓練 ViewModel；建構只讀取已保存的設定與評估摘要，不會啟動任何長時間作業。
+        EnsureTrainingViewModel();
+        AnnotationStepTabControl.Visibility = Visibility.Collapsed;
+        TrainingStepPanel.Visibility = Visibility.Visible;
+        DrawEmbeddedCurves();
+    }
+
+    /// <summary>模型訓練助手：展開或收合既有的自動參數搜尋面板。</summary>
+    private void OnTrainingAssistantClick(object sender, RoutedEventArgs e)
+    {
+        EnsureTrainingViewModel();
+        TrainingAssistantPanel.Visibility = TrainingAssistantPanel.Visibility == Visibility.Visible
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+    }
+
+    private ViewModels.MainViewModel? FindMainViewModel() =>
+        Window.GetWindow(this)?.DataContext as ViewModels.MainViewModel;
+
+    private void OnRightAddImagesClick(object sender, RoutedEventArgs e)
+    {
+        var main = FindMainViewModel();
+        if (main is null)
+        {
+            _vm.StatusText = "目前無法加入影像：找不到主視窗的圖庫匯入功能。";
+            return;
+        }
+        _vm.FlushPendingAnnotation();
+        main.ImportMultipleImagesCommand.Execute(null);
+    }
+
+    private void OnRightAddFolderClick(object sender, RoutedEventArgs e)
+    {
+        var main = FindMainViewModel();
+        if (main is null)
+        {
+            _vm.StatusText = "目前無法加入資料夾：找不到主視窗的圖庫匯入功能。";
+            return;
+        }
+        _vm.FlushPendingAnnotation();
+        main.ImportFolderCommand.Execute(null);
     }
 
     private void OnRightTabSelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -378,31 +653,8 @@ public partial class SegmentationWorkspaceView : UserControl
         }
     }
 
-    private void OnExportVzModelClick(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            var project = _session.ActiveProject ?? throw new InvalidOperationException("請先開啟專案。");
-            var node = VzAiStudio.Core.Flow.FlowGraph.FindNode(project.Flow, _nodeId)
-                       ?? throw new InvalidOperationException("找不到對應的分割節點。");
-            var dlg = new SaveFileDialog
-            {
-                Title = "匯出產線 .vzmodel",
-                Filter = "VzAiStudio 產線模型 (*.vzmodel)|*.vzmodel",
-                FileName = node.DisplayName + ".vzmodel"
-            };
-            if (dlg.ShowDialog(OwnerWindow()) != true)
-                return;
-            VzAiStudio.Core.Deployment.VzModuleModelExporter.ExportNode(project, _nodeId, dlg.FileName);
-            _session.Logs.Info("已匯出分割產線模型：" + dlg.FileName);
-            new NoticeDialog("模型匯出", $"已匯出產線模型：\n{dlg.FileName}", isError: false) { Owner = OwnerWindow() }.ShowDialog();
-        }
-        catch (Exception ex)
-        {
-            _session.Logs.Error("模型匯出", "匯出 .vzmodel 失敗：" + ex.Message, ex);
-            new NoticeDialog("模型匯出", ex.Message, isError: true) { Owner = OwnerWindow() }.ShowDialog();
-        }
-    }
+    private async void OnExportVzModelClick(object sender, RoutedEventArgs e) =>
+        await FlowExportRunner.RunAsync(_session, OwnerWindow());
 
     private void DrawEmbeddedCurves()
     {

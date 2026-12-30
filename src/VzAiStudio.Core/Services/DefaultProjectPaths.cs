@@ -47,7 +47,7 @@ public static class DefaultProjectPaths
 
     /// <summary>執行檔旁無法寫入時的備援路徑：%LOCALAPPDATA%\VzAiStudio\Projects。</summary>
     public static string FallbackDirectory => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VzAiStudio", FolderName);
+        VzAiStudio.Runtime.StudioAppPaths.UserHome(), FolderName);
 
     /// <summary>最近一次準備結果（尚未準備時為 null）。</summary>
     public static DefaultProjectDirectoryResult? LastResult

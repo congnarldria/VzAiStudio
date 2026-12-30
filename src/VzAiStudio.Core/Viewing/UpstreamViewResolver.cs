@@ -14,6 +14,8 @@ public sealed class ModuleViewTarget
     public string DisplayText { get; set; } = "整張圖";
     public ViewItem? View { get; set; }
     public bool IsFallbackFull { get; set; }
+    /// <summary>動態裁切時在該視圖轉換中的個體序號；其他情況為 -1。</summary>
+    public int InstanceSlot { get; set; } = -1;
 }
 
 /// <summary>
