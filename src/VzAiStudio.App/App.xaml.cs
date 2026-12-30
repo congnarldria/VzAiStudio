@@ -1,4 +1,7 @@
-﻿using System.Windows;
+﻿using System.IO;
+using System.Windows;
+using VzAiStudio.App.ScreenKeyboard;
+using VzAiStudio.Core.Services;
 
 namespace VzAiStudio.App;
 
@@ -19,5 +22,11 @@ public partial class App : Application
                 MessageBoxImage.Error);
             args.Handled = true;
         };
+
+        // 全域螢幕鍵盤：任何視窗／對話框的文字或數字欄取得焦點時自動彈出。
+        var settingsDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "VzAiStudio");
+        OnScreenKeyboardService.Start(new StudioPreferencesService(settingsDir));
     }
 }

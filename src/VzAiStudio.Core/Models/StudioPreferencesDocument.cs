@@ -22,6 +22,16 @@ public sealed class StudioPreferencesDocument
     /// </summary>
     public double AnnotationFillOpacity { get; set; } = Segmentation.AnnotationOverlayComposer.DefaultFillOpacity;
 
+    /// <summary>
+    /// 文字／數字欄取得焦點時是否自動彈出螢幕鍵盤。舊設定檔沒有此欄時預設開啟。
+    /// </summary>
+    public bool OnScreenKeyboardAutoShow { get; set; } = true;
+
+    /// <summary>
+    /// 螢幕鍵盤預設輸入模式：「中文」或「英文」。舊設定檔沒有此欄時預設中文（注音）。
+    /// </summary>
+    public string OnScreenKeyboardDefaultLanguage { get; set; } = Keyboard.OnScreenKeyboardLanguages.Chinese;
+
     public void Clamp()
     {
         if (string.IsNullOrWhiteSpace(ThemeName))
@@ -31,6 +41,7 @@ public sealed class StudioPreferencesDocument
         DefaultWorkspaceFolder ??= "";
         DefaultProjectFolder ??= "";
         AnnotationFillOpacity = Segmentation.AnnotationOverlayComposer.ClampOpacity(AnnotationFillOpacity);
+        OnScreenKeyboardDefaultLanguage = Keyboard.OnScreenKeyboardLanguages.Normalize(OnScreenKeyboardDefaultLanguage);
     }
 }
 

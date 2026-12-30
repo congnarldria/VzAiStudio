@@ -1,0 +1,495 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Threading;
+using VzAiStudio.Core.Keyboard;
+using VzAiStudio.Core.Models;
+using VzAiStudio.Core.Services;
+
+namespace VzAiStudio.App.ScreenKeyboard;
+
+/// <summary>
+/// 全域螢幕鍵盤：監聽所有視窗（含對話框）的輸入焦點，自動彈出或收起。
+/// 不修改各欄位版面，也不在標註畫布繪圖時彈出。
+/// </summary>
+public sealed class OnScreenKeyboardService
+{
+    private static OnScreenKeyboardService? _current;
+    private readonly StudioPreferencesService _preferences;
+    private readonly Dispatcher _dispatcher;
+    private OnScreenKeyboardWindow? _window;
+    private FrameworkElement? _target;
+    private bool _suppressUntilBlur;
+    private bool _started;
+    private StudioPreferencesDocument _settings = new();
+
+    public OnScreenKeyboardService(StudioPreferencesService preferences)
+    {
+        _preferences = preferences;
+        _dispatcher = Application.Current?.Dispatcher ?? Dispatcher.CurrentDispatcher;
+    }
+
+    public static OnScreenKeyboardService? Current => _current;
+
+    public static void Start(StudioPreferencesService preferences)
+    {
+        if (_current is not null)
+            return;
+        _current = new OnScreenKeyboardService(preferences);
+        _current.Attach();
+    }
+
+    public void ReloadSettings()
+    {
+        _settings = _preferences.LoadPreferences();
+        if (!_settings.OnScreenKeyboardAutoShow)
+            HideKeyboard();
+    }
+
+    public void ApplyNumeric(NumericKeyboardKey key)
+    {
+        if (key == NumericKeyboardKey.Done)
+        {
+            FinishAndHide();
+            return;
+        }
+
+        if (!TryReadTarget(out var state, out var writer))
+            return;
+        var next = NumericKeyboardEditor.Apply(state, key);
+        writer(next);
+    }
+
+    public void InsertText(string text)
+    {
+        if (!TryReadTarget(out var state, out var writer))
+            return;
+        writer(TextKeyboardEditor.Insert(state, text));
+    }
+
+    public void BackspaceText()
+    {
+        if (!TryReadTarget(out var state, out var writer))
+            return;
+        writer(TextKeyboardEditor.Backspace(state));
+    }
+
+    public void SendZhuyinKey(ushort virtualKey)
+    {
+        EnsureTargetFocused();
+        var hwnd = GetTargetHwnd();
+        if (!WindowsBopomofoIme.TryActivate(hwnd, out var error))
+        {
+            _window?.SetHint(error);
+            return;
+        }
+
+        WindowsBopomofoIme.SendVirtualKey(virtualKey);
+    }
+
+    public void SwitchToChinese()
+    {
+        EnsureTargetFocused();
+        var hwnd = GetTargetHwnd();
+        if (!WindowsBopomofoIme.TryActivate(hwnd, out var error))
+            _window?.SetHint(error);
+    }
+
+    public void SwitchToEnglish()
+    {
+        WindowsBopomofoIme.ActivateEnglish();
+        EnsureTargetFocused();
+    }
+
+    public void FinishAndHide()
+    {
+        CommitTarget();
+        _suppressUntilBlur = true;
+        HideKeyboard();
+        if (_target is TextBox box)
+            Keyboard.ClearFocus();
+        else if (_target is not null)
+            Keyboard.ClearFocus();
+    }
+
+    private void Attach()
+    {
+        if (_started)
+            return;
+        _started = true;
+        ReloadSettings();
+
+        EventManager.RegisterClassHandler(
+            typeof(UIElement),
+            Keyboard.GotKeyboardFocusEvent,
+            new KeyboardFocusChangedEventHandler(OnGotKeyboardFocus),
+            true);
+        EventManager.RegisterClassHandler(
+            typeof(UIElement),
+            Keyboard.LostKeyboardFocusEvent,
+            new KeyboardFocusChangedEventHandler(OnLostKeyboardFocus),
+            true);
+        EventManager.RegisterClassHandler(
+            typeof(UIElement),
+            Keyboard.PreviewKeyDownEvent,
+            new KeyEventHandler(OnPreviewKeyDown),
+            true);
+        EventManager.RegisterClassHandler(
+            typeof(Window),
+            UIElement.PreviewMouseDownEvent,
+            new MouseButtonEventHandler(OnWindowPreviewMouseDown),
+            true);
+    }
+
+    private void OnGotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        var focused = e.NewFocus as DependencyObject;
+        if (IsKeyboardElement(focused))
+            return;
+
+        var input = FindTextInput(focused);
+        if (input is null)
+            return;
+
+        _suppressUntilBlur = false;
+        ShowFor(input);
+    }
+
+    private void OnLostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        _dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+        {
+            var focused = Keyboard.FocusedElement as DependencyObject;
+            if (IsKeyboardElement(focused))
+                return;
+
+            var input = FindTextInput(focused);
+            var snapshot = new OnScreenKeyboardFocusSnapshot
+            {
+                IsTextInput = input is not null,
+                IsReadOnlyOrDisabled = input is not null && IsReadOnlyOrDisabled(input),
+                IsOnScreenKeyboard = false,
+                IsNonInputSurface = input is null
+            };
+
+            if (OnScreenKeyboardPolicy.ShouldHideAfterFocusChange(snapshot))
+            {
+                _suppressUntilBlur = false;
+                HideKeyboard();
+            }
+            else if (input is not null)
+            {
+                ShowFor(input);
+            }
+        });
+    }
+
+    private void OnPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (_window is not { IsVisible: true })
+            return;
+        if (FindTextInput(e.OriginalSource as DependencyObject) is null &&
+            FindTextInput(Keyboard.FocusedElement as DependencyObject) is null)
+        {
+            return;
+        }
+
+        if (e.Key == Key.Escape && OnScreenKeyboardPolicy.ShouldHideOnEscape())
+        {
+            FinishAndHide();
+            return;
+        }
+
+        if (e.Key == Key.Enter)
+        {
+            var input = FindTextInput(Keyboard.FocusedElement as DependencyObject);
+            var acceptsReturn = input is TextBox tb && tb.AcceptsReturn;
+            if (OnScreenKeyboardPolicy.ShouldHideOnEnter(acceptsReturn))
+                FinishAndHide();
+        }
+    }
+
+    private void OnWindowPreviewMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (_window is not { IsVisible: true })
+            return;
+        if (sender is OnScreenKeyboardWindow)
+            return;
+
+        var source = e.OriginalSource as DependencyObject;
+        if (IsKeyboardElement(source))
+            return;
+        if (FindTextInput(source) is not null)
+            return;
+
+        _suppressUntilBlur = false;
+        HideKeyboard();
+    }
+
+    private void ShowFor(FrameworkElement input)
+    {
+        ReloadSettings();
+        var snapshot = new OnScreenKeyboardFocusSnapshot
+        {
+            IsTextInput = true,
+            IsReadOnlyOrDisabled = IsReadOnlyOrDisabled(input)
+        };
+        if (_suppressUntilBlur)
+            return;
+        if (!OnScreenKeyboardPolicy.ShouldShow(_settings.OnScreenKeyboardAutoShow, snapshot))
+        {
+            HideKeyboard();
+            return;
+        }
+
+        _target = input;
+        _window ??= new OnScreenKeyboardWindow(this);
+        var kind = OnScreenKeyboardPolicy.ClassifyField(Describe(input));
+        var zhuyinOk = WindowsBopomofoIme.IsAvailable();
+        var mode = OnScreenKeyboardLanguages.ToInputMode(_settings.OnScreenKeyboardDefaultLanguage);
+        _window.ShowFor(kind, mode, zhuyinOk, zhuyinOk ? null : WindowsBopomofoIme.MissingImeMessage);
+        if (kind == OnScreenKeyboardKind.Full && mode == OnScreenKeyboardInputMode.ChineseZhuyin && zhuyinOk)
+            SwitchToChinese();
+        else if (kind == OnScreenKeyboardKind.Full)
+            SwitchToEnglish();
+
+        PlaceNearTarget();
+        _dispatcher.BeginInvoke(DispatcherPriority.Loaded, PlaceNearTarget);
+        EnsureTargetFocused();
+    }
+
+    private void HideKeyboard()
+    {
+        if (_window is { IsVisible: true })
+            _window.Hide();
+        _target = null;
+    }
+
+    private void PlaceNearTarget()
+    {
+        if (_window is null || _target is null)
+            return;
+        if (!_target.IsVisible)
+            return;
+
+        _window.UpdateLayout();
+        var topLeft = _target.PointToScreen(new Point(0, 0));
+        var bottomRight = _target.PointToScreen(new Point(_target.ActualWidth, _target.ActualHeight));
+        var source = PresentationSource.FromVisual(_target);
+        var transform = source?.CompositionTarget?.TransformFromDevice ?? Matrix.Identity;
+        var fieldLt = transform.Transform(topLeft);
+        var fieldRb = transform.Transform(bottomRight);
+
+        var work = SystemParameters.WorkArea;
+        var placed = OnScreenKeyboardPolicy.PlaceNearField(
+            fieldLt.X,
+            fieldLt.Y,
+            Math.Max(1, fieldRb.X - fieldLt.X),
+            Math.Max(1, fieldRb.Y - fieldLt.Y),
+            Math.Max(_window.ActualWidth, _window.DesiredSize.Width),
+            Math.Max(_window.ActualHeight, _window.DesiredSize.Height),
+            work.Left,
+            work.Top,
+            work.Width,
+            work.Height);
+        _window.Left = placed.Left;
+        _window.Top = placed.Top;
+    }
+
+    private bool TryReadTarget(out NumericEditState state, out Action<NumericEditState> writer)
+    {
+        state = new NumericEditState();
+        writer = _ => { };
+        EnsureTargetFocused();
+        if (_target is TextBox textBox)
+        {
+            state = new NumericEditState
+            {
+                Text = textBox.Text ?? "",
+                CaretIndex = textBox.CaretIndex,
+                SelectionStart = textBox.SelectionStart,
+                SelectionLength = textBox.SelectionLength
+            };
+            writer = next =>
+            {
+                textBox.Text = next.Text;
+                textBox.CaretIndex = Math.Clamp(next.CaretIndex, 0, textBox.Text.Length);
+                textBox.SelectionStart = Math.Clamp(next.SelectionStart, 0, textBox.Text.Length);
+                textBox.SelectionLength = Math.Clamp(next.SelectionLength, 0, textBox.Text.Length - textBox.SelectionStart);
+                textBox.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
+            };
+            return true;
+        }
+
+        if (_target is PasswordBox password)
+        {
+            state = new NumericEditState
+            {
+                Text = password.Password ?? "",
+                CaretIndex = (password.Password ?? "").Length,
+                SelectionStart = (password.Password ?? "").Length
+            };
+            writer = next => password.Password = next.Text;
+            return true;
+        }
+
+        if (_target is ComboBox combo && combo.IsEditable)
+        {
+            var inner = FindEditableTextBox(combo);
+            if (inner is not null)
+            {
+                _target = inner;
+                return TryReadTarget(out state, out writer);
+            }
+
+            state = new NumericEditState
+            {
+                Text = combo.Text ?? "",
+                CaretIndex = (combo.Text ?? "").Length,
+                SelectionStart = (combo.Text ?? "").Length
+            };
+            writer = next => combo.Text = next.Text;
+            return true;
+        }
+
+        return false;
+    }
+
+    private void CommitTarget()
+    {
+        if (_target is TextBox textBox)
+            textBox.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
+        else if (_target is ComboBox combo)
+            combo.GetBindingExpression(ComboBox.TextProperty)?.UpdateSource();
+    }
+
+    private void EnsureTargetFocused()
+    {
+        if (_target is null)
+            return;
+        if (!_target.IsKeyboardFocusWithin)
+            _target.Focus();
+    }
+
+    private IntPtr GetTargetHwnd()
+    {
+        if (_target is null)
+            return IntPtr.Zero;
+        var window = Window.GetWindow(_target);
+        return window is null ? IntPtr.Zero : new WindowInteropHelper(window).Handle;
+    }
+
+    private static OnScreenKeyboardFieldDescriptor Describe(FrameworkElement input)
+    {
+        string? path = null;
+        string? clr = null;
+        string? text = null;
+        var acceptsReturn = false;
+        var isPassword = input is PasswordBox;
+        var isCombo = input is ComboBox combo && combo.IsEditable;
+        double width = input.ActualWidth > 0 ? input.ActualWidth : input.Width;
+
+        if (input is TextBox textBox)
+        {
+            text = textBox.Text;
+            acceptsReturn = textBox.AcceptsReturn;
+            var binding = textBox.GetBindingExpression(TextBox.TextProperty);
+            path = binding?.ParentBinding?.Path?.Path;
+            clr = ResolveBoundTypeName(binding);
+        }
+        else if (input is ComboBox comboBox)
+        {
+            text = comboBox.Text;
+            var binding = comboBox.GetBindingExpression(ComboBox.TextProperty);
+            path = binding?.ParentBinding?.Path?.Path;
+            clr = ResolveBoundTypeName(binding);
+        }
+        else if (input is PasswordBox password)
+        {
+            text = password.Password;
+        }
+
+        return new OnScreenKeyboardFieldDescriptor
+        {
+            AttachedKind = OnScreenKeyboardAssist.GetKind(input),
+            BindingPath = path,
+            BoundClrTypeName = clr,
+            ToolTip = input.ToolTip as string,
+            Name = input.Name,
+            Text = text,
+            Width = double.IsNaN(width) ? 0 : width,
+            AcceptsReturn = acceptsReturn,
+            IsPassword = isPassword,
+            IsEditableComboBox = isCombo
+        };
+    }
+
+    private static string? ResolveBoundTypeName(System.Windows.Data.BindingExpression? binding)
+    {
+        if (binding?.ResolvedSource is null || string.IsNullOrWhiteSpace(binding.ResolvedSourcePropertyName))
+            return null;
+
+        var source = binding.ResolvedSource;
+        var name = binding.ResolvedSourcePropertyName;
+        var prop = source.GetType().GetProperty(name);
+        if (prop is null)
+            return null;
+        var type = Nullable.GetUnderlyingType(prop.PropertyType) ?? prop.PropertyType;
+        return type.Name;
+    }
+
+    private static FrameworkElement? FindTextInput(DependencyObject? node)
+    {
+        while (node is not null)
+        {
+            if (node is TextBox textBox)
+            {
+                if (textBox.IsReadOnly || !textBox.IsEnabled)
+                    return textBox;
+                return textBox;
+            }
+
+            if (node is PasswordBox password)
+                return password;
+
+            if (node is ComboBox combo)
+                return combo.IsEditable ? combo : null;
+
+            node = VisualTreeHelper.GetParent(node) ?? LogicalTreeHelper.GetParent(node);
+        }
+
+        return null;
+    }
+
+    private static bool IsReadOnlyOrDisabled(FrameworkElement input)
+    {
+        if (!input.IsEnabled)
+            return true;
+        if (input is TextBox textBox)
+            return textBox.IsReadOnly;
+        if (input is ComboBox combo)
+            return !combo.IsEditable || !combo.IsEnabled;
+        return false;
+    }
+
+    private static TextBox? FindEditableTextBox(ComboBox combo)
+    {
+        combo.ApplyTemplate();
+        return combo.Template?.FindName("PART_EditableTextBox", combo) as TextBox;
+    }
+
+    private static bool IsKeyboardElement(DependencyObject? node)
+    {
+        while (node is not null)
+        {
+            if (node is OnScreenKeyboardWindow)
+                return true;
+            node = VisualTreeHelper.GetParent(node) ?? LogicalTreeHelper.GetParent(node);
+        }
+
+        return false;
+    }
+}
