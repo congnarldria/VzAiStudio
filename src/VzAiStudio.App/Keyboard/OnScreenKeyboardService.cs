@@ -94,6 +94,13 @@ public sealed class OnScreenKeyboardService
     public void SwitchToChinese()
     {
         EnsureTargetFocused();
+        if (_target is not null)
+        {
+            InputMethod.SetIsInputMethodEnabled(_target, true);
+            InputMethod.SetPreferredImeState(_target, InputMethodState.On);
+            InputMethod.SetPreferredImeConversionMode(_target, ImeConversionModeValues.Native);
+        }
+
         var hwnd = GetTargetHwnd();
         if (!WindowsBopomofoIme.TryActivate(hwnd, out var error))
             _window?.SetHint(error);
@@ -101,6 +108,8 @@ public sealed class OnScreenKeyboardService
 
     public void SwitchToEnglish()
     {
+        if (_target is not null)
+            InputMethod.SetPreferredImeState(_target, InputMethodState.Off);
         WindowsBopomofoIme.ActivateEnglish();
         EnsureTargetFocused();
     }

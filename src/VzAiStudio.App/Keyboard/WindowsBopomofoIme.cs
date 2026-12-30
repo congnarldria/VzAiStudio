@@ -51,9 +51,13 @@ internal static class WindowsBopomofoIme
             return false;
         }
 
-        ActivateKeyboardLayout(hkl, 0);
-        if (hwnd != IntPtr.Zero)
-            PostMessage(hwnd, WmInputLangChangeRequest, IntPtr.Zero, hkl);
+        var currentLang = (ushort)((ulong)GetKeyboardLayout(0).ToInt64() & 0xFFFF);
+        if (currentLang != 0x0404)
+        {
+            ActivateKeyboardLayout(hkl, 0);
+            if (hwnd != IntPtr.Zero)
+                PostMessage(hwnd, WmInputLangChangeRequest, IntPtr.Zero, hkl);
+        }
 
         TrySetNativeConversion(hwnd);
         return true;
@@ -189,6 +193,9 @@ internal static class WindowsBopomofoIme
     }
 
     [DllImport("user32.dll")]
+    private static extern IntPtr GetKeyboardLayout(uint idThread);
+
+    [DllImport("user32.dll")]
     private static extern int GetKeyboardLayoutList(int nBuff, [Out] IntPtr[]? lpList);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -234,7 +241,20 @@ internal static class WindowsBopomofoIme
     [StructLayout(LayoutKind.Explicit)]
     private struct InputUnion
     {
+        [FieldOffset(0)] public MOUSEINPUT mi;
         [FieldOffset(0)] public KEYBDINPUT ki;
+        [FieldOffset(0)] public HARDWAREINPUT hi;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MOUSEINPUT
+    {
+        public int dx;
+        public int dy;
+        public uint mouseData;
+        public uint dwFlags;
+        public uint time;
+        public IntPtr dwExtraInfo;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -245,5 +265,13 @@ internal static class WindowsBopomofoIme
         public uint dwFlags;
         public uint time;
         public IntPtr dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct HARDWAREINPUT
+    {
+        public uint uMsg;
+        public ushort wParamL;
+        public ushort wParamH;
     }
 }
