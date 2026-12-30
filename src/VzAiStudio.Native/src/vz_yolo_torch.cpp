@@ -1642,6 +1642,8 @@ EngineResult benchmark_yolo_speed(const std::string& config_json) {
 void prepare_yolo_bn_eval_device(const torch::Device& device) {
     // BN 檢查要比的是「推論是否仍用當批統計」，不是 cuDNN 為不同 batch 挑不同核心造成的浮點差。
     // 實際的 cuDNN／TF32／決定性旗標統一由 vz_torch_runtime 設定。
+    // CUBLAS 必須在訓練觸發 cuBLAS 之前就設好；這裡再同步一次 CRT，避免 getenv 仍是空的。
+    ensure_cublas_workspace_config();
     if (!device.is_cuda()) return;
     prepare_yolo_bn_eval_cudnn();
 }

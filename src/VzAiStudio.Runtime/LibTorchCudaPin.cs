@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -9,6 +10,8 @@ namespace VzAiStudio.Runtime
     /// 把 LibTorch CUDA 執行期釘在 VZ_LIBTORCH_DIR\lib 的 cu126 DLL。
     /// 先載 LibTorch，避免 sam-cuda 的 CUDA 12.8 以相同檔名佔住行程。
     /// 沒有 nvcuda.dll 時只設搜尋目錄與 CUBLAS 環境變數，不載 CUDA DLL，不得崩潰。
+    /// CUBLAS_WORKSPACE_CONFIG 必須同時寫入 Win32 環境與 CRT（_putenv_s），
+    /// 否則 cuBLAS 的 getenv 看不到 C# Environment 設的值。
     /// </summary>
     public static class LibTorchCudaPin
     {
@@ -31,19 +34,54 @@ namespace VzAiStudio.Runtime
         };
 
         private static readonly object Gate = new object();
-        private static bool _prepared;
+        private static bool _searchPrepared;
+        private static bool _libTorchCudaPreloaded;
 
+        /// <summary>
+        /// 在任何 torch_cuda／cuBLAS 初始化之前呼叫。同時寫 Win32 與 CRT，讓 getenv 看得到。
+        /// 若 Win32 已有值但 CRT 是空的，把 Win32 的值同步進 CRT。
+        /// </summary>
         public static void EnsureCublasWorkspaceConfig()
         {
             try
             {
-                string? current = Environment.GetEnvironmentVariable("CUBLAS_WORKSPACE_CONFIG");
-                if (string.IsNullOrWhiteSpace(current))
-                    Environment.SetEnvironmentVariable("CUBLAS_WORKSPACE_CONFIG", CublasWorkspaceConfig);
+                string? win32 = ReadWin32Environment("CUBLAS_WORKSPACE_CONFIG");
+                string? managed = null;
+                try { managed = Environment.GetEnvironmentVariable("CUBLAS_WORKSPACE_CONFIG"); } catch { }
+                string? crt = ReadCrtEnvironment("CUBLAS_WORKSPACE_CONFIG");
+
+                string value = CublasWorkspaceConfig;
+                if (!string.IsNullOrWhiteSpace(win32))
+                    value = win32!.Trim();
+                else if (!string.IsNullOrWhiteSpace(managed))
+                    value = managed!.Trim();
+                else if (!string.IsNullOrWhiteSpace(crt))
+                    value = crt!.Trim();
+
+                try { Environment.SetEnvironmentVariable("CUBLAS_WORKSPACE_CONFIG", value); } catch { }
+                if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+                {
+                    try { SetEnvironmentVariableW("CUBLAS_WORKSPACE_CONFIG", value); } catch { }
+                    PutEnvS("CUBLAS_WORKSPACE_CONFIG", value);
+                }
+                else
+                {
+                    try { setenv("CUBLAS_WORKSPACE_CONFIG", value, 1); } catch { }
+                }
             }
             catch
             {
             }
+        }
+
+        public static string ReadCublasWorkspaceConfigWin32()
+        {
+            return ReadWin32Environment("CUBLAS_WORKSPACE_CONFIG") ?? "";
+        }
+
+        public static string ReadCublasWorkspaceConfigCrt()
+        {
+            return ReadCrtEnvironment("CUBLAS_WORKSPACE_CONFIG") ?? "";
         }
 
         public static string? ResolveLibTorchLibDirectory()
@@ -88,19 +126,22 @@ namespace VzAiStudio.Runtime
             }
         }
 
-        /// <summary>在載入 torch_cuda 或 SAM CUDA 之前呼叫。可重複呼叫。</summary>
-        public static void PrepareProcessCudaRuntime()
+        /// <summary>
+        /// 只設 CUBLAS 與 LibTorch DLL 搜尋目錄，不預載 CUDA 12.6。
+        /// SAM 獨立行程走這條，才能改載 sam-cuda 的 12.8。
+        /// </summary>
+        public static void PrepareSearchPathAndCublas()
         {
-            lock (Gate)
-            {
-                if (_prepared)
-                    return;
-                _prepared = true;
-            }
-
             EnsureCublasWorkspaceConfig();
             if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
                 return;
+
+            lock (Gate)
+            {
+                if (_searchPrepared)
+                    return;
+                _searchPrepared = true;
+            }
 
             string? lib = ResolveLibTorchLibDirectory();
             if (string.IsNullOrEmpty(lib) || !Directory.Exists(lib))
@@ -108,8 +149,26 @@ namespace VzAiStudio.Runtime
 
             try { SetDllDirectoryW(lib!); } catch { }
             try { AddDllDirectory(lib!); } catch { }
+        }
 
+        /// <summary>在載入 torch_cuda 之前呼叫。會預載 LibTorch cu126。可重複呼叫。</summary>
+        public static void PrepareProcessCudaRuntime()
+        {
+            PrepareSearchPathAndCublas();
+            if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+                return;
             if (!IsNvCudaPresent())
+                return;
+
+            lock (Gate)
+            {
+                if (_libTorchCudaPreloaded)
+                    return;
+                _libTorchCudaPreloaded = true;
+            }
+
+            string? lib = ResolveLibTorchLibDirectory();
+            if (string.IsNullOrEmpty(lib) || !Directory.Exists(lib))
                 return;
 
             foreach (string name in Cu126RuntimeDllNames)
@@ -119,6 +178,30 @@ namespace VzAiStudio.Runtime
                     continue;
                 TryLoadFromLibTorch(path);
             }
+        }
+
+        /// <summary>
+        /// 行程已經或即將使用 LibTorch CUDA：已預載 cu126、已載入 Native／torch_cuda，或 cudart 來自 LibTorch。
+        /// SAM 只有在這時才退回 CPU，避免和 12.8 搶同一份 cudart。
+        /// </summary>
+        public static bool ProcessUsesOrWillUseLibTorchCuda()
+        {
+            if (_libTorchCudaPreloaded)
+                return true;
+            if (LoadedCudaRuntimeIsLibTorchCu126())
+                return true;
+            if (TryGetLoadedModulePath("torch_cuda.dll", out _))
+                return true;
+            if (TryGetLoadedModulePath("c10_cuda.dll", out _))
+                return true;
+            if (TryGetLoadedModulePath("VzAiStudio.Native.dll", out _))
+                return true;
+            return false;
+        }
+
+        public static bool LibTorchCudaPreloaded
+        {
+            get { lock (Gate) return _libTorchCudaPreloaded; }
         }
 
         public static bool TryGetLoadedModulePath(string moduleFileName, out string path)
@@ -164,10 +247,86 @@ namespace VzAiStudio.Runtime
             }
         }
 
+        public static IReadOnlyList<string> ListLoadedCudaRelatedModules()
+        {
+            var names = new[]
+            {
+                "VzAiStudio.Native.dll",
+                "torch_cuda.dll",
+                "c10_cuda.dll",
+                "cudart64_12.dll",
+                "cublas64_12.dll",
+                "cublasLt64_12.dll",
+                "nvrtc64_120_0.dll",
+                "nvrtc-builtins64_126.dll",
+                "nvrtc-builtins64_128.dll",
+                "cudnn64_9.dll",
+                "onnxruntime.dll",
+                "onnxruntime_providers_cuda.dll",
+                "nvcuda.dll"
+            };
+            var list = new List<string>();
+            foreach (string name in names)
+            {
+                if (TryGetLoadedModulePath(name, out string path))
+                    list.Add(name + "=" + path);
+            }
+            return list;
+        }
+
+        private static string? ReadWin32Environment(string name)
+        {
+            if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+                return Environment.GetEnvironmentVariable(name);
+            try
+            {
+                var sb = new StringBuilder(256);
+                uint n = GetEnvironmentVariableW(name, sb, (uint)sb.Capacity);
+                if (n == 0)
+                    return null;
+                return sb.ToString();
+            }
+            catch
+            {
+                return Environment.GetEnvironmentVariable(name);
+            }
+        }
+
+        private static string? ReadCrtEnvironment(string name)
+        {
+            try
+            {
+                if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+                {
+                    IntPtr p = getenv(name);
+                    if (p == IntPtr.Zero)
+                        return null;
+                    return Marshal.PtrToStringAnsi(p);
+                }
+
+                IntPtr q = getenv(name);
+                if (q == IntPtr.Zero)
+                    return null;
+                return Marshal.PtrToStringAnsi(q);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static void PutEnvS(string name, string value)
+        {
+            try { _putenv_s(name, value); } catch { }
+        }
+
         private static void TryLoadFromLibTorch(string fullPath)
         {
             try
             {
+                IntPtr h = LoadLibraryW(fullPath);
+                if (h != IntPtr.Zero)
+                    return;
                 LoadLibraryExW(
                     fullPath,
                     IntPtr.Zero,
@@ -189,6 +348,9 @@ namespace VzAiStudio.Runtime
         private static extern IntPtr AddDllDirectory(string lpPathName);
 
         [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr LoadLibraryW(string lpFileName);
+
+        [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern IntPtr LoadLibraryExW(string lpFileName, IntPtr hFile, uint dwFlags);
 
         [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -196,5 +358,20 @@ namespace VzAiStudio.Runtime
 
         [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern uint GetModuleFileName(IntPtr hModule, StringBuilder lpFilename, uint nSize);
+
+        [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern uint GetEnvironmentVariableW(string lpName, StringBuilder lpBuffer, uint nSize);
+
+        [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool SetEnvironmentVariableW(string lpName, string lpValue);
+
+        [DllImport("ucrtbase.dll", CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
+        private static extern int _putenv_s(string name, string value);
+
+        [DllImport("ucrtbase.dll", CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
+        private static extern IntPtr getenv(string name);
+
+        [DllImport("libc", CallingConvention = CallingConvention.Cdecl)]
+        private static extern int setenv(string name, string value, int overwrite);
     }
 }

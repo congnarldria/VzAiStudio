@@ -37,5 +37,6 @@ internal static class StudioTestIsolation
         Environment.SetEnvironmentVariable("VZ_YOLO_MODELS_DIR", Path.Combine(TestHome, "models", "yolo"));
         Environment.SetEnvironmentVariable("VZ_DETR_MODELS_DIR", Path.Combine(TestHome, "models", "detr"));
         LibTorchCudaPin.EnsureCublasWorkspaceConfig();
+        LibTorchCudaPin.PrepareSearchPathAndCublas();
     }
 }

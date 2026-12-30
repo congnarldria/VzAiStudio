@@ -1,5 +1,6 @@
 #include "vz_native_api.h"
 
+#include <cstdlib>
 #include <iostream>
 #include <string>
 
@@ -36,15 +37,38 @@ void pin_libtorch_dll_search() {
             lib += L"\\lib";
         else
             lib += L"lib";
+        if (GetFileAttributesW(lib.c_str()) == INVALID_FILE_ATTRIBUTES)
+            lib.assign(buf, n);
     } else if (GetFileAttributesW(L"D:\\third_party\\libtorch\\lib") != INVALID_FILE_ATTRIBUTES) {
         lib = L"D:\\third_party\\libtorch\\lib";
+    } else if (GetFileAttributesW(L"C:\\third_party\\libtorch-cpu\\lib") != INVALID_FILE_ATTRIBUTES) {
+        lib = L"C:\\third_party\\libtorch-cpu\\lib";
     }
-    if (lib.empty()) return;
-    SetDllDirectoryW(lib.c_str());
-    AddDllDirectory(lib.c_str());
+    if (!lib.empty()) {
+        SetDllDirectoryW(lib.c_str());
+        AddDllDirectory(lib.c_str());
+        // 以完整路徑預載 CUDA 12.6，避免 delay-load 的 torch_cuda.dll 因搜尋路徑找不到相依而讓 cuda 探測失敗。
+        static const wchar_t* names[] = {
+            L"cudart64_12.dll", L"cublas64_12.dll", L"cublasLt64_12.dll", L"cufft64_11.dll",
+            L"nvrtc64_120_0.dll", L"nvrtc-builtins64_126.dll", L"cudnn64_9.dll", L"torch_cuda.dll", L"c10_cuda.dll"
+        };
+        const bool nvcuda = GetFileAttributesW(L"C:\\Windows\\System32\\nvcuda.dll") != INVALID_FILE_ATTRIBUTES;
+        if (nvcuda) {
+            for (const wchar_t* name : names) {
+                std::wstring path = lib + L"\\" + name;
+                if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES)
+                    LoadLibraryW(path.c_str());
+            }
+        }
+    }
     wchar_t cublas[64] = {};
-    if (GetEnvironmentVariableW(L"CUBLAS_WORKSPACE_CONFIG", cublas, 64) == 0)
-        SetEnvironmentVariableW(L"CUBLAS_WORKSPACE_CONFIG", L":4096:8");
+    DWORD cn = GetEnvironmentVariableW(L"CUBLAS_WORKSPACE_CONFIG", cublas, 64);
+    const wchar_t* value = (cn > 0 && cn < 64 && cublas[0]) ? cublas : L":4096:8";
+    SetEnvironmentVariableW(L"CUBLAS_WORKSPACE_CONFIG", value);
+    char narrow[64] = {};
+    WideCharToMultiByte(CP_UTF8, 0, value, -1, narrow, 64, nullptr, nullptr);
+    if (narrow[0])
+        _putenv_s("CUBLAS_WORKSPACE_CONFIG", narrow);
 }
 #endif
 }  // namespace
@@ -57,6 +81,14 @@ int main(int argc, char** argv) {
 #ifdef _WIN32
     pin_libtorch_dll_search();
 #endif
+    vz_prepare_cuda_runtime();
+    {
+        char* diag = nullptr;
+        if (vz_cuda_runtime_diagnostics(&diag) == 0 && diag) {
+            std::cerr << "CUDA診斷：" << diag << "\n";
+            vz_free_string(diag);
+        }
+    }
     if (argc < 2) {
         std::cerr << "用法：vz_detr_self_test <workDir> [modelsDir]\n";
         return 1;
@@ -85,6 +117,11 @@ int main(int argc, char** argv) {
     const int rc = vz_run_detr_self_test(payload.c_str(), &json);
     if (rc != 0) {
         std::cerr << (vz_get_last_error() ? vz_get_last_error() : "DETR 自我測試失敗。") << "\n";
+        char* diag = nullptr;
+        if (vz_cuda_runtime_diagnostics(&diag) == 0 && diag) {
+            std::cerr << "CUDA診斷：" << diag << "\n";
+            vz_free_string(diag);
+        }
         vz_free_string(json);
         return rc;
     }

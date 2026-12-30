@@ -22,6 +22,13 @@
 #include <string>
 #include <vector>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 namespace vz {
 namespace fs = std::filesystem;
 
@@ -527,7 +534,11 @@ torch::jit::script::Module cached_infer_module(const std::string& weights, const
     std::ostringstream ks;
     ks << weights << "|" << fsize << "|" << fmtime << "|" << device_name(device) << "|ch" << channels;
     std::lock_guard<std::mutex> lock(g_detr_cache_mutex);
-    if (g_detr_cache_ready && g_detr_cache_module && g_detr_cache_key == ks.str()) return *g_detr_cache_module;
+    if (g_detr_cache_ready && g_detr_cache_module && g_detr_cache_key == ks.str()) {
+        // 快取命中仍要把參數、buffer 與 pos_embed 等屬性再搬一次，避免跨裝置重用後張量留在舊裝置。
+        move_script_module_to_device(*g_detr_cache_module, device);
+        return *g_detr_cache_module;
+    }
     auto module = load_module(weights, device);
     if (channels <= 1) convert_first_conv_to_gray(module);
     freeze_batch_norm_modules(module);
@@ -970,13 +981,29 @@ double box_iou(double ax, double ay, double aw, double ah, double bx, double by,
     return uni > 0 ? inter / uni : 0;
 }
 
+std::string env_utf8(const char* name) {
+#ifdef _WIN32
+    wchar_t wname[128] = {};
+    MultiByteToWideChar(CP_UTF8, 0, name, -1, wname, 128);
+    wchar_t buf[MAX_PATH] = {};
+    DWORD n = GetEnvironmentVariableW(wname, buf, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) return {};
+    int m = WideCharToMultiByte(CP_UTF8, 0, buf, static_cast<int>(n), nullptr, 0, nullptr, nullptr);
+    if (m <= 0) return {};
+    std::string out(static_cast<size_t>(m), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, buf, static_cast<int>(n), &out[0], m, nullptr, nullptr);
+    return out;
+#else
+    const char* env = std::getenv(name);
+    return env ? std::string(env) : std::string();
+#endif
+}
+
 std::string default_detr_models_dir() {
-    if (const char* env = std::getenv("VZ_DETR_MODELS_DIR")) {
-        if (env[0]) return env;
-    }
-    if (const char* home = std::getenv("VZ_STUDIO_HOME")) {
-        if (home[0]) return std::string(home) + "\\models\\detr";
-    }
+    const std::string env = env_utf8("VZ_DETR_MODELS_DIR");
+    if (!env.empty()) return env;
+    const std::string home = env_utf8("VZ_STUDIO_HOME");
+    if (!home.empty()) return home + "\\models\\detr";
     return {};
 }
 

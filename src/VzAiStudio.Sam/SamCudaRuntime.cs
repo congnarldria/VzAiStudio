@@ -152,17 +152,20 @@ public sealed class SamCudaRuntimeProbe : ISamCudaProbe
         {
             if (OperatingSystem.IsWindows())
             {
-                // 先載 LibTorch cu126。同一個行程只能有一份 cudart64_12.dll。
-                // 舊做法盡早預載 sam-cuda 的 12.8，LibTorch 的 nvrtc 會去找 nvrtc-builtins64_128.dll 而失敗。
-                VzAiStudio.Runtime.LibTorchCudaPin.PrepareProcessCudaRuntime();
-                TryAddLibTorchDirectory();
+                // SAM 獨立行程不可預載 LibTorch cu126。只有行程已經或即將使用 LibTorch CUDA 時才退回 CPU。
+                VzAiStudio.Runtime.LibTorchCudaPin.EnsureCublasWorkspaceConfig();
+
+                if (VzAiStudio.Runtime.LibTorchCudaPin.ProcessUsesOrWillUseLibTorchCuda())
+                {
+                    error = "行程已載入或即將使用 LibTorch CUDA。ONNX Runtime 1.32 CUDA 12 需要 CUDA 12.8，不能與 LibTorch 的 CUDA 12.6 混用同一份 cudart64_12.dll。SAM 改用 CPU（FP32）執行。";
+                    return false;
+                }
 
                 if (VzAiStudio.Runtime.LibTorchCudaPin.TryGetLoadedModulePath("cudart64_12.dll", out string loadedCudart))
                 {
-                    if (VzAiStudio.Runtime.LibTorchCudaPin.LoadedCudaRuntimeIsLibTorchCu126() ||
-                        loadedCudart.IndexOf("sam-cuda", StringComparison.OrdinalIgnoreCase) < 0)
+                    if (loadedCudart.IndexOf("sam-cuda", StringComparison.OrdinalIgnoreCase) < 0)
                     {
-                        error = "行程已載入 LibTorch 的 CUDA 12.6 執行期。ONNX Runtime 1.32 CUDA 12 需要 CUDA 12.8 匯入符號，不能與 cu126 混用同一份 cudart64_12.dll。SAM 改用 CPU（FP32）執行。";
+                        error = "行程已載入非 sam-cuda 的 cudart64_12.dll（" + loadedCudart + "）。SAM 改用 CPU（FP32）執行。";
                         return false;
                     }
                 }

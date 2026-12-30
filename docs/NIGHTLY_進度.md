@@ -2,6 +2,53 @@
 
 寫於 2026-12-29（Windows 雲端機，無 GPU）。分支 `stage5-nightly` 以一般 push 推上 `origin/stage5-nightly`。沒有開 PR，沒有 force push，沒有動 `main`。
 
+## stage5-cudafix2：2080 Ti 五項修正與診斷腳本
+
+本段寫於 2026-12-29。分支 `stage5-cudafix2` 從 `stage5-nightly` 的 `427adc6` 開出。雲端這台沒有 GPU，也沒有 `nvcuda.dll`。下面的無 GPU 結果只能證明 CPU-only 不崩潰、讀取器與建置輸出正確；CUDA 是否修好必須在 RTX 2080 Ti 用 `scripts/verify_cuda_2080ti.ps1` 複驗，不可只靠雲端測試宣稱 GPU 已修好。
+
+### 怎麼跑
+
+在 2080 Ti 機器：
+
+```powershell
+cd D:\VzAiStudio
+git fetch origin stage5-cudafix2
+git checkout stage5-cudafix2
+git pull origin stage5-cudafix2
+git rev-parse HEAD
+$env:VZ_LIBTORCH_DIR = "D:\third_party\libtorch"
+$env:PATH = "D:\third_party\libtorch\lib;" + $env:PATH
+powershell -ExecutionPolicy Bypass -File .\scripts\verify_cuda_2080ti.ps1
+```
+
+可選參數：`-LibTorchDir D:\third_party\libtorch`、`-SkipBuild`、`-SkipFullTests`。腳本會把 CUDA 原生 DLL 建到 `build\native-cuda`，方案建置優先複製這裡的 DLL，舊的 `D:\third_party\vz-native-build` 不可覆蓋新建檔。不要手動設 `CUBLAS_WORKSPACE_CONFIG`。不要把 `sam-cuda` 加到 PATH 前面。
+
+雲端無 GPU 時可加 `-SkipFullTests` 先看診斷輸出；完整測試仍要另外跑。結束碼 0 表示腳本列出的檢查都過。有 `nvcuda` 時，CUDA 項失敗會印已載入 DLL 完整路徑、目前 `CUBLAS_WORKSPACE_CONFIG`（Win32 與 CRT）、以及 DETR 錯誤裡的張量裝置。
+
+### 每一項的預期輸出
+
+0. 環境：印出 HEAD、分支、LibTorch 路徑、原生建置目錄。有 GPU 時 `nvcuda=存在 ...\nvcuda.dll`；無 GPU 時 `nvcuda=不存在（CPU-only，不得崩潰）`。
+1. 建置：`結束碼[cmake-configure]=0`、`結束碼[cmake-build]=0`、`結束碼[dotnet-sln]=0`。印出 `build\native-cuda\Release\VzAiStudio.Native.dll` 的完整路徑、大小、版本、時間。
+2. 輸出 DLL：App、FlowCli、Tests 的 `VzAiStudio.Native.dll` 大小與時間必須對上 repo 內新建檔，不可對上舊的 `vz-native-build`。App 輸出根目錄必須有 `onnxruntime.dll`。缺任何一項會印「失敗：...」且腳本結束碼 1。
+3. 完整測試：六個測試專案結束碼都是 0。無 `nvcuda` 時也必須跑完且不崩潰。
+4. CUBLAS 與原生探測：`CRT getenv CUBLAS_WORKSPACE_CONFIG=:4096:8`，`Win32 CUBLAS_WORKSPACE_CONFIG=:4096:8`。診斷 JSON 含 `cublasWin32`、`cublasCrt`、已載入模組完整路徑。有 GPU 時 `probe` JSON 的 `cudaAvailable` 必須是 true；無 GPU 時應為 false，行程不可崩潰。`結束碼[probe]=0`。
+5. YOLO BN：JSON 必須帶 `"yolo":true,"bnEval":true`。有 GPU 時 `結束碼[yolo-bn]=0`，不可再出現 `0xC0000409`。失敗時會再印診斷 JSON 與 CRT CUBLAS。無 GPU 時跑 CPU 對照，缺 TorchScript 可以失敗，但行程不可當掉。
+6. DETR 自我測試：腳本用 JSON 傳 `"device":"cuda"`（無 GPU 則 `"cpu"`），不可因 PowerShell 吃掉引號而變成「JSON 物件鍵必須是字串」。有 GPU 時不可再回報「未偵測到可用 CUDA 顯卡」，不可再出現 `pos_embed` 留在 CPU 的裝置不一致，`結束碼[detr-self-test]=0`。啟動時會先印 `CUDA診斷：{...}`。
+7. sam.json 巢狀格式：`Probe_AcceptsNestedVzsamManifestAndFlatManifest` 必須通過，`結束碼[sam-json]=0`。巢狀 `source`／`encoder.sha256` 與舊的 `sourceUrl`／`encoderSha256` 都要能讀。
+8. SAM：有 GPU 時，另開尚未載入 LibTorch 的行程做 SAM，狀態列應顯示 CUDA 12.8 與「實際裝置：CUDA 12.8。」不可因為預載 LibTorch 12.6 而退回 CPU。同一工作站行程若已跑過 LibTorch CUDA，SAM 應以繁中說明退回 CPU，並顯示「實際裝置：CPU。」與退回原因，結束碼 0。無 GPU 時 SAM 走 CPU，不可因缺少輸出根目錄的 `onnxruntime.dll` 以 `0xE0434352` 崩潰。App 啟動後核對 `studio.log` 是否印出 Native／onnxruntime 的完整路徑、大小與版本。
+9. 總結：`失敗項數=0`，腳本結束碼 0。
+
+### 雲端無 GPU 已核對的結果
+
+- 原生 CPU Release 建置成功，未編譯 `.cu`。
+- C# 方案 Release：0 錯誤、0 警告。目標框架維持 `net10.0-windows`。
+- App、FlowCli、各測試輸出的 `VzAiStudio.Native.dll` 都是 repo `build\native-cpu\Release` 新建檔（1,790,464 bytes）。App 輸出根目錄有 `onnxruntime.dll`。
+- 無 `nvcuda.dll` 時，`vz_prepare_cuda_runtime` 與 `vz_probe_device` 結束碼 0，CRT 與 Win32 的 CUBLAS 都是 `:4096:8`，`cudaAvailable=false`，行程沒有崩潰。FlowCli `--help` 結束碼 0。
+- `VzAiStudio.Tests` 第一次：失敗 1、通過 921、合計 922。失敗項是既有的 `RepVgg_CpuInferenceSpeed_BeforeAndAfterReparam_AndVsStandardUNet`（256×256 速度對照受雲端排程抖動影響）。同一項重跑兩次都通過。其餘套件：ClassWeight 8、Yolo 4、Headless 20、CoreHost 7、CpuShare 8，全部通過。
+- 測試前後真實 `%LOCALAPPDATA%\VzAiStudio` 都不存在，models 沒有被建立或刪除。
+
+
+
 ## 本輪合併 cudafix 與 testfix
 
 起點是 `fdcd157`。依序用 `git merge --no-ff` 併入：
@@ -314,7 +361,7 @@ Windows 上以 CPU、合成資料執行 `vz_detr_self_test.exe`，權重目錄 `
 
 ## 2080 Ti 複驗
 
-雲端這台沒有 GPU。下面以目前 `stage5-nightly` HEAD 為準，在 DESKTOP-VBD690S、RTX 2080 Ti、`D:\third_party\libtorch`（cu126）一次跑完。不要改系統 PATH，不要把 `sam-cuda` 加到 PATH 前面，不要裝完整 CUDA Toolkit。不要手動設 `CUBLAS_WORKSPACE_CONFIG`，行程會在初始化 cuBLAS 之前自己設成 `:4096:8`。複驗預設不要設 `VZ_CUDNN_BENCHMARK` 或 `VZ_JIT_PROFILING`。結束碼必須是 0，不可再出現 `0xC0000409`。
+雲端這台沒有 GPU。`stage5-cudafix2` 的一次跑完入口是 `scripts/verify_cuda_2080ti.ps1`，用法與每一項預期輸出見上方「stage5-cudafix2」一節。下面保留完整人工步驟，改以目前 `stage5-cudafix2` HEAD 為準，在 DESKTOP-VBD690S、RTX 2080 Ti、`D:\third_party\libtorch`（cu126）一次跑完。不要改系統 PATH，不要把 `sam-cuda` 加到 PATH 前面，不要裝完整 CUDA Toolkit。不要手動設 `CUBLAS_WORKSPACE_CONFIG`，行程會在初始化 cuBLAS 之前自己設成 `:4096:8`。複驗預設不要設 `VZ_CUDNN_BENCHMARK` 或 `VZ_JIT_PROFILING`。結束碼必須是 0，不可再出現 `0xC0000409`。
 
 LibTorch 只從 `D:\third_party\libtorch\lib` 載入 CUDA 12.6。同一個行程只能有一份 `cudart64_12.dll`。LibTorch 已載入 12.6 之後，SAM 不得再換 12.8，應安全回退 CPU，且不得出現 Error 127 或混用 12.8／12.6。SAM 要走 CUDA 時，必須用尚未載入 LibTorch 的獨立行程。
 
@@ -338,22 +385,26 @@ LibTorch 只從 `D:\third_party\libtorch\lib` 載入 CUDA 12.6。同一個行程
 
 ```powershell
 cd D:\VzAiStudio
-git fetch origin stage5-nightly
-git checkout stage5-nightly
-git pull origin stage5-nightly
+git fetch origin stage5-cudafix2
+git checkout stage5-cudafix2
+git pull origin stage5-cudafix2
 git rev-parse HEAD
 git log -1 --oneline
 $env:VZ_LIBTORCH_DIR = "D:\third_party\libtorch"
 $env:PATH = "D:\third_party\libtorch\lib;" + $env:PATH
-cmake -S src\VzAiStudio.Native -B D:\third_party\vz-native-build -G "Visual Studio 17 2022" -A x64 -DVZ_LIBTORCH_DIR=D:\third_party\libtorch
-cmake --build D:\third_party\vz-native-build --config Release
-Copy-Item D:\third_party\vz-native-build\Release\VzAiStudio.Native.dll src\VzAiStudio.App\bin\Release\net10.0-windows\ -Force
-Copy-Item D:\third_party\vz-native-build\Release\VzAiStudio.Native.dll samples\VzAiStudio.FlowCli\bin\Release\net10.0\ -Force
+powershell -ExecutionPolicy Bypass -File .\scripts\verify_cuda_2080ti.ps1
+```
+
+若要逐步人工複驗，也可以自行建置：
+
+```powershell
+cmake -S src\VzAiStudio.Native -B build\native-cuda -G "Visual Studio 17 2022" -A x64 -DVZ_LIBTORCH_DIR=D:\third_party\libtorch
+cmake --build build\native-cuda --config Release
 dotnet build VzAiStudio.sln -c Release
 powershell -ExecutionPolicy Bypass -File .\tools\acceptance\accept_2080ti.ps1 -ContinueAfterReview -WeightsDir D:\VzAiStudio_weights -InstallSamGpuRuntime
 ```
 
-第一次若尚未做過備份審查，先跑不加 `-ContinueAfterReview` 的腳本。建置必須 0 錯誤。`git rev-parse HEAD` 必須是這次推上 `origin/stage5-nightly` 的最新 commit。
+方案建置會優先把 `build\native-cuda\Release\VzAiStudio.Native.dll` 複製到 App、FlowCli 與測試輸出，不必再手動從 `D:\third_party\vz-native-build` 複製。第一次若尚未做過備份審查，先跑不加 `-ContinueAfterReview` 的腳本。建置必須 0 錯誤。`git rev-parse HEAD` 必須是這次推上 `origin/stage5-cudafix2` 的最新 commit。
 
 先確認真實權重還在：
 
@@ -383,7 +434,7 @@ dotnet test tests\VzAiStudio.Tests\VzAiStudio.Tests.csproj -c Release --nologo -
 
 ```powershell
 $env:VZ_LIBTORCH_DIR = "D:\third_party\libtorch"
-$env:PATH = "D:\third_party\libtorch\lib;D:\third_party\vz-native-build\Release;" + $env:PATH
+$env:PATH = "D:\third_party\libtorch\lib;D:\VzAiStudio\build\native-cuda\Release;" + $env:PATH
 $env:VZ_YOLO_MODELS_DIR = "$env:LOCALAPPDATA\VzAiStudio\models\yolo"
 ```
 
@@ -395,11 +446,17 @@ $env:VZ_YOLO_MODELS_DIR = "$env:LOCALAPPDATA\VzAiStudio\models\yolo"
 
 ```powershell
 $env:VZ_LIBTORCH_DIR = "D:\third_party\libtorch"
-$env:PATH = "D:\third_party\libtorch\lib;D:\third_party\vz-native-build\Release;" + $env:PATH
+$env:PATH = "D:\third_party\libtorch\lib;D:\VzAiStudio\build\native-cuda\Release;" + $env:PATH
 $env:VZ_DETR_MODELS_DIR = "$env:LOCALAPPDATA\VzAiStudio\models\detr"
 New-Item -ItemType Directory -Force -Path D:\VzAiStudio_runs\detr-cuda | Out-Null
-D:\third_party\vz-native-build\Release\vz_detr_self_test.exe '{"workDir":"D:\\VzAiStudio_runs\\detr-cuda","modelsDir":"C:\\Users\\vz\\AppData\\Local\\VzAiStudio\\models\\detr","device":"cuda"}'
-echo $LASTEXITCODE
+$detrJson = '{"workDir":"D:\\VzAiStudio_runs\\detr-cuda","modelsDir":"C:\\Users\\vz\\AppData\\Local\\VzAiStudio\\models\\detr","device":"cuda"}'
+$psi = New-Object System.Diagnostics.ProcessStartInfo
+$psi.FileName = "D:\VzAiStudio\build\native-cuda\Release\vz_detr_self_test.exe"
+$psi.Arguments = '"' + ($detrJson -replace '"','\"') + '"'
+$psi.UseShellExecute = $false
+$p = [System.Diagnostics.Process]::Start($psi)
+$p.WaitForExit()
+echo $p.ExitCode
 ```
 
 獨立執行 `vz_detr_self_test.exe` 時必須設好 `VZ_LIBTORCH_DIR` 與 PATH，並用 JSON 指定 `"device":"cuda"`。位置參數預設仍是 CPU。結束碼必須是 0。CUDA 推論不可再出現 `pos_embed` 或其它張量留在 CPU 的裝置不一致。不可再回報「未偵測到可用 CUDA 顯卡」。`modelsDir` 請改成這台實際的 DETR TorchScript 目錄。位置參數呼叫只會跑 CPU，不能代替這一步。
@@ -468,7 +525,7 @@ $rustImg = "D:\VzAiStudio\Projects\RedRust_2Stage_20261229\複驗影像_尺寸�
 
 ## 還沒做的步驟
 
-1. 依上方「2080 Ti 複驗」以目前 `stage5-nightly` HEAD 在實機一次跑完：完整測試、YOLO BN CUDA、DETR CUDA 自我測試、SAM 與 LibTorch 同行程交錯 100 次（預期 SAM 安全回退 CPU、無 Error 127、結束碼 0）、SAM 獨立行程 CUDA、兩個專案 compare，以及逐次 bench（門檻 1000 ms，CPU 用預設 auto 執行緒）。真實 `%LOCALAPPDATA%\VzAiStudio\models` 不可被測試刪除。
+1. 依上方「2080 Ti 複驗」以目前 `stage5-cudafix2` HEAD 在實機一次跑完 `scripts/verify_cuda_2080ti.ps1`，再補 SAM 與 LibTorch 同行程交錯 100 次（預期 SAM 安全回退 CPU、無 Error 127、結束碼 0）、SAM 獨立行程 CUDA、兩個專案 compare，以及逐次 bench（門檻 1000 ms，CPU 用預設 auto 執行緒）。真實 `%LOCALAPPDATA%\VzAiStudio\models` 不可被測試刪除。
 2. GPU 整條流程耗時（目標 ≤ 50 ms）與 2080 Ti 上的純 CPU 耗時（目標 ≤ 150 ms）。
 
 不要開 PR，不要 force push，不要動 `main`。

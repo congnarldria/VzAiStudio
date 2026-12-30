@@ -181,6 +181,33 @@ public sealed class SamAnnotationTests
     }
 
     [Fact]
+    public void Probe_AcceptsNestedVzsamManifestAndFlatManifest()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "vz-sam-nested-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        File.WriteAllBytes(Path.Combine(dir, "encoder.onnx"), [1, 2, 3, 4]);
+        File.WriteAllBytes(Path.Combine(dir, "decoder.onnx"), [5, 6, 7, 8]);
+        string eh = SamWeightLocator.ComputeSha256(Path.Combine(dir, "encoder.onnx"));
+        string dh = SamWeightLocator.ComputeSha256(Path.Combine(dir, "decoder.onnx"));
+        File.WriteAllText(Path.Combine(dir, "sam.json"),
+            $$$"""
+            {"format":"vzsam","version":1,"source":"https://huggingface.co/enzim/MobileSAM-ONNX","license":"Apache-2.0","inputSize":1024,"maskSize":256,"resizeMode":"keep","padWithNotAPoint":true,"hasSingleMaskOutput":false,"padColor":[123.675,116.28,103.53],"encoder":{"file":"encoder.onnx","sha256":"{{{eh}}}"},"decoder":{"file":"decoder.onnx","sha256":"{{{dh}}}"}}
+            """);
+        var nested = SamWeightLocator.Probe(dir);
+        Assert.True(nested.Ready, nested.Reason);
+        Assert.Equal("encoder.onnx", nested.Manifest!.EncoderFile);
+        Assert.Equal(eh, nested.Manifest.EncoderSha256);
+        Assert.Contains("huggingface.co", nested.Manifest.SourceUrl);
+
+        File.WriteAllText(Path.Combine(dir, "sam.json"),
+            $$"""
+            {"name":"MobileSAM","license":"Apache-2.0","sourceUrl":"https://huggingface.co/enzim/MobileSAM-ONNX","encoderSha256":"{{eh}}","decoderSha256":"{{dh}}"}
+            """);
+        var flat = SamWeightLocator.Probe(dir);
+        Assert.True(flat.Ready, flat.Reason);
+    }
+
+    [Fact]
     public void CudaDriverProbe_DoesNotThrowWhenDriverMissing()
     {
         var present = SamDevice.IsCudaDriverPresent();

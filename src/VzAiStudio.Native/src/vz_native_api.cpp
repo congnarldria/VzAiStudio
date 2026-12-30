@@ -7,6 +7,17 @@
 #include <cstring>
 #include <string>
 
+#ifdef VZ_WITH_LIBTORCH
+#include "vz_torch_runtime.h"
+#endif
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 namespace {
 
 thread_local std::string g_last_error;
@@ -49,11 +60,61 @@ int finish_infer(const vz::EngineResult& r, char** out_json) {
 
 }  // namespace
 
+#ifdef _WIN32
+static void vz_set_cublas_early() {
+    wchar_t buf[64] = {};
+    DWORD n = GetEnvironmentVariableW(L"CUBLAS_WORKSPACE_CONFIG", buf, 64);
+    const wchar_t* value = (n > 0 && n < 64 && buf[0]) ? buf : L":4096:8";
+    SetEnvironmentVariableW(L"CUBLAS_WORKSPACE_CONFIG", value);
+    char narrow[64] = {};
+    WideCharToMultiByte(CP_UTF8, 0, value, -1, narrow, 64, nullptr, nullptr);
+    if (narrow[0])
+        _putenv_s("CUBLAS_WORKSPACE_CONFIG", narrow);
+}
+
+BOOL APIENTRY DllMain(HMODULE, DWORD reason, LPVOID) {
+    if (reason == DLL_PROCESS_ATTACH)
+        vz_set_cublas_early();
+    return TRUE;
+}
+#endif
+
 extern "C" {
 
 int vz_get_api_version(void) {
     vz::cpu_share_ensure_init();
+#ifdef VZ_WITH_LIBTORCH
+    vz::ensure_cublas_workspace_config();
+#endif
     return 5;
+}
+
+int vz_prepare_cuda_runtime(void) {
+#ifdef _WIN32
+    vz_set_cublas_early();
+#endif
+#ifdef VZ_WITH_LIBTORCH
+    vz::prepare_cuda_runtime_for_process();
+#endif
+    return 0;
+}
+
+int vz_cuda_runtime_diagnostics(char** out_json) {
+    if (out_json)
+        *out_json = nullptr;
+#ifdef VZ_WITH_LIBTORCH
+    const std::string json = vz::cuda_runtime_diagnostics_json();
+#else
+    const std::string json = "{\"libtorchHasCuda\":false,\"cudaAvailable\":false}";
+#endif
+    if (out_json) {
+        *out_json = dup_utf8(json);
+        if (!*out_json) {
+            g_last_error = "無法配置回傳 JSON。";
+            return 2;
+        }
+    }
+    return 0;
 }
 
 const char* vz_get_last_error(void) {
@@ -65,6 +126,9 @@ void vz_free_string(char* s) {
 }
 
 int vz_probe_device(char** out_json) {
+#ifdef VZ_WITH_LIBTORCH
+    vz::prepare_cuda_runtime_for_process();
+#endif
     return finish(vz::probe_device(), out_json);
 }
 

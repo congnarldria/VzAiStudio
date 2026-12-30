@@ -26,6 +26,12 @@ std::string normalize_device_mode(std::string mode, bool prefer_cuda);
 bool cuda_available_safe();
 /// 把 DLL 搜尋釘在 LibTorch lib，並在初始化 cuBLAS 之前設好 CUBLAS_WORKSPACE_CONFIG。
 void pin_libtorch_cuda_search();
+/// 同時寫 Win32 與 CRT 的 CUBLAS_WORKSPACE_CONFIG。必須在 torch_cuda／cuBLAS 初始化之前呼叫。
+void ensure_cublas_workspace_config();
+/// 釘選搜尋路徑、預載 LibTorch cu126 CUDA 執行期。沒有 nvcuda 時只設環境，不載 CUDA DLL。
+void prepare_cuda_runtime_for_process();
+/// 診斷 JSON：CUBLAS 的 Win32／CRT 值、已載入 CUDA 模組完整路徑、cuda 是否可用。
+std::string cuda_runtime_diagnostics_json();
 /// 推論期執行環境：預設關閉 TorchScript profiling／specialization，避免新尺寸觸發重新編譯。
 /// 同時套用統一的 cuDNN 設定（benchmark 預設關）。
 void configure_infer_runtime_once();
