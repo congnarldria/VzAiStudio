@@ -36,6 +36,8 @@ public sealed class NativeTrainProgress
     public double[] ClassLoss { get; init; } = [];
     /// <summary>本輪實際使用的類別權重；沒有回報時為空。</summary>
     public double[] ClassWeights { get; init; } = [];
+    /// <summary>原生回呼的原始 JSON，供曲線讀取無法計算原因。</summary>
+    public string Json { get; init; } = "";
 
     /// <summary>本輪內完成比例（0～1）。</summary>
     public double EpochFraction => IsBatch && Batches > 0 ? Math.Clamp((double)Batch / Batches, 0, 1) : 1;
@@ -96,7 +98,8 @@ public sealed class NativeTrainProgress
             Stage = stage,
             ClassIoU = classIoU,
             ClassLoss = classLoss,
-            ClassWeights = classWeights
+            ClassWeights = classWeights,
+            Json = json ?? ""
         };
     }
 

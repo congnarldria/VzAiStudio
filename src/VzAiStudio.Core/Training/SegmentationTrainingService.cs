@@ -595,19 +595,7 @@ public sealed class SegmentationTrainingService
             if (root.TryGetProperty("curves", out var arr) && arr.ValueKind == JsonValueKind.Array)
             {
                 foreach (var p in arr.EnumerateArray())
-                {
-                    curves.Points.Add(new TrainingCurvePoint
-                    {
-                        Epoch = p.GetProperty("epoch").GetInt32(),
-                        Loss = p.GetProperty("loss").GetDouble(),
-                        PixelRecall = p.GetProperty("pixelRecall").GetDouble(),
-                        PixelPrecision = p.GetProperty("pixelPrecision").GetDouble(),
-                        ElapsedMs = p.TryGetProperty("elapsedMs", out var em) ? em.GetDouble() : 0,
-                        ValLoss = p.TryGetProperty("valLoss", out var vl) && vl.ValueKind == JsonValueKind.Number ? vl.GetDouble() : null,
-                        ValDice = p.TryGetProperty("valDice", out var vd) && vd.ValueKind == JsonValueKind.Number ? vd.GetDouble() : null,
-                        LearningRate = p.TryGetProperty("learningRate", out var lr) && lr.ValueKind == JsonValueKind.Number ? lr.GetDouble() : null
-                    });
-                }
+                    curves.Points.Add(ReadCurvePoint(p));
             }
 
             totalMs = root.TryGetProperty("totalMs", out var tm) ? tm.GetDouble() : 0;
@@ -728,13 +716,27 @@ public sealed class SegmentationTrainingService
         });
 
         var split = LoadSplitOrDefault(project.RootPath, nodeId);
+        if (split.TrainImageIds.Count == 0 && split.TestImageIds.Count == 0)
+        {
+            split = DatasetSplitService.FromSampleIds(
+                samples.Select(s => s.ImageId).ToList(),
+                validationSamples?.Select(s => s.ImageId).ToList() ?? [],
+                nodeId,
+                split);
+        }
         DatasetSplitService.ClearRecommendationsIfModelChanged(split, meta.Fingerprint);
         SaveSplit(project.RootPath, split);
 
-        var eval = TryLoadEval(project.RootPath, nodeId) ?? new EvaluationReport { NodeId = nodeId };
-        eval.Timing.TotalMs = totalMs;
-        eval.Timing.EpochAvgMs = epochAvg;
-        eval.Timing.EpochMaxMs = epochMax;
+        var eval = EvaluateAfterTrain(
+            project,
+            nodeId,
+            config,
+            effectiveSamples,
+            validationSamples,
+            split,
+            totalMs,
+            epochAvg,
+            epochMax);
         SaveEval(project.RootPath, eval);
 
         // P1-7：自動記錄不可變模型版本快照（含資料指紋、樣本清單、真實指標／耗時與回放摘要）。
@@ -1511,6 +1513,155 @@ public sealed class SegmentationTrainingService
         }
 
         return (data, tw, th);
+    }
+
+    /// <summary>從原生曲線 JSON 讀取單輪真實數據；指標為 null 時標示無法計算。</summary>
+    public static TrainingCurvePoint ReadCurvePoint(JsonElement p)
+    {
+        var point = new TrainingCurvePoint
+        {
+            Epoch = p.GetProperty("epoch").GetInt32(),
+            Loss = p.GetProperty("loss").GetDouble(),
+            ElapsedMs = ReadOptionalDouble(p, "elapsedMs") ?? 0,
+            ValLoss = ReadOptionalDouble(p, "valLoss"),
+            ValDice = ReadOptionalDouble(p, "valDice"),
+            LearningRate = ReadOptionalDouble(p, "learningRate"),
+            ValPixelRecall = ReadOptionalDouble(p, "valPixelRecall"),
+            ValPixelPrecision = ReadOptionalDouble(p, "valPixelPrecision")
+        };
+        ReadMetric(p, "pixelRecall", "pixelRecallAvailable", "pixelRecallUnavailableReason",
+            out var recall, out var recallOk, out var recallReason);
+        ReadMetric(p, "pixelPrecision", "pixelPrecisionAvailable", "pixelPrecisionUnavailableReason",
+            out var precision, out var precisionOk, out var precisionReason);
+        point.PixelRecall = recall;
+        point.PixelPrecision = precision;
+        point.PixelRecallAvailable = recallOk;
+        point.PixelPrecisionAvailable = precisionOk;
+        point.PixelRecallUnavailableReason = recallReason;
+        point.PixelPrecisionUnavailableReason = precisionReason;
+        if (p.TryGetProperty("valPixelRecallAvailable", out var vra) && vra.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            point.ValPixelRecallAvailable = vra.GetBoolean();
+        if (p.TryGetProperty("valPixelPrecisionAvailable", out var vpa) && vpa.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            point.ValPixelPrecisionAvailable = vpa.GetBoolean();
+        return point;
+    }
+
+    /// <summary>訓練完成後用真實推理結果寫入評估報告，不再留下全 0 的空白報告。</summary>
+    private EvaluationReport EvaluateAfterTrain(
+        OpenProjectState project,
+        string nodeId,
+        SegmentationTrainConfig config,
+        IReadOnlyList<SegmentationTrainSample> samples,
+        IReadOnlyList<SegmentationTrainSample>? validationSamples,
+        DatasetSplitDocument split,
+        double totalMs,
+        double epochAvg,
+        double epochMax)
+    {
+        var infer = LoadThresholdsOrDefault(project.RootPath, nodeId);
+        infer.DeviceMode = config.DeviceMode;
+        infer.CpuThreads = config.CpuThreads;
+        infer.PreferCuda = config.DeviceMode == ComputeDeviceMode.Cuda;
+        var times = new List<double>();
+        var evalSamples = new List<EvaluationImageSample>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void AddSamples(IReadOnlyList<SegmentationTrainSample>? list, bool train, bool test)
+        {
+            if (list is null)
+                return;
+            foreach (var sample in list)
+            {
+                if (string.IsNullOrWhiteSpace(sample.ImageId) || !seen.Add(sample.ImageId))
+                    continue;
+                var inferResult = InferImage(
+                    project, nodeId, sample.ImageId, sample.Image, sample.Width, sample.Height, sample.Channels, infer, config, writeProbCache: false);
+                ushort[] pred = new ushort[Math.Max(0, sample.Width * sample.Height)];
+                if (inferResult.Success && HasPrediction(project.RootPath, nodeId, sample.ImageId))
+                {
+                    var applied = RecalcFromCache(project.RootPath, nodeId, sample.ImageId, infer);
+                    pred = applied.Mask;
+                    var cached = TryLoadPrediction(project.RootPath, nodeId, sample.ImageId);
+                    if (cached is not null)
+                        times.Add(cached.ElapsedMs);
+                }
+
+                bool inTrain = train || split.TrainImageIds.Contains(sample.ImageId, StringComparer.OrdinalIgnoreCase);
+                bool inTest = test || split.TestImageIds.Contains(sample.ImageId, StringComparer.OrdinalIgnoreCase);
+                evalSamples.Add(new EvaluationImageSample
+                {
+                    ImageId = sample.ImageId,
+                    FileName = sample.ImageId,
+                    InTrainSet = inTrain,
+                    InTestSet = inTest,
+                    Width = sample.Width,
+                    Height = sample.Height,
+                    GroundTruth = sample.Label,
+                    Prediction = pred,
+                    Ignore = sample.Ignore
+                });
+            }
+        }
+
+        AddSamples(samples, train: true, test: false);
+        AddSamples(validationSamples, train: false, test: true);
+
+        var classIds = samples.SelectMany(s => s.Label).Concat(validationSamples?.SelectMany(s => s.Label) ?? [])
+            .Where(v => v != 0)
+            .Distinct()
+            .OrderBy(v => v);
+        var names = classIds.ToDictionary(v => (byte)Math.Min(v, (ushort)255), v => "類別" + v);
+        if (names.Count == 0)
+            names[1] = "缺陷";
+
+        var report = SegmentationEvaluationEngine.Evaluate(nodeId, evalSamples, names, new ModelTimingStats
+        {
+            TotalMs = totalMs,
+            EpochAvgMs = epochAvg,
+            EpochMaxMs = epochMax,
+            ImageAvgMs = times.Count == 0 ? 0 : times.Average(),
+            ImageMaxMs = times.Count == 0 ? 0 : times.Max()
+        });
+        return report;
+    }
+
+    private static double? ReadOptionalDouble(JsonElement p, string name)
+    {
+        if (!p.TryGetProperty(name, out var v) || v.ValueKind != JsonValueKind.Number)
+            return null;
+        return v.GetDouble();
+    }
+
+    private static void ReadMetric(
+        JsonElement p,
+        string valueName,
+        string availableName,
+        string reasonName,
+        out double value,
+        out bool available,
+        out string reason)
+    {
+        value = 0;
+        available = true;
+        reason = "";
+        if (p.TryGetProperty(availableName, out var flag) && flag.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            available = flag.GetBoolean();
+        if (p.TryGetProperty(reasonName, out var r) && r.ValueKind == JsonValueKind.String)
+            reason = r.GetString() ?? "";
+        if (!p.TryGetProperty(valueName, out var raw) || raw.ValueKind == JsonValueKind.Null)
+        {
+            available = false;
+            if (string.IsNullOrWhiteSpace(reason))
+                reason = valueName.Contains("Recall", StringComparison.OrdinalIgnoreCase)
+                    ? PixelMetricCalculator.NoGroundTruthForegroundReason
+                    : PixelMetricCalculator.NoPredictedForegroundReason;
+            return;
+        }
+
+        if (raw.ValueKind == JsonValueKind.Number)
+            value = raw.GetDouble();
+        if (!available && string.IsNullOrWhiteSpace(reason))
+            reason = "分母為 0，無法計算";
     }
 
     private static string Escape(string s) => s.Replace("\\", "\\\\").Replace("\"", "\\\"");

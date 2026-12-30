@@ -25,6 +25,15 @@ public static partial class SegmentationEvaluationEngine
         report.Aggregate.TrainRecall = trainPix.Recall;
         report.Aggregate.TestPrecision = testPix.Precision;
         report.Aggregate.TestRecall = testPix.Recall;
+        report.Aggregate.TrainPrecisionAvailable = trainPix.PrecisionAvailable;
+        report.Aggregate.TrainRecallAvailable = trainPix.RecallAvailable;
+        report.Aggregate.TestPrecisionAvailable = testPix.PrecisionAvailable;
+        report.Aggregate.TestRecallAvailable = testPix.RecallAvailable;
+        report.Aggregate.TrainPrecisionUnavailableReason = trainPix.PrecisionUnavailableReason;
+        report.Aggregate.TrainRecallUnavailableReason = trainPix.RecallUnavailableReason;
+        report.Aggregate.TestPrecisionUnavailableReason = testPix.PrecisionUnavailableReason;
+        report.Aggregate.TestRecallUnavailableReason = testPix.RecallUnavailableReason;
+        report.Aggregate.ForegroundWarning = BuildForegroundWarning(all, trainPix, testPix);
 
         int correct = 0, wrong = 0, miss = 0, over = 0;
         foreach (var img in all)
@@ -53,9 +62,9 @@ public static partial class SegmentationEvaluationEngine
 
         report.Aggregate.ImageCorrect = correct;
         report.Aggregate.ImageWrong = wrong;
-        int totalImg = Math.Max(1, correct + wrong);
-        report.Aggregate.ImageCorrectRatio = correct / (double)totalImg;
-        report.Aggregate.ImageWrongRatio = wrong / (double)totalImg;
+        int totalImg = correct + wrong;
+        report.Aggregate.ImageCorrectRatio = totalImg == 0 ? 0 : correct / (double)totalImg;
+        report.Aggregate.ImageWrongRatio = totalImg == 0 ? 0 : wrong / (double)totalImg;
         report.Aggregate.RegionMiss = miss;
         report.Aggregate.RegionOver = over;
 
@@ -69,7 +78,11 @@ public static partial class SegmentationEvaluationEngine
                 MissCount = stats.Miss,
                 OverCount = stats.Over,
                 Precision = stats.Precision,
-                Recall = stats.Recall
+                Recall = stats.Recall,
+                PrecisionAvailable = stats.PrecisionAvailable,
+                RecallAvailable = stats.RecallAvailable,
+                PrecisionUnavailableReason = stats.PrecisionAvailable ? "" : "此類別沒有預測區域，精確率無法計算",
+                RecallUnavailableReason = stats.RecallAvailable ? "" : "此類別沒有標註區域，召回率無法計算"
             });
         }
 
@@ -278,10 +291,16 @@ public static partial class SegmentationEvaluationEngine
         return false;
     }
 
-    private static (double Precision, double Recall, int Tp, int Fp, int Fn, int Labeled, int Recalled) PixelStats(
-        IReadOnlyList<EvaluationImageSample> images)
+    private static PixelMetricCalculator.Result PixelStats(IReadOnlyList<EvaluationImageSample> images) =>
+        PixelMetricCalculator.Compute(images);
+
+    /// <summary>標註有前景但模型幾乎沒預測出來時，回傳繁中警告。</summary>
+    private static string BuildForegroundWarning(
+        IReadOnlyList<EvaluationImageSample> images,
+        PixelMetricCalculator.Result trainPix,
+        PixelMetricCalculator.Result testPix)
     {
-        int tp = 0, fp = 0, fn = 0, labeled = 0, recalled = 0;
+        long gt = 0, pred = 0;
         foreach (var img in images)
         {
             int n = Math.Min(img.GroundTruth.Length, img.Prediction.Length);
@@ -289,22 +308,20 @@ public static partial class SegmentationEvaluationEngine
             {
                 if (img.Ignore is not null && i < img.Ignore.Length && img.Ignore[i] != 0)
                     continue;
-                bool gt = img.GroundTruth[i] != 0;
-                bool pr = img.Prediction[i] != 0;
-                if (gt) labeled++;
-                if (gt && pr)
-                {
-                    tp++;
-                    recalled++;
-                }
-                else if (!gt && pr) fp++;
-                else if (gt && !pr) fn++;
+                if (img.GroundTruth[i] != 0) gt++;
+                if (img.Prediction[i] != 0) pred++;
             }
         }
 
-        double precision = tp + fp == 0 ? 1 : tp / (double)(tp + fp);
-        double recall = tp + fn == 0 ? 1 : tp / (double)(tp + fn);
-        return (precision, recall, tp, fp, fn, labeled, recalled);
+        if (gt == 0)
+            return "評估影像的標註沒有前景像素，請檢查標註是否正確讀入。";
+        if (pred == 0)
+            return "模型幾乎沒有預測出缺陷，請檢查標註。";
+        if (trainPix.RecallAvailable && trainPix.Recall < 0.05)
+            return "模型幾乎沒有預測出缺陷，請檢查標註。";
+        if (!trainPix.RecallAvailable && testPix.RecallAvailable && testPix.Recall < 0.05)
+            return "模型幾乎沒有預測出缺陷，請檢查標註。";
+        return "";
     }
 
     private static EvaluationMoreRow BuildMore(string name, IReadOnlyList<EvaluationImageSample> images)
@@ -326,10 +343,18 @@ public static partial class SegmentationEvaluationEngine
             SplitName = name,
             PixelRecall = pix.Recall,
             PixelPrecision = pix.Precision,
-            LabeledCount = pix.Labeled,
-            RecalledCount = pix.Recalled,
-            RegionPrecision = prCount == 0 ? 1 : matched / (double)prCount,
-            RegionRecall = gtCount == 0 ? 1 : matched / (double)gtCount
+            LabeledCount = (int)Math.Min(int.MaxValue, pix.PixelCounts.Labeled),
+            RecalledCount = (int)Math.Min(int.MaxValue, pix.PixelCounts.Recalled),
+            PixelRecallAvailable = pix.RecallAvailable,
+            PixelPrecisionAvailable = pix.PrecisionAvailable,
+            PixelRecallUnavailableReason = pix.RecallUnavailableReason,
+            PixelPrecisionUnavailableReason = pix.PrecisionUnavailableReason,
+            RegionPrecisionAvailable = prCount > 0,
+            RegionRecallAvailable = gtCount > 0,
+            RegionPrecision = prCount == 0 ? 0 : matched / (double)prCount,
+            RegionRecall = gtCount == 0 ? 0 : matched / (double)gtCount,
+            RegionPrecisionUnavailableReason = prCount == 0 ? "沒有預測出任何區域，區域精確率無法計算" : "",
+            RegionRecallUnavailableReason = gtCount == 0 ? "標註中沒有前景區域，區域召回率無法計算" : ""
         };
     }
 
@@ -365,7 +390,7 @@ public static partial class SegmentationEvaluationEngine
         return (gt.Count - matched, pr.Count - matched, gt.Count, pr.Count, matched);
     }
 
-    private static (int Miss, int Over, double Precision, double Recall) ClassRegionStats(
+    private static (int Miss, int Over, double Precision, double Recall, bool PrecisionAvailable, bool RecallAvailable) ClassRegionStats(
         IReadOnlyList<EvaluationImageSample> images,
         byte classId)
     {
@@ -405,9 +430,12 @@ public static partial class SegmentationEvaluationEngine
             over += p.Count - m;
         }
 
-        double precision = pred == 0 ? 1 : matched / (double)pred;
-        double recall = gt == 0 ? 1 : matched / (double)gt;
-        return (miss, over, precision, recall);
+        // 沒有預測或沒有標註區域時不可記成 1，改標示無法計算。
+        bool precisionAvailable = pred > 0;
+        bool recallAvailable = gt > 0;
+        double precision = precisionAvailable ? matched / (double)pred : 0;
+        double recall = recallAvailable ? matched / (double)gt : 0;
+        return (miss, over, precision, recall, precisionAvailable, recallAvailable);
     }
 
     private static List<PredictedRegion> RegionsOf(ushort[] mask, int width, int height, byte[]? ignore)

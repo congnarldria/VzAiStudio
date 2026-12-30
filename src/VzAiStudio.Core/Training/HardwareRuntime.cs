@@ -22,6 +22,26 @@ public static class HardwareRuntime
         }
     }
 
+    /// <summary>
+    /// 把已儲存的硬體偏好寫進分割訓練／推理設定。
+    /// 最大 GPU 數量為 0 時一律改成 CPU，避免下拉仍停在 Auto。
+    /// </summary>
+    public static void ApplySavedDevice(SegmentationTrainConfig train, SegmentationInferConfig infer, HardwareSettingsDocument? settings = null)
+    {
+        ArgumentNullException.ThrowIfNull(train);
+        ArgumentNullException.ThrowIfNull(infer);
+        var hw = settings ?? Current;
+        hw.Clamp();
+        train.DeviceMode = hw.Train.MaxGpuCount == 0 ? ComputeDeviceMode.Cpu : hw.Train.DeviceMode;
+        infer.DeviceMode = hw.Infer.MaxGpuCount == 0 ? ComputeDeviceMode.Cpu : hw.Infer.DeviceMode;
+        if (hw.Train.CpuThreads > 0)
+            train.CpuThreads = hw.Train.CpuThreads;
+        if (hw.Infer.CpuThreads > 0)
+            infer.CpuThreads = hw.Infer.CpuThreads;
+        train.PreferCuda = train.DeviceMode != ComputeDeviceMode.Cpu;
+        infer.PreferCuda = infer.DeviceMode != ComputeDeviceMode.Cpu;
+    }
+
     public static void Apply(HardwareSettingsDocument settings)
     {
         ArgumentNullException.ThrowIfNull(settings);

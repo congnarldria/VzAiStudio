@@ -737,39 +737,8 @@ public partial class SegmentationWorkspaceView : UserControl
 
     private void DrawEmbeddedCurves()
     {
-        if (EmbeddedCurveCanvas is null || _trainingVm is null)
+        if (EmbeddedCurveChart is null || _trainingVm is null)
             return;
-        EmbeddedCurveCanvas.Children.Clear();
-        var points = _trainingVm.CurvePoints.ToList();
-        if (points.Count == 0)
-            return;
-
-        double w = Math.Max(220, EmbeddedCurveCanvas.ActualWidth > 10 ? EmbeddedCurveCanvas.ActualWidth : 280);
-        double h = Math.Max(110, EmbeddedCurveCanvas.ActualHeight > 10 ? EmbeddedCurveCanvas.ActualHeight : 140);
-        double maxLoss = points.Max(p => p.Loss);
-        if (maxLoss <= 1e-9) maxLoss = 1;
-
-        DrawEmbeddedSeries(points, p => p.Loss, Brushes.OrangeRed, maxLoss, w, h);
-        DrawEmbeddedSeries(points, p => p.PixelRecall, Brushes.LimeGreen, 1, w, h);
-        DrawEmbeddedSeries(points, p => p.PixelPrecision, Brushes.DeepSkyBlue, 1, w, h);
-    }
-
-    private void DrawEmbeddedSeries(
-        List<VzAiStudio.Core.Training.TrainingCurvePoint> points,
-        Func<VzAiStudio.Core.Training.TrainingCurvePoint, double> selector,
-        Brush brush,
-        double max,
-        double w,
-        double h)
-    {
-        var poly = new Polyline { Stroke = brush, StrokeThickness = 1.6 };
-        for (int i = 0; i < points.Count; i++)
-        {
-            double x = points.Count == 1 ? w / 2 : i * (w - 8) / (points.Count - 1) + 4;
-            double y = h - 4 - Math.Clamp(selector(points[i]) / max, 0, 1) * (h - 8);
-            poly.Points.Add(new Point(x, y));
-        }
-
-        EmbeddedCurveCanvas.Children.Add(poly);
+        EmbeddedCurveChart.SetData(_trainingVm.CurvePoints.ToList(), _trainingVm.BestEpochForChart);
     }
 }

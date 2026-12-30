@@ -1,0 +1,27 @@
+<UserControl x:Class="VzAiStudio.App.Controls.TrainingCurveChart"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Background="{StaticResource BgCanvasBrush}"
+             Foreground="{StaticResource TextPrimaryBrush}">
+    <DockPanel>
+        <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,4">
+            <CheckBox x:Name="LossToggle" Content="訓練 Loss" Foreground="#FFFF8C42" IsChecked="True" Margin="0,0,10,2" Click="OnLegendClick" />
+            <CheckBox x:Name="ValLossToggle" Content="驗證 Loss" Foreground="#FFFFD166" IsChecked="True" Margin="0,0,10,2" Click="OnLegendClick" />
+            <CheckBox x:Name="PrecisionToggle" Content="精確率" Foreground="#FF3B9EFF" IsChecked="True" Margin="0,0,10,2" Click="OnLegendClick" />
+            <CheckBox x:Name="RecallToggle" Content="召回率" Foreground="#FF2ECC71" IsChecked="True" Margin="0,0,10,2" Click="OnLegendClick" />
+            <CheckBox x:Name="SmoothToggle" Content="平滑（預設關閉，非原始曲線）" IsChecked="False" Margin="0,0,0,2" Click="OnLegendClick"
+                      ToolTip="平滑只影響顯示，預設關閉。開啟後會標示為平滑曲線，不會改寫 curves.json。" />
+        </WrapPanel>
+        <TextBlock x:Name="HintText" DockPanel.Dock="Bottom" Foreground="{StaticResource TextMutedBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0"
+                   Text="滑鼠移到圖上可看該輪 Loss、精確率、召回率、學習率與耗時。縱軸 Loss 依實際範圍縮放；百分比固定 0～100%。" />
+        <Grid>
+            <Canvas x:Name="PlotCanvas" Background="{StaticResource BgCanvasBrush}" ClipToBounds="True"
+                    MouseMove="OnMouseMove" MouseLeave="OnMouseLeave" SizeChanged="OnSizeChanged" />
+            <Border x:Name="HoverCard" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8"
+                    Background="#E61E2128" BorderBrush="{StaticResource BorderStrongBrush}" BorderThickness="1"
+                    CornerRadius="4" Padding="8,6" Visibility="Collapsed" IsHitTestVisible="False" MaxWidth="240">
+                <TextBlock x:Name="HoverText" Foreground="{StaticResource TextPrimaryBrush}" FontSize="11.5" TextWrapping="Wrap" />
+            </Border>
+        </Grid>
+    </DockPanel>
+</UserControl>

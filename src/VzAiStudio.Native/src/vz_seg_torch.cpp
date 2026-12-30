@@ -1904,16 +1904,30 @@ void set_optimizer_lr(torch::optim::Adam& optimizer, double lr) {
         group.options().set_lr(lr);
 }
 
-void compute_pixel_metrics(
+struct PixelMetricCounts {
+    int64_t tp = 0;
+    int64_t fp = 0;
+    int64_t fn = 0;
+};
+
+struct PixelMetricResult {
+    PixelMetricCounts counts;
+    bool recall_available = false;
+    bool precision_available = false;
+    double recall = 0.0;
+    double precision = 0.0;
+    std::string recall_reason;
+    std::string precision_reason;
+};
+
+void accumulate_pixel_metrics(
     const torch::Tensor& pred,
     const torch::Tensor& target,
-    double& recall,
-    double& precision) {
+    PixelMetricCounts& counts) {
     auto p = pred.to(torch::kCPU).contiguous();
     auto t = target.to(torch::kCPU).contiguous();
     auto pa = p.accessor<int64_t, 3>();
     auto ta = t.accessor<int64_t, 3>();
-    int64_t tp = 0, fp = 0, fn = 0;
     for (int n = 0; n < p.size(0); ++n) {
         for (int y = 0; y < p.size(1); ++y) {
             for (int x = 0; x < p.size(2); ++x) {
@@ -1924,18 +1938,68 @@ void compute_pixel_metrics(
                 bool gtd = gt > 0;
                 bool prd = pr > 0;
                 if (gtd && prd && gt == pr)
-                    ++tp;
+                    ++counts.tp;
                 else {
                     if (prd)
-                        ++fp;
+                        ++counts.fp;
                     if (gtd)
-                        ++fn;
+                        ++counts.fn;
                 }
             }
         }
     }
-    recall = (tp + fn) == 0 ? 1.0 : static_cast<double>(tp) / static_cast<double>(tp + fn);
-    precision = (tp + fp) == 0 ? 1.0 : static_cast<double>(tp) / static_cast<double>(tp + fp);
+}
+
+PixelMetricResult finalize_pixel_metrics(const PixelMetricCounts& counts) {
+    PixelMetricResult out;
+    out.counts = counts;
+    // 分母為 0 時不可假裝成 0 或 1，改標示無法計算。
+    if (counts.tp + counts.fn > 0) {
+        out.recall_available = true;
+        out.recall = static_cast<double>(counts.tp) / static_cast<double>(counts.tp + counts.fn);
+    } else {
+        out.recall_reason = "標註中沒有前景像素，召回率無法計算";
+    }
+    if (counts.tp + counts.fp > 0) {
+        out.precision_available = true;
+        out.precision = static_cast<double>(counts.tp) / static_cast<double>(counts.tp + counts.fp);
+    } else {
+        out.precision_reason = "模型沒有預測出任何前景像素，精確率無法計算";
+    }
+    return out;
+}
+
+void write_pixel_metric_fields(std::ostream& os, const PixelMetricResult& m, bool validation) {
+    const char* recall = validation ? "valPixelRecall" : "pixelRecall";
+    const char* precision = validation ? "valPixelPrecision" : "pixelPrecision";
+    const char* recall_ok = validation ? "valPixelRecallAvailable" : "pixelRecallAvailable";
+    const char* precision_ok = validation ? "valPixelPrecisionAvailable" : "pixelPrecisionAvailable";
+    const char* recall_reason = validation ? "valPixelRecallUnavailableReason" : "pixelRecallUnavailableReason";
+    const char* precision_reason = validation ? "valPixelPrecisionUnavailableReason" : "pixelPrecisionUnavailableReason";
+    os << ",\"" << recall_ok << "\":" << (m.recall_available ? "true" : "false")
+       << ",\"" << precision_ok << "\":" << (m.precision_available ? "true" : "false");
+    if (m.recall_available)
+        os << ",\"" << recall << "\":" << m.recall;
+    else
+        os << ",\"" << recall << "\":null,\"" << recall_reason << "\":\""
+           << json_escape(m.recall_reason) << "\"";
+    if (m.precision_available)
+        os << ",\"" << precision << "\":" << m.precision;
+    else
+        os << ",\"" << precision << "\":null,\"" << precision_reason << "\":\""
+           << json_escape(m.precision_reason) << "\"";
+}
+
+void compute_pixel_metrics(
+    const torch::Tensor& pred,
+    const torch::Tensor& target,
+    double& recall,
+    double& precision) {
+    PixelMetricCounts counts;
+    accumulate_pixel_metrics(pred, target, counts);
+    auto m = finalize_pixel_metrics(counts);
+    recall = m.recall_available ? m.recall : std::numeric_limits<double>::quiet_NaN();
+    precision = m.precision_available ? m.precision : std::numeric_limits<double>::quiet_NaN();
 }
 
 std::string torch_version_text() {
@@ -2019,6 +2083,9 @@ EngineResult probe_device() {
 struct ValidationMetrics {
     double loss = 0.0;
     double dice = 0.0;
+    // 沒有前景重疊可計算時不可記成 1.0。
+    bool dice_available = false;
+    PixelMetricResult pixels;
     bool completed = true; // 驗證途中收到停止要求時為 false，呼叫端不可採用不完整的驗證指標。
 };
 
@@ -2091,7 +2158,14 @@ ValidationMetrics evaluate_validation(
     out.completed = !validation_stopped;
     out.loss = total_samples > 0 ? weighted_loss_sum / static_cast<double>(total_samples) : 0.0;
     int64_t denom = 2 * tp + fp + fn;
-    out.dice = denom > 0 ? (2.0 * static_cast<double>(tp)) / static_cast<double>(denom) : 1.0;
+    // 分母為 0（沒有前景標註也沒有前景預測）時，Dice 不能記成 1.0。
+    out.dice_available = denom > 0;
+    out.dice = out.dice_available ? (2.0 * static_cast<double>(tp)) / static_cast<double>(denom) : 0.0;
+    PixelMetricCounts counts;
+    counts.tp = tp;
+    counts.fp = fp;
+    counts.fn = fn;
+    out.pixels = finalize_pixel_metrics(counts);
     return out;
 }
 
@@ -2356,6 +2430,7 @@ EngineResult train_segmentation(
 
             double loss_sum = 0;
             int steps = 0;
+            PixelMetricCounts epoch_counts;
             torch::Tensor last_pred, last_target;
             std::vector<int64_t> epoch_inter(static_cast<size_t>(cfg.num_classes), 0);
             std::vector<int64_t> epoch_union(static_cast<size_t>(cfg.num_classes), 0);
@@ -2409,6 +2484,8 @@ EngineResult train_segmentation(
                 }
                 loss_sum += loss.item<double>();
                 ++steps;
+                // 整輪所有批次都累計，避免只拿最後一個 batch 又在分母為 0 時填 0／1。
+                accumulate_pixel_metrics(logits.argmax(1), target, epoch_counts);
                 last_pred = logits.argmax(1);
                 last_target = target;
                 {
@@ -2457,14 +2534,17 @@ EngineResult train_segmentation(
             }
 
             last_loss = steps == 0 ? 0 : loss_sum / steps;
-            if (last_pred.defined())
-                compute_pixel_metrics(last_pred, last_target, last_recall, last_prec);
+            PixelMetricResult epoch_metrics = finalize_pixel_metrics(epoch_counts);
+            last_recall = epoch_metrics.recall_available ? epoch_metrics.recall : std::numeric_limits<double>::quiet_NaN();
+            last_prec = epoch_metrics.precision_available ? epoch_metrics.precision : std::numeric_limits<double>::quiet_NaN();
             if (steps == 0 && stop_flag && *stop_flag)
                 break;
 
             bool has_epoch_val = false;
             double epoch_val_loss = 0.0;
             double epoch_val_dice = 0.0;
+            bool epoch_val_dice_ok = false;
+            PixelMetricResult epoch_val_metrics;
             if (!val_samples.empty() && !(stop_flag && *stop_flag)) {
                 has_epoch_val = true;
                 auto raw_val = evaluate_validation(model, val_samples, cfg, class_alpha, device, true, stop_flag, focal_alpha);
@@ -2484,6 +2564,8 @@ EngineResult train_segmentation(
                 }
                 epoch_val_loss = chosen.loss;
                 epoch_val_dice = chosen.dice;
+                epoch_val_dice_ok = chosen.dice_available;
+                epoch_val_metrics = chosen.pixels;
                 std::string cand_source = pick_ema ? "ema" : "raw";
 
                 bool should_update_best = !cfg.keep_best_val || !has_best ||
@@ -2528,18 +2610,34 @@ EngineResult train_segmentation(
                 }
                 js << "],\"classWeights\":" << json_float_array(resolved_weights);
             };
-            curve << "{\"epoch\":" << epoch << ",\"loss\":" << last_loss << ",\"pixelRecall\":" << last_recall
-                  << ",\"pixelPrecision\":" << last_prec << ",\"elapsedMs\":" << ms
+            curve << "{\"epoch\":" << epoch << ",\"loss\":" << last_loss
+                  << ",\"elapsedMs\":" << ms
                   << ",\"learningRate\":" << last_lr;
+            write_pixel_metric_fields(curve, epoch_metrics, false);
             if (has_epoch_val) {
-                curve << ",\"valLoss\":" << epoch_val_loss << ",\"valDice\":" << epoch_val_dice;
+                curve << ",\"valLoss\":" << epoch_val_loss;
+                if (epoch_val_dice_ok)
+                    curve << ",\"valDice\":" << epoch_val_dice;
+                else
+                    curve << ",\"valDice\":null,\"valDiceUnavailableReason\":\"驗證集沒有前景重疊可計算 Dice\"";
+                write_pixel_metric_fields(curve, epoch_val_metrics, true);
             }
             append_class_metrics(curve);
             curve << "}";
             if (progress) {
                 std::ostringstream pj;
-                pj << "{\"epoch\":" << epoch << ",\"loss\":" << last_loss << ",\"pixelRecall\":" << last_recall
-                   << ",\"pixelPrecision\":" << last_prec << ",\"learningRate\":" << last_lr;
+                pj << "{\"epoch\":" << epoch << ",\"loss\":" << last_loss
+                   << ",\"learningRate\":" << last_lr
+                   << ",\"elapsedMs\":" << ms;
+                write_pixel_metric_fields(pj, epoch_metrics, false);
+                if (has_epoch_val) {
+                    pj << ",\"valLoss\":" << epoch_val_loss;
+                    if (epoch_val_dice_ok)
+                        pj << ",\"valDice\":" << epoch_val_dice;
+                    else
+                        pj << ",\"valDice\":null,\"valDiceUnavailableReason\":\"驗證集沒有前景重疊可計算 Dice\"";
+                    write_pixel_metric_fields(pj, epoch_val_metrics, true);
+                }
                 append_class_metrics(pj);
                 pj << "}";
                 auto s = pj.str();
@@ -2656,8 +2754,10 @@ EngineResult train_segmentation(
            << "\"targetEpochs\":" << target << ","
            << "\"seed\":" << seed << ","
            << "\"lastLoss\":" << last_loss << ","
-           << "\"lastPixelRecall\":" << last_recall << ","
-           << "\"lastPixelPrecision\":" << last_prec << ","
+           << "\"lastPixelRecall\":" << (std::isfinite(last_recall) ? last_recall : 0) << ","
+           << "\"lastPixelPrecision\":" << (std::isfinite(last_prec) ? last_prec : 0) << ","
+           << "\"lastPixelRecallAvailable\":" << (std::isfinite(last_recall) ? "true" : "false") << ","
+           << "\"lastPixelPrecisionAvailable\":" << (std::isfinite(last_prec) ? "true" : "false") << ","
            << "\"useEma\":" << (cfg.use_ema ? "true" : "false") << ","
            << "\"emaDecay\":" << cfg.ema_decay << ","
            << "\"emaSteps\":" << ema_steps << ","

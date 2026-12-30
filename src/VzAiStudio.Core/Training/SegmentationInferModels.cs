@@ -172,6 +172,22 @@ public sealed class TrainingCurvePoint
     public double? ValDice { get; set; }
     /// <summary>該輪實際套用的學習率（舊曲線無此欄位時為 null）。</summary>
     public double? LearningRate { get; set; }
+    /// <summary>召回率是否可計算。舊曲線沒有此欄位時視為可計算。</summary>
+    public bool PixelRecallAvailable { get; set; } = true;
+    /// <summary>精確率是否可計算。舊曲線沒有此欄位時視為可計算。</summary>
+    public bool PixelPrecisionAvailable { get; set; } = true;
+    /// <summary>召回率無法計算時的原因。</summary>
+    public string PixelRecallUnavailableReason { get; set; } = "";
+    /// <summary>精確率無法計算時的原因。</summary>
+    public string PixelPrecisionUnavailableReason { get; set; } = "";
+    /// <summary>驗證集像素召回率（無驗證集時為 null）。</summary>
+    public double? ValPixelRecall { get; set; }
+    /// <summary>驗證集像素精確率（無驗證集時為 null）。</summary>
+    public double? ValPixelPrecision { get; set; }
+    /// <summary>驗證集召回率是否可計算。</summary>
+    public bool? ValPixelRecallAvailable { get; set; }
+    /// <summary>驗證集精確率是否可計算。</summary>
+    public bool? ValPixelPrecisionAvailable { get; set; }
 }
 
 /// <summary>閾值後的區域。</summary>

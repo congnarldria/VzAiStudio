@@ -64,6 +64,9 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
         _labels = session.Segmentations.LoadOrCreate(project, nodeId);
         _split = session.Training.LoadSplitOrDefault(project.RootPath, nodeId);
         _infer = session.Training.LoadThresholdsOrDefault(project.RootPath, nodeId);
+        // 先重讀工作區硬體檔，再把已儲存的訓練／推理裝置套到下拉，避免存成 CPU 後仍顯示 Auto。
+        session.Hardware.Load(session.WorkspaceRoot);
+        HardwareRuntime.ApplySavedDevice(_train, _infer);
         // P0-3：還原專案切片設定；沒有設定檔時改讀 model-meta.json，舊專案維持關閉。
         var nodeDirForTiling = SegmentationTrainingService.NodeDir(project.RootPath, nodeId);
         var savedTiling = SegmentationTileEngine.TryLoadProjectSettings(nodeDirForTiling);
@@ -522,6 +525,8 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
 
     private string _bestCheckpointSummary = "";
     public string BestCheckpointSummary { get => _bestCheckpointSummary; private set => SetProperty(ref _bestCheckpointSummary, value); }
+    /// <summary>曲線圖用來標出最佳輪；沒有最佳權重時為 null。</summary>
+    public int? BestEpochForChart { get; private set; }
     public bool FlipV { get => _train.Geometry.FlipVertical; set { _train.Geometry.FlipVertical = value; OnPropertyChanged(); } }
     public bool FlipH { get => _train.Geometry.FlipHorizontal; set { _train.Geometry.FlipHorizontal = value; OnPropertyChanged(); } }
     public bool Rot90 { get => _train.Geometry.Rotate90; set { _train.Geometry.Rotate90 = value; OnPropertyChanged(); } }
@@ -823,6 +828,7 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
         string finalStatus = StatusText;
         try
         {
+            EnsureSplitBeforeTrain(project);
             CommitClassWeightSettings();
             var samples = await Task.Run(() => BuildTrainSamples(project), token);
             var valSamples = await Task.Run(() => BuildValidationSamples(project), token);
@@ -853,26 +859,48 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
                     double doneEpochs = p.IsBatch
                         ? Math.Max(0, p.Epoch - 1) + p.EpochFraction
                         : p.Epoch;
+                    TrainingCurvePoint? point = null;
+                    if (!p.IsBatch)
+                    {
+                        try
+                        {
+                            using var doc = System.Text.Json.JsonDocument.Parse(string.IsNullOrWhiteSpace(p.Json) ? "{}" : p.Json);
+                            point = SegmentationTrainingService.ReadCurvePoint(doc.RootElement);
+                        }
+                        catch (System.Text.Json.JsonException)
+                        {
+                            point = new TrainingCurvePoint
+                            {
+                                Epoch = p.Epoch,
+                                Loss = p.Loss,
+                                PixelRecall = double.IsFinite(p.Recall) ? p.Recall : 0,
+                                PixelPrecision = double.IsFinite(p.Precision) ? p.Precision : 0,
+                                PixelRecallAvailable = double.IsFinite(p.Recall),
+                                PixelPrecisionAvailable = double.IsFinite(p.Precision)
+                            };
+                        }
+                    }
+
+                    string recallText = point is null
+                        ? ""
+                        : FormatMetric(point.PixelRecallAvailable, point.PixelRecall, point.PixelRecallUnavailableReason);
+                    string precisionText = point is null
+                        ? ""
+                        : FormatMetric(point.PixelPrecisionAvailable, point.PixelPrecision, point.PixelPrecisionUnavailableReason);
                     string text = p.IsBatch
                         ? $"正在訓練 第 {p.Epoch}/{p.TotalEpochs} 輪，批次 {p.Batch}/{p.Batches}  Loss={p.Loss:0.####}"
-                        : $"正在訓練 第 {p.Epoch}/{p.TotalEpochs} 輪  Loss={p.Loss:0.####}  Recall={p.Recall:0.###}  Precision={p.Precision:0.###}";
+                        : $"正在訓練 第 {p.Epoch}/{p.TotalEpochs} 輪  Loss={p.Loss:0.####}  Recall={recallText}  Precision={precisionText}";
                     hub.Report(text, doneEpochs, Math.Max(1, p.TotalEpochs), $"第 {p.Epoch}/{p.TotalEpochs} 輪");
                     System.Windows.Application.Current?.Dispatcher.BeginInvoke(() =>
                         ReportJobProgress((int)Math.Round(doneEpochs), Math.Max(1, p.TotalEpochs), $"第 {p.Epoch}/{p.TotalEpochs} 輪"));
-                    if (p.IsBatch)
+                    if (p.IsBatch || point is null)
                         return;
                     if (p.Epoch != lastEpochLogged)
                         lastEpochLogged = p.Epoch;
                     System.Windows.Application.Current?.Dispatcher.BeginInvoke(() =>
                     {
-                        StatusText = $"Epoch {p.Epoch}/{p.TotalEpochs}  Loss={p.Loss:0.####}  Recall={p.Recall:0.###}  Precision={p.Precision:0.###}";
-                        CurvePoints.Add(new TrainingCurvePoint
-                        {
-                            Epoch = p.Epoch,
-                            Loss = p.Loss,
-                            PixelRecall = p.Recall,
-                            PixelPrecision = p.Precision
-                        });
+                        StatusText = $"Epoch {p.Epoch}/{p.TotalEpochs}  Loss={p.Loss:0.####}  Recall={recallText}  Precision={precisionText}";
+                        CurvePoints.Add(point);
                         CurveSummary = $"即時曲線：第 {p.Epoch}/{p.TotalEpochs} 輪  Loss={p.Loss:0.####}";
                         RequestRefreshCurves?.Invoke();
                     });
@@ -890,7 +918,10 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
                 return;
             }
 
+            _split = _session.Training.LoadSplitOrDefault(project.RootPath, _nodeId);
+            RefreshSplitSummary();
             LoadCurves();
+            LoadEval();
             RecommendHint = BuildRecommendHint();
             RefreshModelVersions();
             RefreshProvenance();
@@ -905,7 +936,13 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
             }
             else
             {
-                StatusText = "訓練完成，已寫入真實曲線、權重與模型版本快照。" + ProvenanceSuffix(project);
+                var eval = _session.Training.TryLoadEval(project.RootPath, _nodeId);
+                StatusText = "訓練完成，已寫入真實曲線、權重、資料劃分、評估報告與模型版本快照。" + ProvenanceSuffix(project);
+                if (!string.IsNullOrWhiteSpace(eval?.Aggregate.ForegroundWarning))
+                {
+                    StatusText += " " + eval!.Aggregate.ForegroundWarning;
+                    RequestNotice?.Invoke("訓練完成", eval.Aggregate.ForegroundWarning);
+                }
                 finalStatus = StatusText;
             }
         }
@@ -1256,15 +1293,17 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
             _eval = computed.report;
             _session.Training.SaveEval(project.RootPath, _eval);
             EvalSummary =
-                $"訓練精確率 {_eval.Aggregate.TrainPrecision:P1}／召回率 {_eval.Aggregate.TrainRecall:P1}\n" +
-                $"測試精確率 {_eval.Aggregate.TestPrecision:P1}／召回率 {_eval.Aggregate.TestRecall:P1}\n" +
+                $"訓練精確率 {PixelMetricCalculator.FormatPercent(_eval.Aggregate.TrainPrecisionAvailable, _eval.Aggregate.TrainPrecision, _eval.Aggregate.TrainPrecisionUnavailableReason)}／召回率 {PixelMetricCalculator.FormatPercent(_eval.Aggregate.TrainRecallAvailable, _eval.Aggregate.TrainRecall, _eval.Aggregate.TrainRecallUnavailableReason)}\n" +
+                $"測試精確率 {PixelMetricCalculator.FormatPercent(_eval.Aggregate.TestPrecisionAvailable, _eval.Aggregate.TestPrecision, _eval.Aggregate.TestPrecisionUnavailableReason)}／召回率 {PixelMetricCalculator.FormatPercent(_eval.Aggregate.TestRecallAvailable, _eval.Aggregate.TestRecall, _eval.Aggregate.TestRecallUnavailableReason)}\n" +
                 $"圖像正確 {_eval.Aggregate.ImageCorrect}（{_eval.Aggregate.ImageCorrectRatio:P1}）／錯誤 {_eval.Aggregate.ImageWrong}（{_eval.Aggregate.ImageWrongRatio:P1}）\n" +
-                $"區域漏檢 {_eval.Aggregate.RegionMiss}／過檢 {_eval.Aggregate.RegionOver}" + (_eval.BySource is null ? "" : "\n依來源分開統計：\n" + VzAiStudio.Core.ExternalData.SourceEvaluation.Describe(_eval.BySource));
+                $"區域漏檢 {_eval.Aggregate.RegionMiss}／過檢 {_eval.Aggregate.RegionOver}" +
+                ImageCorrectNote(_eval) +
+                (string.IsNullOrWhiteSpace(_eval.Aggregate.ForegroundWarning) ? "" : "\n" + _eval.Aggregate.ForegroundWarning) +
+                (_eval.BySource is null ? "" : "\n依來源分開統計：\n" + VzAiStudio.Core.ExternalData.SourceEvaluation.Describe(_eval.BySource));
             ClassRows.Clear();
             foreach (var row in _eval.ClassOverview)
                 ClassRows.Add(row);
-            MoreTableText = string.Join("\n", _eval.MoreTable.Select(r =>
-                $"{r.SplitName}：像素召回 {r.PixelRecall:P1} 精確率 {r.PixelPrecision:P1} 標注數 {r.LabeledCount} 召回數 {r.RecalledCount} 區域精確率 {r.RegionPrecision:P1} 區域召回率 {r.RegionRecall:P1}"));
+            MoreTableText = string.Join("\n", _eval.MoreTable.Select(FormatMoreRow));
             TimingText = $"總耗時 {_eval.Timing.TotalMs:0} ms；單圖平均 {_eval.Timing.ImageAvgMs:0}／最大 {_eval.Timing.ImageMaxMs:0} ms；單輪平均 {_eval.Timing.EpochAvgMs:0}／最大 {_eval.Timing.EpochMaxMs:0} ms";
             RebuildMatrix();
             ApplyDetailedEvaluation(computed.detailed);
@@ -1395,6 +1434,46 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
         return tags.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
     }
 
+    /// <summary>尚未劃分時依預設 80% 寫入真實訓練／測試清單，避免 split.json 空白。</summary>
+    private void EnsureSplitBeforeTrain(OpenProjectState project)
+    {
+        var ids = project.Catalog.Images.Select(i => i.Id).ToList();
+        var ensured = DatasetSplitService.EnsureSplit(_split, ids, _nodeId, TrainRatio);
+        if (ensured.TrainImageIds.Count == _split.TrainImageIds.Count &&
+            ensured.TestImageIds.Count == _split.TestImageIds.Count)
+            return;
+        _split = ensured;
+        _session.Training.SaveSplit(project.RootPath, _split);
+        RefreshSplitSummary();
+    }
+
+    private static string FormatMetric(bool available, double value, string reason) =>
+        available ? value.ToString("0.###") : "無法計算：" + (string.IsNullOrWhiteSpace(reason) ? "分母為 0" : reason);
+
+    /// <summary>舊報告若標注數為 0 仍寫召回率 1，顯示時改成無法計算。</summary>
+    private static string FormatMoreRow(EvaluationMoreRow r)
+    {
+        bool pixelRecallOk = r.PixelRecallAvailable && r.LabeledCount > 0;
+        bool regionRecallOk = r.RegionRecallAvailable && r.LabeledCount > 0;
+        string pixelRecallReason = pixelRecallOk
+            ? r.PixelRecallUnavailableReason
+            : (string.IsNullOrWhiteSpace(r.PixelRecallUnavailableReason) ? PixelMetricCalculator.NoGroundTruthForegroundReason : r.PixelRecallUnavailableReason);
+        string regionRecallReason = regionRecallOk
+            ? r.RegionRecallUnavailableReason
+            : (string.IsNullOrWhiteSpace(r.RegionRecallUnavailableReason) ? "標註中沒有前景區域，區域召回率無法計算" : r.RegionRecallUnavailableReason);
+        return $"{r.SplitName}：像素召回 {PixelMetricCalculator.FormatPercent(pixelRecallOk, r.PixelRecall, pixelRecallReason)} 精確率 {PixelMetricCalculator.FormatPercent(r.PixelPrecisionAvailable, r.PixelPrecision, r.PixelPrecisionUnavailableReason)} 標注數 {r.LabeledCount} 召回數 {r.RecalledCount} 區域精確率 {PixelMetricCalculator.FormatPercent(r.RegionPrecisionAvailable, r.RegionPrecision, r.RegionPrecisionUnavailableReason)} 區域召回率 {PixelMetricCalculator.FormatPercent(regionRecallOk, r.RegionRecall, regionRecallReason)}";
+    }
+
+    /// <summary>圖級全對只代表 OK／NG 一致；沒有前景標註時不可當成缺陷都檢出。</summary>
+    private static string ImageCorrectNote(EvaluationReport eval)
+    {
+        if (eval.Aggregate.ImageCorrect <= 0)
+            return "";
+        if (eval.Aggregate.TestRecallAvailable || eval.Aggregate.TrainRecallAvailable)
+            return "";
+        return "\n圖級正確只代表 OK／NG 判定一致；像素召回無法計算時，不能把全對當成缺陷都檢出。";
+    }
+
     private List<SegmentationTrainSample> BuildTrainSamples(OpenProjectState project)
     {
         var ids = _split.TrainImageIds.Count > 0 ? _split.TrainImageIds : VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(project, _nodeId).Select(i => i.Id).ToList();
@@ -1480,14 +1559,16 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
         CurvePoints.Clear();
         foreach (var p in curves.Points)
             CurvePoints.Add(p);
-        CurveSummary = curves.Points.Count == 0
+        var last = curves.Points.Count == 0 ? null : curves.Points[^1];
+        CurveSummary = last is null
             ? "尚無訓練曲線。"
-            : $"共 {curves.Points.Count} 輪。最後 Loss={curves.Points[^1].Loss:0.####} Recall={curves.Points[^1].PixelRecall:0.###} Precision={curves.Points[^1].PixelPrecision:0.###}";
+            : $"共 {curves.Points.Count} 輪。最後 Loss={last.Loss:0.####} Recall={FormatMetric(last.PixelRecallAvailable, last.PixelRecall, last.PixelRecallUnavailableReason)} Precision={FormatMetric(last.PixelPrecisionAvailable, last.PixelPrecision, last.PixelPrecisionUnavailableReason)}";
         RequestRefreshCurves?.Invoke();
         var eval = _session.Training.TryLoadEval(project.RootPath, _nodeId);
         if (eval is not null)
             TimingText = $"總耗時 {eval.Timing.TotalMs:0} ms；單輪平均 {eval.Timing.EpochAvgMs:0}／最大 {eval.Timing.EpochMaxMs:0} ms";
         var meta = _session.Training.TryLoadMeta(project.RootPath, _nodeId);
+        BestEpochForChart = meta is not null && meta.BestEpoch > 0 ? meta.BestEpoch : null;
         if (meta is not null && meta.BestEpoch > 0)
         {
             var srcLabel = string.Equals(meta.BestWeightSource, "ema", StringComparison.OrdinalIgnoreCase) ? "EMA 平滑權重" : "原始權重";
