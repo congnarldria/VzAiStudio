@@ -71,6 +71,13 @@ public sealed partial class MainViewModel
             return;
         }
 
+        ids = VzAiStudio.Core.Flow.FlowNodeImageScopes.Filter(_session.ActiveProject, node.Id, ids);
+        if (ids.Count == 0)
+        {
+            RequestShowError?.Invoke("加入訓練集", $"所選影像不在「{node.DisplayName}」的影像範圍內。");
+            return;
+        }
+
         try
         {
             var split = LoadSplit(node);

@@ -1,15 +1,12 @@
-<Window x:Class="VzAiStudio.App.Views.DetectionTrainingWindow"
+<UserControl x:Class="VzAiStudio.App.Views.DetectionTrainingWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="檢測訓練與評估"
-        Width="1280" Height="860" MinWidth="1080" MinHeight="700"
-        WindowStartupLocation="CenterOwner"
         Background="{StaticResource BgDeepBrush}"
         Foreground="{StaticResource TextPrimaryBrush}">
     <DockPanel>
         <Border DockPanel.Dock="Top" Background="{StaticResource BgPanelBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="0,0,0,1" Padding="10,8">
             <DockPanel>
-                <Button DockPanel.Dock="Right" Content="關閉" Style="{StaticResource SubtleButtonStyle}" Command="{Binding CloseCommand}" MinWidth="80" />
+                <Button DockPanel.Dock="Right" Content="回到標注" ToolTip="回到這個節點的標注畫面（不會離開主視窗）" Style="{StaticResource SubtleButtonStyle}" Command="{Binding CloseCommand}" MinWidth="80" />
                 <StackPanel>
                     <TextBlock Text="{Binding NodeTitle}" FontSize="16" FontWeight="SemiBold" />
                     <TextBlock Text="{Binding DeviceText}" Foreground="{StaticResource TextMutedBrush}" FontSize="11.5" TextWrapping="Wrap" />
@@ -66,6 +63,25 @@
                             <Label Content="自訂輸入高（0＝不用）" /><TextBox Text="{Binding CustomHeight}" />
                             <Label Content="檢測網路" />
                             <ComboBox ItemsSource="{Binding ArchitectureNames}" SelectedIndex="{Binding ArchitectureIndex}" />
+                            <TextBlock Text="{Binding YoloHint}" TextWrapping="Wrap" Foreground="{StaticResource TextMutedBrush}" FontSize="11.5" Margin="0,4,0,8">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding YoloHintVisible}" Value="True">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                            <Border Visibility="{Binding DetrPanelVisibility}" Background="{StaticResource BgPanelBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="4" Padding="8" Margin="0,6,0,8">
+                                <StackPanel>
+                                    <TextBlock Text="RT-DETR／D-FINE 使用官方 Apache-2.0 COCO 權重。轉檔保留 80 類；訓練開始時依本節點類別數重建分類頭。微調會凍結 BatchNorm。缺檔、雜湊不符或尚未轉成 TorchScript 時，開始訓練會停用。" TextWrapping="Wrap" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11.5" />
+                                    <TextBlock Text="{Binding DetrHint}" TextWrapping="Wrap" Foreground="{StaticResource TextMutedBrush}" FontSize="11" Margin="0,4,0,4" />
+                                    <CheckBox Content="只微調偵測頭（取消則微調全網）" IsChecked="{Binding FineTuneHeadOnly}" />
+                                </StackPanel>
+                            </Border>
                             <CheckBox Content="高精度模式" IsChecked="{Binding HighPrecision}" Margin="0,6,0,8" />
                             <TextBlock Text="幾何增強（會同步變換框座標）" FontWeight="SemiBold" />
                             <CheckBox Content="垂直翻轉" IsChecked="{Binding FlipV}" />
@@ -188,4 +204,4 @@
             </TabItem>
         </TabControl>
     </DockPanel>
-</Window>
+</UserControl>

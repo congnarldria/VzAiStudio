@@ -28,7 +28,15 @@ namespace VzAiStudio.Runtime
         private bool _usedFp16;
         private string _deviceStatusMessage;
         private int _cpuIntraThreads;
+        private int _cpuShareToken;
+        private bool _cpuShareIsCpu;
         private bool _disposed;
+        private string _manifestText = "";
+        private volatile Pipeline.VzFlowEngine? _engine;
+        private Pipeline.IVzInferenceBackend? _backend;
+        private int _engineThreads;
+        private VzWarmupOptions _warmupOptions = new VzWarmupOptions();
+        private VzWarmupResult _lastWarmup = new VzWarmupResult { Skipped = true, Message = "尚未預熱。" };
 
         private VzModelSession(
             string modelPath,
@@ -73,22 +81,39 @@ namespace VzAiStudio.Runtime
         /// <summary>繁體中文裝置狀態說明。</summary>
         public string DeviceStatusMessage => _deviceStatusMessage;
 
-        /// <summary>此實例送往 LibTorch 的 CPU intra-op 執行緒數（0 表示交由全域設定，1 表示關閉內部 OpenMP 搶核）。</summary>
+        /// <summary>此實例的 CPU intra-op 執行緒數。0 表示自動（實體核心÷CPU 模型數）；大於 0 表示固定 N。</summary>
         public int CpuIntraThreads
         {
             get => _cpuIntraThreads;
             set => _cpuIntraThreads = Math.Max(0, Math.Min(256, value));
         }
 
+        /// <summary>最近一次預熱結果。Open 預設會預熱，因此載入後即可讀取。</summary>
+        public VzWarmupResult LastWarmup => _lastWarmup;
+
         /// <summary>
         /// 開啟 .vzmodel 封裝並準備推論實例。
-        /// cpuIntraThreads 預設 1（關閉內部 OpenMP，配合 VzRuntimeScheduler 進行多模型無鎖並發）。
+        /// cpuIntraThreads 預設 0（自動：實體核心÷同時開著的 CPU 模型數）。大於 0 表示固定 N。
+        /// 原生 DLL 仍從 exe 旁、PreferredNativeDirectory 或 VZ_LIBTORCH_DIR 搜尋。
         /// </summary>
         public static VzModelSession Open(
             string vzModelPath,
             VzDeviceMode? overrideDevice = null,
             bool? overrideFp16 = null,
-            int cpuIntraThreads = 1)
+            int cpuIntraThreads = 0) => OpenCore(vzModelPath, overrideDevice, overrideFp16, cpuIntraThreads, null, null, true);
+
+        /// <summary>
+        /// 開啟 .vzmodel，並可指定 VzAiStudio.Native.dll 與 LibTorch DLL 目錄。
+        /// 未填目錄時行為與舊多載相同。必須在第一次載入原生 DLL 之前呼叫。
+        /// </summary>
+        public static VzModelSession Open(string vzModelPath, VzModelOpenOptions options)
+        {
+            if (options == null) throw new ArgumentNullException(nameof(options));
+            VzNativeBridge.ConfigureDllDirectories(options.NativeDllDirectory, options.LibTorchDirectory);
+            return OpenCore(vzModelPath, options.DeviceMode, options.EnableFp16, options.CpuIntraThreads, null, null, true, options);
+        }
+
+        internal static VzModelSession OpenCore(string vzModelPath, VzDeviceMode? overrideDevice, bool? overrideFp16, int cpuIntraThreads, Pipeline.IVzInferenceBackend? backend, VzWarmupOptions? warmup = null, bool autoWarmup = false, VzModelOpenOptions? openOptions = null)
         {
             if (string.IsNullOrWhiteSpace(vzModelPath) || !File.Exists(vzModelPath))
                 throw new VzRuntimeException($"找不到 .vzmodel 檔案：{vzModelPath}");
@@ -99,6 +124,7 @@ namespace VzAiStudio.Runtime
                 VzModelManifest manifest;
                 VzRuntimeConfig config;
                 var weightPaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                string manifestText;
 
                 using (var fs = File.OpenRead(vzModelPath))
                 using (var zip = new ZipArchive(fs, ZipArchiveMode.Read))
@@ -108,7 +134,15 @@ namespace VzAiStudio.Runtime
                     var configEntry = FindEntry(zip, RuntimeConfigFileName)
                         ?? throw new VzRuntimeException(".vzmodel 缺少 runtime_config.json，檔案不完整。");
 
-                    manifest = VzRuntimeJson.Deserialize<VzModelManifest>(ReadEntryText(manifestEntry), ManifestFileName);
+                    manifestText = ReadEntryText(manifestEntry);
+                    // 先檢查版本，較新的格式才不會變成難以理解的反序列化錯誤。
+                    int version;
+                    try { version = JObject.Parse(manifestText).GetValue("formatVersion", StringComparison.OrdinalIgnoreCase)?.Value<int>() ?? 1; }
+                    catch (Exception ex) when (ex is Newtonsoft.Json.JsonException || ex is FormatException || ex is InvalidCastException || ex is ArgumentException)
+                    { throw new VzRuntimeException("manifest.json 格式錯誤：" + ex.Message, ex); }
+                    if (version < 1 || version > VzModelManifest.MaxSupportedFormatVersion)
+                        throw new VzRuntimeException($".vzmodel 格式版本 {version} 不受支援（最高支援 {VzModelManifest.MaxSupportedFormatVersion}），請更新 VzAiStudio.Runtime。");
+                    manifest = VzRuntimeJson.Deserialize<VzModelManifest>(manifestText, ManifestFileName);
                     config = VzRuntimeJson.Deserialize<VzRuntimeConfig>(ReadEntryText(configEntry), RuntimeConfigFileName);
 
                     if (!string.Equals(manifest.Format, VzModelManifest.FormatId, StringComparison.OrdinalIgnoreCase))
@@ -142,8 +176,18 @@ namespace VzAiStudio.Runtime
                 if (overrideFp16.HasValue)
                     config.EnableFp16 = overrideFp16.Value;
 
-                var (resolved, fp16, statusMsg) = ResolveDevice(config);
-                return new VzModelSession(
+                VzCpuShare.PrepareBeforeNativeLoad();
+                int threads = cpuIntraThreads;
+                if (threads <= 0)
+                {
+                    if (string.Equals(config.CpuThreadMode, "fixed", StringComparison.OrdinalIgnoreCase) && config.CpuThreads > 0)
+                        threads = config.CpuThreads;
+                    else
+                        threads = 0;
+                }
+
+                var (resolved, fp16, statusMsg) = backend != null ? (VzDeviceMode.Cpu, false, "測試後端（CPU）。") : ResolveDevice(config);
+                var session = new VzModelSession(
                     Path.GetFullPath(vzModelPath),
                     extractDir,
                     weightPaths,
@@ -152,7 +196,37 @@ namespace VzAiStudio.Runtime
                     resolved,
                     fp16,
                     statusMsg,
-                    Math.Max(0, Math.Min(256, cpuIntraThreads)));
+                    Math.Max(0, Math.Min(256, threads)));
+                session._manifestText = manifestText;
+                session._backend = backend;
+                session._cpuShareIsCpu = resolved != VzDeviceMode.Cuda;
+                session._cpuShareToken = VzCpuShare.RegisterSession(session._cpuShareIsCpu);
+                if (threads > 0)
+                    VzCpuShare.SetFixedThreads(threads);
+                if (manifest.IsFlowPackage)
+                {
+                    session._engine = session.CreateEngine(config, resolved, fp16);
+                    session._engineThreads = session._cpuIntraThreads;
+                }
+                session._warmupOptions = ResolveWarmup(config, warmup, openOptions);
+                if (autoWarmup)
+                {
+                    try
+                    {
+                        session.Warmup();
+                    }
+                    catch (Exception ex)
+                    {
+                        // 開啟模型不能因為預熱失敗而中斷；第一張真實圖仍會走正常推論。
+                        session._lastWarmup = new VzWarmupResult
+                        {
+                            Ran = false,
+                            Message = "預熱失敗：" + ex.Message
+                        };
+                        System.Diagnostics.Trace.WriteLine("[VzAiStudio] " + session._lastWarmup.Message);
+                    }
+                }
+                return session;
             }
             catch
             {
@@ -173,7 +247,9 @@ namespace VzAiStudio.Runtime
                 edit(draft);
                 ValidateReadOnlyFields(_manifest, draft);
                 draft.Clamp();
-                var (resolved, fp16, statusMsg) = ResolveDevice(draft);
+                var (resolved, fp16, statusMsg) = _backend != null ? (VzDeviceMode.Cpu, false, _deviceStatusMessage) : ResolveDevice(draft);
+                // 先驗證並建好新計畫，失敗時保留原設定。
+                if (_manifest.IsFlowPackage) { _engine = CreateEngine(draft, resolved, fp16); _engineThreads = _cpuIntraThreads; }
                 _runtimeConfig = draft;
                 _resolvedDevice = resolved;
                 _usedFp16 = fp16;
@@ -204,7 +280,7 @@ namespace VzAiStudio.Runtime
                 using (var fs = File.Create(tempZip))
                 using (var zip = new ZipArchive(fs, ZipArchiveMode.Create))
                 {
-                    WriteTextEntry(zip, ManifestFileName, VzRuntimeJson.Serialize(_manifest));
+                    WriteTextEntry(zip, ManifestFileName, _manifest.IsFlowPackage ? _manifestText : VzRuntimeJson.Serialize(_manifest));
                     WriteTextEntry(zip, RuntimeConfigFileName, VzRuntimeJson.Serialize(snapshot));
                     foreach (var kv in weightsBytes.OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase))
                     {
@@ -225,19 +301,157 @@ namespace VzAiStudio.Runtime
             }
         }
 
-        /// <summary>預熱模型：觸發原生 Conv+BN／RepVGG 權重融合快取與 cuDNN benchmark，消除首張冷啟動延遲。</summary>
-        public void Warmup(int iterations = 1)
+        /// <summary>預熱模型：逐段用黑圖跑到穩定，消除首張冷啟動延遲。iterations 若大於 0，會覆寫最少次數。</summary>
+        public void Warmup(int iterations = 0)
+        {
+            WarmupDetailed(iterations);
+        }
+
+        /// <summary>預熱並回傳次數、總耗時與最後一次耗時。</summary>
+        public VzWarmupResult WarmupDetailed(int iterations = 0)
         {
             ThrowIfDisposed();
-            int count = Math.Max(1, iterations);
+            var opt = _warmupOptions.Clone();
+            if (iterations > 0)
+            {
+                opt.MinRuns = iterations;
+                opt.MaxRuns = Math.Max(opt.MaxRuns, iterations);
+            }
+            opt.Clamp();
+            if (!opt.Enabled)
+            {
+                _lastWarmup = new VzWarmupResult { Skipped = true, Message = "已依設定略過預熱。" };
+                return _lastWarmup;
+            }
+
+            var engine = GetEngine();
+            if (engine != null)
+            {
+                _lastWarmup = engine.Warmup(EffectiveCpuThreads(), opt);
+                System.Diagnostics.Trace.WriteLine("[VzAiStudio] " + _lastWarmup.Message);
+                return _lastWarmup;
+            }
+
             VzRuntimeConfig cfg = RuntimeConfig;
             var stage = ResolvePrimaryStage();
             int channels = stage.InputChannels > 0 ? stage.InputChannels : Math.Max(1, _manifest.InputChannels);
             int w = cfg.InputWidth > 0 ? cfg.InputWidth : Math.Max(32, _manifest.TrainInputWidth);
             int h = cfg.InputHeight > 0 ? cfg.InputHeight : Math.Max(32, _manifest.TrainInputHeight);
             var dummy = new VzCameraImage(w, h, channels == 1 ? 1 : 3, new byte[w * h * (channels == 1 ? 1 : 3)]);
-            for (int i = 0; i < count; i++)
+            var times = new List<double>();
+            var swAll = Stopwatch.StartNew();
+            bool stable = false;
+            for (int i = 0; i < opt.MaxRuns; i++)
+            {
+                var sw = Stopwatch.StartNew();
                 Inspect(dummy);
+                sw.Stop();
+                times.Add(sw.Elapsed.TotalMilliseconds);
+                if (times.Count >= opt.MinRuns && times.Count >= 2)
+                {
+                    double a = times[times.Count - 2], b = times[times.Count - 1];
+                    double denom = Math.Max(0.001, Math.Max(a, b));
+                    if (Math.Abs(a - b) / denom <= opt.StableRatio) { stable = true; break; }
+                }
+            }
+            swAll.Stop();
+            _lastWarmup = new VzWarmupResult
+            {
+                Ran = true,
+                TotalRuns = times.Count,
+                ElapsedMs = swAll.Elapsed.TotalMilliseconds,
+                LastMs = times.Count == 0 ? 0 : times[times.Count - 1],
+                Message = "預熱完成：次數 " + times.Count + "，總耗時 " + swAll.Elapsed.TotalMilliseconds.ToString("F1") + " ms，最後一次 " + (times.Count == 0 ? 0 : times[times.Count - 1]).ToString("F1") + " ms。",
+                Stages =
+                {
+                    new VzWarmupStageResult
+                    {
+                        StageId = stage.Id, StageName = stage.Name, Width = w, Height = h, Batch = 1,
+                        Runs = times.Count, ElapsedMs = swAll.Elapsed.TotalMilliseconds,
+                        LastMs = times.Count == 0 ? 0 : times[times.Count - 1], Stable = stable
+                    }
+                }
+            };
+            System.Diagnostics.Trace.WriteLine("[VzAiStudio] " + _lastWarmup.Message);
+            return _lastWarmup;
+        }
+
+        private static VzWarmupOptions ResolveWarmup(VzRuntimeConfig config, VzWarmupOptions? overlay, VzModelOpenOptions? openOptions)
+        {
+            var opt = new VzWarmupOptions
+            {
+                Enabled = config.EnableWarmup,
+                MinRuns = config.WarmupMinRuns,
+                MaxRuns = config.WarmupMaxRuns,
+                StableRatio = config.WarmupStableRatio
+            };
+            if (overlay != null)
+            {
+                opt.Enabled = overlay.Enabled;
+                if (overlay.MinRuns > 0) opt.MinRuns = overlay.MinRuns;
+                if (overlay.MaxRuns > 0) opt.MaxRuns = overlay.MaxRuns;
+                if (overlay.StableRatio > 0) opt.StableRatio = overlay.StableRatio;
+            }
+            if (openOptions != null)
+            {
+                if (openOptions.EnableWarmup.HasValue) opt.Enabled = openOptions.EnableWarmup.Value;
+                if (openOptions.WarmupMinRuns.HasValue) opt.MinRuns = openOptions.WarmupMinRuns.Value;
+                if (openOptions.WarmupMaxRuns.HasValue) opt.MaxRuns = openOptions.WarmupMaxRuns.Value;
+                if (openOptions.WarmupStableRatio.HasValue) opt.StableRatio = openOptions.WarmupStableRatio.Value;
+            }
+            opt.Clamp();
+            return opt;
+        }
+
+        private Pipeline.VzFlowEngine CreateEngine(VzRuntimeConfig cfg, VzDeviceMode device, bool fp16)
+        {
+            foreach (var s in _manifest.Stages ?? new List<VzPipelineStageSpec>())
+                if (s != null && string.IsNullOrWhiteSpace(s.Name)) s.Name = s.Id;
+            return new Pipeline.VzFlowEngine(_manifest, cfg, _weightPaths, device, fp16, _cpuIntraThreads, _backend ?? Pipeline.VzNativeBackend.Instance);
+        }
+
+        private Pipeline.VzFlowEngine? GetEngine()
+        {
+            var e = _engine;
+            if (e == null || _engineThreads == _cpuIntraThreads) return e;
+            lock (_configGate)
+            {
+                _engineThreads = _cpuIntraThreads;
+                return _engine = CreateEngine(_runtimeConfig, _resolvedDevice, _usedFp16);
+            }
+        }
+
+        /// <summary>是否為整條流程封裝（格式版本 2）。</summary>
+        public bool IsFlowPackage => _manifest.IsFlowPackage;
+
+        /// <summary>
+        /// 呼叫一次即執行完整條流程（例如 分割找個體 → 逐一裁切 → 分割找缺陷 → 判定）。
+        /// 所有矩形皆為原圖座標。舊版單模組封裝會沿用 <see cref="Inspect"/>。
+        /// </summary>
+        /// <param name="image">相機影像。</param>
+        /// <param name="options">可選擇回傳遮罩或提供取消權杖；可為 null。</param>
+        public VzInspectionResult Run(VzCameraImage image, VzRunOptions? options = null)
+        {
+            ThrowIfDisposed();
+            if (image == null) throw new ArgumentNullException(nameof(image));
+            options?.CancellationToken.ThrowIfCancellationRequested();
+            var engine = GetEngine();
+            if (engine == null) return Inspect(image);
+            VzDeviceMode device; bool fp16; string status; bool keepRaw;
+            lock (_configGate)
+            {
+                engine = _engine!;
+                device = _resolvedDevice;
+                fp16 = _usedFp16;
+                status = _deviceStatusMessage;
+                keepRaw = _runtimeConfig.KeepRawNativeJson && (options?.KeepRawNativeJson ?? true);
+            }
+            if (device != VzDeviceMode.Cuda)
+                VzCpuShare.ApplyInferThreads();
+            var r = engine.Run(image, options, EffectiveCpuThreads());
+            r.ResolvedDevice = device; r.UsedFp16 = fp16; r.DeviceStatusMessage = status;
+            if (!keepRaw) r.RawNativeJson = "";
+            return r;
         }
 
         /// <summary>單張影像無鎖推論。</summary>
@@ -245,8 +459,18 @@ namespace VzAiStudio.Runtime
         {
             ThrowIfDisposed();
             if (image == null) throw new ArgumentNullException(nameof(image));
+            if (_resolvedDevice != VzDeviceMode.Cuda)
+                VzCpuShare.ApplyInferThreads();
+            if (_engine != null) return Run(image);
             var results = InspectBatch(new[] { image });
             return results[0];
+        }
+
+        private int EffectiveCpuThreads()
+        {
+            if (_cpuIntraThreads > 0)
+                return _cpuIntraThreads;
+            return VzCpuShare.ResolveThreads(Math.Max(1, VzCpuShare.CpuModelCount), 0);
         }
 
         /// <summary>
@@ -259,6 +483,13 @@ namespace VzAiStudio.Runtime
             ThrowIfDisposed();
             if (images == null) throw new ArgumentNullException(nameof(images));
             if (images.Count == 0) return Array.Empty<VzInspectionResult>();
+            if (_engine != null)
+            {
+                var flowResults = new VzInspectionResult[images.Count];
+                for (int i = 0; i < flowResults.Length; i++)
+                    flowResults[i] = Run(images[i] ?? throw new VzRuntimeException($"批次中第 {i} 張影像為 null。"));
+                return flowResults;
+            }
 
             VzRuntimeConfig cfg;
             VzDeviceMode resolvedDevice;
@@ -365,7 +596,7 @@ namespace VzAiStudio.Runtime
             string statusMsg,
             double totalWallMs)
         {
-            var root = string.IsNullOrWhiteSpace(rawJson) ? new JObject() : JObject.Parse(SanitizeNativeJson(rawJson));
+            var root = string.IsNullOrWhiteSpace(rawJson) ? new JObject() : JObject.Parse(Pipeline.VzJsonSafe.Sanitize(rawJson));
             double nativeMs = root.Value<double?>("elapsedMs") ?? root.Value<double?>("totalMs") ?? totalWallMs;
             bool cacheHit = root.Value<bool?>("modelCacheHit") ?? false;
             var batchItems = root["batchResults"] as JArray;
@@ -401,6 +632,7 @@ namespace VzAiStudio.Runtime
                                 AreaPixels = defectPixels,
                                 MaxProbability = item.Value<double?>("maxProb") ?? 1.0,
                                 MeanProbability = item.Value<double?>("maxProb") ?? 1.0,
+                                Score = item.Value<double?>("maxProb") ?? 1.0,
                                 X = item.Value<int?>("bboxX") ?? 0,
                                 Y = item.Value<int?>("bboxY") ?? 0,
                                 Width = item.Value<int?>("bboxW") ?? 0,
@@ -413,6 +645,7 @@ namespace VzAiStudio.Runtime
                 {
                     int baseOffset = b * perImgFloats;
                     float thresh = (float)cfg.ScoreThreshold;
+                    bool argMax = cfg.LabelDecisionMode == VzLabelDecisionMode.ArgMax;
                     for (int c = 1; c < numClasses; c++)
                     {
                         int cOffset = baseOffset + c * w * h;
@@ -426,27 +659,29 @@ namespace VzAiStudio.Runtime
                             for (int x = 0; x < w; x++)
                             {
                                 float p = probs[rowOff + x];
-                                if (p >= thresh)
-                                {
-                                    area++;
-                                    sumP += p;
-                                    if (p > maxP) maxP = p;
-                                    if (x < minX) minX = x;
-                                    if (x > maxX) maxX = x;
-                                    if (y < minY) minY = y;
-                                    if (y > maxY) maxY = y;
-                                }
+                                if (!PixelBelongsToClass(probs, baseOffset, numClasses, w * h, y * w + x, c, p, thresh, argMax))
+                                    continue;
+                                area++;
+                                sumP += p;
+                                if (p > maxP) maxP = p;
+                                if (x < minX) minX = x;
+                                if (x > maxX) maxX = x;
+                                if (y < minY) minY = y;
+                                if (y > maxY) maxY = y;
                             }
                         }
                         if (area >= cfg.MinDefectArea)
                         {
+                            double mean = sumP / area;
                             defects.Add(new VzDefectRegion
                             {
                                 ClassId = c,
                                 ClassName = ResolveClassName(stage, c),
                                 AreaPixels = area,
                                 MaxProbability = maxP,
-                                MeanProbability = sumP / area,
+                                MeanProbability = mean,
+                                // 分割 Score 定義為區域平均機率，與 MeanProbability 相同。
+                                Score = mean,
                                 X = minX,
                                 Y = minY,
                                 Width = maxX - minX + 1,
@@ -476,7 +711,7 @@ namespace VzAiStudio.Runtime
                             ElapsedMs = perImgNativeMs
                         }
                     },
-                    RawNativeJson = rawJson
+                    RawNativeJson = cfg.KeepRawNativeJson ? rawJson : ""
                 };
             }
 
@@ -517,7 +752,7 @@ namespace VzAiStudio.Runtime
                 ["stableTransform"] = !cfg.FastDecisionMode,
                 ["preferCuda"] = cuda,
                 ["deviceMode"] = device,
-                ["cpuThreads"] = _cpuIntraThreads,
+                ["cpuThreads"] = EffectiveCpuThreads(),
                 ["gpuIndex"] = cfg.GpuIndex
             };
             return obj.ToString(Newtonsoft.Json.Formatting.None);
@@ -554,7 +789,7 @@ namespace VzAiStudio.Runtime
                     ",\"inputWidth\":" + cfg.InputWidth +
                     ",\"inputHeight\":" + cfg.InputHeight +
                     ",\"deviceMode\":\"" + device +
-                    "\",\"cpuThreads\":" + _cpuIntraThreads +
+                    "\",\"cpuThreads\":" + EffectiveCpuThreads() +
                     ",\"scoreFloor\":0.3}";
 
                 string raw;
@@ -582,7 +817,7 @@ namespace VzAiStudio.Runtime
                 else
                     throw new VzRuntimeException($"不支援的產線階段種類：{stage.Kind}");
 
-                results[i] = ParseModuleOutput(raw, stage, resolvedDevice, usedFp16, statusMsg, sw.Elapsed.TotalMilliseconds);
+                results[i] = ParseModuleOutput(raw, stage, resolvedDevice, usedFp16, statusMsg, sw.Elapsed.TotalMilliseconds, cfg.KeepRawNativeJson);
             }
 
             return results;
@@ -594,9 +829,10 @@ namespace VzAiStudio.Runtime
             VzDeviceMode resolvedDevice,
             bool usedFp16,
             string statusMsg,
-            double elapsedMs)
+            double elapsedMs,
+            bool keepRawNativeJson)
         {
-            var root = string.IsNullOrWhiteSpace(rawJson) ? new JObject() : JObject.Parse(SanitizeNativeJson(rawJson));
+            var root = string.IsNullOrWhiteSpace(rawJson) ? new JObject() : JObject.Parse(Pipeline.VzJsonSafe.Sanitize(rawJson));
             var defects = new List<VzDefectRegion>();
             bool isOk = true;
             if (stage.Kind == VzPipelineStageKind.Classification)
@@ -608,7 +844,9 @@ namespace VzAiStudio.Runtime
                 {
                     ClassId = classId,
                     ClassName = string.IsNullOrWhiteSpace(name) ? (isOk ? "OK" : "NG") : name,
-                    MaxProbability = root.Value<double?>("confidence") ?? 1
+                    MaxProbability = root.Value<double?>("confidence") ?? 1,
+                    MeanProbability = root.Value<double?>("confidence") ?? 1,
+                    Score = root.Value<double?>("confidence") ?? 1
                 });
             }
             else if (stage.Kind == VzPipelineStageKind.UnsupervisedAnomaly || stage.Kind == VzPipelineStageKind.UnsupervisedSegmentation)
@@ -635,36 +873,39 @@ namespace VzAiStudio.Runtime
                 UsedFp16 = usedFp16,
                 DeviceStatusMessage = statusMsg,
                 Defects = defects,
-                RawNativeJson = rawJson ?? ""
+                RawNativeJson = keepRawNativeJson ? (rawJson ?? "") : ""
             };
         }
 
-        /// <summary>把原生 JSON 中的 NaN／Infinity 換成 0，避免 Newtonsoft 解析失敗。</summary>
-        private static string SanitizeNativeJson(string rawJson)
+        /// <summary>版本 1：判斷像素是否屬於指定前景類別。</summary>
+        private static bool PixelBelongsToClass(
+            float[] probs,
+            int baseOffset,
+            int numClasses,
+            int plane,
+            int pixel,
+            int classId,
+            float classProb,
+            float thresh,
+            bool argMax)
         {
-            if (string.IsNullOrEmpty(rawJson))
-                return "{}";
-            rawJson = ReplaceIgnoreCase(rawJson, ": -nan", ": 0");
-            rawJson = ReplaceIgnoreCase(rawJson, ": nan", ": 0");
-            rawJson = ReplaceIgnoreCase(rawJson, ": -inf", ": 0");
-            rawJson = ReplaceIgnoreCase(rawJson, ": inf", ": 0");
-            rawJson = ReplaceIgnoreCase(rawJson, ":-nan", ":0");
-            rawJson = ReplaceIgnoreCase(rawJson, ":nan", ":0");
-            rawJson = ReplaceIgnoreCase(rawJson, ":-inf", ":0");
-            rawJson = ReplaceIgnoreCase(rawJson, ":inf", ":0");
-            return rawJson;
-        }
-
-        /// <summary>net472 沒有 StringComparison 版 Replace，改以不分大小寫搜尋取代。</summary>
-        private static string ReplaceIgnoreCase(string input, string oldValue, string newValue)
-        {
-            int idx = 0;
-            while ((idx = input.IndexOf(oldValue, idx, StringComparison.OrdinalIgnoreCase)) >= 0)
+            if (classProb < thresh)
+                return false;
+            if (!argMax)
+                return true;
+            // argmax：此類必須是含背景在內的最高機率；平手時保留編號較小的類別。
+            float best = probs[baseOffset + pixel];
+            int bestC = 0;
+            for (int k = 1; k < numClasses; k++)
             {
-                input = input.Substring(0, idx) + newValue + input.Substring(idx + oldValue.Length);
-                idx += newValue.Length;
+                float sv = probs[baseOffset + k * plane + pixel];
+                if (sv > best)
+                {
+                    best = sv;
+                    bestC = k;
+                }
             }
-            return input;
+            return bestC == classId;
         }
 
         private static void CollectModuleBoxes(JObject root, List<VzDefectRegion> defects)
@@ -684,6 +925,8 @@ namespace VzAiStudio.Runtime
                         Width = (int)(item.Value<double?>("w") ?? item.Value<double?>("width") ?? 1),
                         Height = (int)(item.Value<double?>("h") ?? item.Value<double?>("height") ?? 1),
                         MaxProbability = item.Value<double?>("score") ?? item.Value<double?>("confidence") ?? 1,
+                        MeanProbability = item.Value<double?>("score") ?? item.Value<double?>("confidence") ?? 1,
+                        Score = item.Value<double?>("score") ?? item.Value<double?>("confidence") ?? 1,
                         AreaPixels = Math.Max(1, (int)((item.Value<double?>("w") ?? 1) * (item.Value<double?>("h") ?? 1)))
                     });
                 }
@@ -825,6 +1068,8 @@ namespace VzAiStudio.Runtime
         {
             if (_disposed) return;
             _disposed = true;
+            VzCpuShare.UnregisterSession(_cpuShareToken, _cpuShareIsCpu);
+            _cpuShareToken = 0;
             TryDeleteDirectory(_extractDir);
         }
     }

@@ -128,6 +128,8 @@ public static class StudioImageCodec
             throw new InvalidOperationException("BMP 像素資料長度不足或位移無效。");
 
         bool bottomUp = rawHeight > 0;
+        var palette = bpp == 8 ? ReadPalette(data, offset) : null;
+        bool gray = bpp == 8 && (palette is null || IsGrayPalette(palette));
         var rgb = new byte[width * height * 3];
         for (int y = 0; y < height; y++)
         {
@@ -136,7 +138,14 @@ public static class StudioImageCodec
             {
                 int si = offset + srcY * stride + x * bytesPerPixel;
                 int di = (y * width + x) * 3;
-                if (bpp == 8)
+                if (palette is not null)
+                {
+                    int entry = data[si] * 3;
+                    rgb[di] = palette[entry];
+                    rgb[di + 1] = palette[entry + 1];
+                    rgb[di + 2] = palette[entry + 2];
+                }
+                else if (bpp == 8)
                 {
                     byte g = data[si];
                     rgb[di] = g;
@@ -152,7 +161,42 @@ public static class StudioImageCodec
             }
         }
 
-        return new DecodedImage(width, height, bpp == 8 ? 1 : 3, rgb, bpp == 8);
+        return new DecodedImage(width, height, gray ? 1 : 3, rgb, gray);
+    }
+
+    /// <summary>
+    /// 讀 8 位元 BMP 的調色盤（256 組 RGB）。工作站畫面與訓練由 WPF 解碼，會套用調色盤，這裡必須一致。
+    /// 像素值就是灰階值（恆等調色盤）、檔案沒有調色盤或調色盤全為 0 時回傳 null，直接使用像素值。
+    /// </summary>
+    private static byte[]? ReadPalette(byte[] data, int pixelOffset)
+    {
+        int start = 14 + BitConverter.ToInt32(data, 14);
+        int used = BitConverter.ToInt32(data, 46);
+        int count = Math.Min(used is > 0 and <= 256 ? used : 256, (pixelOffset - start) / 4);
+        if (start < 54 || count <= 0)
+            return null;
+
+        var rgb = new byte[256 * 3];
+        bool identity = true, empty = true;
+        for (int i = 0; i < count; i++)
+        {
+            int p = start + i * 4;
+            byte b = data[p], g = data[p + 1], r = data[p + 2];
+            rgb[i * 3] = r;
+            rgb[i * 3 + 1] = g;
+            rgb[i * 3 + 2] = b;
+            identity &= r == i && g == i && b == i;
+            empty &= (r | g | b) == 0;
+        }
+        return identity || empty ? null : rgb;
+    }
+
+    private static bool IsGrayPalette(byte[] rgb)
+    {
+        for (int p = 0; p < rgb.Length; p += 3)
+            if (rgb[p] != rgb[p + 1] || rgb[p + 1] != rgb[p + 2])
+                return false;
+        return true;
     }
 
     private static DecodedImage DecodePng(byte[] data)

@@ -492,7 +492,7 @@ EngineResult train_ocr(
             resume << "{\"format\":\"vzresume\",\"completedEpochs\":" << finished
                    << ",\"targetEpochs\":" << target << ",\"seed\":" << seed
                    << ",\"weightsFile\":\"model.vzocr.pt\",\"optimizerFile\":\"optim.vzocr.pt\",\"curves\":" << curve.str() << "}";
-            { std::ofstream rf(utf8_to_path(output_dir) / "resume-meta.json"); rf << resume.str(); }
+            { std::ofstream rf(utf8_to_path(output_dir) / "resume-meta.json"); rf << json_finite(resume.str()); }
         }
         std::ostringstream os;
         os << "{\"ok\":true,\"stopped\":" << ((stop_flag && *stop_flag) ? "true" : "false")
@@ -556,7 +556,7 @@ EngineResult infer_ocr(
         apply_polarity(s, cfg.polarity);
         if (cfg.channel_mode == "Gray" || cfg.channel_mode == "Grayscale") to_gray(s);
 
-        torch::NoGradGuard no_grad;
+        c10::InferenceMode infer_guard;
         auto input = sample_to_input(s, cfg.input_w, cfg.input_h).unsqueeze(0).to(choice.device);
         input = input.to((cfg.use_fp16 && choice.use_cuda) ? torch::kFloat16 : torch::kFloat32);
         auto heads = model->forward_heads(input);

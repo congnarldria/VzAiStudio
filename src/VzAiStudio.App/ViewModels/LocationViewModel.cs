@@ -12,7 +12,7 @@ using VzAiStudio.Core.Viewing;
 namespace VzAiStudio.App.ViewModels;
 
 /// <summary>定位／裝配檢查標注工作區。</summary>
-public sealed class LocationViewModel : ViewModelBase
+public sealed partial class LocationViewModel : ViewModelBase
 {
     private readonly StudioSession _session;
     private readonly string _nodeId;
@@ -56,6 +56,7 @@ public sealed class LocationViewModel : ViewModelBase
         _useDefaultLabel = Palette.UseDefaultLabel;
         var node = FlowGraph.FindNode(project.Flow, nodeId);
         NodeTitle = (node?.DisplayName ?? (assembly ? "裝配檢查" : "定位")) + (assembly ? " — 裝配檢查工作區" : " — 定位標注工作區");
+        InitAutoSave();
         BindCommands();
         ReloadLabels();
         ReloadImages();
@@ -227,14 +228,14 @@ public sealed class LocationViewModel : ViewModelBase
         BackCommand = new RelayCommand(() => RequestClose?.Invoke());
     }
 
-    public void NotifyCanvasEdited() => StatusText = $"目前關鍵點：{_editor.Points.Count}";
+    public void NotifyCanvasEdited() { AutoSave.CaptureIfChanged(); StatusText = $"目前關鍵點：{_editor.Points.Count}"; }
 
     private void ReloadImages()
     {
         Images.Clear();
         var project = _session.ActiveProject;
         if (project is null) return;
-        foreach (var img in project.Catalog.Images)
+        foreach (var img in VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(project, _nodeId))
             Images.Add(new LocationImageItem { Id = img.Id, FileName = img.FileName });
     }
 
@@ -247,6 +248,7 @@ public sealed class LocationViewModel : ViewModelBase
 
     private void LoadImage(LocationImageItem item)
     {
+        AutoSave.TryFlush();
         var project = _session.ActiveProject ?? throw new InvalidOperationException("請先開啟專案。");
         var record = project.Catalog.Images.First(i => i.Id == item.Id);
         _sourceBitmap = _loader.LoadFullImage(ProjectService.ResolveImagePath(project.RootPath, record));
@@ -276,6 +278,7 @@ public sealed class LocationViewModel : ViewModelBase
 
     private void SwitchView(ModuleViewTarget target)
     {
+        AutoSave.TryFlush();
         var project = _session.ActiveProject ?? throw new InvalidOperationException("請先開啟專案。");
         if (_sourceBitmap is null || _sourceRgb is null || SelectedImage is null)
             return;
@@ -302,6 +305,7 @@ public sealed class LocationViewModel : ViewModelBase
         }
 
         _editor.Load(points, null, ignore);
+        AttachAutoSave(project.RootPath, SelectedImage.Id, target.ViewId);
         StatusText = string.IsNullOrEmpty(_upstreamNote)
             ? $"已載入 {SelectedImage.FileName}｜{target.DisplayText}（{w}×{h}）"
             : $"已載入 {SelectedImage.FileName}｜{target.DisplayText}（{w}×{h}）　{_upstreamNote}";
@@ -311,27 +315,33 @@ public sealed class LocationViewModel : ViewModelBase
 
     private void SaveCurrent(LocationImageStatus? status)
     {
+        AutoSave.Flush();
         var project = _session.ActiveProject ?? throw new InvalidOperationException("請先開啟專案。");
         if (SelectedImage is null) return;
+        WriteView(project.RootPath, SelectedImage.Id, CurrentViewId, status);
+        AutoSave.MarkCurrentAsSaved();
+        StatusText = status == LocationImageStatus.Ok ? "已保存為 OK 圖。" : "已保存標注。";
+    }
+
+    private void WriteView(string root, string imageId, string viewId, LocationImageStatus? status)
+    {
         if (_assembly)
         {
-            if (!_asmDoc!.Images.TryGetValue(SelectedImage.Id, out var image))
-                _asmDoc.Images[SelectedImage.Id] = image = new LocationImageRecord { ImageId = SelectedImage.Id };
-            image.Views[CurrentViewId] = new LocationViewRecord
+            if (!_asmDoc!.Images.TryGetValue(imageId, out var image))
+                _asmDoc.Images[imageId] = image = new LocationImageRecord { ImageId = imageId };
+            image.Views[viewId] = new LocationViewRecord
             {
-                ViewId = CurrentViewId, Width = _editor.Width, Height = _editor.Height,
+                ViewId = viewId, Width = _editor.Width, Height = _editor.Height,
                 Points = _editor.Points.Select(p => p.Clone()).ToList()
             };
             image.Status = status ?? (image.Views.Values.Any(v => v.Points.Count > 0) ? LocationImageStatus.Ng : image.Status);
-            _session.Assemblies.Save(project.RootPath, _asmDoc);
+            _session.Assemblies.Save(root, _asmDoc);
         }
         else
         {
-            _session.Locations.SaveView(project.RootPath, _locDoc!, SelectedImage.Id, CurrentViewId,
+            _session.Locations.SaveView(root, _locDoc!, imageId, viewId,
                 _editor.Width, _editor.Height, _editor.Points, _editor.Ignore, status);
         }
-
-        StatusText = status == LocationImageStatus.Ok ? "已保存為 OK 圖。" : "已保存標注。";
     }
 
     private void MoveNext()
@@ -391,6 +401,7 @@ public sealed class LocationViewModel : ViewModelBase
         var templ = NodeTemplateMatcher.FromPoints(name, _editor.Points);
         templ.MaxMissing = 1;
         _locDoc.NodeTemplates.Add(templ);
+        AutoSave.TryFlush();
         _session.Locations.SaveDocument(_session.ActiveProject!.RootPath, _locDoc);
         StatusText = $"已建立節點模板「{templ.Name}」，節點數 {templ.Nodes.Count}。";
     }
@@ -421,6 +432,7 @@ public sealed class LocationViewModel : ViewModelBase
             Width = Math.Max(20, _editor.Width * 0.4), Height = Math.Max(20, _editor.Height * 0.4),
             Expectations = Palette.Classes.Select(c => new LayoutClassExpectation { ClassId = c.Id, ExpectedCount = 1 }).ToList()
         });
+        AutoSave.TryFlush();
         _session.Assemblies.Save(_session.ActiveProject!.RootPath, _asmDoc);
         StatusText = "已新增布局矩形區。";
     }

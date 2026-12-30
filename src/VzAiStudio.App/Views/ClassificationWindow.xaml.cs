@@ -1,3 +1,4 @@
+using System.Windows.Controls;
 using System.Windows;
 using VzAiStudio.App.ViewModels;
 using VzAiStudio.Core.Services;
@@ -5,7 +6,7 @@ using VzAiStudio.Core.Services;
 namespace VzAiStudio.App.Views;
 
 /// <summary>第 8 階段分類標注與樣本分佈視窗。</summary>
-public partial class ClassificationWindow : Window
+public partial class ClassificationWindow : UserControl
 {
     private readonly ClassificationViewModel _vm;
 
@@ -16,12 +17,11 @@ public partial class ClassificationWindow : Window
         DataContext = _vm;
         _vm.RequestRefresh += RefreshCanvas;
         _vm.RequestFit += () => Canvas.FitToWindow();
-        _vm.RequestClose += Close;
-        _vm.RequestNotice += (title, message) => new NoticeDialog(title, message, isError: false) { Owner = this }.ShowDialog();
+        _vm.RequestClose += () => RequestCloseView?.Invoke();
+        _vm.RequestNotice += (title, message) => new NoticeDialog(title, message, isError: false) { Owner = OwnerWindow() }.ShowDialog();
         _vm.RequestOpenTraining += () =>
         {
-            var train = new ClassificationTrainingWindow(session, nodeId) { Owner = this };
-            train.ShowDialog();
+            RequestOpenTrainingView?.Invoke();
             RefreshCanvas();
         };
         Canvas.IgnoreEdited += () => _vm.NotifyIgnoreEdited(Canvas.IgnoreMask);

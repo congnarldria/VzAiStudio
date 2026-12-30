@@ -1,3 +1,4 @@
+using VzAiStudio.Core.IO;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
@@ -9,10 +10,10 @@ namespace VzAiStudio.Core.AutoLabeling;
 /// </summary>
 public sealed class AiLabelGatewayClient : IDisposable
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
+    private static readonly JsonSerializerOptions JsonOptions = new JsonSerializerOptions
     {
         PropertyNameCaseInsensitive = true
-    };
+    }.WithFiniteNumbers();
 
     private readonly HttpClient _http;
     private readonly bool _ownsHttp;

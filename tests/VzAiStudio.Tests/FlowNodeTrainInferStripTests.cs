@@ -71,7 +71,8 @@ public sealed class FlowNodeTrainInferStripTests
         var hostSnippet = main.Substring(hostIdx, hostTagEnd - hostIdx + 2);
         Assert.Contains("Grid.Row=\"2\"", hostSnippet);
         Assert.DoesNotContain("Grid.RowSpan=\"4\"", hostSnippet);
-        Assert.Contains("LongJobBar", main);
+        Assert.Contains("SharedLongOperationProgressPanel", main);
+        Assert.DoesNotContain("LongJobBar", main);
 
         var canvas = File.ReadAllText(FindRepoFile(Path.Combine("src", "VzAiStudio.App", "Controls", "FlowCanvasControl.xaml.cs")));
         Assert.Contains("開始訓練", canvas);

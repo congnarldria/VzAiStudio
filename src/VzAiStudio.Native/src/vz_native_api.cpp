@@ -1,9 +1,22 @@
 #include "vz_native_api.h"
+#include "vz_json.h"
 #include "vz_seg_engine.h"
+#include "vz_cpu_share.h"
 
 #include <cstdlib>
 #include <cstring>
 #include <string>
+
+#ifdef VZ_WITH_LIBTORCH
+#include "vz_torch_runtime.h"
+#endif
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace {
 
@@ -17,7 +30,7 @@ char* dup_utf8(const std::string& s) {
     return p;
 }
 
-int finish(const vz::EngineResult& r, char** out_json) {
+int write_result(const vz::EngineResult& r, const std::string& json, char** out_json) {
     if (out_json)
         *out_json = nullptr;
     if (r.code != 0) {
@@ -26,7 +39,7 @@ int finish(const vz::EngineResult& r, char** out_json) {
     }
     g_last_error.clear();
     if (out_json) {
-        *out_json = dup_utf8(r.json.empty() ? "{}" : r.json);
+        *out_json = dup_utf8(json.empty() ? "{}" : json);
         if (!*out_json) {
             g_last_error = "無法配置回傳 JSON。";
             return 2;
@@ -35,12 +48,73 @@ int finish(const vz::EngineResult& r, char** out_json) {
     return 0;
 }
 
+int finish(const vz::EngineResult& r, char** out_json) {
+    return write_result(r, r.json, out_json);
+}
+
+/// 推論結果中的 NaN／Infinity 以 0 回傳，呼叫端一定拿到合法 JSON。
+/// 訓練與自我測試不走這裡：損失變成 NaN 必須讓呼叫端看得出來並拒絕寫入，不能改成 0。
+int finish_infer(const vz::EngineResult& r, char** out_json) {
+    return write_result(r, vz::json_finite(r.json, "0"), out_json);
+}
+
 }  // namespace
+
+#ifdef _WIN32
+static void vz_set_cublas_early() {
+    wchar_t buf[64] = {};
+    DWORD n = GetEnvironmentVariableW(L"CUBLAS_WORKSPACE_CONFIG", buf, 64);
+    const wchar_t* value = (n > 0 && n < 64 && buf[0]) ? buf : L":4096:8";
+    SetEnvironmentVariableW(L"CUBLAS_WORKSPACE_CONFIG", value);
+    char narrow[64] = {};
+    WideCharToMultiByte(CP_UTF8, 0, value, -1, narrow, 64, nullptr, nullptr);
+    if (narrow[0])
+        _putenv_s("CUBLAS_WORKSPACE_CONFIG", narrow);
+}
+
+BOOL APIENTRY DllMain(HMODULE, DWORD reason, LPVOID) {
+    if (reason == DLL_PROCESS_ATTACH)
+        vz_set_cublas_early();
+    return TRUE;
+}
+#endif
 
 extern "C" {
 
 int vz_get_api_version(void) {
+    vz::cpu_share_ensure_init();
+#ifdef VZ_WITH_LIBTORCH
+    vz::ensure_cublas_workspace_config();
+#endif
     return 5;
+}
+
+int vz_prepare_cuda_runtime(void) {
+#ifdef _WIN32
+    vz_set_cublas_early();
+#endif
+#ifdef VZ_WITH_LIBTORCH
+    vz::prepare_cuda_runtime_for_process();
+#endif
+    return 0;
+}
+
+int vz_cuda_runtime_diagnostics(char** out_json) {
+    if (out_json)
+        *out_json = nullptr;
+#ifdef VZ_WITH_LIBTORCH
+    const std::string json = vz::cuda_runtime_diagnostics_json();
+#else
+    const std::string json = "{\"libtorchHasCuda\":false,\"cudaAvailable\":false}";
+#endif
+    if (out_json) {
+        *out_json = dup_utf8(json);
+        if (!*out_json) {
+            g_last_error = "無法配置回傳 JSON。";
+            return 2;
+        }
+    }
+    return 0;
 }
 
 const char* vz_get_last_error(void) {
@@ -52,6 +126,9 @@ void vz_free_string(char* s) {
 }
 
 int vz_probe_device(char** out_json) {
+#ifdef VZ_WITH_LIBTORCH
+    vz::prepare_cuda_runtime_for_process();
+#endif
     return finish(vz::probe_device(), out_json);
 }
 
@@ -85,7 +162,8 @@ int vz_infer_segmentation(
         g_last_error = "推理參數不可為空。";
         return 1;
     }
-    return finish(
+    vz::cpu_share_apply_infer_threads();
+    return finish_infer(
         vz::infer_segmentation(config_json, image, width, height, channels, out_prob, out_prob_len),
         out_json);
 }
@@ -126,7 +204,8 @@ int vz_infer_detection(
         g_last_error = "檢測推理參數不可為空。";
         return 1;
     }
-    return finish(vz::infer_detection(config_json, image, width, height, channels), out_json);
+    vz::cpu_share_apply_infer_threads();
+    return finish_infer(vz::infer_detection(config_json, image, width, height, channels), out_json);
 }
 
 int vz_run_detection_self_test(const char* work_dir, char** out_json) {
@@ -135,6 +214,14 @@ int vz_run_detection_self_test(const char* work_dir, char** out_json) {
         return 1;
     }
     return finish(vz::run_detection_self_test(work_dir), out_json);
+}
+
+int vz_run_detr_self_test(const char* work_dir, char** out_json) {
+    if (!work_dir) {
+        g_last_error = "DETR 自我測試工作目錄不可為空。";
+        return 1;
+    }
+    return finish(vz::run_detr_self_test(work_dir), out_json);
 }
 
 int vz_train_classification(
@@ -167,7 +254,8 @@ int vz_infer_classification(
         g_last_error = "分類推理參數不可為空。";
         return 1;
     }
-    return finish(
+    vz::cpu_share_apply_infer_threads();
+    return finish_infer(
         vz::infer_classification(config_json, image, width, height, channels, out_cam, out_cam_len),
         out_json);
 }
@@ -191,7 +279,7 @@ int vz_geom_match_find(
         g_last_error = "幾何匹配參數不可為空。";
         return 1;
     }
-    return finish(vz::geom_match_find(config_json, image, width, height, channels), out_json);
+    return finish_infer(vz::geom_match_find(config_json, image, width, height, channels), out_json);
 }
 
 int vz_train_location(
@@ -222,7 +310,8 @@ int vz_infer_location(
         g_last_error = "定位推理參數不可為空。";
         return 1;
     }
-    return finish(vz::infer_location(config_json, image, width, height, channels), out_json);
+    vz::cpu_share_apply_infer_threads();
+    return finish_infer(vz::infer_location(config_json, image, width, height, channels), out_json);
 }
 
 int vz_run_location_self_test(const char* work_dir, char** out_json) {
@@ -261,7 +350,8 @@ int vz_infer_ocr(
         g_last_error = "OCR 推理參數不可為空。";
         return 1;
     }
-    return finish(vz::infer_ocr(config_json, image, width, height, channels), out_json);
+    vz::cpu_share_apply_infer_threads();
+    return finish_infer(vz::infer_ocr(config_json, image, width, height, channels), out_json);
 }
 
 int vz_run_ocr_self_test(const char* work_dir, char** out_json) {
@@ -302,7 +392,8 @@ int vz_infer_unsuper_seg(
         g_last_error = "非監督分割推理參數不可為空。";
         return 1;
     }
-    return finish(
+    vz::cpu_share_apply_infer_threads();
+    return finish_infer(
         vz::infer_unsuper_seg(config_json, image, width, height, channels, out_score, out_score_len),
         out_json);
 }
@@ -345,7 +436,8 @@ int vz_infer_unsuper_cls(
         g_last_error = "非監督分類推理參數不可為空。";
         return 1;
     }
-    return finish(
+    vz::cpu_share_apply_infer_threads();
+    return finish_infer(
         vz::infer_unsuper_cls(config_json, image, width, height, channels, out_score, out_score_len),
         out_json);
 }
@@ -386,7 +478,8 @@ int vz_infer_vlm_adapter(
         g_last_error = "VLM 微調推理參數不可為空。";
         return 1;
     }
-    return finish(vz::infer_vlm_adapter(config_json, image, width, height, channels), out_json);
+    vz::cpu_share_apply_infer_threads();
+    return finish_infer(vz::infer_vlm_adapter(config_json, image, width, height, channels), out_json);
 }
 
 int vz_run_vlm_adapter_self_test(const char* work_dir, char** out_json) {
@@ -420,7 +513,8 @@ int vz_infer_segmentation_batch(
         g_last_error = "批次分割推理參數不可為空。";
         return 1;
     }
-    return finish(
+    vz::cpu_share_apply_infer_threads();
+    return finish_infer(
         vz::infer_segmentation_batch(config_json, images, batch_count, width, height, channels, out_probs, out_probs_len),
         out_json);
 }
@@ -436,14 +530,82 @@ int vz_infer_segmentation_fast(
         g_last_error = "極速判定分割推理參數不可為空。";
         return 1;
     }
-    return finish(
+    vz::cpu_share_apply_infer_threads();
+    return finish_infer(
         vz::infer_segmentation_fast(config_json, image, width, height, channels),
         out_json);
 }
 
 
+int vz_eval_segmentation_loss(
+    const char* config_json,
+    const float* logits,
+    int batch,
+    int classes,
+    int height,
+    int width,
+    const int* labels,
+    char** out_json) {
+    if (!config_json || !logits || !labels) {
+        g_last_error = "分割損失評估參數不可為空。";
+        return 1;
+    }
+    return finish(
+        vz::eval_segmentation_loss(config_json, logits, batch, classes, height, width, labels),
+        out_json);
+}
+
 int vz_set_cpu_threads(int intra_op, int inter_op) {
-    return vz::set_cpu_threads(intra_op, inter_op);
+    vz::cpu_share_ensure_init();
+    vz::cpu_share_set_mode(intra_op);
+    vz::cpu_share_pin_interop_once();
+    (void)inter_op;
+    return vz::set_cpu_threads(intra_op, 1);
+}
+
+int vz_cpu_share_init(void) {
+    vz::cpu_share_ensure_init();
+    return 0;
+}
+
+int vz_cpu_share_physical_cores(void) {
+    return vz::cpu_share_physical_cores();
+}
+
+int vz_cpu_share_env_locked(void) {
+    return vz::cpu_share_env_locked() ? 1 : 0;
+}
+
+int vz_cpu_share_register_session(int is_cpu) {
+    return vz::cpu_share_register_session(is_cpu);
+}
+
+void vz_cpu_share_unregister_session(int token) {
+    vz::cpu_share_unregister_session(token);
+}
+
+void vz_cpu_share_set_session_cpu(int token, int is_cpu) {
+    vz::cpu_share_set_session_cpu(token, is_cpu);
+}
+
+int vz_cpu_share_cpu_model_count(void) {
+    return vz::cpu_share_cpu_model_count();
+}
+
+int vz_cpu_share_compute_intra(int physical_cores, int cpu_models) {
+    return vz::cpu_share_compute_intra(physical_cores, cpu_models);
+}
+
+int vz_cpu_share_apply_infer_threads(void) {
+    return vz::cpu_share_apply_infer_threads();
+}
+
+int vz_cpu_share_this_thread_threads(void) {
+    return vz::cpu_share_this_thread_threads();
+}
+
+void vz_cpu_share_set_this_thread_threads(int n) {
+    vz::cpu_share_set_this_thread_threads(n);
 }
 
 int vz_get_cpu_threads(int* out_intra_op, int* out_inter_op) {

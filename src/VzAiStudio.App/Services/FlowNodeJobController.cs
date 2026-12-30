@@ -103,27 +103,32 @@ public sealed class FlowNodeJobController
         return QuerySegmentation(node, visual);
     }
 
-    /// <summary>目前正在跑的作業，供底部長時間進度列顯示。沒有作業時回傳 null。</summary>
+    /// <summary>目前正在跑的分割訓練或推論。進度與剩餘時間直接取自 <see cref="LongOperationHub"/>。</summary>
     public FlowNodeJobVisual? ActiveJob()
     {
+        var hub = LongOperationHub.Shared;
+        if (!hub.HasActiveOperation)
+            return null;
+
         foreach (var vm in _segmentVms.Values)
         {
             if (!vm.IsBusy)
                 continue;
-            if (!string.Equals(vm.JobKind, "train", StringComparison.Ordinal) &&
-                !string.Equals(vm.JobKind, "infer", StringComparison.Ordinal))
+            bool training = IsTrainOperation(hub.OperationName);
+            bool inferring = IsInferOperation(hub.OperationName);
+            if (!training && !inferring)
                 continue;
             return new FlowNodeJobVisual
             {
                 NodeId = vm.NodeId,
                 TypeId = "segment",
                 ShowIcons = true,
-                IsTraining = string.Equals(vm.JobKind, "train", StringComparison.Ordinal),
-                IsInferring = string.Equals(vm.JobKind, "infer", StringComparison.Ordinal),
-                ProgressPercent = vm.JobProgressPercent,
-                RemainingText = vm.JobRemainingText,
-                StepText = vm.JobStepText,
-                ProgressCaption = BuildProgressCaption(vm)
+                IsTraining = training,
+                IsInferring = inferring,
+                ProgressPercent = hub.IsIndeterminate ? 0 : hub.Percent,
+                RemainingText = hub.RemainingText,
+                StepText = hub.StatusText,
+                ProgressCaption = BuildProgressCaption(hub)
             };
         }
 
@@ -161,22 +166,23 @@ public sealed class FlowNodeJobController
     {
         var project = _session!.ActiveProject!;
         var vm = _segmentVms.TryGetValue(node.Id, out var existing) ? existing : null;
+        var hub = LongOperationHub.Shared;
         bool busy = vm?.IsBusy == true;
-        bool training = busy && string.Equals(vm!.JobKind, "train", StringComparison.Ordinal);
-        bool inferring = busy && string.Equals(vm!.JobKind, "infer", StringComparison.Ordinal);
-        bool otherBusy = IsAnyBusy() && !busy;
+        bool training = busy && IsTrainOperation(hub.OperationName);
+        bool inferring = busy && IsInferOperation(hub.OperationName);
+        bool otherBusy = (hub.HasActiveOperation || IsAnyBusy()) && !busy;
 
         visual.IsTraining = training;
         visual.IsInferring = inferring;
-        if (busy)
+        if (training || inferring)
         {
-            visual.ProgressPercent = vm!.JobProgressPercent;
-            visual.RemainingText = vm.JobRemainingText;
-            visual.StepText = vm.JobStepText;
-            visual.ProgressCaption = BuildProgressCaption(vm);
+            visual.ProgressPercent = hub.IsIndeterminate ? 0 : hub.Percent;
+            visual.RemainingText = hub.RemainingText;
+            visual.StepText = hub.StatusText;
+            visual.ProgressCaption = BuildProgressCaption(hub);
         }
 
-        int imageCount = project.Catalog.Images.Count;
+        int imageCount = FlowNodeImageScopes.ImagesFor(project, node.Id).Count();
         var labels = _session.Segmentations.PeekOrDefault(project.RootPath, node.Id);
         int labeled = FlowNodeJobReadiness.CountLabeledSegmentationImages(labels);
         bool hasModel = FlowNodeJobReadiness.HasSegmentationModel(project.RootPath, node.Id);
@@ -221,7 +227,7 @@ public sealed class FlowNodeJobController
         {
             visual.TrainEnabled = false;
             visual.InferEnabled = false;
-            visual.TrainToolTip = "另一個節點正在訓練或推論，完成或停止後才能開始。";
+            visual.TrainToolTip = "已有長時間作業執行中，完成或停止後才能開始。";
             visual.InferToolTip = visual.TrainToolTip;
             return visual;
         }
@@ -271,11 +277,18 @@ public sealed class FlowNodeJobController
         return false;
     }
 
-    private static string BuildProgressCaption(SegmentationTrainingViewModel vm)
+    private static bool IsTrainOperation(string operationName) =>
+        operationName.Contains("訓練", StringComparison.Ordinal);
+
+    private static bool IsInferOperation(string operationName) =>
+        operationName.Contains("推論", StringComparison.Ordinal) ||
+        operationName.Contains("推理", StringComparison.Ordinal);
+
+    private static string BuildProgressCaption(LongOperationHub hub)
     {
-        string kind = string.Equals(vm.JobKind, "train", StringComparison.Ordinal) ? "訓練" : "推論";
-        string remain = string.IsNullOrWhiteSpace(vm.JobRemainingText) ? "剩餘時間計算中" : vm.JobRemainingText;
-        return $"{kind} {vm.JobProgressPercent:0}%  {remain}  {vm.JobStepText}".Trim();
+        string percent = string.IsNullOrWhiteSpace(hub.PercentText) ? "" : hub.PercentText;
+        string remain = string.IsNullOrWhiteSpace(hub.RemainingText) ? "預估剩餘：估算中…" : hub.RemainingText;
+        return $"{hub.OperationName} {percent}  {remain}  {hub.StatusText}".Trim();
     }
 
     private void OnVmProgress() => Changed?.Invoke();

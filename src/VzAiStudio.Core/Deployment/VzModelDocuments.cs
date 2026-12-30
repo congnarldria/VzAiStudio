@@ -168,6 +168,9 @@ public sealed class VzModelManifest
     /// <summary>流程階段定義。</summary>
     public List<VzPipelineStageSpec> Stages { get; set; } = new();
 
+    /// <summary>訓練資料來源與授權；舊封裝沒有此欄位。</summary>
+    public VzAiStudio.Runtime.VzTrainingProvenance? TrainingData { get; set; }
+
     /// <summary>深層複製。</summary>
     public VzModelManifest Clone() => new()
     {
@@ -183,7 +186,8 @@ public sealed class VzModelManifest
         Normalization = Normalization.Clone(),
         TrainInputWidth = TrainInputWidth,
         TrainInputHeight = TrainInputHeight,
-        Stages = Stages.Select(CloneStage).ToList()
+        Stages = Stages.Select(CloneStage).ToList(),
+        TrainingData = TrainingData?.Clone()
     };
 
     private static VzPipelineStageSpec CloneStage(VzPipelineStageSpec s) => new()
@@ -237,6 +241,12 @@ public sealed class VzModelRuntimeConfig
     /// <summary>FP16 極速開關。CPU 路徑會強制關閉。</summary>
     public bool EnableFp16 { get; set; }
 
+    /// <summary>CPU 執行緒模式：auto（實體核心÷CPU 模型數）或 fixed（固定 N）。預設 auto。</summary>
+    public string CpuThreadMode { get; set; } = "auto";
+
+    /// <summary>固定模式下的 CPU 執行緒數。自動模式忽略此值。</summary>
+    public int CpuThreads { get; set; }
+
     /// <summary>極速判定模式：略過較重的後處理以換取速度。</summary>
     public bool FastDecisionMode { get; set; }
 
@@ -285,6 +295,12 @@ public sealed class VzModelRuntimeConfig
     /// <summary>整圖綜合判定樹。</summary>
     public FilterRuleNode? ComprehensiveDecision { get; set; }
 
+    /// <summary>格式版本 1 分割判定方式。預設類別機率門檻，維持舊行為。</summary>
+    public VzAiStudio.Runtime.VzLabelDecisionMode LabelDecisionMode { get; set; } = VzAiStudio.Runtime.VzLabelDecisionMode.ClassProbabilityThreshold;
+
+    /// <summary>是否保留原生 JSON。預設 true。</summary>
+    public bool KeepRawNativeJson { get; set; } = true;
+
     /// <summary>
     /// 以下欄位若出現在 JSON 且與 manifest 不一致，載入或更新時會視為企圖修改唯讀結構。
     /// 正常產線參數檔不應填寫這些欄位。
@@ -306,6 +322,8 @@ public sealed class VzModelRuntimeConfig
         DeviceMode = DeviceMode,
         GpuIndex = GpuIndex,
         EnableFp16 = EnableFp16,
+        CpuThreadMode = CpuThreadMode,
+        CpuThreads = CpuThreads,
         FastDecisionMode = FastDecisionMode,
         BatchSize = BatchSize,
         InputWidth = InputWidth,
@@ -322,6 +340,8 @@ public sealed class VzModelRuntimeConfig
         CropLargestComponentOnly = CropLargestComponentOnly,
         RegionFilter = RegionFilter?.Clone(),
         ComprehensiveDecision = ComprehensiveDecision?.Clone(),
+        LabelDecisionMode = LabelDecisionMode,
+        KeepRawNativeJson = KeepRawNativeJson,
         Backbone = Backbone,
         InputChannels = InputChannels,
         ClassCount = ClassCount,
@@ -340,6 +360,8 @@ public sealed class VzModelRuntimeConfig
         MorphologyRadius = Math.Clamp(MorphologyRadius, 0, 64);
         CropPadding = Math.Max(0, CropPadding);
         GpuIndex = Math.Max(0, GpuIndex);
+        CpuThreadMode = string.Equals(CpuThreadMode, "fixed", StringComparison.OrdinalIgnoreCase) ? "fixed" : "auto";
+        CpuThreads = CpuThreads < 0 ? 0 : Math.Min(CpuThreads, 256);
         Roi ??= new VzRoiRect();
     }
 }
@@ -355,6 +377,9 @@ public sealed class VzModelExportRequest
 
     /// <summary>權重檔：鍵為檔名，值為位元組。</summary>
     public Dictionary<string, byte[]> Weights { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>允許以評估用途匯出含受限資料的模型。預設 false，一律阻擋。</summary>
+    public bool AllowEvaluationOnly { get; set; }
 }
 
 /// <summary>單一階段耗時。</summary>

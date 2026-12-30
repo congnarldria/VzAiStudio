@@ -637,7 +637,7 @@ EngineResult train_location(
                  << ",\"numClasses\":" << cfg.num_classes
                  << ",\"inputWidth\":" << cfg.input_w << ",\"inputHeight\":" << cfg.input_h
                  << ",\"weightsFile\":\"model.vzloc.pt\"}";
-            { std::ofstream mf(utf8_to_path(output_dir) / "model-meta.json"); mf << meta.str(); }
+            { std::ofstream mf(utf8_to_path(output_dir) / "model-meta.json"); mf << json_finite(meta.str()); }
 
             std::ostringstream resume;
             resume << "{\"format\":\"vzresume\",\"completedEpochs\":" << finished
@@ -647,7 +647,7 @@ EngineResult train_location(
                    << "\",\"deviceMode\":\"" << json_escape(choice.requested)
                    << "\",\"architecture\":\"" << json_escape(cfg.architecture)
                    << "\",\"weightsFile\":\"model.vzloc.pt\",\"optimizerFile\":\"optim.vzloc.pt\",\"curves\":" << curve.str() << "}";
-            { std::ofstream rf(utf8_to_path(output_dir) / "resume-meta.json"); rf << resume.str(); }
+            { std::ofstream rf(utf8_to_path(output_dir) / "resume-meta.json"); rf << json_finite(resume.str()); }
         }
 
         std::ostringstream os;
@@ -717,7 +717,7 @@ EngineResult infer_location(
         s.ignore.assign(width * height, 0);
         if (cfg.channel_mode == "Gray" || cfg.channel_mode == "Grayscale") to_gray(s);
 
-        torch::NoGradGuard no_grad;
+        c10::InferenceMode infer_guard;
         auto input = sample_to_input(s, cfg.input_w, cfg.input_h).unsqueeze(0).to(choice.device);
         if (cfg.use_fp16 && choice.use_cuda) input = input.to(torch::kFloat16);
         else input = input.to(torch::kFloat32);

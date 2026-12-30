@@ -9,9 +9,7 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- 工具列空間不足時水平捲動，避免在 1600×900 或 120% 縮放下把按鈕裁掉。 -->
-        <ScrollViewer Grid.Row="0" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
-        <DockPanel Margin="8,4,8,4">
+        <DockPanel Grid.Row="0" Margin="8,4,8,4">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                 <Button Content="＋新增節點" Style="{StaticResource FlowToolbarButtonStyle}" Click="OnAddNodeClick" />
                 <Button Content="自動排版" Style="{StaticResource FlowToolbarButtonStyle}" Click="OnAutoLayoutClick" />
@@ -32,7 +30,6 @@
                        VerticalAlignment="Center"
                        Text="流程畫布" />
         </DockPanel>
-        </ScrollViewer>
 
         <ScrollViewer x:Name="CanvasScroll"
                       Grid.Row="1"

@@ -375,6 +375,8 @@ public sealed class AutoHyperparameterSearchService
         try
         {
             Directory.CreateDirectory(trialRoot);
+            var extRegistry = ExternalData.ExternalDataRegistry.PathOf(request.Project.RootPath);
+            if (File.Exists(extRegistry)) File.Copy(extRegistry, ExternalData.ExternalDataRegistry.PathOf(trialRoot), true);
             var isolated = new OpenProjectState
             {
                 RootPath = trialRoot,

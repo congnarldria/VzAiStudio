@@ -39,6 +39,12 @@ VZ_NATIVE_API void vz_free_string(char* s);
 /// 回傳 0 表示成功。
 VZ_NATIVE_API int vz_probe_device(char** out_json);
 
+/// 在任何 CUDA／cuBLAS 初始化之前設定 CUBLAS_WORKSPACE_CONFIG，並釘選 LibTorch DLL 搜尋。
+VZ_NATIVE_API int vz_prepare_cuda_runtime(void);
+
+/// 診斷 JSON：CUBLAS Win32／CRT、已載入 CUDA DLL 完整路徑。須以 vz_free_string 釋放。
+VZ_NATIVE_API int vz_cuda_runtime_diagnostics(char** out_json);
+
 /// 分割訓練。config_json／samples_json 為 UTF-8。stop_flag 非 0 時盡快停止。
 /// 成功時 *out_json 含曲線與耗時，須以 vz_free_string 釋放。回傳 0 表示成功。
 VZ_NATIVE_API int vz_train_segmentation(
@@ -67,7 +73,7 @@ VZ_NATIVE_API int vz_infer_segmentation(
 /// work_dir 可為目錄路徑，或 JSON：{"workDir":"...","device":"auto|cpu|cuda"}。
 VZ_NATIVE_API int vz_run_self_test(const char* work_dir, char** out_json);
 
-/// 檢測訓練。支援 Simple／Medium／Complex、highPrecision、resume=true 續訓、device=auto|cpu|cuda。
+/// 檢測訓練。支援 Simple／Medium／Complex、RT-DETR-R18、D-FINE-N、highPrecision、resume=true 續訓、device=auto|cpu|cuda。
 VZ_NATIVE_API int vz_train_detection(
     const char* config_json,
     const char* samples_json,
@@ -88,6 +94,9 @@ VZ_NATIVE_API int vz_infer_detection(
 
 /// 檢測自我測試（含續訓與 CPU 重載）。
 VZ_NATIVE_API int vz_run_detection_self_test(const char* work_dir, char** out_json);
+
+/// DETR 自我測試：gradCheck、合成資料收斂、訓練後 BatchNorm 推論一致性。缺權重時誠實失敗。
+VZ_NATIVE_API int vz_run_detr_self_test(const char* work_dir, char** out_json);
 
 /// 分類訓練。支援 Fast／HighPrecision／FineGrained、resume=true、device=auto|cpu|cuda。
 VZ_NATIVE_API int vz_train_classification(
@@ -169,6 +178,7 @@ VZ_NATIVE_API int vz_infer_ocr(
 VZ_NATIVE_API int vz_run_ocr_self_test(const char* work_dir, char** out_json);
 
 /// 非監督分割訓練。只用 OK 圖。支援 Simple／Complex、邏輯類缺陷、切分訓練、resume=true、device=auto|cpu|cuda。
+/// architecture="patchcore" 時建立 PatchCore 記憶庫；推論依模型檔頭自動辨識。分類 API 亦同。
 VZ_NATIVE_API int vz_train_unsuper_seg(
     const char* config_json,
     const char* samples_json,
@@ -277,15 +287,58 @@ VZ_NATIVE_API int vz_infer_segmentation_fast(
     char** out_json);
 
 
-/// 設定 LibTorch CPU 內部執行緒數（intra_op 與 inter_op）。
-/// 多模型／多 ROI 平行推論時可設為 (1, 1) 以關閉內部 OpenMP 互搶與同步開銷，
-/// 改由上層無鎖 Worker 執行緒池依實體核心數排程。
-/// intra_op > 0 時套用；intra_op == 0 時恢復預設；inter_op > 0 時嘗試套用（若已開始並行則安全忽略）。
+/// 以給定 logits／標籤計算分割損失（CPU float32）。config_json 使用與訓練相同的損失與類別權重欄位。
+/// computeGradients=true 時回傳 logits 梯度，供測試確認加權方向。成功時 *out_json 須以 vz_free_string 釋放。
+VZ_NATIVE_API int vz_eval_segmentation_loss(
+    const char* config_json,
+    const float* logits,
+    int batch,
+    int classes,
+    int height,
+    int width,
+    const int* labels,
+    char** out_json);
+
+/// 設定 CPU 執行緒模式。intra_op > 0 表示固定 N 條；intra_op == 0 表示自動（實體核心÷CPU 模型數）。
+/// inter_op 固定為 1。不再使用舊的「多模型時 intra=1」硬性規定。
 /// 回傳 0 表示成功。
 VZ_NATIVE_API int vz_set_cpu_threads(int intra_op, int inter_op);
 
-/// 查詢目前 LibTorch CPU 執行緒數（intra_op 與 inter_op）。回傳 0 表示成功。
+/// 查詢目前執行緒的 CPU intra-op 與 inter-op 執行緒數。回傳 0 表示成功。
 VZ_NATIVE_API int vz_get_cpu_threads(int* out_intra_op, int* out_inter_op);
+
+/// 啟動時初始化 CPU 核心分配：偵測實體核心、必要時設定 OpenMP 預設，並寫入 studio.log。
+VZ_NATIVE_API int vz_cpu_share_init(void);
+
+/// 查詢實體核心數。
+VZ_NATIVE_API int vz_cpu_share_physical_cores(void);
+
+/// 機器是否已設定 OMP_NUM_THREADS／MKL_NUM_THREADS。1 表示已設定、不自動分配。
+VZ_NATIVE_API int vz_cpu_share_env_locked(void);
+
+/// 登記一個推論 session。is_cpu 非 0 才計入 CPU 模型數。回傳權杖。
+VZ_NATIVE_API int vz_cpu_share_register_session(int is_cpu);
+
+/// 取消登記推論 session。
+VZ_NATIVE_API void vz_cpu_share_unregister_session(int token);
+
+/// 更新 session 是否走 CPU。
+VZ_NATIVE_API void vz_cpu_share_set_session_cpu(int token, int is_cpu);
+
+/// 目前開著的 CPU 模型數。
+VZ_NATIVE_API int vz_cpu_share_cpu_model_count(void);
+
+/// 計算 max(1, 實體核心÷CPU模型數)。cpu_models<=0 時以 1 計。
+VZ_NATIVE_API int vz_cpu_share_compute_intra(int physical_cores, int cpu_models);
+
+/// 在呼叫端這條執行緒套用推論執行緒數，回傳本執行緒實際執行緒數。
+VZ_NATIVE_API int vz_cpu_share_apply_infer_threads(void);
+
+/// 查詢目前執行緒實際使用的執行緒數。
+VZ_NATIVE_API int vz_cpu_share_this_thread_threads(void);
+
+/// 測試用：只設定目前執行緒的 OpenMP 執行緒數。
+VZ_NATIVE_API void vz_cpu_share_set_this_thread_threads(int n);
 
 #ifdef __cplusplus
 }

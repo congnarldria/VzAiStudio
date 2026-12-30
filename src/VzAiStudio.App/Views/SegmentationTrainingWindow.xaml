@@ -70,8 +70,8 @@
                             <CheckBox Content="增量訓練（從既有權重接續）" IsChecked="{Binding Incremental}" Margin="0,0,0,4" />
                             <Border Background="{StaticResource BgPanelBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="4" Padding="8" Margin="0,2,0,8">
                                 <StackPanel>
-                                    <TextBlock Text="預訓練權重微調（載入既有 .vzmodel／.pt）" FontWeight="SemiBold" Margin="0,0,0,4" />
-                                    <TextBlock Text="載入既有產線模型作為微調起跑權重，適用新料號快速收斂。" Foreground="{StaticResource TextMutedBrush}" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,4" />
+                                    <TextBlock Text="從既有模型初始化（母模型微調）" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                    <TextBlock Text="可選既有 .vzmodel／.pt 當起點。通道數或類別數不同時，對得上的層會載入，對不上的層重新初始化。" Foreground="{StaticResource TextMutedBrush}" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,4" />
                                     <DockPanel Margin="0,0,0,4">
                                         <Button DockPanel.Dock="Right" Content="清空" Style="{StaticResource SubtleButtonStyle}" Command="{Binding ClearPretrainedModelCommand}" Padding="8,2" Margin="4,0,0,0" ToolTip="清空預訓練權重路徑，改回從頭訓練" />
                                         <Button DockPanel.Dock="Right" Content="瀏覽..." Style="{StaticResource SubtleButtonStyle}" Command="{Binding BrowsePretrainedModelCommand}" Padding="8,2" Margin="4,0,0,0" ToolTip="選擇既有的 .vzmodel 封裝模型或 .pt 權重檔作為微調起跑權重" />
@@ -104,6 +104,18 @@
                             <Label Content="自訂輸入高（0＝不用）" /><TextBox Text="{Binding CustomHeight}" />
                             <Label Content="模型架構" />
                             <ComboBox ItemsSource="{Binding ArchitectureNames}" SelectedIndex="{Binding ArchitectureIndex}" />
+                            <TextBlock Text="{Binding YoloHint}" TextWrapping="Wrap" Foreground="{StaticResource TextMutedBrush}" FontSize="11.5" Margin="0,4,0,8">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding YoloHintVisible}" Value="True">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
                             <Label Content="骨幹架構（P2-6）" />
                             <ComboBox ItemsSource="{Binding BackboneNames}" SelectedIndex="{Binding BackboneIndex}" ToolTip="標準 UNet 為預設架構；可重參數化 RepVGG 於推論期自動折疊為單一 3×3 卷積；輕量窄版 RepVGG（0.5×）將通道數減半，算力需求約 1/4，適合產線極速檢測。" />
                             <CheckBox Content="穩定變換（約慢 20%）" IsChecked="{Binding StableTransform}" Margin="0,6,0,6" />
@@ -113,7 +125,55 @@
                             <CheckBox Content="保留驗證集最佳檢查點（自動留最佳輪權重）" IsChecked="{Binding KeepBestValidationCheckpoint}" Margin="0,4,0,8" />
                             <TextBlock Text="損失函數升級（P1-1，Tversky＋像素級 OHEM）" FontWeight="SemiBold" Margin="0,0,0,4" />
                             <Label Content="損失函數模式" />
-                            <ComboBox ItemsSource="{Binding LossModeNames}" SelectedIndex="{Binding LossModeIndex}" Margin="0,0,0,4" ToolTip="標準 Focal + Dice 維持原本訓練行為；高召回 Focal + Tversky 以 Beta（漏檢權重）加重漏檢懲罰，適合小瑕疵容易漏檢的情境。" />
+                            <ComboBox ItemsSource="{Binding LossModeNames}" SelectedIndex="{Binding LossModeIndex}" Margin="0,0,0,4" ToolTip="舊版 Focal + Dice 維持原本訓練行為；也可改選加權 CE、Focal、Dice 或其組合。高召回 Focal + Tversky 以 Beta（漏檢權重）加重漏檢懲罰。" />
+                            <StackPanel IsEnabled="{Binding FocalOptionsEnabled}" Margin="0,0,0,4">
+                                <Label Content="Focal gamma（0～8，預設 2）" />
+                                <TextBox Text="{Binding FocalGamma}" />
+                            </StackPanel>
+                            <StackPanel IsEnabled="{Binding DiceMixEnabled}" Margin="0,0,0,4">
+                                <Label Content="Dice 比例（0～1，預設 0.5）" />
+                                <TextBox Text="{Binding DiceMix}" />
+                            </StackPanel>
+                            <TextBlock Text="類別損失權重（含背景）" FontWeight="SemiBold" Margin="0,6,0,4" />
+                            <Label Content="類別權重模式" />
+                            <ComboBox ItemsSource="{Binding ClassWeightModeNames}" SelectedIndex="{Binding ClassWeightModeIndex}" Margin="0,0,0,4" />
+                            <TextBlock Text="{Binding ClassWeightFormulaText}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,4" />
+                            <Label Content="自動計算上限（1～100，預設 10）" />
+                            <TextBox Text="{Binding ClassWeightCap}" Margin="0,0,0,4" />
+                            <DockPanel Margin="0,0,0,4">
+                                <Button DockPanel.Dock="Right" Content="依像素頻率自動計算" Style="{StaticResource SubtleButtonStyle}" Command="{Binding AutoComputeClassWeightsCommand}" Padding="6,2" Margin="4,0,0,0" />
+                                <ComboBox ItemsSource="{Binding AutoWeightFormulaNames}" SelectedIndex="{Binding AutoWeightFormulaIndex}" />
+                            </DockPanel>
+                            <Grid Margin="0,0,0,2">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="64" />
+                                    <ColumnDefinition Width="64" />
+                                    <ColumnDefinition Width="64" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="類別名稱" FontWeight="SemiBold" />
+                                <TextBlock Grid.Column="1" Text="權重" FontWeight="SemiBold" />
+                                <TextBlock Grid.Column="2" Text="Focal α" FontWeight="SemiBold" />
+                                <TextBlock Grid.Column="3" Text="像素佔比" FontWeight="SemiBold" />
+                            </Grid>
+                            <ItemsControl ItemsSource="{Binding ClassWeightRows}" Margin="0,0,0,6">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="0,0,0,2">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="64" />
+                                                <ColumnDefinition Width="64" />
+                                                <ColumnDefinition Width="64" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="{Binding ClassName}" VerticalAlignment="Center" />
+                                            <TextBox Grid.Column="1" Text="{Binding Weight, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding DataContext.ManualClassWeightsEnabled, RelativeSource={RelativeSource AncestorType=Window}}" />
+                                            <TextBox Grid.Column="2" Text="{Binding FocalAlpha, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding DataContext.FocalOptionsEnabled, RelativeSource={RelativeSource AncestorType=Window}}" />
+                                            <TextBlock Grid.Column="3" Text="{Binding PixelRatioText}" VerticalAlignment="Center" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
                             <StackPanel IsEnabled="{Binding TverskyOptionsEnabled}" Margin="12,0,0,4">
                                 <Label Content="Tversky Alpha（誤報權重，0.05～0.95，預設 0.3）" /><TextBox Text="{Binding TverskyAlpha}" />
                                 <Label Content="Tversky Beta（漏檢權重，0.05～0.95，預設 0.7）" /><TextBox Text="{Binding TverskyBeta}" />
@@ -223,6 +283,9 @@
                         <ComboBox Width="260" HorizontalAlignment="Left" ItemsSource="{Binding InferencePrecisionModeNames}" SelectedIndex="{Binding InferencePrecisionModeIndex}" ToolTip="自動模式會在 NVIDIA GPU 上啟用 FP16 半精度大幅提速，於無 GPU 或強制 CPU 時自動回退 FP32；強制 FP32 則一律以單精度執行。" />
                         <CheckBox Content="極速判定模式（產線純判 OK/NG，不輸出熱圖）" IsChecked="{Binding FastDecisionMode}" Margin="0,8,0,4" ToolTip="勾選後產線推論只於裝置端計算 OK/NG、缺陷面積與外接框，不拷貝整張機率熱圖回主記憶體。互動檢視熱圖或需重調閾值時建議關閉，產線純判 OK/NG 時開啟最快。" />
                         <CheckBox Content="高解析自動切塊推理（第 5 階段 AutoSplitSettings）" IsChecked="{Binding AutoSplitEnabled}" Margin="0,4,0,8" />
+                        <Label Content="分割判定方式" />
+                        <ComboBox Width="280" HorizontalAlignment="Left" ItemsSource="{Binding LabelDecisionModeNames}" SelectedIndex="{Binding LabelDecisionModeIndex}"
+                                  ToolTip="argmax：先取機率最高的類別。類別機率門檻：前景機率達到像素門檻即可成立，不必贏過背景。" />
                         <Label Content="像素閾值 0～1" />
                         <Slider Minimum="0" Maximum="1" Value="{Binding PixelThreshold}" />
                         <Label Content="區域閾值 0～1（整塊保留或整塊刪除）" />

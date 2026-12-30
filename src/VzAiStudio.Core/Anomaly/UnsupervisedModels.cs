@@ -12,7 +12,74 @@ public enum UnsupervisedArchitecture
 public enum UnsupervisedSegModelMode
 {
     Autoencoder = 0,
-    Draem = 1
+    Draem = 1,
+    /// <summary>PatchCore：預訓練骨幹特徵記憶庫＋最近鄰距離，只做一次特徵擷取，沒有 epoch 迭代。</summary>
+    PatchCore = 2,
+    /// <summary>EfficientAD：凍結 teacher PDN、訓練 student 與 autoencoder，只用 OK 圖。</summary>
+    EfficientAd = 3
+}
+
+/// <summary>EfficientAD 訓練參數。輸入尺寸 0 表示使用 256×256。</summary>
+public sealed class EfficientAdConfig
+{
+    public const string NativeArchitecture = "efficientad";
+    public const string Small = "small";
+    public const string Medium = "medium";
+    public const string TestSize = "tiny-test";
+
+    public string ModelSize { get; set; } = Small;
+    /// <summary>teacher 權重檔（.vzead）。空白時到預設資料夾尋找。</summary>
+    public string? TeacherWeightsPath { get; set; }
+    public int InputWidth { get; set; }
+    public int InputHeight { get; set; }
+    /// <summary>訓練步數。0 表示依 Epochs × OK 圖張數決定。</summary>
+    public int TrainSteps { get; set; }
+
+    public void Clamp()
+    {
+        ModelSize = (ModelSize ?? "").Trim().ToLowerInvariant();
+        if (ModelSize is "s" or "efficientad-s") ModelSize = Small;
+        if (ModelSize is "m" or "efficientad-m") ModelSize = Medium;
+        if (ModelSize != Medium && ModelSize != TestSize) ModelSize = Small;
+        TeacherWeightsPath = string.IsNullOrWhiteSpace(TeacherWeightsPath) ? null : TeacherWeightsPath!.Trim();
+        InputWidth = InputWidth <= 0 || InputHeight <= 0 ? 0 : Math.Clamp(InputWidth, 256, 2048);
+        InputHeight = InputWidth == 0 ? 0 : Math.Clamp(InputHeight, 256, 2048);
+        TrainSteps = Math.Clamp(TrainSteps, 0, 200000);
+    }
+}
+
+/// <summary>PatchCore 訓練參數。輸入尺寸 0 表示依影像長寬比自動決定（約 256×256 的像素量）。</summary>
+public sealed class PatchCoreConfig
+{
+    public const string NativeArchitecture = "patchcore";
+    public const string ResNet18 = "resnet18";
+    public const string WideResNet50 = "wide_resnet50_2";
+    public const string TestBackbone = "tiny-test";
+
+    public string Backbone { get; set; } = ResNet18;
+    /// <summary>骨幹權重檔（.vzbb）。空白時到預設資料夾尋找。</summary>
+    public string? BackboneWeightsPath { get; set; }
+    public double CoresetRatio { get; set; } = 0.1;
+    public int MaxMemoryBank { get; set; } = 3000;
+    /// <summary>特徵降維後的維度，0 表示依骨幹自動決定。</summary>
+    public int FeatureDim { get; set; }
+    public int InputWidth { get; set; }
+    public int InputHeight { get; set; }
+    /// <summary>預設門檻相對 OK 圖距離上限的倍率。</summary>
+    public double ThresholdMargin { get; set; } = 1.05;
+
+    public void Clamp()
+    {
+        Backbone = (Backbone ?? "").Trim().ToLowerInvariant();
+        if (Backbone != WideResNet50 && Backbone != TestBackbone) Backbone = ResNet18;
+        BackboneWeightsPath = string.IsNullOrWhiteSpace(BackboneWeightsPath) ? null : BackboneWeightsPath!.Trim();
+        CoresetRatio = double.IsNaN(CoresetRatio) ? 0.1 : Math.Clamp(CoresetRatio, 0.001, 1.0);
+        MaxMemoryBank = Math.Clamp(MaxMemoryBank, 16, 200000);
+        FeatureDim = FeatureDim <= 0 ? 0 : Math.Clamp(FeatureDim, 8, 1536);
+        InputWidth = InputWidth <= 0 || InputHeight <= 0 ? 0 : Math.Clamp(InputWidth, 32, 2048);
+        InputHeight = InputWidth == 0 ? 0 : Math.Clamp(InputHeight, 32, 2048);
+        ThresholdMargin = double.IsNaN(ThresholdMargin) ? 1.05 : Math.Clamp(ThresholdMargin, 0.5, 5.0);
+    }
 }
 
 public enum UnsupervisedImageStatus
@@ -29,7 +96,11 @@ public sealed class UnsupervisedSegTrainConfig
     public UnsupervisedArchitecture Architecture { get; set; } = UnsupervisedArchitecture.Simple;
 
     /// <summary>解析傳給原生引擎的 architecture 名稱（DRAEM 回傳 draem，其餘沿用既有 Simple/Complex）。</summary>
-    public string ResolveNativeArchitecture() => ModelMode == UnsupervisedSegModelMode.Draem ? "draem" : Architecture.ToString();
+    public string ResolveNativeArchitecture() => ModelMode == UnsupervisedSegModelMode.EfficientAd ? EfficientAdConfig.NativeArchitecture
+        : ModelMode == UnsupervisedSegModelMode.PatchCore ? PatchCoreConfig.NativeArchitecture
+        : ModelMode == UnsupervisedSegModelMode.Draem ? "draem" : Architecture.ToString();
+    public PatchCoreConfig? PatchCore { get; set; }
+    public EfficientAdConfig? EfficientAd { get; set; }
     public bool LogicDefect { get; set; }
     public bool TileTrain { get; set; }
     public int MaxPrecision { get; set; } = 1;
@@ -61,6 +132,10 @@ public sealed class UnsupervisedSegTrainConfig
         ExtraEpochs = Math.Clamp(ExtraEpochs, 0, 20000);
         PretrainedModelPath = string.IsNullOrWhiteSpace(PretrainedModelPath) ? null : PretrainedModelPath.Trim();
         FineTuneLrScale = PretrainedWeightsLoader.ClampFineTuneLrScale(FineTuneLrScale);
+        if (ModelMode == UnsupervisedSegModelMode.PatchCore) PatchCore ??= new PatchCoreConfig();
+        PatchCore?.Clamp();
+        if (ModelMode == UnsupervisedSegModelMode.EfficientAd) EfficientAd ??= new EfficientAdConfig();
+        EfficientAd?.Clamp();
     }
 }
 
@@ -104,6 +179,12 @@ public sealed class UnsupervisedSegInferConfig
 public sealed class UnsupervisedClsTrainConfig
 {
     public UnsupervisedArchitecture Architecture { get; set; } = UnsupervisedArchitecture.Simple;
+    /// <summary>非 null 時改用 PatchCore 建模。</summary>
+    public PatchCoreConfig? PatchCore { get; set; }
+    /// <summary>非 null 時改用 EfficientAD 訓練。</summary>
+    public EfficientAdConfig? EfficientAd { get; set; }
+    public string ResolveNativeArchitecture() => EfficientAd != null ? EfficientAdConfig.NativeArchitecture
+        : PatchCore != null ? PatchCoreConfig.NativeArchitecture : Architecture.ToString();
     public ChannelMode ChannelMode { get; set; } = ChannelMode.Color;
     public int Epochs { get; set; } = 20;
     public int BatchSize { get; set; } = 8;
@@ -131,6 +212,8 @@ public sealed class UnsupervisedClsTrainConfig
         ExtraEpochs = Math.Clamp(ExtraEpochs, 0, 20000);
         PretrainedModelPath = string.IsNullOrWhiteSpace(PretrainedModelPath) ? null : PretrainedModelPath.Trim();
         FineTuneLrScale = PretrainedWeightsLoader.ClampFineTuneLrScale(FineTuneLrScale);
+        PatchCore?.Clamp();
+        EfficientAd?.Clamp();
     }
 }
 
@@ -235,6 +318,8 @@ public sealed class UnsupervisedTrainSample
     public int Height { get; set; }
     public int Channels { get; set; } = 3;
     public byte[] Image { get; set; } = [];
+    /// <summary>每列位元組數（含 BMP 補齊），0 表示緊密排列。目前僅 PatchCore 訓練使用。</summary>
+    public int Stride { get; set; }
     public UnsupervisedImageStatus Status { get; set; } = UnsupervisedImageStatus.Ok;
 }
 

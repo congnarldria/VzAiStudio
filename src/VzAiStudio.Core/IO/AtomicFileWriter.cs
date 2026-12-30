@@ -10,10 +10,27 @@ public static class AtomicFileWriter
 {
     private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
+    [ThreadStatic] private static List<(string Path, byte[] Bytes)>? _deferred;
+
+    /// <summary>
+    /// 執行 <paramref name="save"/>，但不寫磁碟，而是把這條執行緒上的原子寫入內容收集起來。
+    /// 供自動儲存在 UI 執行緒更新記憶體文件並取得快照，之後再交給背景寫入。
+    /// </summary>
+    public static List<(string Path, byte[] Bytes)> Capture(Action save)
+    {
+        var previous = _deferred;
+        var list = new List<(string Path, byte[] Bytes)>();
+        _deferred = list;
+        try { save(); }
+        finally { _deferred = previous; }
+        return list;
+    }
+
     public static void WriteAllText(string destinationPath, string contents)
     {
         ArgumentNullException.ThrowIfNull(destinationPath);
         ArgumentNullException.ThrowIfNull(contents);
+        if (_deferred is not null) { _deferred.Add((destinationPath, Utf8NoBom.GetBytes(contents))); return; }
 
         var fullPath = PathGuard.NormalizeRoot(destinationPath, "寫入目標");
         var directory = Path.GetDirectoryName(fullPath);
@@ -51,6 +68,7 @@ public static class AtomicFileWriter
     {
         ArgumentNullException.ThrowIfNull(destinationPath);
         ArgumentNullException.ThrowIfNull(contents);
+        if (_deferred is not null) { _deferred.Add((destinationPath, (byte[])contents.Clone())); return; }
 
         var fullPath = PathGuard.NormalizeRoot(destinationPath, "寫入目標");
         var directory = Path.GetDirectoryName(fullPath);

@@ -1,15 +1,12 @@
-<Window x:Class="VzAiStudio.App.Views.LocationTrainingWindow"
+<UserControl x:Class="VzAiStudio.App.Views.LocationTrainingWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="定位訓練與評估"
-        Width="1100" Height="760" MinWidth="900" MinHeight="620"
-        WindowStartupLocation="CenterOwner"
         Background="{StaticResource BgDeepBrush}"
         Foreground="{StaticResource TextPrimaryBrush}">
     <DockPanel>
         <Border DockPanel.Dock="Top" Background="{StaticResource BgPanelBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="0,0,0,1" Padding="10,8">
             <DockPanel>
-                <Button DockPanel.Dock="Right" Content="關閉" Style="{StaticResource SubtleButtonStyle}" Command="{Binding CloseCommand}" MinWidth="80" />
+                <Button DockPanel.Dock="Right" Content="回到標注" ToolTip="回到這個節點的標注畫面（不會離開主視窗）" Style="{StaticResource SubtleButtonStyle}" Command="{Binding CloseCommand}" MinWidth="80" />
                 <StackPanel>
                     <TextBlock Text="{Binding NodeTitle}" FontSize="16" FontWeight="SemiBold" />
                     <TextBlock Text="{Binding DeviceText}" Foreground="{StaticResource TextMutedBrush}" FontSize="11.5" TextWrapping="Wrap" />
@@ -63,4 +60,4 @@
             </StackPanel>
         </ScrollViewer>
     </DockPanel>
-</Window>
+</UserControl>

@@ -18,7 +18,7 @@ namespace VzAiStudio.RuntimeBench
     /// .NET Framework 4.7.2 (x64) 真實原生推論速度與多模型 CPU% 無頭壓測工具。
     /// 使用真實 VzAiStudio.Native.dll + LibTorch C++（RepVGG-Narrow 0.5x），絕無假資料。
     /// </summary>
-    internal static class Program
+    internal static partial class Program
     {
         [DllImport("VzAiStudio.Native.dll", CallingConvention = CallingConvention.Cdecl)]
         private static extern int vz_train_segmentation(
@@ -43,7 +43,7 @@ namespace VzAiStudio.RuntimeBench
             NullValueHandling = NullValueHandling.Ignore
         };
 
-        private static int Main()
+        private static int Main(string[] args)
         {
             Console.OutputEncoding = Encoding.UTF8;
             Console.WriteLine("=== VzAiStudio.Runtime (.NET Framework 4.7.2 x64) 真實硬體壓測 ===");
@@ -67,6 +67,9 @@ namespace VzAiStudio.RuntimeBench
                 Console.WriteLine($"暫存目錄（純 ASCII）：{workDir}");
                 string colorWeights = TrainRealWeights(workDir, "color3ch", channels: 3);
                 string grayWeights = TrainRealWeights(workDir, "gray1ch", channels: 1);
+
+                // 只量整條流程：VzAiStudio.RuntimeBench --flow
+                if (args.Contains("--flow")) { RunFlowScenarios(workDir, colorWeights, grayWeights, probe.CudaAvailable); return 0; }
 
                 string colorModelPath = PackVzModel(workDir, "repvgg_color_256.vzmodel", colorWeights, channels: 3, w: 256, h: 256);
                 string grayModelPath = PackVzModel(workDir, "repvgg_gray_1024x256.vzmodel", grayWeights, channels: 1, w: 1024, h: 256);
@@ -147,6 +150,7 @@ namespace VzAiStudio.RuntimeBench
                         RunMultiModelGpuScenario(multiColorPaths, colorImg, conc, totalJobsPerWorker: 24);
                 }
 
+                RunFlowScenarios(workDir, colorWeights, grayWeights, probe.CudaAvailable);
                 Console.WriteLine();
                 Console.WriteLine("=== 壓測全部完成 ===");
                 return 0;

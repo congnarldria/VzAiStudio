@@ -11,7 +11,10 @@ public sealed class VzInferenceOptions
     /// <summary>最大 GPU 數量。預設 1。設為 0 時強制走 CPU（float32）。</summary>
     public int MaxGpuCount { get; set; } = 1;
 
-    /// <summary>CPU 執行緒數。0 表示自動使用邏輯核心數。</summary>
+    /// <summary>CPU 執行緒模式：auto（實體核心÷CPU 模型數）或 fixed。預設 auto。</summary>
+    public string CpuThreadMode { get; set; } = "auto";
+
+    /// <summary>CPU 執行緒數。自動模式為 0；固定模式為 N。</summary>
     public int CpuThreads { get; set; }
 
     /// <summary>多卡優先順序，數字為 GPU 索引，越前面越優先。可為空。</summary>
@@ -31,6 +34,7 @@ public sealed class VzInferenceOptions
     {
         DeviceMode = DeviceMode,
         MaxGpuCount = MaxGpuCount,
+        CpuThreadMode = CpuThreadMode,
         CpuThreads = CpuThreads,
         GpuPriority = GpuPriority?.ToList(),
         NativeDllDirectory = NativeDllDirectory,
@@ -40,7 +44,10 @@ public sealed class VzInferenceOptions
     internal void Clamp()
     {
         MaxGpuCount = Math.Clamp(MaxGpuCount, 0, 16);
+        CpuThreadMode = string.Equals(CpuThreadMode, "fixed", StringComparison.OrdinalIgnoreCase) ? "fixed" : "auto";
         CpuThreads = CpuThreads < 0 ? 0 : Math.Min(CpuThreads, 256);
+        if (CpuThreadMode != "fixed")
+            CpuThreads = 0;
         if (GpuPriority is not null)
             GpuPriority = GpuPriority.Where(i => i >= 0 && i < 16).Distinct().ToList();
     }
