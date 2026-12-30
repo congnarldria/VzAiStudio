@@ -91,6 +91,45 @@ void move_ivalue_tensors(torch::jit::Module& module, const torch::Device& device
     }
 }
 
+void move_tensor_attribute(torch::jit::Module& module, const std::string& name, const torch::jit::IValue& value, const torch::Device& device) {
+    try {
+        if (value.isTensor()) {
+            auto t = value.toTensor();
+            if (t.defined() && t.device() != device)
+                module.setattr(name, t.to(device));
+            return;
+        }
+        if (value.isTensorList()) {
+            auto list = value.toTensorList();
+            c10::List<torch::Tensor> moved;
+            bool changed = false;
+            for (const auto& elem : list) {
+                torch::Tensor t = elem;
+                if (t.defined() && t.device() != device) {
+                    moved.push_back(t.to(device));
+                    changed = true;
+                } else {
+                    moved.push_back(t);
+                }
+            }
+            if (changed)
+                module.setattr(name, moved);
+        }
+    } catch (...) {
+        // 單一屬性搬移失敗時繼續處理其餘屬性。
+    }
+}
+
+void move_named_attributes(torch::jit::Module& module, const torch::Device& device) {
+    // pos_embed 這類張量常是普通屬性，不是 parameter 也不是 buffer。module.to() 失敗時必須自行搬。
+    for (const auto& attr : module.named_attributes()) {
+        move_tensor_attribute(module, attr.name, attr.value, device);
+    }
+    for (auto& child : module.named_children()) {
+        move_named_attributes(child.value, device);
+    }
+}
+
 }  // namespace
 
 void move_script_module_to_device(torch::jit::script::Module& module, const torch::Device& device) {
@@ -100,6 +139,7 @@ void move_script_module_to_device(torch::jit::script::Module& module, const torc
         // 部分 TorchScript 在 to() 失敗時仍可逐一把參數搬過去。
     }
     move_ivalue_tensors(module, device);
+    move_named_attributes(module, device);
     try {
         move_graph_to_device(module.get_method("forward").graph(), device);
     } catch (...) {
