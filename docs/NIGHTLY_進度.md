@@ -2,6 +2,52 @@
 
 寫於 2026-12-29（Windows 雲端機，無 GPU）。分支 `stage5-nightly` 以一般 push 推上 `origin/stage5-nightly`。沒有開 PR，沒有 force push，沒有動 `main`。
 
+## stage5-nightly3：合併 template、docs-autolabel、main
+
+本段寫於 2026-12-29。分支 `stage5-nightly3` 從 `origin/stage5-nightly2` 的 `ef6de34` 開出。依序用 `git merge --no-ff` 併入：
+
+| 順序 | 分支 | 合併時的遠端 SHA | 合併 commit |
+|---|---|---|---|
+| 1 | `stage5-template` | `dac1431` | `41bc32b` |
+| 2 | `stage5-docs-autolabel` | `f0efd00` | `f0a5779` |
+| 3 | `main` | `72f401a` | `5d7f826` |
+
+沒有 rebase，沒有 force push，沒有開 PR，沒有動 `main`。合併後 `origin/main` 是本分支祖先，之後可以把 `main` 快轉到 `stage5-nightly3`。目標框架維持 `net10.0-windows`，沒有把 `EnableWindowsTargeting` 寫進 csproj。產品版號維持 `0.1.0.0`。
+
+### 衝突與解法
+
+- 併入 template：`MainWindow.xaml.cs` 的 `CloseEmbeddedWorkspace` 同時保留 nightly2 的 `ReleaseSam` 與 template 的 `_skipFlushOnClose`。流程模板走內嵌工作區；套用、確認、類別衝突仍用對話框。
+- 併入 docs-autolabel：`docs/CPU_ONLY_GUIDE.md` 採用「SAM 互動標註」用語，並保留 nightly2 的 CUDA 12.8 與 cuDNN 9.10.2 說明。
+- 併入 main：公開文件採 docs-autolabel 的三語結構與 main 的 AGPL／Windows 建置說明；去廠商字樣以 main 與 docs-autolabel 已清過的寫法為準。`README`、`OVERVIEW`、`docs` 以 grep 確認指定廠商字樣為 0 筆。內嵌工作區以 main 的 `2e4ece9` 為準，並保留後續把各模組改成 UserControl 內嵌的寫法。
+- `VzAiStudio.SamWorker.csproj` 拿掉自寫的 `0.15.0`，改由 `Directory.Build.props` 提供 `0.1.0.0`。
+
+### 2080 Ti 一次跑完
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\verify_nightly3_2080ti.ps1 -OutputDir .\artifacts\nightly3-2080ti
+```
+
+`scripts/verify_nightly2_2080ti.ps1` 仍可用。無 `nvcuda.dll` 時 SAM worker CUDA 段標示略過，行程不得崩潰。
+
+### 雲端無 GPU 已核對的結果
+
+這台沒有 `nvcuda.dll`。原生 CPU Release 重編成功，原生 DLL 版本 `0.1.0.0`。C# 方案與 ClassWeight.Tests Release 都是 0 錯誤。
+
+- `VzAiStudio.Tests`：通過 972
+- 隔離測試 `StudioUserDataIsolationTests`：通過 5
+- SAM／worker 相關（`SamAnnotationTests`、`SamWorkerProtocolTests`）：通過 26
+- 流程模板測試：`VzAiStudio.Tests` 通過 14；Headless 的 `FlowTemplateExportTests` 含在 Headless 結果內
+- `VzAiStudio.ClassWeight.Tests`：通過 8
+- `VzAiStudio.YoloTests`：通過 4
+- `VzAiStudio.HeadlessTests`：通過 21、略過 1（CUDA 比對，原因是 CPU LibTorch）
+- `VzAiStudio.CoreHostTests`：通過 7
+- `VzAiStudio.CpuShare.Tests`：通過 8
+- CpuShare.Probe net472：`physical=4`、`locked=0`、`models=1`、`applied=4`、`omp=2`、結束碼 0
+- 無 `nvcuda.dll` 時 FlowCli `--help` 正常結束。SamWorker 無參數時印用法，沒有崩潰。
+- `scripts/verify_nightly3_2080ti.ps1 -SkipBuild -SkipFullTests` 與 `scripts/verify_nightly2_2080ti.ps1 -SkipBuild -SkipFullTests`：cuda 通過、tests 通過、samworker 因沒有 nvcuda 略過，結束碼 0。
+
+CUDA 是否修好仍須在 RTX 2080 Ti 用上面的腳本複驗。
+
 ## stage5-nightly2：合併 cudafix2、testfix2、samworker
 
 本段寫於 2026-12-29。分支 `stage5-nightly2` 從 `stage5-nightly` 的 `427adc6` 開出。依序用 `git merge --no-ff` 併入：
