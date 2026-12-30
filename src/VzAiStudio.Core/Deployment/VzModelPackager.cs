@@ -26,7 +26,7 @@ public static class VzModelPackager
 
     /// <summary>誠實聲明。</summary>
     public const string CompatibilityNote =
-        "VzAiStudio 自有 .vzmodel 封裝，與阿丘 .vfmodel 不相容。本檔只供 VzAiStudio 產線 SDK 使用。";
+        "VzAiStudio 自有 .vzmodel 封裝，不能被其他軟體載入。本檔只供 VzAiStudio 產線 SDK 使用。";
 
     private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
@@ -322,7 +322,7 @@ public static class VzModelPackager
         manifest.FormatVersion = FormatVersion;
         manifest.Product = "VzAiStudio";
         if (string.IsNullOrWhiteSpace(manifest.CompatibilityNote) ||
-            !manifest.CompatibilityNote.Contains(".vfmodel", StringComparison.OrdinalIgnoreCase))
+            !manifest.CompatibilityNote.Contains("不能被其他軟體載入", StringComparison.Ordinal))
         {
             manifest.CompatibilityNote = CompatibilityNote;
         }

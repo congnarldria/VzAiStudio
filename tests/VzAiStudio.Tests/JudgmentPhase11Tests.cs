@@ -290,7 +290,7 @@ public sealed class JudgmentPhase11Tests
         using var tmp = new TempWorkspace();
         var agent = new JudgmentAiAgentService(tmp.SettingsDir);
         Assert.Contains("離線中文規則產生器", agent.DescribeCurrentMode());
-        Assert.Contains("未連接阿丘雲端", agent.DescribeCurrentMode());
+        Assert.Contains("未連接外部廠商雲端", agent.DescribeCurrentMode());
 
         var flow = FlowGraph.CreateDefault();
         var editor = new FlowEditorState(flow);

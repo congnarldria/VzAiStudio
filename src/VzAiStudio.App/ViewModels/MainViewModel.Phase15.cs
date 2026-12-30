@@ -10,20 +10,20 @@ namespace VzAiStudio.App.ViewModels;
 public sealed partial class MainViewModel
 {
     public event Action? RequestSecondaryDev;
-    public event Action? RequestAqLabelHonesty;
+    public event Action? RequestLegacyLabelImport;
 
     public ICommand AnnotateSelectedImagesCommand { get; private set; } = null!;
     public ICommand AddSelectedImagesToTrainSetCommand { get; private set; } = null!;
-    public ICommand AqLabelHonestyCommand { get; private set; } = null!;
+    public ICommand LegacyLabelImportCommand { get; private set; } = null!;
 
     public void InitializePhase15()
     {
         SecondaryDevCommand = new RelayCommand(() => RequestSecondaryDev?.Invoke());
         AnnotateSelectedImagesCommand = new RelayCommand(AnnotateSelectedImages, () => HasOpenProject);
         AddSelectedImagesToTrainSetCommand = new RelayCommand(AddSelectedImagesToTrainSet, () => HasOpenProject);
-        AqLabelHonestyCommand = new RelayCommand(() => RequestAqLabelHonesty?.Invoke());
+        LegacyLabelImportCommand = new RelayCommand(() => RequestLegacyLabelImport?.Invoke());
         StatusMessage = HasOpenProject
-            ? "就緒（第 15 階段）— 可使用二次開發 SDK、工廠模式與工具選單。無顯卡時會自動改用 CPU。"
+            ? "就緒 — 可使用二次開發 SDK、工廠模式與工具選單。無顯卡時會自動改用 CPU。"
             : "尚未開啟工程 — 請在工程入口新建或打開專案。";
         OnPropertyChanged(nameof(WindowTitle));
     }

@@ -100,7 +100,7 @@ public sealed class SdkSampleArgs
           --max-gpu 0|1
           --json
           --raw
-        本範例僅支援 VzAiStudio 自有格式，與阿丘 .vfmodel／AIDIRunner.dll 不相容。
+        本範例僅支援 VzAiStudio 自有格式，不能載入其他軟體的模型封裝或推理執行庫。
         """;
 
     private static string? Next(string[] args, ref int i, string name, SdkSampleArgs parsed)

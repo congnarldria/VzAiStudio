@@ -71,8 +71,23 @@ public partial class FlowCanvasControl : UserControl
     public event Action? RequestRedo;
     public event Action? RequestAutoLayout;
     public event Action? RequestOpenTemplates;
+    public event Action<string>? RequestAddNodeOfType;
+    public event Action? RequestAddFromTemplate;
+    public event Action? RequestOpenToolCatalog;
+    public event Action? RequestOpenPreferences;
+    public event Action? RequestOpenProjectInfo;
+    public event Action? RequestOpenHardwareSettings;
+    public event Action? RequestToggleFactoryMode;
     public event Action? DocumentEdited;
     public event Action<string>? StatusHint;
+
+    /// <summary>流程模板功能是否已接上。未接上時空白處右鍵不顯示「從模板新增」。</summary>
+    public bool FlowTemplateFeatureAvailable { get; set; }
+
+    /// <summary>專案設定相關項目是否可用（已開啟專案）。</summary>
+    public bool ProjectSettingsAvailable { get; set; }
+
+    private string? _copiedNodeTypeId;
 
     /// <summary>向主視窗查詢節點框上的訓練／推論圖示狀態。沒有設定時不畫圖示。</summary>
     public Func<FlowNodeRecord, FlowNodeJobVisual?>? QueryJobVisual { get; set; }
@@ -714,11 +729,7 @@ public partial class FlowCanvasControl : UserControl
         var node = HitNode(e.GetPosition(FlowCanvas));
         if (node is null)
         {
-            var canvasMenu = new ContextMenu();
-            canvasMenu.Items.Add(CreateMenu("流程模板", () => RequestOpenTemplates?.Invoke()));
-            canvasMenu.Items.Add(CreateMenu("新增節點", () => RequestAddNode?.Invoke()));
-            canvasMenu.Items.Add(CreateMenu("自動排版", () => RequestAutoLayout?.Invoke()));
-            canvasMenu.IsOpen = true;
+            ShowEmptyAreaContextMenu();
             e.Handled = true;
             return;
         }
@@ -834,6 +845,124 @@ public partial class FlowCanvasControl : UserControl
         }
         menu.IsOpen = true;
         e.Handled = true;
+    }
+
+    /// <summary>流程列空白處右鍵選單。只放目前真的能執行的項目，不改既有工具列按鈕。</summary>
+    public ContextMenu CreateEmptyAreaContextMenu()
+    {
+        var menu = new ContextMenu();
+        var addRoot = new MenuItem { Header = "新增節點" };
+        foreach (var group in ToolRegistry.FlowNodeTypes
+                     .Where(t => !t.IsSingletonInput)
+                     .GroupBy(t => t.Category))
+        {
+            var category = new MenuItem { Header = ToolRegistry.GetCategoryDisplayName(group.Key) };
+            foreach (var tool in group)
+            {
+                var typeId = tool.TypeId;
+                category.Items.Add(CreateMenu(tool.DisplayName, () => RequestAddNodeOfType?.Invoke(typeId)));
+            }
+            addRoot.Items.Add(category);
+        }
+        menu.Items.Add(addRoot);
+        if (FlowTemplateFeatureAvailable)
+            menu.Items.Add(CreateMenu("從模板新增", () => RequestAddFromTemplate?.Invoke()));
+        menu.Items.Add(CreateMenu("開啟工具清單", () => RequestOpenToolCatalog?.Invoke()));
+        menu.Items.Add(new Separator());
+
+        var selected = string.IsNullOrWhiteSpace(_editor?.SelectedNodeId)
+            ? null
+            : FlowGraph.FindNode(_editor!.Document, _editor.SelectedNodeId);
+        var copy = CreateMenu("複製選取節點", CopySelectedNode);
+        copy.IsEnabled = selected is not null &&
+                         !string.Equals(selected.TypeId, ToolRegistry.InputTypeId, StringComparison.OrdinalIgnoreCase);
+        menu.Items.Add(copy);
+        var paste = CreateMenu("貼上", PasteCopiedNode);
+        paste.IsEnabled = !string.IsNullOrWhiteSpace(_copiedNodeTypeId);
+        menu.Items.Add(paste);
+        menu.Items.Add(new Separator());
+
+        menu.Items.Add(CreateMenu("復原", () => RequestUndo?.Invoke()));
+        menu.Items.Add(CreateMenu("重做", () => RequestRedo?.Invoke()));
+        menu.Items.Add(new Separator());
+        menu.Items.Add(CreateMenu("重新排列", () => RequestAutoLayout?.Invoke()));
+        menu.Items.Add(CreateMenu("置中適配", FitToContent));
+        menu.Items.Add(CreateMenu("放大", ZoomInCanvas));
+        menu.Items.Add(CreateMenu("縮小", ZoomOutCanvas));
+        menu.Items.Add(CreateMenu("重設縮放", ResetCanvasZoom));
+        menu.Items.Add(CreateMenu(_connectMode ? "離開連接模式" : "連接模式", ToggleConnectModeFromMenu));
+        menu.Items.Add(new Separator());
+
+        var projectInfo = CreateMenu("專案資訊", () => RequestOpenProjectInfo?.Invoke());
+        projectInfo.IsEnabled = ProjectSettingsAvailable;
+        menu.Items.Add(projectInfo);
+        menu.Items.Add(CreateMenu("偏好設定", () => RequestOpenPreferences?.Invoke()));
+        var hardware = CreateMenu("硬體選擇", () => RequestOpenHardwareSettings?.Invoke());
+        menu.Items.Add(hardware);
+        var factory = CreateMenu("工廠模式", () => RequestToggleFactoryMode?.Invoke());
+        factory.IsEnabled = ProjectSettingsAvailable;
+        menu.Items.Add(factory);
+        return menu;
+    }
+
+    private void ShowEmptyAreaContextMenu()
+    {
+        var menu = CreateEmptyAreaContextMenu();
+        menu.PlacementTarget = FlowCanvas;
+        menu.IsOpen = true;
+    }
+
+    private void CopySelectedNode()
+    {
+        if (_editor is null || string.IsNullOrWhiteSpace(_editor.SelectedNodeId))
+        {
+            StatusHint?.Invoke("請先選取要複製的流程節點。");
+            return;
+        }
+
+        var node = FlowGraph.FindNode(_editor.Document, _editor.SelectedNodeId);
+        if (node is null || string.Equals(node.TypeId, ToolRegistry.InputTypeId, StringComparison.OrdinalIgnoreCase))
+        {
+            StatusHint?.Invoke("輸入節點是流程唯一入口，不能複製。");
+            return;
+        }
+
+        _copiedNodeTypeId = node.TypeId;
+        StatusHint?.Invoke($"已複製節點類型「{node.DisplayName}」。可貼上以新增相同類型的節點。");
+    }
+
+    private void PasteCopiedNode()
+    {
+        if (string.IsNullOrWhiteSpace(_copiedNodeTypeId))
+        {
+            StatusHint?.Invoke("目前沒有可貼上的流程節點。請先複製一個節點。");
+            return;
+        }
+
+        RequestAddNodeOfType?.Invoke(_copiedNodeTypeId);
+    }
+
+    public void ZoomInCanvas()
+    {
+        _zoom = Math.Clamp(_zoom + 0.08, 0.4, 1.8);
+        ApplyZoom();
+    }
+
+    public void ZoomOutCanvas()
+    {
+        _zoom = Math.Clamp(_zoom - 0.08, 0.4, 1.8);
+        ApplyZoom();
+    }
+
+    public void ResetCanvasZoom()
+    {
+        _zoom = 1.0;
+        ApplyZoom();
+    }
+
+    private void ToggleConnectModeFromMenu()
+    {
+        ConnectModeToggle.IsChecked = ConnectModeToggle.IsChecked != true;
     }
 
     private static MenuItem CreateMenu(string header, Action action)
@@ -957,6 +1086,16 @@ public partial class FlowCanvasControl : UserControl
         else if (e.Key == Key.Y)
         {
             RequestRedo?.Invoke();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.C)
+        {
+            CopySelectedNode();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.V)
+        {
+            PasteCopiedNode();
             e.Handled = true;
         }
     }

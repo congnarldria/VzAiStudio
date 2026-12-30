@@ -27,12 +27,11 @@ public partial class SegmentationWorkspaceView : UserControl
     /// <summary>使用者按下「← 返回主流程」時觸發，由宿主（主視窗或薄外殼視窗）決定如何關閉。</summary>
     public event Action? RequestClose;
     public event Action? RequestOpenExternalData;
+    /// <summary>訓練／推理 ViewModel 建立完成時通知主視窗，讓流程列重用同一份狀態。</summary>
+    public event Action<SegmentationTrainingViewModel>? TrainingViewModelReady;
 
     public SegmentationViewModel ViewModel => _vm;
     public SegmentationTrainingViewModel TrainingViewModel => EnsureTrainingViewModel();
-
-    /// <summary>訓練狀態第一次建立時通知主視窗，讓流程列圖示接到同一份。</summary>
-    public event Action<SegmentationTrainingViewModel>? TrainingViewModelReady;
 
     public SegmentationWorkspaceView(StudioSession session, string nodeId)
     {
@@ -579,10 +578,15 @@ public partial class SegmentationWorkspaceView : UserControl
     }
 
 
-    /// <summary>沿用流程列已經建立的訓練狀態，讓節點圖示與右側「開始訓練／全資料夾推論」走同一份指令。</summary>
+    /// <summary>改用流程列已建立的同一份訓練狀態，避免節點圖示與內嵌工作區各走一套。</summary>
     public void UseTrainingViewModel(SegmentationTrainingViewModel vm)
     {
         ArgumentNullException.ThrowIfNull(vm);
+        if (_trainingVm is not null && !ReferenceEquals(_trainingVm, vm))
+        {
+            _trainingVm.RequestRefreshCurves -= DrawEmbeddedCurves;
+        }
+
         _trainingVm = vm;
         TrainingParamsTab.DataContext = vm;
         InferenceParamsTab.DataContext = vm;
@@ -596,13 +600,13 @@ public partial class SegmentationWorkspaceView : UserControl
         TrainingViewModelReady?.Invoke(vm);
     }
 
+    private void OnTrainingOpenExternalData() => RequestOpenExternalData?.Invoke();
+
     private void OnTrainingNotice(string title, string message)
     {
         new NoticeDialog(title, message, isError: false) { Owner = OwnerWindow() }.ShowDialog();
         RefreshCanvas();
     }
-
-    private void OnTrainingOpenExternalData() => RequestOpenExternalData?.Invoke();
 
     private SegmentationTrainingViewModel EnsureTrainingViewModel()
     {
@@ -613,7 +617,7 @@ public partial class SegmentationWorkspaceView : UserControl
         InferenceParamsTab.DataContext = _trainingVm;
         // 「訓練」「推理」大按鈕與模型訓練助手面板也綁定同一個訓練 ViewModel。
         TrainingStepHeader.DataContext = _trainingVm;
-        _trainingVm.RequestOpenExternalData += () => RequestOpenExternalData?.Invoke();
+        _trainingVm.RequestOpenExternalData += OnTrainingOpenExternalData;
         _trainingVm.RequestNotice += OnTrainingNotice;
         _trainingVm.RequestRefreshCurves += DrawEmbeddedCurves;
         TrainingViewModelReady?.Invoke(_trainingVm);

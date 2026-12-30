@@ -243,7 +243,7 @@ public partial class MainWindow : Window
         _vm.RequestOpenLocalHelp += OpenOperationManual;
         _vm.RequestSampleProject += OpenSampleProject;
         _vm.RequestSecondaryDev += () => new SecondaryDevWindow(_vm.Session) { Owner = this }.ShowDialog();
-        _vm.RequestAqLabelHonesty += () => new AqlabelImportDialog(_vm.Session, _vm.FactoryMode) { Owner = this }.ShowDialog();
+        _vm.RequestLegacyLabelImport += () => new AqlabelImportDialog(_vm.Session, _vm.FactoryMode) { Owner = this }.ShowDialog();
     }
 
     private void OpenOperationManual()
@@ -347,12 +347,21 @@ public partial class MainWindow : Window
         FlowCanvas.RequestRedo += () => { FlushModuleAutoSave(); _vm.RedoFlow(); };
         FlowCanvas.RequestAutoLayout += () => _vm.AutoLayoutFlow();
         FlowCanvas.RequestOpenTemplates += OpenFlowTemplatesWorkspace;
+        FlowCanvas.RequestAddFromTemplate += OpenFlowTemplatesWorkspace;
         _vm.RequestOpenFlowTemplates += OpenFlowTemplatesWorkspace;
         _vm.RequestNewProject += hint =>
         {
             var result = NewProjectDialog.Prompt(this, hint, _vm.Session.Templates.List());
             return result is null ? null : (result.Name, result.Notes, result.TemplateId);
         };
+        FlowCanvas.RequestAddNodeOfType += typeId =>
+            _vm.AddFlowNodeOfType(typeId, _vm.FlowEditor.SelectedNodeId);
+        FlowCanvas.RequestOpenToolCatalog += OnAddFlowNode;
+        FlowCanvas.RequestOpenPreferences += () => _vm.PreferencesCommand.Execute(null);
+        FlowCanvas.RequestOpenProjectInfo += () => _vm.ProjectInfoCommand.Execute(null);
+        FlowCanvas.RequestOpenHardwareSettings += () => _vm.HardwareSettingsCommand.Execute(null);
+        FlowCanvas.RequestToggleFactoryMode += () => _vm.ToggleFactoryModeCommand.Execute(null);
+        FlowCanvas.FlowTemplateFeatureAvailable = true;
         FlowCanvas.DocumentEdited += () => _vm.HandleFlowEdited();
         FlowCanvas.StatusHint += hint => _vm.StatusMessage = hint;
 
@@ -413,12 +422,32 @@ public partial class MainWindow : Window
     {
         _flowJobs.Bind(_vm.Session);
         FlowCanvas.Bind(_vm.FlowEditor, _vm.FlowHintText);
+        FlowCanvas.ProjectSettingsAvailable = _vm.HasOpenProject;
+        RefreshLongJobBar();
     }
 
     private void RefreshFlowJobChrome()
     {
         _flowJobs.Bind(_vm.Session);
         FlowCanvas.Rebuild();
+        RefreshLongJobBar();
+        var caption = _flowJobs.ActiveJob()?.ProgressCaption;
+        if (!string.IsNullOrWhiteSpace(caption))
+            _vm.StatusMessage = caption;
+    }
+
+    private void RefreshLongJobBar()
+    {
+        var job = _flowJobs.ActiveJob();
+        if (job is null)
+        {
+            LongJobBar.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        LongJobBar.Visibility = Visibility.Visible;
+        LongJobText.Text = job.ProgressCaption;
+        LongJobProgress.Value = job.ProgressPercent;
     }
 
     private FlowNodeJobVisual? QueryFlowJobVisual(FlowNodeRecord node)

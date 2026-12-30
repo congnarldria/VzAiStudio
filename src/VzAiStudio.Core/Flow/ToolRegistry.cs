@@ -222,7 +222,7 @@ public static class ToolRegistry
                 algorithmImplemented: true),
 
             Algorithm("vlm-detection", "VLM 檢測", ToolCategory.LargeModelCustom, ToolVersionSource.V34,
-                "面向複雜、長尾、換型的檢測。可接本機 OpenAI-compatible VLM 端點，或訓練本機輕量視覺提示微調模型（LibTorch，非大型 Qwen/VLM 權重）。第 13 階段已完成標注、推理、過濾、評估、中斷續訓與繼承上次模型。不接阿丘雲端。",
+                "面向複雜、長尾、換型的檢測。可接本機 OpenAI-compatible VLM 端點，或訓練本機輕量視覺提示微調模型（LibTorch，非大型 Qwen/VLM 權重）。第 13 階段已完成標注、推理、過濾、評估、中斷續訓與繼承上次模型。不接外部廠商雲端。",
                 "IconFlowVlm", FlowOutputKind.Box, FlowTrainingKind.DeepLearning, true, 13,
                 "第 13 階段（VLM 檢測）",
                 algorithmImplemented: true),

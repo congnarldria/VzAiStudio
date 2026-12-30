@@ -165,7 +165,7 @@
                 <MenuItem Header="縮小" InputGestureText="Ctrl+-" Command="{Binding ZoomOutCommand}" />
                 <Separator />
                 <MenuItem Header="匯入／匯出資料包" Command="{Binding DataPackageCommand}" />
-                <MenuItem Header="舊版 aqlabel 目錄匯入" Command="{Binding AqLabelHonestyCommand}" />
+                <MenuItem Header="舊版標註目錄匯入" Command="{Binding LegacyLabelImportCommand}" />
                 <MenuItem Header="標注互轉" Command="{Binding AnnotationConvertCommand}" />
                 <MenuItem Header="Labelme／LabelImg 標注匯入" Command="{Binding ThirdPartyImportCommand}" />
                 <MenuItem Header="Labelme 標注匯出" Command="{Binding LabelmeExportCommand}" />
@@ -986,6 +986,23 @@
             <DockPanel>
                 <controls:LongOperationProgressPanel DockPanel.Dock="Top" x:Name="SharedLongOperationProgressPanel" />
             <DockPanel VerticalAlignment="Center">
+                <!-- 長時間作業進度：與流程節點框同步，沒有作業時隱藏。 -->
+                <StackPanel x:Name="LongJobBar"
+                            DockPanel.Dock="Bottom"
+                            Margin="0,2,0,3"
+                            Visibility="Collapsed">
+                    <TextBlock x:Name="LongJobText"
+                               FontSize="11"
+                               Foreground="{StaticResource TextSecondaryBrush}"
+                               TextTrimming="CharacterEllipsis" />
+                    <ProgressBar x:Name="LongJobProgress"
+                                 Height="4"
+                                 Minimum="0"
+                                 Maximum="100"
+                                 Margin="0,2,0,0"
+                                 Foreground="{StaticResource AccentBlueBrush}"
+                                 Background="{StaticResource BgDeepBrush}" />
+                </StackPanel>
                 <!-- 右側：座標、像素值、縮放與圖庫數 -->
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal"

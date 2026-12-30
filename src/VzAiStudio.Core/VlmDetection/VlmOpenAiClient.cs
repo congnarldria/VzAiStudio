@@ -14,7 +14,7 @@ namespace VzAiStudio.Core.VlmDetection;
 public sealed class VlmOpenAiClient
 {
     public const string Honesty =
-        "目前模式：外部／本機 OpenAI-compatible VLM 端點。未連接阿丘雲端，也不使用阿丘權重。";
+        "目前模式：外部／本機 OpenAI-compatible VLM 端點。未連接外部廠商雲端，也不使用外部廠商權重。";
 
     public const string SetupGuide =
         "請確認：1) 本機已啟動 Ollama／LM Studio／vLLM 等 OpenAI-compatible 服務；" +

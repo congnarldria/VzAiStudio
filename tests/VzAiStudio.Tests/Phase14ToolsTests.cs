@@ -243,10 +243,14 @@ public sealed class Phase14ToolsTests
         var dest = Path.Combine(tmp.Root, "export");
         tmp.Session.ModelExport.Export(project, node.Id, node.TypeId, node.DisplayName, dest);
         var manifest = tmp.Session.ModelExport.ReadManifest(dest);
-        Assert.Contains(".vfmodel", manifest.CompatibilityNote);
-        Assert.Contains("不相容", manifest.CompatibilityNote);
-        Assert.Contains("不相容", File.ReadAllText(Path.Combine(dest, "README.txt")));
-        Assert.Equal(ModelExportService.HonestyNote, "VzAiStudio 格式，與阿丘 .vfmodel 不相容");
+        Assert.Contains("不能被其他軟體載入", manifest.CompatibilityNote);
+        Assert.DoesNotContain("阿丘", manifest.CompatibilityNote);
+        Assert.DoesNotContain(".vfmodel", manifest.CompatibilityNote);
+        var readme = File.ReadAllText(Path.Combine(dest, "README.txt"));
+        Assert.Contains("不能被其他軟體載入", readme);
+        Assert.DoesNotContain("阿丘", readme);
+        Assert.DoesNotContain(".vfmodel", readme);
+        Assert.Equal(ModelExportService.HonestyNote, "VzAiStudio 自有格式，不能被其他軟體載入");
 
         var queue = tmp.Session.TrainingQueue;
         var first = queue.Enqueue(project.RootPath, node.Id, node.TypeId, "第一項");
