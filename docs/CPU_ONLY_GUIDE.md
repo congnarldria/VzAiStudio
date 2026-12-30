@@ -1,6 +1,6 @@
 # 無顯卡／CPU-only 執行說明 / CPU-only execution guide
 
-[繁體中文](#繁體中文) | [English](#english)
+[繁體中文](#繁體中文) | [English](#english) | [日本語](#日本語)
 
 ---
 
@@ -37,6 +37,17 @@ SDK `VzModelSession.Open` 的 `cpuIntraThreads` 預設是 `0`，同樣表示自�
 
 LibTorch 2.9.1 的 `at::set_num_threads` 會寫入行程共用設定，新執行緒之後會吃到最後一次的值。因此推論路徑改在該執行緒呼叫 `omp_set_num_threads`，讓兩條推論執行緒各自保有自己的數字。
 
+自動分配時，若設定環境變數 `VZ_CPU_SHARE_MODELS` 為正整數，會取它與目前行程 CPU 模型數中較大的值來分配核心（上限 256）。多個獨立行程同時推論時，請在各行程啟動前設定相同的整機 CPU 模型數；未設定時只看目前行程。也可用 `VzCpuShare.SetPeerModels` 設定。
+
+### CPU 多模型壓力測試
+
+- `FlowCli stress`：指定多個 .vzmodel 或工程及各自的影像資料夾，使用 auto、cpushare 或固定執行緒數，在同一行程或獨立行程中持續推論。輸出耗時 CSV 與延遲、記憶體、CPU 統計，並比較同時執行與單獨執行的結果。用 `FlowCli stress --help` 查看參數。
+- `scripts/cpu_stress_2080ti.ps1`：依序測試 auto、cpushare 與固定 4 執行緒，每種設定、每種執行方式預設 35 分鐘，結果寫到 `-OutputDir` 並產生繁體中文 `REPORT.md`。
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\cpu_stress_2080ti.ps1 -OutputDir D:uns\cpu-stress
+```
+
 ### 建置
 
 1. 無顯卡電腦請安裝 **CPU-only LibTorch**。
@@ -61,28 +72,19 @@ VzAiStudio treats the **CPU as a first-class device**. Any machine must be able 
 - `CUDA`: fail honestly when no usable GPU is present. The program does not pretend to succeed.
 - `CPU`: force float32 and disable FP16.
 
-YOLO11 detection and instance segmentation can also train and infer on the CPU in FP32. Place weights yourself under `%LOCALAPPDATA%\VzAiStudio\models\yolo\`; see [`YOLO11.md`](YOLO11.md).
-
-SAM smart labeling uses the ONNX Runtime GPU package, but the CPU execution provider (FP32) remains a fully usable path. Auto / CUDA send the encoder to CUDA only when `nvcuda.dll` is present and CUDA 12.8+ plus cuDNN 9 runtime DLLs can be found; failures fall back to CPU. Missing `nvcuda.dll` must not crash the process. CUDA 12.6 DLLs bundled with LibTorch cu126 cannot be used directly by SAM. SAM CUDA 12.8 DLLs live in `%LOCALAPPDATA%\VzAiStudio\runtime\sam-cuda` or a `sam-cuda` folder next to the program, are preloaded by full path, and are isolated from LibTorch `lib` with `AddDllDirectory` without changing the system PATH. One process can have only one cuDNN 9 set: if LibTorch already loaded 9.10.2, SAM reuses that set and does not load another minor version. Place weights yourself under `%LOCALAPPDATA%\VzAiStudio\models\sam\`; see [`SAM_ANNOTATION.md`](SAM_ANNOTATION.md).
-
 **Settings → Hardware** can set the device mode, maximum GPU count, multi-GPU priority, and CPU thread count separately for training and inference.  
 **When the maximum GPU count is 0, execution is always forced onto the CPU (FP32, FP16 disabled).**
 
-### Multi-model CPU thread allocation
+With automatic allocation, if the environment variable `VZ_CPU_SHARE_MODELS` is set to a positive integer, cores are allocated using the larger of that value and the number of CPU models in the current process (up to 256). When several separate processes run inference concurrently, set the same machine-wide CPU model count before starting each process; if unset, only the current process is counted. It can also be set with `VzCpuShare.SetPeerModels`.
 
-When one process opens several CPU models at once, the old hard rule of “intra=1 for multi-model CPU” is no longer used. Instead:
+### CPU multi-model stress testing
 
-1. At startup, detect the **physical core count** (on Windows, `GetLogicalProcessorInformationEx` with `RelationProcessorCore`, excluding hyper-threads) and write it to `studio.log`.
-2. If the machine already sets `OMP_NUM_THREADS` or `MKL_NUM_THREADS`, follow that setting and do not auto-allocate.
-3. Otherwise, before loading LibTorch / OpenMP, set the default thread count to half the physical cores.
-4. Before each CPU inference, set intra-op on **that inference thread** to `max(1, physical cores ÷ currently open CPU models)`. GPU models are not counted. inter-op stays 1.
-5. Do not add a cross-model global lock, and do not set `ProcessorAffinity` by hand.
+- `FlowCli stress`: specify multiple .vzmodel files or projects and their image folders, and run continuous inference in one process or in separate processes using auto, cpushare, or a fixed thread count. It outputs a timing CSV and latency, memory, and CPU statistics, and compares concurrent and individual results. Run `FlowCli stress --help` to see the parameters.
+- `scripts/cpu_stress_2080ti.ps1`: sequentially tests auto, cpushare, and a fixed 4 threads. Each configuration and process mode runs for 35 minutes by default. Results are written to `-OutputDir`, along with a Traditional Chinese `REPORT.md`.
 
-Preferences and `.vzmodel` `runtime_config.json` offer “CPU threads: auto (cores ÷ models) / fixed N”, defaulting to auto.
-
-SDK `VzModelSession.Open` defaults `cpuIntraThreads` to `0`, which also means auto, not 1. Workstation inference also uses auto allocation when neither the module nor hardware settings specify a thread count. `FlowCli bench` without `--threads` must match the SDK and use auto; `--threads N` pins N. `bench.json` records the applied intra-op thread count in `cpuIntraOp` and `auto` or `fixed` in `cpuThreadMode`.
-
-LibTorch 2.9.1 `at::set_num_threads` writes process-wide state, so later threads pick up the last value. The inference path therefore calls `omp_set_num_threads` on that thread so two inference threads keep their own numbers.
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\cpu_stress_2080ti.ps1 -OutputDir D:uns\cpu-stress
+```
 
 ### Build
 
@@ -95,3 +97,18 @@ If you use a CUDA LibTorch build, MSVC delay-loads `torch_cuda.dll` / `c10_cuda.
 ### Paths
 
 Windows Traditional Chinese paths must go through `utf8_to_path` / `path_to_utf8`, and weight I/O must use the `std::ostream` / `std::istream` overloads.
+
+---
+
+## 日本語
+
+### 複数プロセスでの CPU スレッド割り当てと負荷テスト
+
+CPU スレッドを自動で割り当てる場合、既定では現在のプロセスで開いている CPU モデル数を使用します。環境変数 `VZ_CPU_SHARE_MODELS` に正の整数を設定すると、その値と現在のプロセスの CPU モデル数のうち大きい方を使ってコアを分配します（上限 256）。複数の独立したプロセスで同時に推論する場合は、各プロセスの起動前に、コンピューター全体の CPU モデル数を同じ値に設定してください。`VzCpuShare.SetPeerModels` で設定することもできます。
+
+- `FlowCli stress`：複数の .vzmodel またはプロジェクトと、それぞれの画像フォルダーを指定し、auto、cpushare、固定スレッド数のいずれかで、同一プロセスまたは別プロセス内で連続して推論します。処理時間の CSV と、レイテンシ、メモリー、CPU の統計を出力し、同時実行時と単独実行時の結果を比較します。パラメーターは `FlowCli stress --help` で確認できます。
+- `scripts/cpu_stress_2080ti.ps1`：auto、cpushare、固定 4 スレッドを順にテストします。既定では各設定と実行方式ごとに 35 分間実行します。結果は `-OutputDir` に書き込まれ、繁体字中国語の `REPORT.md` が生成されます。
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\cpu_stress_2080ti.ps1 -OutputDir D:uns\cpu-stress
+```
