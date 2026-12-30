@@ -6,7 +6,11 @@ using VzAiStudio.Core.Training;
 
 namespace VzAiStudio.Sam;
 
-/// <summary>以 Microsoft.ML.OnnxRuntime 執行 SAM encoder／decoder。encoder 可走 CUDA；失敗或無 GPU 時回退 CPU FP32。</summary>
+/// <summary>
+/// 以 Microsoft.ML.OnnxRuntime 執行 SAM encoder／decoder。
+/// 同時相容 SAM 1（MobileSAM／EfficientSAM 單輸出 image_embeddings）與 SAM 2.1／HQ-SAM 2（三輸出 high_res_feats_0、high_res_feats_1、image_embed）。
+/// encoder 可走 CUDA；失敗或無 GPU 時回退 CPU FP32。
+/// </summary>
 public sealed class OnnxSamBackend : ISamBackend
 {
     private readonly InferenceSession _encoder;
@@ -15,6 +19,7 @@ public sealed class OnnxSamBackend : ISamBackend
     private readonly SessionOptions _decoderOptions;
     private readonly string _encoderInput;
     private readonly string _encoderOutput;
+    private readonly IReadOnlyList<string> _encoderOutputs;
     private readonly Dictionary<string, string> _decoderInputs;
     private readonly string _lowResOutput;
     private readonly string _scoreOutput;
@@ -34,6 +39,7 @@ public sealed class OnnxSamBackend : ISamBackend
         bool usedCuda,
         string encoderInput,
         string encoderOutput,
+        IReadOnlyList<string> encoderOutputs,
         Dictionary<string, string> decoderInputs,
         string lowResOutput,
         string scoreOutput)
@@ -47,6 +53,7 @@ public sealed class OnnxSamBackend : ISamBackend
         UsedCuda = usedCuda;
         _encoderInput = encoderInput;
         _encoderOutput = encoderOutput;
+        _encoderOutputs = encoderOutputs;
         _decoderInputs = decoderInputs;
         _lowResOutput = lowResOutput;
         _scoreOutput = scoreOutput;
@@ -168,11 +175,28 @@ public sealed class OnnxSamBackend : ISamBackend
 
         var tensor = new DenseTensor<float>(image, new[] { 1, 3, s, s });
         using var results = Run(_encoder, [NamedOnnxValue.CreateFromTensor(_encoderInput, tensor)], ct);
-        var output = results.FirstOrDefault(r => r.Name == _encoderOutput) ?? results.First();
-        var data = output.AsEnumerable<float>().ToArray();
-        var shape = output.AsTensor<float>().Dimensions.ToArray().Select(d => (long)d).ToArray();
+
+        var tensors = new List<SamTensor>(_encoderOutputs.Count);
+        foreach (var outName in _encoderOutputs)
+        {
+            var output = results.FirstOrDefault(r => string.Equals(r.Name, outName, StringComparison.OrdinalIgnoreCase));
+            if (output is null)
+                continue;
+            var data = output.AsEnumerable<float>().ToArray();
+            var shape = output.AsTensor<float>().Dimensions.ToArray().Select(d => (long)d).ToArray();
+            tensors.Add(new SamTensor(outName, data, shape));
+        }
+
+        if (tensors.Count == 0)
+        {
+            var first = results.First();
+            var data = first.AsEnumerable<float>().ToArray();
+            var shape = first.AsTensor<float>().Dimensions.ToArray().Select(d => (long)d).ToArray();
+            tensors.Add(new SamTensor(_encoderOutput, data, shape));
+        }
+
         ct.ThrowIfCancellationRequested();
-        return [new SamTensor(_encoderOutput, data, shape)];
+        return tensors;
     }
 
     public SamDecoderOutput Decode(IReadOnlyList<SamTensor> features, float[] coords, float[] labels, CancellationToken ct)
@@ -184,14 +208,18 @@ public sealed class OnnxSamBackend : ISamBackend
         if (coords.Length != labels.Length * 2)
             throw new SamException("SAM 提示座標與標籤數量不一致。");
 
-        var embedding = features[0];
+        var featureBindings = ResolveDecoderFeatureTensors(_decoderInputs, features, _encoderOutput);
         int n = labels.Length;
-        var inputs = new List<NamedOnnxValue>
+        var inputs = new List<NamedOnnxValue>();
+        foreach (var (inputName, tensor) in featureBindings)
         {
-            NamedOnnxValue.CreateFromTensor(_decoderInputs["embedding"], new DenseTensor<float>(embedding.Data, embedding.Shape.Select(v => (int)v).ToArray())),
-            NamedOnnxValue.CreateFromTensor(_decoderInputs["coords"], new DenseTensor<float>(coords, new[] { 1, n, 2 })),
-            NamedOnnxValue.CreateFromTensor(_decoderInputs["labels"], new DenseTensor<float>(labels, new[] { 1, n }))
-        };
+            inputs.Add(NamedOnnxValue.CreateFromTensor(
+                inputName,
+                new DenseTensor<float>(tensor.Data, tensor.Shape.Select(v => (int)v).ToArray())));
+        }
+
+        inputs.Add(NamedOnnxValue.CreateFromTensor(_decoderInputs["coords"], new DenseTensor<float>(coords, new[] { 1, n, 2 })));
+        inputs.Add(NamedOnnxValue.CreateFromTensor(_decoderInputs["labels"], new DenseTensor<float>(labels, new[] { 1, n })));
 
         int maskSize = Spec.MaskSize;
         if (_decoderInputs.TryGetValue("mask_input", out var maskInputName))
@@ -200,14 +228,15 @@ public sealed class OnnxSamBackend : ISamBackend
             inputs.Add(NamedOnnxValue.CreateFromTensor(hasMaskName, new DenseTensor<float>(new[] { 0f }, new[] { 1 })));
         if (_decoderInputs.TryGetValue("orig_im_size", out var origName))
         {
-            // 官方 SAM ONNX decoder 需要原圖尺寸；實際遮罩仍用 low_res 再自行還原，這裡填模型輸入邊長即可。
+            // 官方 SAM 1 ONNX decoder 需要原圖尺寸；實際遮罩仍用 low_res 再自行還原，這裡填模型輸入邊長即可。
             inputs.Add(NamedOnnxValue.CreateFromTensor(origName, new DenseTensor<float>(new[] { (float)Spec.InputSize, Spec.InputSize }, new[] { 2 })));
         }
 
         using var results = Run(_decoder, inputs, ct);
         var low = results.FirstOrDefault(r => r.Name == _lowResOutput)
                   ?? results.FirstOrDefault(r => r.Name.Contains("low_res", StringComparison.OrdinalIgnoreCase))
-                  ?? throw new SamException("SAM decoder 沒有輸出 low_res_masks。");
+                  ?? results.FirstOrDefault(r => string.Equals(r.Name, "masks", StringComparison.OrdinalIgnoreCase))
+                  ?? throw new SamException("SAM decoder 沒有輸出 low_res_masks 或 masks。");
         var scores = results.FirstOrDefault(r => r.Name == _scoreOutput)
                      ?? results.FirstOrDefault(r => r.Name.Contains("iou", StringComparison.OrdinalIgnoreCase))
                      ?? throw new SamException("SAM decoder 沒有輸出 iou_predictions。");
@@ -230,11 +259,11 @@ public sealed class OnnxSamBackend : ISamBackend
 
     private OnnxSamBackend WithStatus(string status) => new(
         _encoder, _decoder, _encoderOptions, _decoderOptions, Spec, status, UsedCuda,
-        _encoderInput, _encoderOutput, _decoderInputs, _lowResOutput, _scoreOutput);
+        _encoderInput, _encoderOutput, _encoderOutputs, _decoderInputs, _lowResOutput, _scoreOutput);
 
     private void LogReady()
     {
-        StudioLogService.Default.Info($"SAM 模型已載入：{Spec.Name}｜授權 {Spec.License}｜{DeviceStatus}");
+        StudioLogService.Default.Info($"SAM 模型已載入：{Spec.Name}（{Spec.Architecture}）｜授權 {Spec.License}｜{DeviceStatus}");
     }
 
     private static OnnxSamBackend CreateSessions(
@@ -255,15 +284,15 @@ public sealed class OnnxSamBackend : ISamBackend
             encoder = new InferenceSession(status.EncoderPath, encoderOptions);
             decoder = new InferenceSession(status.DecoderPath, decoderOptions);
             string encoderInput = PickName(encoder.InputMetadata.Keys, ["image", "input_image", "images"], encoder.InputMetadata.Keys.First());
-            string encoderOutput = PickName(encoder.OutputMetadata.Keys, ["image_embeddings", "embeddings", "embedding"], encoder.OutputMetadata.Keys.First());
-            var decoderInputs = BindDecoderInputs(decoder);
-            string lowRes = PickName(decoder.OutputMetadata.Keys, ["low_res_masks", "low_res_logits"], decoder.OutputMetadata.Keys.First());
+            var (encoderOutput, encoderOutputs) = SelectEncoderOutputs(encoder.OutputMetadata.Keys);
+            var decoderInputs = BindDecoderInputNames(decoder.InputMetadata.Keys);
+            string lowRes = PickName(decoder.OutputMetadata.Keys, ["low_res_masks", "low_res_logits", "masks"], decoder.OutputMetadata.Keys.First());
             string scores = PickName(decoder.OutputMetadata.Keys, ["iou_predictions", "iou"], decoder.OutputMetadata.Keys.Skip(1).FirstOrDefault() ?? decoder.OutputMetadata.Keys.First());
             string device = useCuda
                 ? SamDevice.CudaSelectedMessage + "實際裝置：CUDA 12.8。"
                 : SamDevice.CpuDefaultMessage + "實際裝置：CPU。";
             return new OnnxSamBackend(encoder, decoder, encoderOptions, decoderOptions, spec, device, useCuda,
-                encoderInput, encoderOutput, decoderInputs, lowRes, scores);
+                encoderInput, encoderOutput, encoderOutputs, decoderInputs, lowRes, scores);
         }
         catch
         {
@@ -273,6 +302,74 @@ public sealed class OnnxSamBackend : ISamBackend
             decoderOptions.Dispose();
             throw;
         }
+    }
+
+    /// <summary>選取 encoder 輸出名稱：相容 SAM 1 單輸出與 SAM 2.1／HQ-SAM 2 三輸出（image_embed + high_res_feats_0/1）。</summary>
+    internal static (string PrimaryOutput, IReadOnlyList<string> AllOutputs) SelectEncoderOutputs(IEnumerable<string> outputNames)
+    {
+        var names = outputNames.ToList();
+        string primary = PickName(names, ["image_embeddings", "image_embed", "embeddings", "embedding"], names[0]);
+        var ordered = new List<string> { primary };
+        foreach (var candidate in new[] { "high_res_feats_0", "high_res_feat_0", "high_res_feats_1", "high_res_feat_1" })
+        {
+            var hit = names.FirstOrDefault(n => string.Equals(n, candidate, StringComparison.OrdinalIgnoreCase));
+            if (hit is not null && !ordered.Contains(hit, StringComparer.OrdinalIgnoreCase))
+                ordered.Add(hit);
+        }
+
+        return (primary, ordered);
+    }
+
+    /// <summary>依 decoder 輸入名稱建立綁定表（供單元測試與正式工作階段共用）。</summary>
+    internal static Dictionary<string, string> BindDecoderInputNames(IEnumerable<string> inputNames)
+    {
+        var names = inputNames.ToList();
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["embedding"] = PickName(names, ["image_embeddings", "image_embed", "embeddings", "embedding"], names[0]),
+            ["coords"] = PickName(names, ["point_coords", "coords", "points"], names.ElementAtOrDefault(1) ?? names[0]),
+            ["labels"] = PickName(names, ["point_labels", "labels"], names.ElementAtOrDefault(2) ?? names[0])
+        };
+        TryBind(map, names, "high_res_feats_0", ["high_res_feats_0", "high_res_feat_0"]);
+        TryBind(map, names, "high_res_feats_1", ["high_res_feats_1", "high_res_feat_1"]);
+        TryBind(map, names, "mask_input", ["mask_input"]);
+        TryBind(map, names, "has_mask_input", ["has_mask_input"]);
+        TryBind(map, names, "orig_im_size", ["orig_im_size", "orig_img_size"]);
+        return map;
+    }
+
+    /// <summary>將 encoder 產出的 1 或 3 個特徵張量對應到 decoder 輸入名稱。</summary>
+    internal static IReadOnlyList<(string InputName, SamTensor Tensor)> ResolveDecoderFeatureTensors(
+        IReadOnlyDictionary<string, string> decoderInputs,
+        IReadOnlyList<SamTensor> features,
+        string primaryEncoderOutput)
+    {
+        var bindings = new List<(string, SamTensor)>();
+        var embedding = features.FirstOrDefault(f => string.Equals(f.Name, primaryEncoderOutput, StringComparison.OrdinalIgnoreCase))
+                        ?? features.FirstOrDefault(f => string.Equals(f.Name, "image_embed", StringComparison.OrdinalIgnoreCase)
+                                                        || string.Equals(f.Name, "image_embeddings", StringComparison.OrdinalIgnoreCase))
+                        ?? features[0];
+        bindings.Add((decoderInputs["embedding"], embedding));
+
+        if (decoderInputs.TryGetValue("high_res_feats_0", out var hr0Input))
+        {
+            var hr0 = features.FirstOrDefault(f => string.Equals(f.Name, hr0Input, StringComparison.OrdinalIgnoreCase)
+                                                   || string.Equals(f.Name, "high_res_feats_0", StringComparison.OrdinalIgnoreCase)
+                                                   || string.Equals(f.Name, "high_res_feat_0", StringComparison.OrdinalIgnoreCase))
+                      ?? throw new SamException("SAM 2 decoder 需要 high_res_feats_0，但 encoder 未輸出此特徵張量。");
+            bindings.Add((hr0Input, hr0));
+        }
+
+        if (decoderInputs.TryGetValue("high_res_feats_1", out var hr1Input))
+        {
+            var hr1 = features.FirstOrDefault(f => string.Equals(f.Name, hr1Input, StringComparison.OrdinalIgnoreCase)
+                                                   || string.Equals(f.Name, "high_res_feats_1", StringComparison.OrdinalIgnoreCase)
+                                                   || string.Equals(f.Name, "high_res_feat_1", StringComparison.OrdinalIgnoreCase))
+                      ?? throw new SamException("SAM 2 decoder 需要 high_res_feats_1，但 encoder 未輸出此特徵張量。");
+            bindings.Add((hr1Input, hr1));
+        }
+
+        return bindings;
     }
 
     private static SessionOptions CreateOptions(int threads, bool useCuda, int gpuIndex, ISamCudaProviderFactory cudaFactory)
@@ -301,21 +398,6 @@ public sealed class OnnxSamBackend : ISamBackend
             options.Dispose();
             throw;
         }
-    }
-
-    private static Dictionary<string, string> BindDecoderInputs(InferenceSession decoder)
-    {
-        var names = decoder.InputMetadata.Keys.ToList();
-        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-        {
-            ["embedding"] = PickName(names, ["image_embeddings", "embeddings", "embedding"], names[0]),
-            ["coords"] = PickName(names, ["point_coords", "coords", "points"], names.ElementAtOrDefault(1) ?? names[0]),
-            ["labels"] = PickName(names, ["point_labels", "labels"], names.ElementAtOrDefault(2) ?? names[0])
-        };
-        TryBind(map, names, "mask_input", ["mask_input"]);
-        TryBind(map, names, "has_mask_input", ["has_mask_input"]);
-        TryBind(map, names, "orig_im_size", ["orig_im_size", "orig_img_size"]);
-        return map;
     }
 
     private static void TryBind(Dictionary<string, string> map, List<string> names, string key, string[] candidates)

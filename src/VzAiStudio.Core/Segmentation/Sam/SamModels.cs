@@ -12,15 +12,43 @@ public sealed record SamTensor(string Name, float[] Data, long[] Shape);
 /// <summary>decoder 的原始輸出：Count 張 Size×Size 的 logits 與各自的預估 IoU。</summary>
 public sealed record SamDecoderOutput(float[] LowResMasks, float[] Scores);
 
-/// <summary>sam.json 描述的前處理方式。</summary>
+/// <summary>局部裁切放大設定：針對微小缺陷（例如 5px 紅鏽、細牙傷）先擴框裁切再跑 SAM，避免 256×256 低解析度遮罩吃掉細節。</summary>
+public sealed class SamCropRefinementOptions
+{
+    public static SamCropRefinementOptions Default { get; } = new();
+
+    /// <summary>是否啟用微小缺陷框的局部裁切放大。</summary>
+    public bool Enabled { get; init; } = true;
+
+    /// <summary>框四邊各自向外擴張的比例（0.5 表示左右各擴寬度的 50%、上下各擴高度的 50%）。</summary>
+    public double ExpandRatio { get; init; } = 0.5;
+
+    /// <summary>裁切 ROI 的最小邊長（像素），確保極小缺陷仍有足夠周圍背景上下文。</summary>
+    public int MinCropSide { get; init; } = 64;
+
+    /// <summary>當框面積佔原圖比例小於等於此值，或最大邊小於等於 SmallBoxMaxSidePx 時觸發局部裁切。</summary>
+    public double MaxBoxAreaRatio { get; init; } = 0.25;
+
+    /// <summary>框長邊小於等於此像素值時視為小缺陷，觸發局部裁切放大。</summary>
+    public int SmallBoxMaxSidePx { get; init; } = 256;
+}
+
+/// <summary>sam.json 描述的前處理與架構規格。</summary>
 public sealed class SamModelSpec
 {
     public string Name { get; init; } = "SAM";
     public string License { get; init; } = "";
+
+    /// <summary>架構識別：sam1（MobileSAM／EfficientSAM 單輸出 encoder）或 sam2（SAM 2.1／HQ-SAM 2 三輸出 encoder）。</summary>
+    public string Architecture { get; init; } = "sam1";
+
+    /// <summary>true 表示為 SAM 2.1／HQ-SAM 2 三特徵輸出架構。</summary>
+    public bool IsSam2 => string.Equals(Architecture, "sam2", StringComparison.OrdinalIgnoreCase);
+
     public int InputSize { get; init; } = 1024;
     public int MaskSize { get; init; } = 256;
 
-    /// <summary>true：等比例縮放後補在右下（SAM 1／MobileSAM）；false：直接拉伸成正方形（SAM 2）。</summary>
+    /// <summary>true：等比例縮放後補在右下（SAM 1／MobileSAM）；false：直接雙線性拉伸成正方形（SAM 2.1／HQ-SAM 2）。</summary>
     public bool KeepAspectRatio { get; init; } = true;
 
     /// <summary>沒有框時是否在最後補一個標籤 -1 的佔位點。</summary>
@@ -45,7 +73,7 @@ public interface ISamBackend : IDisposable
     /// <summary>目前運算裝置的繁體中文狀態。</summary>
     string DeviceStatus { get; }
 
-    /// <summary>輸入為 [1,3,S,S]、0～255 的 RGB。</summary>
+    /// <summary>輸入為 [1,3,S,S] NCHW RGB（依 Spec 決定 0～255 或 ImageNet 正規化）。</summary>
     IReadOnlyList<SamTensor> Encode(float[] image, CancellationToken ct);
 
     /// <summary>座標為模型輸入座標；標籤 -1 佔位、0 負點、1 正點、2 框左上、3 框右下。</summary>

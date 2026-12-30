@@ -183,6 +183,40 @@ public sealed class SamEngine : IDisposable
         return new SamPrediction { Geometry = embedding.Geometry, Candidates = order.Select(Make).ToList(), DecodeMilliseconds = watch.Elapsed.TotalMilliseconds };
     }
 
+    /// <summary>
+    /// 以框提示產生原圖尺寸的二值遮罩；當框屬於微小缺陷且啟用局部裁切放大時，
+    /// 先向外擴框裁切 ROI 再跑 SAM，最後將遮罩貼回原圖座標，避免 256×256 低解析度格點遺漏 5px 細小缺陷。
+    /// </summary>
+    public byte[] PredictBoxMask(
+        RgbImageBuffer image,
+        MaskRect box,
+        SamCropRefinementOptions? cropOptions = null,
+        SamEmbedding? fullImageEmbedding = null,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(image);
+        var clamped = MaskRect.ClampTo(box.X, box.Y, box.Width, box.Height, image.Width, image.Height);
+        if (clamped.Width < 1 || clamped.Height < 1)
+            return new byte[image.Width * image.Height];
+
+        if (SamLocalCropper.ShouldUseLocalCrop(image.Width, image.Height, clamped, cropOptions))
+        {
+            var cropRect = SamLocalCropper.ComputeCropRegion(image.Width, image.Height, clamped, cropOptions!);
+            var croppedImage = SamLocalCropper.CropImage(image, cropRect);
+            var localBox = SamLocalCropper.TranslateBoxToCrop(clamped, cropRect);
+            var cropEmbedding = GetEmbedding(croppedImage, ct);
+            var cropPred = Predict(cropEmbedding, new SamPromptSnapshot([], localBox), ct);
+            var cropMask = cropPred.ToMask();
+            var fullMask = new byte[image.Width * image.Height];
+            SamLocalCropper.PasteMaskToFullImage(cropMask, cropRect, fullMask, image.Width, image.Height);
+            return fullMask;
+        }
+
+        var embedding = fullImageEmbedding ?? GetEmbedding(image, ct);
+        var pred = Predict(embedding, new SamPromptSnapshot([], clamped), ct);
+        return pred.ToMask();
+    }
+
     public static (float[] Coords, float[] Labels) BuildPrompts(SamModelSpec spec, SamGeometry g, SamPromptSnapshot prompts)
     {
         var coords = new List<float>();

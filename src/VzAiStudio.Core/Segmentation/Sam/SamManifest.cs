@@ -7,6 +7,10 @@ public sealed class SamManifest
 {
     public string Name { get; set; } = "SAM";
     public string License { get; set; } = "";
+
+    /// <summary>模型架構：sam1（預設，單輸出 encoder）或 sam2（SAM 2.1／HQ-SAM 2，三輸出 encoder）。</summary>
+    public string Architecture { get; set; } = "sam1";
+
     public string SourceUrl { get; set; } = "";
     public string OriginalSourceUrl { get; set; } = "";
     public string EncoderFile { get; set; } = "encoder.onnx";
@@ -28,6 +32,7 @@ public sealed class SamManifest
     {
         Name = string.IsNullOrWhiteSpace(Name) ? "SAM" : Name.Trim(),
         License = License?.Trim() ?? "",
+        Architecture = string.IsNullOrWhiteSpace(Architecture) ? "sam1" : Architecture.Trim().ToLowerInvariant(),
         InputSize = InputSize > 0 ? InputSize : 1024,
         MaskSize = MaskSize > 0 ? MaskSize : 256,
         KeepAspectRatio = KeepAspectRatio,
@@ -49,16 +54,18 @@ public sealed class SamWeightStatus
     public string ManifestPath { get; init; } = "";
     public string EncoderPath { get; init; } = "";
     public string DecoderPath { get; init; } = "";
+    public bool IsCommercialLicense { get; init; }
     public SamManifest? Manifest { get; init; }
 }
 
-/// <summary>尋找、驗證 SAM 權重。只接受允許商用的授權，並核對 SHA256。</summary>
+/// <summary>尋找、驗證 SAM 權重。預設僅接受允許商用的授權，另提供廠內自用探索模式（須標註授權）並核對 SHA256。</summary>
 public static class SamWeightLocator
 {
     public const string ManifestFileName = "sam.json";
     public const string EnvVarName = "VZ_SAM_MODELS_DIR";
+    public const string DefaultExternalAutoLabelRoot = @"D:\Models\AutoLabel";
 
-    /// <summary>預設資料夾：%LOCALAPPDATA%\VzAiStudio\models\sam\。可用環境變數覆寫，方便測試。</summary>
+    /// <summary>預設資料夾：%LOCALAPPDATA%VzAiStudiomodelssam。可用環境變數覆寫，方便測試。</summary>
     public static string DefaultDirectory()
     {
         var env = Environment.GetEnvironmentVariable(EnvVarName);
@@ -67,7 +74,15 @@ public static class SamWeightLocator
         return Path.Combine(VzAiStudio.Runtime.StudioAppPaths.ModelsRoot(), "sam");
     }
 
-    public static SamWeightStatus Probe(string? directory = null)
+    /// <summary>探測單一資料夾的 SAM 權重（預設嚴格檢查商業友善授權，維持既有相容性）。</summary>
+    public static SamWeightStatus Probe(string? directory = null) =>
+        Probe(directory, allowNonCommercialInHouse: false);
+
+    /// <summary>
+    /// 探測單一資料夾的 SAM 權重。
+    /// allowNonCommercialInHouse 為 true 時（廠內自用模式），只要 sam.json 有明確記錄授權即可載入（含 AGPL、研究用途等）。
+    /// </summary>
+    public static SamWeightStatus Probe(string? directory, bool allowNonCommercialInHouse)
     {
         string dir = string.IsNullOrWhiteSpace(directory) ? DefaultDirectory() : Path.GetFullPath(directory);
         string manifestPath = Path.Combine(dir, ManifestFileName);
@@ -91,7 +106,16 @@ public static class SamWeightLocator
             return Fail(dir, manifestPath, "無法讀取 sam.json：" + ex.Message);
         }
 
-        if (!IsCommerciallyAllowed(manifest.License))
+        bool commercial = IsCommerciallyAllowed(manifest.License);
+        if (allowNonCommercialInHouse)
+        {
+            if (!IsLicenseRecorded(manifest.License))
+            {
+                return Fail(dir, manifestPath,
+                    "sam.json 缺少授權欄位（license）。廠內自用模式仍須明確記錄每個模型的授權名稱。");
+            }
+        }
+        else if (!commercial)
         {
             return Fail(dir, manifestPath,
                 $"sam.json 的授權「{manifest.License}」不在允許清單內。只接受 Apache-2.0、MIT、BSD-2-Clause、BSD-3-Clause 等允許商用的權重。");
@@ -121,8 +145,71 @@ public static class SamWeightLocator
             ManifestPath = manifestPath,
             EncoderPath = encoder,
             DecoderPath = decoder,
+            IsCommercialLicense = commercial,
             Manifest = manifest
         };
+    }
+
+    /// <summary>
+    /// 掃描預設目錄（%LOCALAPPDATA%VzAiStudiomodelssam 或 VZ_SAM_MODELS_DIR）與選用外部根目錄（如 D:ModelsAutoLabel）下所有含 sam.json 的模型。
+    /// </summary>
+    public static IReadOnlyList<SamWeightStatus> DiscoverModels(
+        bool allowNonCommercialInHouse = true,
+        IEnumerable<string>? extraRoots = null)
+    {
+        var candidateDirs = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void TryAddDir(string? path)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+                return;
+            try
+            {
+                string full = Path.GetFullPath(path.Trim());
+                if (Directory.Exists(full) && File.Exists(Path.Combine(full, ManifestFileName)) && seen.Add(full))
+                    candidateDirs.Add(full);
+            }
+            catch
+            {
+                // 略過無效路徑
+            }
+        }
+
+        void ScanRoot(string root)
+        {
+            if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root))
+                return;
+            TryAddDir(root);
+            // 掃描已知的 SAM 2.1 / HQ-SAM 2 ONNX 子目錄結構
+            TryAddDir(Path.Combine(root, "SAM2.1", "onnx", "large"));
+            TryAddDir(Path.Combine(root, "SAM2.1", "onnx", "base_plus"));
+            TryAddDir(Path.Combine(root, "HQ-SAM2", "onnx", "large"));
+            try
+            {
+                foreach (var sub in Directory.EnumerateDirectories(root))
+                {
+                    TryAddDir(sub);
+                }
+            }
+            catch
+            {
+                // 權限不足或磁碟離線時略過
+            }
+        }
+
+        ScanRoot(DefaultDirectory());
+        if (extraRoots is not null)
+        {
+            foreach (var r in extraRoots)
+                ScanRoot(r);
+        }
+        else if (OperatingSystem.IsWindows() && Directory.Exists(DefaultExternalAutoLabelRoot))
+        {
+            ScanRoot(DefaultExternalAutoLabelRoot);
+        }
+
+        return candidateDirs.Select(d => Probe(d, allowNonCommercialInHouse)).ToList();
     }
 
     /// <summary>允許商用、可與本專案一併使用的授權。含 NC／非商業字樣一律拒絕。</summary>
@@ -137,6 +224,9 @@ public static class SamWeightLocator
             return false;
         return n is "apache-2.0" or "apache2.0" or "apachelicense2.0" or "mit" or "bsd-2-clause" or "bsd-3-clause" or "bsd2clause" or "bsd3clause";
     }
+
+    /// <summary>確認授權欄位已有明確填寫（供廠內自用模式與文件記錄使用）。</summary>
+    public static bool IsLicenseRecorded(string? license) => !string.IsNullOrWhiteSpace(license);
 
     public static string ComputeSha256(string path)
     {

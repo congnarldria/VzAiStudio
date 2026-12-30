@@ -5,7 +5,7 @@ namespace VzAiStudio.Core.Segmentation.Sam;
 /// <summary>
 /// 讀取 sam.json 的兩種格式，輸出同一份 <see cref="SamManifest"/>。
 /// 舊格式：sourceUrl、encoderFile、encoderSha256、decoderFile、decoderSha256。
-/// 實際格式：format=vzsam、source、encoder.{file,sha256}、decoder.{file,sha256}、resizeMode。
+/// 實際格式：format=vzsam、architecture（sam1／sam2）、source、encoder.{file,sha256}、decoder.{file,sha256}、resizeMode。
 /// 巢狀欄位優先；缺少巢狀欄位時仍接受扁平欄位。這是 sam.json 的單一讀取實作。
 /// </summary>
 public static class SamManifestReader
@@ -31,6 +31,20 @@ public static class SamManifestReader
         manifest.Name = ReadString(root, "name") ?? "SAM";
         manifest.License = ReadString(root, "license") ?? "";
         manifest.OriginalSourceUrl = ReadString(root, "originalSourceUrl") ?? "";
+
+        // 架構識別（sam1／sam2）：支援 architecture、arch、modelFamily。
+        var rawArch = FirstNonEmpty(
+            ReadString(root, "architecture"),
+            ReadString(root, "arch"),
+            ReadString(root, "modelFamily"));
+        manifest.Architecture = NormalizeArchitecture(rawArch);
+
+        // SAM 2.1 / HQ-SAM 2 預設直接拉伸 1024×1024、三候選取 argmax（無獨立單遮罩通道）。
+        if (string.Equals(manifest.Architecture, "sam2", StringComparison.OrdinalIgnoreCase))
+        {
+            manifest.KeepAspectRatio = false;
+            manifest.HasSingleMaskOutput = false;
+        }
 
         // 來源：巢狀／實際格式的 source 優先，缺少時才用舊格式 sourceUrl。
         manifest.SourceUrl = FirstNonEmpty(
@@ -95,6 +109,20 @@ public static class SamManifestReader
         return manifest;
     }
 
+    /// <summary>正規化架構字串：sam2／sam2.1／hq-sam2 統一對應 sam2，其餘為 sam1。</summary>
+    public static string NormalizeArchitecture(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return "sam1";
+        string n = raw.Trim().Replace("_", "", StringComparison.Ordinal)
+            .Replace("-", "", StringComparison.Ordinal)
+            .Replace(".", "", StringComparison.Ordinal)
+            .ToLowerInvariant();
+        if (n.Contains("sam2", StringComparison.Ordinal))
+            return "sam2";
+        return "sam1";
+    }
+
     /// <summary>實際格式 resizeMode：letterbox／keepAspectRatio 維持比例；stretch 則拉成正方形。</summary>
     public static bool IsKeepAspectResizeMode(string? resizeMode)
     {
@@ -110,7 +138,6 @@ public static class SamManifestReader
     {
         if (root.TryGetProperty(name, out value) && value.ValueKind == JsonValueKind.Object)
             return true;
-        // 屬性名稱大小寫不敏感。
         foreach (var prop in root.EnumerateObject())
         {
             if (string.Equals(prop.Name, name, StringComparison.OrdinalIgnoreCase) &&

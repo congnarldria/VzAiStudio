@@ -5,10 +5,16 @@ using VzAiStudio.Sam;
 
 namespace VzAiStudio.App.Services;
 
-/// <summary>雲端缺陷框轉遮罩：SAM 權重就緒時，對每個框做一次框提示。</summary>
+/// <summary>缺陷框轉遮罩：SAM 權重就緒時，對每個框做框提示（小缺陷框自動走局部裁切放大以保留微小細節）。</summary>
 public sealed class SamCloudBoxMaskRefiner : ICloudBoxMaskRefiner
 {
+    private readonly SamCropRefinementOptions _cropOptions;
     private SamEngine? _engine;
+
+    public SamCloudBoxMaskRefiner(SamCropRefinementOptions? cropOptions = null)
+    {
+        _cropOptions = cropOptions ?? SamCropRefinementOptions.Default;
+    }
 
     public bool TryBuildMask(
         RgbImageBuffer image,
@@ -26,8 +32,10 @@ public sealed class SamCloudBoxMaskRefiner : ICloudBoxMaskRefiner
         try
         {
             _engine ??= SamRuntime.CreateEngine();
-            var embedding = _engine.GetEmbedding(image, ct);
+            SamEmbedding? fullEmbedding = null;
             mask = new byte[image.Width * image.Height];
+            int localCropCount = 0;
+
             foreach (var box in boxes)
             {
                 ct.ThrowIfCancellationRequested();
@@ -36,8 +44,14 @@ public sealed class SamCloudBoxMaskRefiner : ICloudBoxMaskRefiner
                 var rect = MaskRect.ClampTo(box.X, box.Y, box.Width, box.Height, image.Width, image.Height);
                 if (rect.Width < 2 || rect.Height < 2)
                     continue;
-                var prediction = _engine.Predict(embedding, new SamPromptSnapshot([], rect), ct);
-                var part = prediction.ToMask();
+
+                bool useCrop = SamLocalCropper.ShouldUseLocalCrop(image.Width, image.Height, rect, _cropOptions);
+                if (useCrop)
+                    localCropCount++;
+                else
+                    fullEmbedding ??= _engine.GetEmbedding(image, ct);
+
+                var part = _engine.PredictBoxMask(image, rect, _cropOptions, fullEmbedding, ct);
                 int n = Math.Min(mask.Length, part.Length);
                 for (int i = 0; i < n; i++)
                 {
@@ -46,7 +60,9 @@ public sealed class SamCloudBoxMaskRefiner : ICloudBoxMaskRefiner
                 }
             }
 
-            note = "遮罩來自 SAM 框提示";
+            note = localCropCount > 0
+                ? $"遮罩來自 SAM 框提示（{_engine.Spec.Name}，其中 {localCropCount} 個小缺陷框已啟用局部裁切放大）"
+                : $"遮罩來自 SAM 框提示（{_engine.Spec.Name}）";
             return true;
         }
         catch (OperationCanceledException)
