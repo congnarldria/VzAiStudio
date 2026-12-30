@@ -29,7 +29,10 @@ public enum ViewSourceKind
     Merged = 4,
 
     /// <summary>由上游定位／幾何匹配自動轉正對齊產生。</summary>
-    LocationAligned = 5
+    LocationAligned = 5,
+
+    /// <summary>依上游分割結果動態裁切產生。</summary>
+    DynamicCrop = 6
 }
 
 /// <summary>遮罩形狀。</summary>

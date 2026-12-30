@@ -7,7 +7,7 @@ using VzAiStudio.Core.Services;
 namespace VzAiStudio.App.Views;
 
 /// <summary>第 9 階段定位／裝配檢查標注工作視窗。</summary>
-public partial class LocationWindow : Window
+public partial class LocationWindow : UserControl
 {
     private readonly LocationViewModel _vm;
 
@@ -18,12 +18,12 @@ public partial class LocationWindow : Window
         DataContext = _vm;
         _vm.RequestRefresh += RefreshCanvas;
         _vm.RequestFit += () => Canvas.FitToWindow();
-        _vm.RequestClose += Close;
-        _vm.RequestNotice += (title, message) => new NoticeDialog(title, message, isError: false) { Owner = this }.ShowDialog();
-        _vm.RequestOpenTraining += () => new LocationTrainingWindow(session, nodeId, assembly) { Owner = this }.ShowDialog();
+        _vm.RequestClose += () => RequestCloseView?.Invoke();
+        _vm.RequestNotice += (title, message) => new NoticeDialog(title, message, isError: false) { Owner = OwnerWindow() }.ShowDialog();
+        _vm.RequestOpenTraining += () => RequestOpenTrainingView?.Invoke();
         _vm.RequestText += title =>
         {
-            var dlg = new TextInputDialog(title, "請輸入名稱", "節點模板") { Owner = this };
+            var dlg = new TextInputDialog(title, "請輸入名稱", "節點模板") { Owner = OwnerWindow() };
             return dlg.ShowDialog() == true ? dlg.Value : null;
         };
         Canvas.DocumentEdited += () => _vm.NotifyCanvasEdited();

@@ -1,3 +1,4 @@
+using VzAiStudio.Core.IO;
 using System.IO.Compression;
 using System.Net;
 using System.Net.NetworkInformation;
@@ -61,11 +62,11 @@ public sealed class AiGatewayPreLabelResponse
 /// </summary>
 public sealed class AiLabelGatewayServer : IDisposable
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
+    private static readonly JsonSerializerOptions JsonOptions = new JsonSerializerOptions
     {
         PropertyNameCaseInsensitive = true,
         WriteIndented = false
-    };
+    }.WithFiniteNumbers();
 
     private readonly AiGatewayHardwareGuard _hardwareGuard;
     private readonly SemaphoreSlim _inferenceQueueLock = new(1, 1);

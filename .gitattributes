@@ -19,5 +19,7 @@
 *.lib binary
 *.pdb binary
 *.zip binary
+*.vzbb binary
+*.vzead binary
 *.vzrle binary
 *.vzmsk binary

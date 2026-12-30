@@ -148,6 +148,27 @@ public sealed partial class SegmentationViewModel
         _ = LoadFullImageAsync(item, path, generation, token, System.Windows.Threading.Dispatcher.CurrentDispatcher);
     }
 
+    private BitmapSource AcquireDisplayBitmap(string path)
+    {
+        if (_fullImageCache.TryAcquire(path, out var cached))
+        {
+            var previous = _displayLease;
+            _displayLease = cached;
+            previous?.Dispose();
+            return cached.Bitmap;
+        }
+
+        var loaded = _loader.LoadForCache(path);
+        _fullImageCache.Adopt(path, loaded);
+        if (!_fullImageCache.TryAcquire(path, out var lease))
+            return loaded.Bitmap;
+
+        var old = _displayLease;
+        _displayLease = lease;
+        old?.Dispose();
+        return lease.Bitmap;
+    }
+
     private async Task LoadFullImageAsync(
         SegmentationImageItem item,
         string path,

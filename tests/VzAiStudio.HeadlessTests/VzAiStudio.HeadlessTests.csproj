@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <RootNamespace>VzAiStudio.HeadlessTests</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\VzAiStudio.Core\VzAiStudio.Core.csproj" />
+    <ProjectReference Include="..\..\src\VzAiStudio.Runtime\VzAiStudio.Runtime.csproj" />
+    <ProjectReference Include="..\..\samples\VzAiStudio.FlowCli\VzAiStudio.FlowCli.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\Shared\StudioTestIsolation.cs" Link="StudioTestIsolation.cs" />
+    <Compile Include="..\Shared\NativeRuntimeDiag.cs" Link="NativeRuntimeDiag.cs" />
+  </ItemGroup>
+  <Import Project="..\Shared\CopyNewestNativeDll.targets" />
+</Project>

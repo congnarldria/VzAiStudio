@@ -1,3 +1,4 @@
+using VzAiStudio.Core.IO;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -128,6 +129,16 @@ public sealed class InferenceSpeedEstimatorService
         int channels = channelMode == "Grayscale" ? 1 : 3;
         if (config.Architecture == SegmentationArchitecture.Contrast)
             channels *= 2;
+        if (YoloArchitectureHelper.IsYoloSeg(config.Architecture))
+            inputSize = (640, 640);
+        string yoloWeights = "";
+        if (YoloArchitectureHelper.IsYoloSeg(config.Architecture))
+        {
+            var yolo = YoloWeightCatalog.Probe(config.Architecture);
+            if (!yolo.Ready)
+                return Fail(yolo.Message);
+            yoloWeights = yolo.InferTorchScriptPath ?? "";
+        }
 
         string deviceWire = ToDeviceWire(config.DeviceMode, config.PreferCuda);
         int cpuThreads = config.CpuThreads <= 0 ? 0 : Math.Clamp(config.CpuThreads, 1, 256);
@@ -136,6 +147,7 @@ public sealed class InferenceSpeedEstimatorService
         {
             ["module"] = "segment",
             ["architecture"] = arch,
+            ["weights"] = yoloWeights,
             ["backbone"] = SegmentationBackboneHelper.ToWireName(config.Backbone),
             ["channelMode"] = channelMode,
             ["channels"] = channels,
@@ -194,8 +206,18 @@ public sealed class InferenceSpeedEstimatorService
         if (numClasses < 1 || numClasses > 1024)
             return Fail("類別數無效（須介於 1～1024）。");
 
-        var (inputW, inputH) = ResolveDetectionInputSize(config, sampleImageWidth, sampleImageHeight);
+        var (inputW, inputH) = YoloArchitectureHelper.IsYoloDetect(config.Architecture) || DetectionArchitectureHelper.IsDetrFamily(config.Architecture)
+            ? (640, 640)
+            : ResolveDetectionInputSize(config, sampleImageWidth, sampleImageHeight);
         string arch = config.Architecture.ToString();
+        string yoloWeights = "";
+        if (YoloArchitectureHelper.IsYoloDetect(config.Architecture))
+        {
+            var yolo = YoloWeightCatalog.Probe(config.Architecture);
+            if (!yolo.Ready)
+                return Fail(yolo.Message);
+            yoloWeights = yolo.InferTorchScriptPath ?? "";
+        }
         string presetWire = DetectionSpeedPresetHelper.ToWireName(config.SpeedPreset);
         string presetDisplay = DetectionSpeedPresetHelper.DisplayName(config.SpeedPreset);
         string channelMode = config.ChannelMode == ChannelMode.Grayscale ? "Grayscale" : "Color";
@@ -203,10 +225,20 @@ public sealed class InferenceSpeedEstimatorService
         string deviceWire = ToDeviceWire(config.DeviceMode, preferCuda: true);
         int cpuThreads = config.CpuThreads <= 0 ? 0 : Math.Clamp(config.CpuThreads, 1, 256);
 
+        string detrWeights = "";
+        if (DetectionArchitectureHelper.IsDetrFamily(config.Architecture))
+        {
+            var probe = DetrWeightCatalog.Probe(config.Architecture, numClasses, channels);
+            if (!probe.Ready)
+                return Fail(probe.Message);
+            detrWeights = probe.InferTorchScriptPath ?? probe.TorchScriptPath ?? "";
+        }
+
         var json = BuildJson(new Dictionary<string, object>
         {
             ["module"] = "detection",
             ["architecture"] = arch,
+            ["weights"] = !string.IsNullOrWhiteSpace(detrWeights) ? detrWeights : yoloWeights,
             ["speedPreset"] = presetWire,
             ["highPrecision"] = config.HighPrecision,
             ["channelMode"] = channelMode,
@@ -277,7 +309,7 @@ public sealed class InferenceSpeedEstimatorService
     }
 
     private static string BuildJson(Dictionary<string, object> fields) =>
-        JsonSerializer.Serialize(fields);
+        JsonSerializer.Serialize(fields, JsonFinite.Compact);
 
     private static InferenceSpeedEstimateResult Fail(string message) =>
         new()

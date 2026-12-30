@@ -6,6 +6,7 @@ using System.Windows.Media;
 using System.Windows.Shapes;
 using Microsoft.Win32;
 using VzAiStudio.Core.Flow;
+using VzAiStudio.Core.Format;
 using VzAiStudio.Core.Models;
 using VzAiStudio.Core.Services;
 using VzAiStudio.Core.Training;
@@ -351,66 +352,41 @@ public sealed class ModelExportDialog : Window
     {
         Title = "模型匯出";
         Width = 560;
-        Height = 340;
+        Height = 460;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = Phase14Ui.Bg;
         var panel = new StackPanel { Margin = new Thickness(16) };
-        panel.Children.Add(Phase14Ui.Label("匯出為 VzAiStudio 自訂模型封裝（manifest.json + 權重／參數／類別設定）。"));
-        panel.Children.Add(Phase14Ui.Label(ModelExportService.HonestyNote + "。"));
-        var moduleBox = new ComboBox { Margin = new Thickness(0, 0, 0, 8) };
-        panel.Children.Add(Phase14Ui.Label("選擇要匯出的模組"));
-        panel.Children.Add(moduleBox);
-        panel.Children.Add(Phase14Ui.Btn("選擇資料夾並匯出模組檔", (_, _) =>
-        {
-            try
-            {
-                var project = session.ActiveProject ?? throw new InvalidOperationException("請先開啟專案。");
-                if (moduleBox.SelectedItem is not ComboBoxItem item || item.Tag is not string id)
-                    throw new InvalidOperationException("請選擇模組。");
-                var node = FlowGraph.FindNode(project.Flow, id) ?? throw new InvalidOperationException("找不到模組。");
-                var folder = new OpenFolderDialog { Title = "選擇模型匯出資料夾" };
-                if (folder.ShowDialog(this) != true) return;
-                var dest = System.IO.Path.Combine(folder.FolderName, node.DisplayName + "-vzmodel");
-                session.ModelExport.Export(project, node.Id, node.TypeId, node.DisplayName, dest);
-                Phase14Ui.Info(this, "模型匯出", $"已匯出到：\n{dest}\n\n{ModelExportService.HonestyNote}");
-            }
-            catch (Exception ex)
-            {
-                Phase14Ui.Info(this, "模型匯出", ex.Message, true);
-            }
-        }));
-        panel.Children.Add(Phase14Ui.Btn("匯出產線 .vzmodel", (_, _) =>
-        {
-            try
-            {
-                var project = session.ActiveProject ?? throw new InvalidOperationException("請先開啟專案。");
-                if (moduleBox.SelectedItem is not ComboBoxItem item || item.Tag is not string id)
-                    throw new InvalidOperationException("請選擇模組。");
-                var node = FlowGraph.FindNode(project.Flow, id) ?? throw new InvalidOperationException("找不到模組。");
-                var dlg = new SaveFileDialog
-                {
-                    Title = "匯出產線 .vzmodel",
-                    Filter = "VzAiStudio 產線模型 (*.vzmodel)|*.vzmodel",
-                    FileName = node.DisplayName + ".vzmodel"
-                };
-                if (dlg.ShowDialog(this) != true) return;
-                VzAiStudio.Core.Deployment.VzModuleModelExporter.ExportNode(project, node.Id, dlg.FileName);
-                Phase14Ui.Info(this, "模型匯出", $"已匯出產線模型：\n{dlg.FileName}\n\n無權重時會誠實失敗，不會產生假模型。");
-            }
-            catch (Exception ex)
-            {
-                Phase14Ui.Info(this, "模型匯出", ex.Message, true);
-            }
-        }));
-        Loaded += (_, _) =>
+        panel.Children.Add(Phase14Ui.Label("把整條流程打包成一個 .vzmodel。產線程式呼叫一次 Run 就會跑完整條流程。"));
+        var summary = Phase14Ui.Label("正在檢查流程…");
+        panel.Children.Add(summary);
+        var warn = Phase14Ui.Label("");
+        warn.Foreground = Brushes.Orange;
+        warn.Visibility = Visibility.Collapsed;
+        panel.Children.Add(warn);
+        var export = Phase14Ui.Btn("匯出整條流程 .vzmodel", async (_, _) => await FlowExportRunner.RunAsync(session, this, Close));
+        export.IsEnabled = false;
+        export.HorizontalAlignment = HorizontalAlignment.Left;
+        panel.Children.Add(export);
+        var note = Phase14Ui.Label(ModelExportService.HonestyNote + "。");
+        note.Foreground = Phase14Ui.Muted;
+        panel.Children.Add(note);
+        Loaded += async (_, _) =>
         {
             var project = session.ActiveProject;
-            if (project is null) return;
-            foreach (var node in project.Flow.Nodes.Where(n => n.TypeId is not ToolRegistry.InputTypeId and not ToolRegistry.ViewConverterTypeId))
-                moduleBox.Items.Add(new ComboBoxItem { Content = $"{node.DisplayName}（{node.TypeId}）", Tag = node.Id });
-            if (moduleBox.Items.Count > 0) moduleBox.SelectedIndex = 0;
+            if (project is null) { summary.Text = "請先開啟專案。"; return; }
+            var plan = await Task.Run(() => VzAiStudio.Core.Deployment.VzFlowModelExporter.Inspect(project));
+            summary.Text = plan.Describe();
+            warn.Text = plan.CanExport ? plan.ConfirmationText : "";
+            if (plan.CanExport && plan.BlocksReleaseExport)
+            {
+                warn.Text = VzAiStudio.Core.ExternalData.TrainingProvenanceStore.BlockMessage(plan.TrainingData!) + (warn.Text.Length > 0 ? "\n" + warn.Text : "");
+                warn.Foreground = Brushes.Tomato;
+                export.Content = "評估用匯出（僅評估）…";
+            }
+            warn.Visibility = warn.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            export.IsEnabled = plan.CanExport;
         };
-        Content = panel;
+        Content = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     }
 }
 
@@ -455,6 +431,12 @@ public sealed class ModelInsightDialog : Window
                 ? $"耗時：總計 {snap.TotalMs:0.##} ms，平均 {snap.MeanMs:0.##} ms，最大 {snap.MaxMs:0.##} ms{Environment.NewLine}"
                 : "尚無模型耗時資料。" + Environment.NewLine;
             text.Text += snap.HasInfo ? snap.InfoText : "尚無模型資訊。";
+            try
+            {
+                if (VzAiStudio.Core.ExternalData.TrainingProvenanceStore.TryLoad(System.IO.Path.Combine(project.RootPath, StudioFormat.ModelsFolderName, node.Id)) is { } prov)
+                    text.Text += Environment.NewLine + Environment.NewLine + VzAiStudio.Core.ExternalData.TrainingProvenanceStore.Describe(prov);
+            }
+            catch (VzAiStudio.Core.Exceptions.StudioException ex) { text.Text += Environment.NewLine + ex.Message; }
         };
     }
 
@@ -603,7 +585,7 @@ public sealed class HardwareSettingsDialog : Window
         panel.Children.Add(inferGpu);
         panel.Children.Add(Phase14Ui.Label("推理多卡優先權"));
         panel.Children.Add(inferPriority);
-        panel.Children.Add(Phase14Ui.Label("推理 CPU 執行緒數（0＝自動偵測）"));
+        panel.Children.Add(Phase14Ui.Label("推理 CPU 執行緒數（0＝自動：實體核心÷CPU 模型數）"));
         panel.Children.Add(inferThreads);
         panel.Children.Add(Phase14Ui.Btn("儲存並套用", (_, _) =>
         {
@@ -642,7 +624,7 @@ public sealed class PreferencesDialog : Window
     {
         Title = "偏好設定";
         Width = 560;
-        Height = 620;
+        Height = 760;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = Phase14Ui.Bg;
         var pref = session.Preferences.LoadPreferences();
@@ -658,18 +640,41 @@ public sealed class PreferencesDialog : Window
         var log = new ComboBox { Margin = new Thickness(0, 0, 0, 6) };
         foreach (var level in new[] { "除錯", "資訊", "警告", "錯誤" }) log.Items.Add(level);
         log.SelectedItem = pref.LogLevel;
-        var memoryEnabled = new CheckBox
+        var allowUnrecorded = new CheckBox
+        {
+            Content = "允許未記錄授權的外部權重用於正式匯出（預設關閉）",
+            IsChecked = pref.AllowUnrecordedWeightsForReleaseExport,
+            Foreground = Phase14Ui.Text,
+            Margin = new Thickness(0, 8, 0, 6)
+        };
+        var unrecordedHint = Phase14Ui.Label("沒有授權紀錄的外部權重預設不可正式匯出。開啟後會記錄時間，出貨前仍須自行確認授權。受限（NC／僅研究）資料訓練出的模型仍一律只能評估用匯出。");
+        unrecordedHint.TextWrapping = TextWrapping.Wrap;
+        unrecordedHint.Foreground = Phase14Ui.Muted;
+        var batchLog = new CheckBox
+        {
+            Content = "詳細 batch 進度記錄",
+            IsChecked = pref.LogDetailedBatchProgress,
+            Foreground = Phase14Ui.Text,
+            Margin = new Thickness(0, 0, 0, 6),
+            ToolTip = "開啟後，訓練與批次推論會把節流後的 batch 進度寫入 studio.log。關閉後仍記錄每輪結束、停止、失敗與 CPU 回退。"
+        };
+        var xanyPath = new TextBox { Text = pref.XAnyLabelingExecutablePath, Margin = new Thickness(0, 0, 0, 6) };
+        var isatPath = new TextBox { Text = pref.IsatExecutablePath, Margin = new Thickness(0, 0, 0, 6) };
+        var memoryCache = new CheckBox
         {
             Content = "開專案與匯入後，把影像預先載入記憶體",
             IsChecked = pref.ImageMemoryCacheEnabled,
             Foreground = Phase14Ui.Text,
-            Margin = new Thickness(0, 0, 0, 6)
+            Margin = new Thickness(0, 8, 0, 6)
         };
         var memoryLimit = new TextBox
         {
-            Text = pref.ImageMemoryCacheLimitMb <= 0 ? "0" : pref.ImageMemoryCacheLimitMb.ToString(),
+            Text = pref.ImageMemoryCacheLimitMb.ToString(),
             Margin = new Thickness(0, 0, 0, 6)
         };
+        var externalHint = Phase14Ui.Label("X-AnyLabeling 與 ISAT 為 GPL 外部程式，本軟體只以檔案交換，不會內嵌或散布它們。路徑空白時，匯出後只開啟交換資料夾。");
+        externalHint.TextWrapping = TextWrapping.Wrap;
+        externalHint.Foreground = Phase14Ui.Muted;
         var panel = new StackPanel { Margin = new Thickness(16) };
         panel.Children.Add(Phase14Ui.Label("主題資訊"));
         panel.Children.Add(theme);
@@ -682,7 +687,24 @@ public sealed class PreferencesDialog : Window
         panel.Children.Add(project);
         panel.Children.Add(Phase14Ui.Label("日誌層級"));
         panel.Children.Add(log);
-        panel.Children.Add(memoryEnabled);
+        var cpuMode = new ComboBox { Margin = new Thickness(0, 0, 0, 6) };
+        cpuMode.Items.Add("自動（核心÷模型數）");
+        cpuMode.Items.Add("固定 N");
+        cpuMode.SelectedIndex = string.Equals(pref.CpuThreadMode, "fixed", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+        var cpuThreads = new TextBox { Text = pref.CpuThreads > 0 ? pref.CpuThreads.ToString() : "1", Margin = new Thickness(0, 0, 0, 6) };
+        panel.Children.Add(Phase14Ui.Label("CPU 執行緒"));
+        panel.Children.Add(cpuMode);
+        panel.Children.Add(Phase14Ui.Label("固定執行緒數 N（僅「固定 N」時生效）"));
+        panel.Children.Add(cpuThreads);
+        panel.Children.Add(allowUnrecorded);
+        panel.Children.Add(unrecordedHint);
+        panel.Children.Add(batchLog);
+        panel.Children.Add(Phase14Ui.Label("X-AnyLabeling 執行檔路徑"));
+        panel.Children.Add(xanyPath);
+        panel.Children.Add(Phase14Ui.Label("ISAT 執行檔路徑"));
+        panel.Children.Add(isatPath);
+        panel.Children.Add(externalHint);
+        panel.Children.Add(memoryCache);
         panel.Children.Add(Phase14Ui.Label("影像記憶體上限（MB，0＝自動，使用可用 RAM 的 50%）"));
         panel.Children.Add(memoryLimit);
         panel.Children.Add(Phase14Ui.Btn("儲存", (_, _) =>
@@ -693,9 +715,28 @@ public sealed class PreferencesDialog : Window
             pref.DefaultWorkspaceFolder = workspace.Text;
             pref.DefaultProjectFolder = project.Text;
             pref.LogLevel = log.SelectedItem as string ?? "資訊";
-            pref.ImageMemoryCacheEnabled = memoryEnabled.IsChecked == true;
-            pref.ImageMemoryCacheLimitMb = int.TryParse(memoryLimit.Text, out int limitMb) ? Math.Max(0, limitMb) : 0;
+            pref.CpuThreadMode = cpuMode.SelectedIndex == 1 ? "fixed" : "auto";
+            pref.CpuThreads = int.TryParse(cpuThreads.Text, out var cn) ? cn : 0;
+            if (pref.CpuThreadMode == "fixed" && pref.CpuThreads > 0)
+                VzAiStudio.Runtime.VzCpuShare.SetFixedThreads(pref.CpuThreads);
+            else
+                VzAiStudio.Runtime.VzCpuShare.SetFixedThreads(0);
+            bool allow = allowUnrecorded.IsChecked == true;
+            if (allow && !pref.AllowUnrecordedWeightsForReleaseExport)
+            {
+                pref.AllowUnrecordedWeightsEnabledUtc = DateTimeOffset.UtcNow;
+                pref.AllowUnrecordedWeightsNote = "使用者在偏好設定明確允許未記錄授權的外部權重用於正式匯出。";
+                session.Logs.Warn("授權：" + pref.AllowUnrecordedWeightsNote + " 時間：" + pref.AllowUnrecordedWeightsEnabledUtc.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"));
+            }
+            pref.AllowUnrecordedWeightsForReleaseExport = allow;
+            pref.LogDetailedBatchProgress = batchLog.IsChecked == true;
+            pref.XAnyLabelingExecutablePath = xanyPath.Text.Trim();
+            pref.IsatExecutablePath = isatPath.Text.Trim();
+            pref.ImageMemoryCacheEnabled = memoryCache.IsChecked == true;
+            pref.ImageMemoryCacheLimitMb = int.TryParse(memoryLimit.Text, out var memoryMb) ? memoryMb : 0;
+            pref.Clamp();
             session.Preferences.SavePreferences(pref);
+            VzAiStudio.Core.Training.NativeProgressLog.DetailedBatchProgressOverride = pref.LogDetailedBatchProgress;
             var hw = session.Hardware.Load(session.WorkspaceRoot);
             hw.Train.DeviceMode = pref.DefaultDeviceMode;
             hw.Infer.DeviceMode = pref.DefaultDeviceMode;

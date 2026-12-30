@@ -348,6 +348,8 @@ public sealed class Phase14ToolsTests
         Assert.Contains(ShortcutCatalog.All, s => s.Gesture == "Space");
         Assert.Contains(ShortcutCatalog.All, s => s.Gesture == "Delete");
         Assert.Contains(ShortcutCatalog.All, s => s.Gesture == "F5");
+        Assert.Contains(ShortcutCatalog.All, s => s.Gesture == "Ctrl+L");
+        Assert.Contains(ShortcutCatalog.All, s => s.Gesture == "F12");
         Assert.Contains(ShortcutCatalog.All, s => s.Gesture == "↑ / ↓");
         Assert.Contains(ShortcutCatalog.All, s => s.Gesture == "Home / End");
 

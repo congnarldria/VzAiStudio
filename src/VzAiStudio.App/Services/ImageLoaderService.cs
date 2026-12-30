@@ -35,20 +35,31 @@ public sealed class ImageLoaderService
             throw new InvalidDataException("影像檔案不包含任何有效影格。");
 
         var frame = decoder.Frames[0];
-        // 解碼器屬於建立它的執行緒。背景載入後若只 Freeze 影格，UI 執行緒再做格式轉換仍會碰到原解碼器。
-        // 因此在解碼執行緒上依原格式複製像素並凍結，之後任何執行緒都能讀取，灰階圖也不會被改成彩色。
+        // BitmapFrame 即使 Freeze，仍綁在建立它的解碼器執行緒上。
+        // 背景執行緒載入後，UI 執行緒對 FormatConvertedBitmap.Freeze 會丟
+        // 「The calling thread cannot access this object because a different thread owns it」。
+        // 複製成獨立 BitmapSource 再 Freeze，才能安全跨執行緒給畫布與綜合判定使用。
+        return CopyFrozen(frame);
+    }
+
+    /// <summary>把解碼影格複製成與解碼器無關、已 Freeze 的點陣圖。</summary>
+    internal static BitmapSource CopyFrozen(BitmapSource frame)
+    {
+        ArgumentNullException.ThrowIfNull(frame);
         int width = frame.PixelWidth;
         int height = frame.PixelHeight;
-        var format = frame.Format;
-        int stride = (width * format.BitsPerPixel + 7) / 8;
-        var pixels = new byte[checked(stride * height)];
+        int bits = frame.Format.BitsPerPixel;
+        int stride = (width * bits + 7) / 8;
+        var pixels = new byte[Math.Max(1, stride * height)];
         frame.CopyPixels(pixels, stride, 0);
+        double dpiX = frame.DpiX > 0 ? frame.DpiX : 96;
+        double dpiY = frame.DpiY > 0 ? frame.DpiY : 96;
         var copy = BitmapSource.Create(
             width,
             height,
-            frame.DpiX > 0 ? frame.DpiX : 96,
-            frame.DpiY > 0 ? frame.DpiY : 96,
-            format,
+            dpiX,
+            dpiY,
+            frame.Format,
             frame.Palette,
             pixels,
             stride);
@@ -58,7 +69,7 @@ public sealed class ImageLoaderService
 
     /// <summary>
     /// 載入快取用影像。灰階維持 Gray8，彩色維持 Bgr24，只有原圖帶 alpha 才用 4 位元組。
-    /// 成功時像素放在唯讀共用區段；任何一步失敗就回退成普通磁碟讀取，並寫入 studio.log。
+    /// 成功時像素放在唯讀共用區段；任何一步失敗就回退成 stage5 的普通磁碟讀取，並寫入 studio.log。
     /// </summary>
     public CachedFullImage LoadForCache(string filePath)
     {
@@ -78,15 +89,13 @@ public sealed class ImageLoaderService
                 // 日誌失敗不可擋住回退載入。
             }
 
-            var fallback = LoadFullImage(filePath);
-            return CachedFullImage.FromFallback(filePath, NormalizeForCache(fallback));
+            return CachedFullImage.FromFallback(filePath, NormalizeForCache(LoadFullImage(filePath)));
         }
     }
 
     private CachedFullImage LoadShared(string filePath)
     {
-        var decoded = LoadFullImage(filePath);
-        var normalized = NormalizeForCache(decoded);
+        var normalized = NormalizeForCache(LoadFullImage(filePath));
         int channels = Math.Max(1, (normalized.Format.BitsPerPixel + 7) / 8);
         int stride = normalized.PixelWidth * channels;
         var pixels = new byte[checked(stride * normalized.PixelHeight)];
@@ -112,13 +121,11 @@ public sealed class ImageLoaderService
         if (source.Format == target && source.IsFrozen)
             return source;
 
-        BitmapSource converted = source;
-        if (source.Format != target)
-        {
-            var formatConverted = new FormatConvertedBitmap(source, target, null, 0);
-            formatConverted.Freeze();
-            converted = formatConverted;
-        }
+        BitmapSource converted = source.Format == target
+            ? source
+            : FreezeConverted(source, target);
+        if (converted.Format == target && converted.IsFrozen && source.Format == target)
+            return converted;
 
         int channels = Math.Max(1, (converted.Format.BitsPerPixel + 7) / 8);
         int stride = converted.PixelWidth * channels;
@@ -135,6 +142,12 @@ public sealed class ImageLoaderService
             stride);
         copy.Freeze();
         return copy;
+    }
+
+    private static BitmapSource FreezeConverted(BitmapSource source, PixelFormat target)
+    {
+        var converted = new FormatConvertedBitmap(source, target, null, 0);
+        return CopyFrozen(converted);
     }
 
     private static PixelFormat ChooseCacheFormat(BitmapSource source)

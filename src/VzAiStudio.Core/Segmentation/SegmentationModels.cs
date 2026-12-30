@@ -5,7 +5,7 @@ public sealed class LabelClass
 {
     public byte Id { get; set; }
     public string Name { get; set; } = "";
-    public string Color { get; set; } = "#E74C3C";
+    public string Color { get; set; } = LabelPaletteService.DefaultDefectColor;
     public bool Visible { get; set; } = true;
 
     /// <summary>
@@ -39,8 +39,12 @@ public sealed class LabelPalette
     /// </summary>
     public byte? LockedLabelId { get; set; }
 
+    /// <summary>配色版本。0 代表舊工程（預設紅色），開啟時會遷移並記為目前版本。</summary>
+    public int ColorSchemeVersion { get; set; }
+
     public LabelPalette Clone() => new()
     {
+        ColorSchemeVersion = ColorSchemeVersion,
         Classes = Classes.Select(c => c.Clone()).ToList(),
         DrawingColor = DrawingColor,
         UseDefaultLabel = UseDefaultLabel,

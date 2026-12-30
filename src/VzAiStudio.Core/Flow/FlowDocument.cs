@@ -1,3 +1,5 @@
+using VzAiStudio.Core.Training;
+
 namespace VzAiStudio.Core.Flow;
 
 /// <summary>
@@ -23,6 +25,27 @@ public sealed class FlowNodeRecord
     public bool Enabled { get; set; } = true;
     public double X { get; set; }
     public double Y { get; set; }
+
+    /// <summary>節點輸出的用途。null 表示自動（舊工程沒有此欄位）。</summary>
+    public FlowNodeRole? Role { get; set; }
+
+    /// <summary>此節點使用的影像範圍。null 表示跟隨上游；上游也沒設定時使用整個圖庫。</summary>
+    public FlowNodeImageScope? ImageScope { get; set; }
+
+    /// <summary>
+    /// 分割判定方式。null 表示沿用推理參數（工作站預設 argmax）。
+    /// 僅分割節點使用。
+    /// </summary>
+    public SegmentationLabelDecisionMode? LabelDecisionMode { get; set; }
+}
+
+/// <summary>分割類節點輸出的用途。</summary>
+public enum FlowNodeRole
+{
+    /// <summary>找缺陷：有區域即為 NG。</summary>
+    Defect = 0,
+    /// <summary>定位目標：找出要檢查的個體，有區域代表找到目標，不算缺陷。</summary>
+    LocateTarget = 1
 }
 
 /// <summary>

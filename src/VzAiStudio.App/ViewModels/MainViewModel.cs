@@ -75,6 +75,9 @@ public sealed partial class MainViewModel : ViewModelBase
     public event Action? WelcomeHomeShown;
     /// <summary>切換、開啟或關閉工程前觸發，讓主視窗先安全存檔並釋放目前的內嵌工作區。</summary>
     public event Action? BeforeActiveProjectChanged;
+
+    /// <summary>切換工程或回歡迎頁之前詢問是否保存。回傳 false 表示使用者取消。</summary>
+    public Func<string, bool>? ConfirmLeaveWorkspace;
     /// <summary>工程切換完成後觸發，讓主視窗回到新工程的預設主流程視圖。</summary>
     public event Action? ActiveProjectChanged;
     /// <summary>關閉或刪除專案後，若已沒有任何開啟中的工程，通知主視窗（歡迎首頁會重新整理）。</summary>
@@ -139,9 +142,7 @@ public sealed partial class MainViewModel : ViewModelBase
 
     public MainViewModel()
     {
-        var settingsDir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "VzAiStudio");
+        var settingsDir = VzAiStudio.Runtime.StudioAppPaths.UserHome();
         _session = new StudioSession(settingsDir);
         InitializeDefaultProjectDirectory();
         _aiGatewayServer = new VzAiStudio.Core.AutoLabeling.AiLabelGatewayServer(_aiGatewayHardwareGuard);
@@ -252,6 +253,7 @@ public sealed partial class MainViewModel : ViewModelBase
         {
             if (value is not null &&
                 !ReferenceEquals(value, _selectedImage) &&
+                !_isSwitchingProject &&
                 RequestPrepareGalleryNavigation is not null &&
                 !RequestPrepareGalleryNavigation())
             {
@@ -534,7 +536,13 @@ public sealed partial class MainViewModel : ViewModelBase
         StatusMessage = $"已載入工作區：{_session.Workspace!.Name}";
     });
 
-    public string? TryOpenProject(string folder) => CaptureError(() =>
+    public string? TryOpenProject(string folder)
+    {
+        if (!EnsureNoLongOperationOrDefer("開啟／切換工程", () => { TryOpenProject(folder); }))
+            return null;
+        if (ConfirmLeaveWorkspace is not null && !ConfirmLeaveWorkspace("切換工程"))
+            return null;
+        return CaptureError(() =>
     {
         var previousName = _session.ActiveProject?.Document.Name;
         var previousPath = _session.ActiveProject?.RootPath;
@@ -549,7 +557,8 @@ public sealed partial class MainViewModel : ViewModelBase
         StatusMessage = $"已開啟專案：{_session.ActiveProject!.Document.Name}";
         EnterWorkspace();
         MaybeWarnPendingRollback();
-    });
+        });
+    }
 
     public string? TryCreateProject(string name, string? notes) => CaptureError(() =>
     {
@@ -791,6 +800,8 @@ public sealed partial class MainViewModel : ViewModelBase
 
     private void CloseAllProjects()
     {
+        if (!EnsureNoLongOperationOrDefer("關閉所有工程", CloseAllProjects))
+            return;
         RunStudio(() =>
         {
             _session.CloseAllProjects();
@@ -932,10 +943,14 @@ public sealed partial class MainViewModel : ViewModelBase
 
     private void SwitchActiveProject(string projectId)
     {
+        if (!EnsureNoLongOperationOrDefer("切換工程", () => SwitchActiveProject(projectId)))
+            return;
         RunStudio(() =>
         {
             var beforeName = _session.ActiveProject?.Document.Name;
             var beforePath = _session.ActiveProject?.RootPath;
+            if (ConfirmLeaveWorkspace is not null && !ConfirmLeaveWorkspace("切換工程"))
+                return;
             BeforeActiveProjectChanged?.Invoke();
             _session.SetActiveProjectById(projectId);
             ReloadActiveProjectViews();
@@ -1037,9 +1052,10 @@ public sealed partial class MainViewModel : ViewModelBase
             SelectedImage = firstTarget;
 
         if (addedCount > 0)
+        {
             StatusMessage = $"已匯入 {addedCount} 張影像，圖庫共 {_sourceImages.Count} 張。";
-        if (addedCount > 0)
             StartResidentImageLoad();
+        }
         else if (firstTarget is not null)
             StatusMessage = $"已切換至圖庫中現有影像：{firstTarget.FileName}";
 
@@ -1205,6 +1221,8 @@ public sealed partial class MainViewModel : ViewModelBase
     /// <summary>切回歡迎首頁（不關閉任何已開啟的工程）。</summary>
     public void ShowWelcomeHome()
     {
+        if (!_showWelcomeHome && ConfirmLeaveWorkspace is not null && !ConfirmLeaveWorkspace("回到歡迎頁"))
+            return;
         _showWelcomeHome = true;
         OnPropertyChanged(nameof(ShowWelcomeHomeFlag));
         OnPropertyChanged(nameof(ShowWelcomeHomeVisible));

@@ -1,3 +1,5 @@
+using VzAiStudio.Core.Training;
+
 namespace VzAiStudio.Core.Flow;
 
 /// <summary>
@@ -280,6 +282,53 @@ public sealed class FlowEditorState
         {
             node.Enabled = enabled;
             return FlowOperationResult.Ok(enabled ? $"已啟用「{node.DisplayName}」。" : $"已停用「{node.DisplayName}」（Bypass）。", node.Id);
+        });
+    }
+
+    /// <summary>設定分割節點的判定方式；null 表示沿用推理參數（預設 argmax）。</summary>
+    public FlowOperationResult SetNodeLabelDecisionMode(string nodeId, SegmentationLabelDecisionMode? mode)
+    {
+        var node = FlowGraph.FindNode(_document, nodeId);
+        if (node is null)
+            return FlowOperationResult.Fail("找不到要設定分割判定方式的節點。");
+        if (!string.Equals(node.TypeId, "segment", StringComparison.OrdinalIgnoreCase))
+            return FlowOperationResult.Fail("只有分割節點可以設定分割判定方式。");
+        return Mutate(() =>
+        {
+            node.LabelDecisionMode = mode;
+            string text = mode == SegmentationLabelDecisionMode.ClassProbabilityThreshold ? "類別機率門檻"
+                : mode == SegmentationLabelDecisionMode.ArgMax ? "argmax" : "沿用推理參數（預設 argmax）";
+            return FlowOperationResult.Ok($"已將「{node.DisplayName}」的分割判定方式設為「{text}」。", node.Id);
+        });
+    }
+
+    /// <summary>設定節點角色；null 表示自動。</summary>
+    public FlowOperationResult SetNodeRole(string nodeId, FlowNodeRole? role)
+    {
+        var node = FlowGraph.FindNode(_document, nodeId);
+        if (node is null)
+            return FlowOperationResult.Fail("找不到要設定角色的節點。");
+        if (!FlowNodeRoles.Supports(node.TypeId))
+            return FlowOperationResult.Fail("只有分割、非監督分割與檢測節點可以設定角色。");
+        return Mutate(() =>
+        {
+            node.Role = role;
+            return FlowOperationResult.Ok($"已將「{node.DisplayName}」的角色設為「{FlowNodeRoles.DisplayName(role)}」。", node.Id);
+        });
+    }
+
+    /// <summary>設定節點使用的影像範圍；null 表示跟隨上游。</summary>
+    public FlowOperationResult SetNodeImageScope(string nodeId, FlowNodeImageScope? scope)
+    {
+        var node = FlowGraph.FindNode(_document, nodeId);
+        if (node is null)
+            return FlowOperationResult.Fail("找不到要設定影像範圍的節點。");
+        if (!FlowNodeImageScopes.Supports(node.TypeId))
+            return FlowOperationResult.Fail("此類節點不能設定影像範圍。");
+        return Mutate(() =>
+        {
+            node.ImageScope = scope?.Clone();
+            return FlowOperationResult.Ok($"已將「{node.DisplayName}」的影像範圍設為「{FlowNodeImageScopes.Describe(scope)}」。", node.Id);
         });
     }
 

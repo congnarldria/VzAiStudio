@@ -1,6 +1,7 @@
 using System.IO;
 using System.Diagnostics;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using Microsoft.Win32;
 using VzAiStudio.App.Services;
@@ -14,11 +15,86 @@ namespace VzAiStudio.App.Views;
 /// </summary>
 public partial class MainWindow : Window
 {
+    private bool _closeAfterLongOperation;
+    private bool _closeScheduled;
+
+    /// <summary>長時間作業安全結束後再關閉主視窗。</summary>
+    private bool _leaveConfirmed;
+
+    /// <summary>
+    /// 關閉、切換工程或回歡迎頁前的保存詢問。
+    /// 若標注與設定都已自動儲存，只詢問是否離開；否則提供「儲存並離開」「不儲存離開」「取消」。
+    /// </summary>
+    private bool ConfirmSaveBeforeLeave(string reason)
+    {
+        bool dirty = _embeddedSegmentation?.HasUnsavedChanges ?? false;
+        var tracker = new VzAiStudio.Core.Services.UnsavedChangeTracker();
+        if (dirty)
+            tracker.MarkDirty("workspace", "分割標注或訓練／推理參數");
+        var moduleSave = EmbeddedModuleAutoSave;
+        if (moduleSave is not null && EmbeddedModuleNodeAlive() && moduleSave.HasUnsavedChanges)
+            tracker.MarkDirty("module", moduleSave.Description);
+        var dialog = new SaveBeforeLeaveDialog(tracker.BuildCloseMessage(), tracker.IsClean) { Owner = this };
+        dialog.ShowDialog();
+        if (dialog.Choice == VzAiStudio.Core.Services.CloseSaveChoice.Cancel)
+        {
+            _vm.StatusMessage = "已取消" + reason + "。";
+            return false;
+        }
+
+        try
+        {
+            if (dialog.Choice == VzAiStudio.Core.Services.CloseSaveChoice.LeaveWithoutSaving)
+            {
+                _embeddedSegmentation?.DiscardBeforeLeave();
+                if (moduleSave is not null)
+                {
+                    // 記憶體中的文件也要一併丟棄，回來時重新從磁碟載入。
+                    moduleSave.Discard();
+                    CloseEmbeddedWorkspace();
+                }
+            }
+            else
+            {
+                if (moduleSave is not null)
+                {
+                    if (EmbeddedModuleNodeAlive()) moduleSave.Flush();
+                    else moduleSave.Discard();
+                }
+                _embeddedSegmentation?.SaveBeforeLeave();
+                _embeddedJudgment?.SaveRulesQuietly();
+                if (_vm.HasOpenProject)
+                {
+                    _vm.Session.SaveActiveProjectFlow();
+                    _vm.Session.SaveActiveProjectCatalog();
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _vm.Session.Logs.Error("離開前保存", reason + "前保存失敗：\n" + ex, ex);
+            new NoticeDialog("保存失敗", "保存失敗，已取消" + reason + "。\n" + ex.Message, isError: true) { Owner = this }.ShowDialog();
+            return false;
+        }
+
+        if (reason == "關閉")
+            _leaveConfirmed = true;
+        return true;
+    }
+
+    private void OnLongOperationFinishedBeforeClose()
+    {
+        var hub = VzAiStudio.App.Services.LongOperationHub.Shared;
+        if (hub.HasActiveOperation) return;
+        hub.OperationFinished -= OnLongOperationFinishedBeforeClose;
+        Dispatcher.BeginInvoke(() => { _closeAfterLongOperation = true; Close(); });
+    }
     private const string LocalAidiDocsDir = @"C:\Program Files (x86)\AIDI-3.1.0-stable-20231208\documents\usage_doc\aidi_zh_TW";
     private const string LocalDevelopDocsDir = @"C:\Program Files (x86)\AIDI-3.1.0-stable-20231208\documents\develop_doc";
     private const string HandoverPlanPath = @"D:\VzAiStudio\BOT交接計劃.md";
 
     private readonly MainViewModel _vm;
+    private bool _liveLogPanelAppliedVisible;
 
     public MainWindow()
     {
@@ -26,11 +102,11 @@ public partial class MainWindow : Window
         _vm = new MainViewModel();
         DataContext = _vm;
 
-        SizeChanged += (_, _) => UpdateMixedFormatWarningCompact();
         ImageCanvas.ZoomChanged += z => _vm.Zoom = z;
         ImageCanvas.CursorPixelChanged += (x, y, val) => _vm.UpdateCursorPixel(x, y, val);
         ImageCanvas.FilesDropped += files => _vm.AddImages(files, selectFirstNew: true);
 
+        SizeChanged += (_, _) => _vm.IsMixedFormatWarningCompact = ActualWidth < 1500;
         _vm.RequestFitToWindow += () => ImageCanvas.FitToWindow();
         _vm.RequestZoom100 += () => ImageCanvas.ZoomActualSize();
         _vm.RequestZoomIn += () => ImageCanvas.ZoomIn();
@@ -118,52 +194,12 @@ public partial class MainWindow : Window
         };
         _vm.RequestExitApp += Close;
         WirePhase14();
+        WireLiveLogPanel();
         WireFlowCanvas();
-        // 1920×1080、1600×900，以及 100%／120% 縮放時，視窗都要留在工作區內。
-        FitWindowToWorkArea();
-        DpiChanged += (_, _) => FitWindowToWorkArea();
 
         DragOver += OnWindowDragOver;
         Drop += OnWindowDrop;
         RefreshFlowCanvas();
-    }
-
-    /// <summary>
-    /// 把主視窗限制在目前螢幕工作區內。
-    /// 120% 縮放時 1600×900 的可用寬高約 1333×750，預設 1440×900 會超出螢幕，因此啟動與 DPI 改變時都要收斂。
-    /// </summary>
-    private void FitWindowToWorkArea()
-    {
-        var work = SystemParameters.WorkArea;
-        if (work.Width <= 0 || work.Height <= 0)
-            return;
-
-        MinWidth = Math.Min(1024, work.Width);
-        MinHeight = Math.Min(680, work.Height);
-
-        if (WindowState == WindowState.Maximized)
-            return;
-
-        double width = double.IsNaN(Width) ? ActualWidth : Width;
-        double height = double.IsNaN(Height) ? ActualHeight : Height;
-        if (width <= 0) width = 1440;
-        if (height <= 0) height = 900;
-
-        Width = Math.Min(width, work.Width);
-        Height = Math.Min(height, work.Height);
-
-        double left = double.IsNaN(Left) ? work.Left : Left;
-        double top = double.IsNaN(Top) ? work.Top : Top;
-        if (left < work.Left)
-            left = work.Left;
-        if (top < work.Top)
-            top = work.Top;
-        if (left + Width > work.Right)
-            left = Math.Max(work.Left, work.Right - Width);
-        if (top + Height > work.Bottom)
-            top = Math.Max(work.Top, work.Bottom - Height);
-        Left = left;
-        Top = top;
     }
 
     private void WirePhase14()
@@ -185,6 +221,8 @@ public partial class MainWindow : Window
         _vm.RequestThirdPartyImport += () => new ThirdPartyImportDialog(_vm.Session, _vm.FactoryMode) { Owner = this }.ShowDialog();
         _vm.RequestLabelmeExport += () => new LabelmeExportDialog(_vm.Session) { Owner = this }.ShowDialog();
         _vm.RequestAnnotationInterchange += () => new AnnotationInterchangeDialog(_vm.Session, _vm.FactoryMode) { Owner = this }.ShowDialog();
+        _vm.RequestExternalLabelingExport += () => OpenExternalLabelingWorkspace(_vm.FlowEditor.SelectedNodeId, importMode: false);
+        _vm.RequestExternalLabelingImport += () => OpenExternalLabelingWorkspace(_vm.FlowEditor.SelectedNodeId, importMode: true);
         _vm.RequestTrainingQueue += () => new TrainingQueueDialog(_vm.Session) { Owner = this }.ShowDialog();
         _vm.RequestModelExport += () => new ModelExportDialog(_vm.Session) { Owner = this }.ShowDialog();
         _vm.RequestModelInsight += () => new ModelInsightDialog(_vm.Session) { Owner = this }.ShowDialog();
@@ -271,9 +309,19 @@ public partial class MainWindow : Window
     private void WireFlowCanvas()
     {
         FlowCanvas.NodeSelected += OnFlowNodeSelected;
+        FlowCanvas.NodeLeftClicked += OnFlowNodeLeftClicked;
+        FlowCanvas.FillImageScopeMenu += FillImageScopeMenu;
+        VzAiStudio.App.Services.LongOperationHub.Shared.OperationFinished += QueueLicenseBanner;
+        FlowCanvas.RequestSetRole += (id, role) =>
+        {
+            _vm.SetFlowNodeRole(id, role);
+            _embeddedSegmentation?.RefreshNodeRole();
+        };
+        FlowCanvas.RequestSetLabelDecisionMode += (id, mode) => _vm.SetFlowNodeLabelDecisionMode(id, mode);
+        _vm.ConfirmLeaveWorkspace = reason => ConfirmSaveBeforeLeave(reason);
         _vm.BeforeActiveProjectChanged += CloseEmbeddedWorkspace;
         _vm.ActiveProjectChanged += CloseEmbeddedWorkspace;
-        _vm.WelcomeHomeShown += () => { _embeddedSegmentation?.FlushPendingAnnotation(); _embeddedJudgment?.SaveRulesQuietly(); };
+        _vm.WelcomeHomeShown += () => { FlushModuleAutoSave(); _embeddedSegmentation?.FlushPendingAnnotation(); _embeddedJudgment?.SaveRulesQuietly(); };
         FlowCanvas.RequestAddNode += OnAddFlowNode;
         FlowCanvas.RequestAddChild += OnAddFlowChild;
         FlowCanvas.RequestAddIntegration += OnAddIntegration;
@@ -287,9 +335,11 @@ public partial class MainWindow : Window
         FlowCanvas.RequestOpenTraining += OnOpenSegmentationTraining;
         FlowCanvas.RequestNodeProperties += OnShowFlowNodeProperties;
         FlowCanvas.RequestManageTrainingSet += OnManageFlowNodeTrainingSet;
+        FlowCanvas.RequestExportExternalLabeling += id => OpenExternalLabelingWorkspace(id, importMode: false);
+        FlowCanvas.RequestImportExternalLabeling += id => OpenExternalLabelingWorkspace(id, importMode: true);
         FlowCanvas.RequestConnect += (from, to) => _vm.HandleFlowConnect(from, to);
-        FlowCanvas.RequestUndo += () => _vm.UndoFlow();
-        FlowCanvas.RequestRedo += () => _vm.RedoFlow();
+        FlowCanvas.RequestUndo += () => { FlushModuleAutoSave(); _vm.UndoFlow(); };
+        FlowCanvas.RequestRedo += () => { FlushModuleAutoSave(); _vm.RedoFlow(); };
         FlowCanvas.RequestAutoLayout += () => _vm.AutoLayoutFlow();
         FlowCanvas.DocumentEdited += () => _vm.HandleFlowEdited();
         FlowCanvas.StatusHint += hint => _vm.StatusMessage = hint;
@@ -312,10 +362,37 @@ public partial class MainWindow : Window
             var dlg = new AiGatewaySettingsDialog(_vm) { Owner = this };
             dlg.ShowDialog();
         };
-        Closing += (_, _) =>
+        _vm.RequestConfirmStopLongOperation = message =>
+            MessageBox.Show(this, message, "長時間作業執行中", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
+        Closing += (_, e) =>
         {
-            _embeddedSegmentation?.FlushPendingAnnotation();
+            var hub = VzAiStudio.App.Services.LongOperationHub.Shared;
+            if (hub.HasActiveOperation && !_closeAfterLongOperation)
+            {
+                var answer = MessageBox.Show(this,
+                    "目前正在執行「" + hub.OperationName + "」。關閉前需要先停止該作業。\n\n要停止並在作業安全結束後關閉嗎？",
+                    "長時間作業執行中", MessageBoxButton.YesNo, MessageBoxImage.Question);
+                e.Cancel = true;
+                if (answer != MessageBoxResult.Yes)
+                    return;
+                hub.RequestStop();
+                _vm.StatusMessage = "正在停止「" + hub.OperationName + "」，安全結束後會關閉視窗…";
+                if (!_closeScheduled)
+                {
+                    _closeScheduled = true;
+                    hub.OperationFinished += OnLongOperationFinishedBeforeClose;
+                }
+                return;
+            }
+            if (!_leaveConfirmed && !ConfirmSaveBeforeLeave("關閉"))
+            {
+                e.Cancel = true;
+                return;
+            }
             _embeddedJudgment?.SaveRulesQuietly();
+            if (_vm.ShowLiveLogPanel && LiveLogPanelRow.ActualHeight > 0)
+                _vm.LiveLogPanelHeight = LiveLogPanelRow.ActualHeight;
+            LiveLogPanelHost.StopLiveUpdates();
             _vm.ShutdownAiGateway();
         };
     }
@@ -393,6 +470,7 @@ public partial class MainWindow : Window
 
     private void OnDeleteFlowNode(string nodeId)
     {
+        FlushModuleAutoSave();
         var node = _vm.FindFlowNode(nodeId);
         if (node is null) return;
         var dlg = new DeleteNodeDialog(node.DisplayName) { Owner = this };
@@ -402,6 +480,7 @@ public partial class MainWindow : Window
 
     private void OnDeleteFlowPair(string nodeId)
     {
+        FlushModuleAutoSave();
         var pair = VzAiStudio.Core.Flow.FlowPairing.FindPairForNode(_vm.FlowEditor.Document, nodeId);
         if (pair is null)
         {
@@ -542,6 +621,7 @@ public partial class MainWindow : Window
 
     private void OnManageFlowNodeTrainingSet(string nodeId)
     {
+        FlushModuleAutoSave();
         if (!_vm.HasOpenProject || _vm.Session.ActiveProject is null)
         {
             new NoticeDialog("管理訓練集", "請先開啟或建立專案。", isError: true) { Owner = this }.ShowDialog();
@@ -569,6 +649,7 @@ public partial class MainWindow : Window
     }
     private void OnOpenSegmentationTraining(string nodeId)
     {
+        FlushModuleAutoSave();
         if (!_vm.HasOpenProject || _vm.Session.ActiveProject is null)
         {
             new NoticeDialog("訓練評估", "請先開啟或建立專案，才能訓練與評估模型。", isError: true) { Owner = this }.ShowDialog();
@@ -582,7 +663,7 @@ public partial class MainWindow : Window
             var node = _vm.FindFlowNode(nodeId);
             if (node is not null && string.Equals(node.TypeId, "detection", StringComparison.OrdinalIgnoreCase))
             {
-                new DetectionTrainingWindow(_vm.Session, nodeId) { Owner = this }.ShowDialog();
+                ShowEmbeddedModuleWorkspace(nodeId, () => new DetectionWindow(_vm.Session, nodeId), openTraining: true);
                 return;
             }
 
@@ -594,20 +675,20 @@ public partial class MainWindow : Window
 
             if (node is not null && string.Equals(node.TypeId, "classify", StringComparison.OrdinalIgnoreCase))
             {
-                new ClassificationTrainingWindow(_vm.Session, nodeId) { Owner = this }.ShowDialog();
+                ShowEmbeddedModuleWorkspace(nodeId, () => new ClassificationWindow(_vm.Session, nodeId), openTraining: true);
                 return;
             }
 
             if (node is not null && (string.Equals(node.TypeId, "location", StringComparison.OrdinalIgnoreCase) ||
                                      string.Equals(node.TypeId, "assembly-check", StringComparison.OrdinalIgnoreCase)))
             {
-                new LocationTrainingWindow(_vm.Session, nodeId, string.Equals(node.TypeId, "assembly-check", StringComparison.OrdinalIgnoreCase)) { Owner = this }.ShowDialog();
+                ShowEmbeddedModuleWorkspace(nodeId, () => new LocationWindow(_vm.Session, nodeId, string.Equals(node.TypeId, "assembly-check", StringComparison.OrdinalIgnoreCase)), openTraining: true);
                 return;
             }
 
             if (node is not null && string.Equals(node.TypeId, "ocr", StringComparison.OrdinalIgnoreCase))
             {
-                new OcrTrainingWindow(_vm.Session, nodeId) { Owner = this }.ShowDialog();
+                ShowEmbeddedModuleWorkspace(nodeId, () => new OcrWindow(_vm.Session, nodeId), openTraining: true);
                 return;
             }
 
@@ -662,7 +743,7 @@ public partial class MainWindow : Window
         {
             _vm.Session.ActiveProject.Flow = VzAiStudio.Core.Flow.FlowGraph.Clone(_vm.FlowEditor.Document);
             _vm.Session.SaveActiveProjectFlow();
-            new VlmDetectionWindow(_vm.Session, nodeId) { Owner = this }.ShowDialog();
+            ShowEmbeddedModuleWorkspace(nodeId, () => new VlmDetectionWindow(_vm.Session, nodeId));
         }
         catch (Exception ex)
         {
@@ -682,7 +763,7 @@ public partial class MainWindow : Window
         {
             _vm.Session.ActiveProject.Flow = VzAiStudio.Core.Flow.FlowGraph.Clone(_vm.FlowEditor.Document);
             _vm.Session.SaveActiveProjectFlow();
-            new DetectionWindow(_vm.Session, nodeId) { Owner = this }.ShowDialog();
+            ShowEmbeddedModuleWorkspace(nodeId, () => new DetectionWindow(_vm.Session, nodeId));
         }
         catch (Exception ex)
         {
@@ -702,7 +783,7 @@ public partial class MainWindow : Window
         {
             _vm.Session.ActiveProject.Flow = VzAiStudio.Core.Flow.FlowGraph.Clone(_vm.FlowEditor.Document);
             _vm.Session.SaveActiveProjectFlow();
-            new ClassificationWindow(_vm.Session, nodeId) { Owner = this }.ShowDialog();
+            ShowEmbeddedModuleWorkspace(nodeId, () => new ClassificationWindow(_vm.Session, nodeId));
         }
         catch (Exception ex)
         {
@@ -722,7 +803,7 @@ public partial class MainWindow : Window
         {
             _vm.Session.ActiveProject.Flow = VzAiStudio.Core.Flow.FlowGraph.Clone(_vm.FlowEditor.Document);
             _vm.Session.SaveActiveProjectFlow();
-            new LocationWindow(_vm.Session, nodeId, assembly) { Owner = this }.ShowDialog();
+            ShowEmbeddedModuleWorkspace(nodeId, () => new LocationWindow(_vm.Session, nodeId, assembly));
         }
         catch (Exception ex)
         {
@@ -742,7 +823,7 @@ public partial class MainWindow : Window
         {
             _vm.Session.ActiveProject.Flow = VzAiStudio.Core.Flow.FlowGraph.Clone(_vm.FlowEditor.Document);
             _vm.Session.SaveActiveProjectFlow();
-            new VisionToolWorkbenchWindow(_vm.Session, nodeId) { Owner = this }.ShowDialog();
+            ShowEmbeddedModuleWorkspace(nodeId, () => new VisionToolWorkbenchWindow(_vm.Session, nodeId));
         }
         catch (Exception ex)
         {
@@ -762,7 +843,7 @@ public partial class MainWindow : Window
         {
             _vm.Session.ActiveProject.Flow = VzAiStudio.Core.Flow.FlowGraph.Clone(_vm.FlowEditor.Document);
             _vm.Session.SaveActiveProjectFlow();
-            new GeometricMatchWindow(_vm.Session, nodeId) { Owner = this }.ShowDialog();
+            ShowEmbeddedModuleWorkspace(nodeId, () => new GeometricMatchWindow(_vm.Session, nodeId));
         }
         catch (Exception ex)
         {
@@ -782,7 +863,7 @@ public partial class MainWindow : Window
         {
             _vm.Session.ActiveProject.Flow = VzAiStudio.Core.Flow.FlowGraph.Clone(_vm.FlowEditor.Document);
             _vm.Session.SaveActiveProjectFlow();
-            new OcrWindow(_vm.Session, nodeId) { Owner = this }.ShowDialog();
+            ShowEmbeddedModuleWorkspace(nodeId, () => new OcrWindow(_vm.Session, nodeId));
         }
         catch (Exception ex)
         {
@@ -802,7 +883,7 @@ public partial class MainWindow : Window
         {
             _vm.Session.ActiveProject.Flow = VzAiStudio.Core.Flow.FlowGraph.Clone(_vm.FlowEditor.Document);
             _vm.Session.SaveActiveProjectFlow();
-            new ElAssemblyWindow(_vm.Session, nodeId) { Owner = this }.ShowDialog();
+            ShowEmbeddedModuleWorkspace(nodeId, () => new ElAssemblyWindow(_vm.Session, nodeId));
         }
         catch (Exception ex)
         {
@@ -899,7 +980,7 @@ public partial class MainWindow : Window
         {
             _vm.Session.ActiveProject.Flow = VzAiStudio.Core.Flow.FlowGraph.Clone(_vm.FlowEditor.Document);
             _vm.Session.SaveActiveProjectFlow();
-            Window dlg = typeId switch
+            System.Windows.Controls.UserControl view = typeId switch
             {
                 "unsuper-segment" => new UnsupervisedSegWindow(_vm.Session, nodeId),
                 "unsuper-classify" => new UnsupervisedClsWindow(_vm.Session, nodeId),
@@ -908,8 +989,7 @@ public partial class MainWindow : Window
                 "el-unsuper-classify" => new ElUnsupervisedClsWindow(_vm.Session, nodeId),
                 _ => new ElAnomalyClsWindow(_vm.Session, nodeId)
             };
-            dlg.Owner = this;
-            dlg.ShowDialog();
+            ShowEmbeddedModuleWorkspace(nodeId, () => view);
         }
         catch (Exception ex)
         {
@@ -929,7 +1009,7 @@ public partial class MainWindow : Window
         {
             _vm.Session.ActiveProject.Flow = VzAiStudio.Core.Flow.FlowGraph.Clone(_vm.FlowEditor.Document);
             _vm.Session.SaveActiveProjectFlow();
-            new ElOcrWindow(_vm.Session, nodeId) { Owner = this }.ShowDialog();
+            ShowEmbeddedModuleWorkspace(nodeId, () => new ElOcrWindow(_vm.Session, nodeId));
         }
         catch (Exception ex)
         {
@@ -1208,6 +1288,7 @@ public partial class MainWindow : Window
             }
 
             _vm.SelectedImage = current;
+            SyncEmbeddedWorkspaceToGallery();
         }
     }
 
@@ -1268,6 +1349,7 @@ public partial class MainWindow : Window
             _syncingGallerySelection = false;
         }
 
+        SyncEmbeddedWorkspaceToGallery();
         UpdateGalleryVisibleRange();
     }
 
@@ -1278,6 +1360,9 @@ public partial class MainWindow : Window
         {
             if (_embeddedSegmentation is not null && SegmentationWorkspaceHost.Visibility == Visibility.Visible)
                 _embeddedSegmentation.FlushPendingAnnotation();
+            var saver = EmbeddedModuleAutoSave;
+            if (saver is not null && EmbeddedModuleNodeAlive() && saver.HasUnsavedChanges)
+                saver.Flush();
             return true;
         }
         catch (Exception ex)
@@ -1288,26 +1373,41 @@ public partial class MainWindow : Window
         }
     }
 
+    private void SyncEmbeddedWorkspaceToGallery()
+    {
+        if (_vm.SelectedImage?.ProjectImageId is not string imageId)
+            return;
+        if (_embeddedSegmentation is not null && SegmentationWorkspaceHost.Visibility == Visibility.Visible)
+            _embeddedSegmentation.TrySelectImageByProjectId(imageId);
+    }
+
     private bool TryHandleGalleryNavigationKey(KeyEventArgs e)
     {
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        bool ctrl = Keyboard.Modifiers == ModifierKeys.Control;
+        if (ctrl && key == Key.A && Keyboard.FocusedElement is not System.Windows.Controls.TextBox)
+        {
+            _vm.SelectAllVisibleGallery();
+            e.Handled = true;
+            return true;
+        }
+
         if (key is not (Key.Up or Key.Down or Key.PageUp or Key.PageDown or Key.Home or Key.End))
             return false;
         if (Keyboard.FocusedElement is System.Windows.Controls.TextBox or System.Windows.Controls.ComboBox)
             return false;
         if (Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase)
             return false;
-        // 分割工作區顯示中，方向鍵交給工作區自己的影像清單。
-        if (_embeddedSegmentation is not null && SegmentationWorkspaceHost.Visibility == Visibility.Visible)
-            return false;
-        // 歡迎首頁顯示時不切圖庫。
-        if (_vm.ShowWelcomeHomeVisible)
+        // 畫布正在畫筆劃時，上下鍵不切圖，避免標到一半跳走。
+        if (_embeddedSegmentation is not null &&
+            SegmentationWorkspaceHost.Visibility == Visibility.Visible &&
+            _embeddedSegmentation.IsCanvasStrokeInProgress)
             return false;
 
         int page = Math.Max(1, CountVisibleGalleryItems());
         bool moved = key switch
         {
-            Key.Up => _vm.TryNavigateGallery(-1),
+            Key.Up or Key.PageUp when key == Key.Up => _vm.TryNavigateGallery(-1),
             Key.Down => _vm.TryNavigateGallery(1),
             Key.PageUp => _vm.TryNavigateGallery(-page),
             Key.PageDown => _vm.TryNavigateGallery(page),
@@ -1459,6 +1559,24 @@ public partial class MainWindow : Window
 
     // ==================== 內嵌分割標注工作區 ====================
 
+    /// <summary>同一節點正顯示訓練畫面時，再以左鍵點該節點就回到標注畫面。</summary>
+    private void OnFlowNodeLeftClicked(string nodeId)
+    {
+        if (!string.Equals(_embeddedNodeId, nodeId, StringComparison.OrdinalIgnoreCase))
+            return;
+        if (_embeddedSegmentation is not null)
+        {
+            _embeddedSegmentation.ReturnToAnnotationStep();
+            return;
+        }
+        if (_embeddedModule is not null && !ReferenceEquals(SegmentationWorkspaceHost.Content, _embeddedModule))
+        {
+            SegmentationWorkspaceHost.Content = _embeddedModule;
+            SegmentationWorkspaceHost.Visibility = Visibility.Visible;
+        }
+    }
+
+
     private SegmentationWorkspaceView? _embeddedSegmentation;
     private ViewConverterWorkspaceView? _embeddedViewConverter;
     private JudgmentWorkspaceView? _embeddedJudgment;
@@ -1513,7 +1631,128 @@ public partial class MainWindow : Window
             if (_embeddedJudgment is not null && string.Equals(_embeddedNodeId, node.Id, StringComparison.OrdinalIgnoreCase))
                 return;
             OnOpenJudgmentWorkbench(node.Id);
+            return;
         }
+
+        // 其他流程大項目（檢測、分類、定位、裝配檢查、OCR、VLM、非監督／EL、傳統視覺工具、幾何匹配）
+        // 也在單擊節點時直接內嵌顯示於流程列下方，不再彈出獨立視窗。
+        if (_embeddedModule is not null && string.Equals(_embeddedNodeId, node.Id, StringComparison.OrdinalIgnoreCase))
+            return;
+        if (IsEmbeddableModuleType(node.TypeId))
+            OnOpenNodeShell(node.Id);
+        else
+            CloseEmbeddedWorkspace();
+    }
+
+    private static bool IsEmbeddableModuleType(string typeId) =>
+        typeId is "detection" or "classify" or "location" or "assembly-check" or "ocr" or "vlm-detection"
+            or "geometry-match" or "el-assembly-check" or "el-ocr"
+        || IsPhase10Type(typeId)
+        || VzAiStudio.Core.Services.VisionToolService.IsVisionTool(typeId);
+
+    private System.Windows.Controls.UserControl? _embeddedModule;
+    private string? _embeddedModuleNodeId;
+
+    /// <summary>在主視窗工作區開啟外部標註交換，不另開獨立視窗。</summary>
+    private void OpenExternalLabelingWorkspace(string? nodeId, bool importMode)
+    {
+        if (_vm.Session.ActiveProject is null)
+        {
+            new NoticeDialog("外部標註工具", "請先開啟工程。", isError: true) { Owner = this }.ShowDialog();
+            return;
+        }
+
+        if (importMode && !GuardFactoryAnnotation("從外部標註工具匯入"))
+            return;
+
+        var view = new ExternalLabelingWorkspaceView(_vm.Session, _vm.FactoryMode, nodeId, importMode);
+        view.RequestClose += () => CloseEmbeddedWorkspace();
+        CloseEmbeddedWorkspace();
+        ShowEmbeddedModuleWorkspace(importMode ? "\u0001external-labeling-import" : "\u0001external-labeling-export", () => view);
+    }
+
+    /// <summary>
+    /// 在流程列下方內嵌顯示模組工作區。<paramref name="openTraining"/> 為 true 時，
+    /// 直接在同一個位置切到該模組的訓練／測試／評估畫面（不再另開訓練視窗）。
+    /// </summary>
+    private void ShowEmbeddedModuleWorkspace(string nodeId, Func<System.Windows.Controls.UserControl> factory, bool openTraining = false)
+    {
+        QueueLicenseBanner();
+        if (_embeddedModule is not null && string.Equals(_embeddedModuleNodeId, nodeId, StringComparison.OrdinalIgnoreCase)
+            && SegmentationWorkspaceHost.Visibility == Visibility.Visible)
+        {
+            if (openTraining)
+                ShowEmbeddedModuleTraining(nodeId);
+            return;
+        }
+
+        CloseEmbeddedWorkspace();
+        var view = factory();
+        _embeddedModule = view;
+        _embeddedModuleNodeId = nodeId;
+        _embeddedNodeId = nodeId;
+
+        switch (view)
+        {
+            case DetectionWindow d:
+                d.RequestOpenTrainingView += () => ShowEmbeddedModuleTraining(nodeId);
+                break;
+            case ClassificationWindow c:
+                c.RequestOpenTrainingView += () => ShowEmbeddedModuleTraining(nodeId);
+                break;
+            case LocationWindow l:
+                l.RequestOpenTrainingView += () => ShowEmbeddedModuleTraining(nodeId);
+                break;
+            case OcrWindow o:
+                o.RequestOpenTrainingView += () => ShowEmbeddedModuleTraining(nodeId);
+                break;
+        }
+
+        SegmentationWorkspaceHost.Content = view;
+        SegmentationWorkspaceHost.Visibility = Visibility.Visible;
+        _vm.Session.Logs.Info("內嵌顯示模組工作區：節點 " + nodeId);
+        if (openTraining)
+            ShowEmbeddedModuleTraining(nodeId);
+        view.Focus();
+    }
+
+
+    /// <summary>在內嵌模組工作區的位置改顯示訓練／測試／評估畫面；按「回到標注」回到標注畫面。</summary>
+    private void ShowEmbeddedModuleTraining(string nodeId)
+    {
+        var node = _vm.FindFlowNode(nodeId);
+        if (node is null || _embeddedModule is null)
+            return;
+        FlushModuleAutoSave();
+        System.Windows.Controls.UserControl? training = node.TypeId switch
+        {
+            "detection" => new DetectionTrainingWindow(_vm.Session, nodeId),
+            "classify" => new ClassificationTrainingWindow(_vm.Session, nodeId),
+            "location" => new LocationTrainingWindow(_vm.Session, nodeId, false),
+            "assembly-check" => new LocationTrainingWindow(_vm.Session, nodeId, true),
+            "ocr" => new OcrTrainingWindow(_vm.Session, nodeId),
+            _ => null
+        };
+        if (training is null)
+            return;
+
+        var annotation = _embeddedModule;
+        void Back()
+        {
+            SegmentationWorkspaceHost.Content = annotation;
+        }
+
+        switch (training)
+        {
+            case DetectionTrainingWindow t: t.RequestCloseView += Back; break;
+            case ClassificationTrainingWindow t: t.RequestCloseView += Back; break;
+            case LocationTrainingWindow t: t.RequestCloseView += Back; break;
+            case OcrTrainingWindow t: t.RequestCloseView += Back; break;
+        }
+
+        SegmentationWorkspaceHost.Content = training;
+        SegmentationWorkspaceHost.Visibility = Visibility.Visible;
+        _vm.Session.Logs.Info("內嵌顯示訓練／測試／評估：節點 " + nodeId);
     }
 
     /// <summary>在流程列下方內嵌顯示視圖轉換器工作區。</summary>
@@ -1569,6 +1808,8 @@ public partial class MainWindow : Window
 
         var view = new SegmentationWorkspaceView(_vm.Session, nodeId, _vm.SharedFullImages);
         view.RequestClose += CloseEmbeddedWorkspace;
+        view.RequestOpenExternalData += () => OpenExternalData(nodeId);
+        QueueLicenseBanner();
         _embeddedSegmentation = view;
         _embeddedNodeId = nodeId;
         SegmentationWorkspaceHost.Content = view;
@@ -1585,9 +1826,13 @@ public partial class MainWindow : Window
 
         var images = new List<JudgmentWorkbenchImage>();
         int index = 0;
+        var scoped = _vm.Session.ActiveProject is { } proj && VzAiStudio.Core.Flow.FlowNodeImageScopes.AnyDefined(proj.Flow)
+            ? VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesForJudgment(proj, nodeId) : null;
         foreach (var item in _vm.GalleryImages)
         {
             if (item.IsMissing || !File.Exists(item.FilePath))
+                continue;
+            if (scoped is not null && !scoped.Contains(item.ProjectImageId ?? item.FileName))
                 continue;
             if (_vm.SelectedImage is not null && item.Id == _vm.SelectedImage.Id)
                 index = images.Count;
@@ -1608,18 +1853,37 @@ public partial class MainWindow : Window
         view.Focus();
     }
 
-    private void OnStatusBarSizeChanged(object sender, SizeChangedEventArgs e) => UpdateMixedFormatWarningCompact();
+    /// <summary>離開目前內嵌工作區：先安全寫回分割標注或綜合判定規則，再釋放工作區並顯示主畫布。</summary>
+    private VzAiStudio.Core.Services.ModuleAnnotationAutoSaver? EmbeddedModuleAutoSave =>
+        (_embeddedModule?.DataContext as VzAiStudio.Core.Services.IAutoSaveWorkspace)?.AutoSave;
 
-    /// <summary>狀態列不夠寬時，混合格式警告只留 ⚠，完整內容仍在 tooltip。</summary>
-    private void UpdateMixedFormatWarningCompact()
+    // 節點已被刪除時不再寫回，避免重建已封存的標注資料夾。
+    private bool EmbeddedModuleNodeAlive() =>
+        _embeddedModuleNodeId is not null && _vm.FindFlowNode(_embeddedModuleNodeId) is not null;
+
+    private void FlushModuleAutoSave()
     {
-        // 1600×900 在 125% 縮放附近的邏輯寬度會低於這個門檻，此時收成圖示，避免蓋到狀態文字。
-        _vm.IsMixedFormatWarningCompact = ActualWidth > 0 && ActualWidth < 1500;
+        var saver = EmbeddedModuleAutoSave;
+        if (saver is null) return;
+        if (EmbeddedModuleNodeAlive()) saver.TryFlush();
+        else saver.Discard();
     }
 
-    /// <summary>離開目前內嵌工作區：先安全寫回分割標注或綜合判定規則，再釋放工作區並顯示主畫布。</summary>
     private void CloseEmbeddedWorkspace()
     {
+        (_embeddedModule as ExternalDataView)?.Abandon();
+        var saver = EmbeddedModuleAutoSave;
+        if (saver is not null)
+        {
+            try { if (EmbeddedModuleNodeAlive()) saver.Flush(); }
+            catch (Exception ex)
+            {
+                _vm.Session.Logs.Error("自動儲存", "切換工作區時保存" + saver.Description + "失敗：" + ex.Message, ex);
+                new NoticeDialog("自動儲存", "切換工作區時保存" + saver.Description + "失敗：" + ex.Message, isError: true) { Owner = this }.ShowDialog();
+            }
+            saver.Discard();
+        }
+
         var seg = _embeddedSegmentation;
         if (seg is not null)
         {
@@ -1627,25 +1891,91 @@ public partial class MainWindow : Window
             {
                 seg.FlushPendingAnnotation();
                 seg.ReleaseDisplayLease();
+                seg.ReleaseSam();
             }
             catch (Exception ex)
             {
                 _vm.Session.Logs.Error("分割標注", "切換節點時保存標注失敗：" + ex.Message, ex);
                 new NoticeDialog("分割標注", "切換工作區時保存標注失敗：" + ex.Message, isError: true) { Owner = this }.ShowDialog();
             }
+
+            // 切換流程節點會釋放分割工作區。訓練／推理參數若只留在記憶體，切走再按 X 會被當成「全部已儲存」，修改就這樣消失。
+            // 與標注一樣，離開節點時先寫入 train-ui-config.json。
+            try
+            {
+                // 節點已被刪除時不寫，免得重建它的模型資料夾。
+                if (_embeddedNodeId is not null && _vm.FindFlowNode(_embeddedNodeId) is not null)
+                    seg.SaveParametersIfDirty();
+            }
+            catch (Exception ex)
+            {
+                _vm.Session.Logs.Error("訓練參數", "切換節點時保存訓練／推理參數失敗：" + ex.Message, ex);
+                new NoticeDialog("訓練參數", "切換工作區時保存訓練／推理參數失敗：" + ex.Message, isError: true) { Owner = this }.ShowDialog();
+            }
         }
 
         _embeddedJudgment?.SaveRulesQuietly();
 
-        bool hadEmbedded = _embeddedSegmentation is not null || _embeddedViewConverter is not null || _embeddedJudgment is not null;
+        bool hadEmbedded = _embeddedSegmentation is not null || _embeddedViewConverter is not null || _embeddedJudgment is not null || _embeddedModule is not null;
+        _embeddedModule = null;
+        _embeddedModuleNodeId = null;
         _embeddedSegmentation = null;
         _embeddedViewConverter = null;
         _embeddedJudgment = null;
         _embeddedNodeId = null;
+        QueueLicenseBanner();
         SegmentationWorkspaceHost.Visibility = Visibility.Collapsed;
         SegmentationWorkspaceHost.Content = null;
 
         if (hadEmbedded && _vm.HasOpenProject)
             RefreshFlowCanvas();
+    }
+
+    /// <summary>把即時記錄面板接到工作階段記錄服務，並依偏好設定還原開關與高度。</summary>
+    private void WireLiveLogPanel()
+    {
+        LiveLogPanelHost.Attach(_vm.Session.Logs);
+        LiveLogPanelHost.RequestClose += () => _vm.ShowLiveLogPanel = false;
+        _vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(MainViewModel.ShowLiveLogPanel) or nameof(MainViewModel.LiveLogPanelHeight))
+                ApplyLiveLogPanelLayout();
+        };
+        ApplyLiveLogPanelLayout();
+    }
+
+    /// <summary>依開關狀態顯示或收合即時記錄列。流程列仍留在上方，不改 Row 1。</summary>
+    private void ApplyLiveLogPanelLayout()
+    {
+        bool show = _vm.ShowLiveLogPanel;
+        if (show)
+        {
+            double height = VzAiStudio.Core.Services.StudioLogLiveLimits.ClampPanelHeight(_vm.LiveLogPanelHeight);
+            LiveLogSplitterRow.Height = new GridLength(4);
+            LiveLogPanelRow.MinHeight = VzAiStudio.Core.Services.StudioLogLiveLimits.MinPanelHeight;
+            LiveLogPanelRow.Height = new GridLength(height);
+            LiveLogSplitter.Visibility = Visibility.Visible;
+            LiveLogPanelHost.Visibility = Visibility.Visible;
+            if (!_liveLogPanelAppliedVisible)
+                LiveLogPanelHost.StartLiveUpdates();
+            _liveLogPanelAppliedVisible = true;
+        }
+        else
+        {
+            LiveLogPanelHost.StopLiveUpdates();
+            LiveLogPanelHost.Visibility = Visibility.Collapsed;
+            LiveLogSplitter.Visibility = Visibility.Collapsed;
+            LiveLogSplitterRow.Height = new GridLength(0);
+            LiveLogPanelRow.MinHeight = 0;
+            LiveLogPanelRow.Height = new GridLength(0);
+            _liveLogPanelAppliedVisible = false;
+        }
+    }
+
+    private void OnLiveLogSplitterDragCompleted(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e)
+    {
+        if (!_vm.ShowLiveLogPanel)
+            return;
+        _vm.LiveLogPanelHeight = LiveLogPanelRow.ActualHeight;
     }
 }

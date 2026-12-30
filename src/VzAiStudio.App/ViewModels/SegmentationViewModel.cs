@@ -33,7 +33,7 @@ public sealed partial class SegmentationViewModel : ViewModelBase
     private string _statusText = "就緒";
     private SegmentationCanvasToolKind _currentToolKind = SegmentationCanvasToolKind.Pan;
     private string _nodeTitle = "分割標注";
-    private int _brushSize = 8;
+    private int _brushSize = BrushSizePresets.DefaultSize;
     private double _overlayOpacity = 0.45;
     private double _magicTolerance = 24;
     private bool _magicFillHoles;
@@ -47,7 +47,7 @@ public sealed partial class SegmentationViewModel : ViewModelBase
     private byte? _eraseOnlyClassId;
     private EraserShape _eraserShape = EraserShape.Circle;
     private string _newLabelName = "新類別";
-    private string _newLabelColor = "#3B9EFF";
+    private string _newLabelColor = LabelPaletteService.DefaultDefectColor;
     private string _drawingColor = "#FFFFFF";
     private string _filterClassId = "";
     private int _filterCollectionIndex;
@@ -131,6 +131,8 @@ public sealed partial class SegmentationViewModel : ViewModelBase
         // 不在建構式載入第一張圖：此時視窗還沒接上 RequestMaskChoice，
         // 若第一張圖遇到遮罩尺寸不符或上游視圖幾何改變，三選一對話框不會出現，只會默默變成「僅先檢視」。
         // 改由視窗在接好事件後呼叫 LoadInitialImage()。
+        LoadRememberedBrushSize();
+        EnsureAutoSaveHook();
     }
 
     public event Action? RequestRefresh;
@@ -284,33 +286,13 @@ public sealed partial class SegmentationViewModel : ViewModelBase
     public string SearchText
     {
         get => _searchText;
-        set
-        {
-            // 重載清單時文字框可能回寫，此時不可再進一次重載，否則清單會整份重複。
-            if (_suppressListReload)
-            {
-                _searchText = value ?? "";
-                return;
-            }
-            if (SetProperty(ref _searchText, value ?? ""))
-                ReloadImageList(keepSelection: true);
-        }
+        set { if (!_suppressListReload && SetProperty(ref _searchText, value)) ReloadImageList(keepSelection: true); }
     }
 
     public string SelectedImageTagId
     {
         get => _selectedImageTagId;
-        set
-        {
-            // ComboBox 在 ItemsSource 被清空時會把 SelectedValue 寫成 null，若此時重載就會疊出第二份清單，Tag 也會變空白。
-            if (_suppressListReload)
-            {
-                _selectedImageTagId = value ?? "";
-                return;
-            }
-            if (SetProperty(ref _selectedImageTagId, value ?? ""))
-                ReloadImageList(keepSelection: true);
-        }
+        set { if (!_suppressListReload && SetProperty(ref _selectedImageTagId, value)) ReloadImageList(keepSelection: true); }
     }
 
     public SegmentationImageItem? SelectedImage
@@ -318,15 +300,10 @@ public sealed partial class SegmentationViewModel : ViewModelBase
         get => _selectedImage;
         set
         {
-            if (_suppressListReload)
-            {
-                _selectedImage = value;
-                OnPropertyChanged();
-                return;
-            }
             if (!SetProperty(ref _selectedImage, value) || value is null)
                 return;
-            BeginLoadImage(value);
+            LoadImage(value);
+            SyncCurrentImagePreLabelDraftToCanvas();
         }
     }
 
@@ -349,6 +326,8 @@ public sealed partial class SegmentationViewModel : ViewModelBase
             if (!SetProperty(ref _selectedLabel, value) || value is null)
                 return;
             _document.Palette.SelectedLabelId = value.Id;
+            // 色碼欄位與旁邊的色塊跟著目前選取的類別。
+            NewLabelColor = value.Color;
             if (UseDefaultLabel)
                 _document.Palette.DefaultLabelId = value.Id;
             if (_document.Palette.LockedLabelId is byte lockedId && lockedId != value.Id)
@@ -394,9 +373,127 @@ public sealed partial class SegmentationViewModel : ViewModelBase
             if (SetProperty(ref _brushSize, clamped))
             {
                 _editor.BrushSize = clamped;
+                BrushSizeHint = "";
+                SyncBrushSizePresetItems();
+                RememberBrushSize(clamped);
                 RequestRefresh?.Invoke();
             }
         }
+    }
+
+    /// <summary>筆刷預設大小下拉選單的項目。目前大小不在四檔時，最後一項為「自訂 N px」。</summary>
+    public ObservableCollection<BrushSizePresetItem> BrushSizePresetItems { get; } = new();
+
+    private BrushSizePresetItem? _selectedBrushSizePreset;
+
+    /// <summary>下拉選單目前選取的項目。選到預設檔時立即套用該大小。</summary>
+    public BrushSizePresetItem? SelectedBrushSizePreset
+    {
+        get => _selectedBrushSizePreset;
+        set
+        {
+            if (value is null)
+                return;
+            if (SetProperty(ref _selectedBrushSizePreset, value) && !value.IsCustom && value.Size != _brushSize)
+                BrushSize = value.Size;
+        }
+    }
+
+    private bool _brushSizeLoaded;
+
+    /// <summary>從使用者偏好設定還原上次的筆刷大小。</summary>
+    private void LoadRememberedBrushSize()
+    {
+        _editor.BrushSize = _brushSize;
+        foreach (var preset in BrushSizePresets.All)
+            BrushSizePresetItems.Add(new BrushSizePresetItem(preset.Name, preset.Size));
+        try
+        {
+            int saved = _session.Preferences.LoadPreferences().SegmentationBrushSize;
+            BrushSize = BrushSizePresets.ResolveRemembered(saved);
+        }
+        catch (Exception ex)
+        {
+            _session.Logs.Error("筆刷大小", "讀取上次筆刷大小失敗：" + ex.Message, ex);
+        }
+        SyncBrushSizePresetItems();
+        _brushSizeLoaded = true;
+    }
+
+    private void RememberBrushSize(int size)
+    {
+        if (!_brushSizeLoaded)
+            return;
+        try
+        {
+            var prefs = _session.Preferences.LoadPreferences();
+            if (prefs.SegmentationBrushSize == size)
+                return;
+            prefs.SegmentationBrushSize = size;
+            _session.Preferences.SavePreferences(prefs);
+        }
+        catch (Exception ex)
+        {
+            _session.Logs.Error("筆刷大小", "保存筆刷大小失敗：" + ex.Message, ex);
+        }
+    }
+
+    private string _brushSizeHint = "";
+
+    /// <summary>手動輸入筆刷大小時的提示（超出範圍或不是整數）。空字串表示沒有提示。</summary>
+    public string BrushSizeHint
+    {
+        get => _brushSizeHint;
+        private set
+        {
+            if (SetProperty(ref _brushSizeHint, value))
+                OnPropertyChanged(nameof(HasBrushSizeHint));
+        }
+    }
+
+    public bool HasBrushSizeHint => _brushSizeHint.Length > 0;
+
+    /// <summary>可編輯下拉選單框內應顯示的文字，例如「中 25 px」或「自訂 40 px」。</summary>
+    public string BrushSizeEditText => BrushSizePresets.DisplayText(_brushSize);
+
+    /// <summary>套用在下拉選單框內手動輸入的大小；超出範圍夾到邊界，非整數則還原。</summary>
+    public BrushSizeInputResult ApplyBrushSizeInput(string? text)
+    {
+        var result = BrushSizePresets.ParseInput(text, _brushSize);
+        BrushSize = result.Size;
+        BrushSizeHint = result.Hint;
+        if (result.Hint.Length > 0)
+            StatusText = result.Hint;
+        return result;
+    }
+
+    /// <summary>讓下拉選單與目前筆刷大小同步；不在四檔時顯示「自訂 N px」。</summary>
+    private void SyncBrushSizePresetItems()
+    {
+        var custom = BrushSizePresetItems.FirstOrDefault(i => i.IsCustom);
+        BrushSizePresetItem? target = BrushSizePresetItems.FirstOrDefault(i => !i.IsCustom && i.Size == _brushSize);
+        if (target is null)
+        {
+            if (custom is null || custom.Size != _brushSize)
+            {
+                if (custom is not null)
+                    BrushSizePresetItems.Remove(custom);
+                custom = new BrushSizePresetItem("自訂", _brushSize, isCustom: true);
+                BrushSizePresetItems.Add(custom);
+            }
+            target = custom;
+        }
+        else if (custom is not null)
+        {
+            BrushSizePresetItems.Remove(custom);
+        }
+
+        if (!ReferenceEquals(_selectedBrushSizePreset, target))
+        {
+            _selectedBrushSizePreset = target;
+            OnPropertyChanged(nameof(SelectedBrushSizePreset));
+        }
+        OnPropertyChanged(nameof(BrushSizeEditText));
     }
 
     /// <summary>標注填色不透明度（0.0～1.0）。0 代表透明（純外框），仍保留彩色輪廓。</summary>
@@ -420,16 +517,6 @@ public sealed partial class SegmentationViewModel : ViewModelBase
     /// <summary>透明度快捷按鈕：參數為百分比字串（0、25、45、75、100）。</summary>
     public ICommand SetOverlayOpacityCommand { get; private set; } = null!;
 
-    /// <summary>常用高對比類別顏色快捷色票。</summary>
-    public IReadOnlyList<string> QuickLabelColors { get; } =
-    [
-        "#E74C3C", "#FF8C00", "#F1C40F", "#00E676", "#00FFFF",
-        "#3B9EFF", "#FF00FF", "#FFFFFF", "#9B59B6", "#2ECC71"
-    ];
-
-    /// <summary>點選快捷色票：立即把目前選取的類別改成該顏色，並同步更新遮罩疊加與筆刷游標。</summary>
-    public ICommand QuickRecolorCommand { get; private set; } = null!;
-
     private void PersistOverlayOpacity()
     {
         try
@@ -442,21 +529,6 @@ public sealed partial class SegmentationViewModel : ViewModelBase
         {
             // 偏好設定寫入失敗不影響標注操作，下次開啟時回到預設值即可。
         }
-    }
-
-    private void ApplyQuickColor(object? parameter)
-    {
-        if (parameter is not string hex)
-            return;
-        NewLabelColor = hex;
-        if (SelectedLabel is null)
-        {
-            StatusText = $"已選顏色 {hex}，請先在清單選取要修改顏色的類別。";
-            return;
-        }
-
-        RecolorLabel();
-        StatusText = $"已將類別「{SelectedLabel?.Name}」顏色改為 {hex}，遮罩與筆刷游標已同步更新。";
     }
 
     public double MagicTolerance
@@ -621,8 +693,6 @@ public sealed partial class SegmentationViewModel : ViewModelBase
         }
 
         var result = _editor.ApplyEdgeSnapPreview();
-        if (result.Success)
-            MarkAnnotationDirty();
         StatusText = result.Message;
         RequestRefresh?.Invoke();
         return true;
@@ -647,7 +717,11 @@ public sealed partial class SegmentationViewModel : ViewModelBase
     public int MorphRadius { get => _morphRadius; set => SetProperty(ref _morphRadius, value); }
     public bool MorphSquare { get => _morphSquare; set => SetProperty(ref _morphSquare, value); }
     public string NewLabelName { get => _newLabelName; set => SetProperty(ref _newLabelName, value); }
-    public string NewLabelColor { get => _newLabelColor; set => SetProperty(ref _newLabelColor, value); }
+    public string NewLabelColor
+    {
+        get => _newLabelColor;
+        set { if (SetProperty(ref _newLabelColor, value)) OnPropertyChanged(nameof(NewLabelColorBrush)); }
+    }
     public string DrawingColor { get => _drawingColor; set => SetProperty(ref _drawingColor, value); }
     public string FilterClassId { get => _filterClassId; set => SetProperty(ref _filterClassId, value); }
     public string FilterMinX { get => _filterMinX; set => SetProperty(ref _filterMinX, value); }
@@ -722,7 +796,6 @@ public sealed partial class SegmentationViewModel : ViewModelBase
 
     public void NotifyCanvasEdited()
     {
-        MarkAnnotationDirty();
         StatusText = "畫布已更新，記得保存。";
         RequestRefresh?.Invoke();
     }
@@ -746,10 +819,20 @@ public sealed partial class SegmentationViewModel : ViewModelBase
         SaveOkAndNextCommand = new RelayCommand(() => SaveCurrent(jumpNext: true, asOk: true));
         SaveTestResultCommand = new RelayCommand(SaveTestResult);
         BindAiPreLabelCommands();
+        BindSamCommands();
         OpenTrainingCommand = new RelayCommand(() => RequestOpenTraining?.Invoke());
-        UndoCommand = new RelayCommand(() => { if (_editor.Undo()) { MarkAnnotationDirty(); StatusText = "已復原。"; RequestRefresh?.Invoke(); } });
-        RedoCommand = new RelayCommand(() => { if (_editor.Redo()) { MarkAnnotationDirty(); StatusText = "已重做。"; RequestRefresh?.Invoke(); } });
-        InvertCommand = new RelayCommand(() => { _editor.Invert(); MarkAnnotationDirty(); StatusText = "已反選目前圖層。"; RequestRefresh?.Invoke(); });
+        UndoCommand = new RelayCommand(() =>
+        {
+            if (_editor.HasSamPreview || !_editor.SamPrompts.IsEmpty)
+            {
+                _ = UndoSamPromptAsync();
+                return;
+            }
+
+            if (_editor.Undo()) { StatusText = "已復原。"; RequestRefresh?.Invoke(); }
+        });
+        RedoCommand = new RelayCommand(() => { if (_editor.Redo()) { StatusText = "已重做。"; RequestRefresh?.Invoke(); } });
+        InvertCommand = new RelayCommand(() => { _editor.Invert(); StatusText = "已反選目前圖層。"; RequestRefresh?.Invoke(); });
         MorphologyCommand = new RelayCommand(ApplyMorphology);
         PreviewSmartCommand = new RelayCommand(PreviewSmart);
         ApplySmartCommand = new RelayCommand(ApplySmart);
@@ -774,7 +857,7 @@ public sealed partial class SegmentationViewModel : ViewModelBase
                     : $"標注透明度：{OverlayOpacityPercentText}。";
             }
         });
-        QuickRecolorCommand = new RelayCommand(ApplyQuickColor);
+        BindClearCommands();
         RefreshComponentsCommand = new RelayCommand(ReloadComponents);
         ResetAnnotationFilterCommand = new RelayCommand(ResetAnnotationFilter);
         SelectRoiCommand = new RelayCommand(() => RequestRoiSelect?.Invoke());
@@ -813,75 +896,77 @@ public sealed partial class SegmentationViewModel : ViewModelBase
     {
         var project = _session.ActiveProject;
         if (project is null) return;
-        if (_suppressListReload)
-            return;
-
         var keepId = keepSelection ? SelectedImage?.ImageId : null;
-        var keepTag = SelectedImageTagId ?? "";
-        var keepSearch = SearchText ?? "";
+        var keepTag = SelectedImageTagId;
+        _isLocateTarget = FlowNodeRoles.IsLocateTarget(project, _nodeId);
         _suppressListReload = true;
-        try
+        Images.Clear();
+        ImageTags.Clear();
+        ImageTags.Add(new TagChoiceLite { Id = "", Name = "（全部 Tag）" });
+        foreach (var tag in project.Tags.Tags.Where(t => t.Kind == TagKind.Image))
+            ImageTags.Add(new TagChoiceLite { Id = tag.Id, Name = tag.Name });
+
+        foreach (var image in VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(project, _nodeId))
         {
-            Images.Clear();
-            ImageTags.Clear();
-            ImageTags.Add(new TagChoiceLite { Id = "", Name = "（全部 Tag）" });
-            foreach (var tag in project.Tags.Tags.Where(t => t.Kind == TagKind.Image))
-                ImageTags.Add(new TagChoiceLite { Id = tag.Id, Name = tag.Name });
+            if (!string.IsNullOrWhiteSpace(SearchText) &&
+                image.FileName.IndexOf(SearchText, StringComparison.OrdinalIgnoreCase) < 0)
+                continue;
+            if (!string.IsNullOrWhiteSpace(SelectedImageTagId) &&
+                (image.TagIds is null || !image.TagIds.Contains(SelectedImageTagId)))
+                continue;
 
-            foreach (var image in project.Catalog.Images)
+            _document.Images.TryGetValue(image.Id, out var record);
+            Images.Add(new SegmentationImageItem
             {
-                if (!string.IsNullOrWhiteSpace(keepSearch) &&
-                    image.FileName.IndexOf(keepSearch, StringComparison.OrdinalIgnoreCase) < 0)
-                    continue;
-                if (!string.IsNullOrWhiteSpace(keepTag) &&
-                    (image.TagIds is null || !image.TagIds.Contains(keepTag)))
-                    continue;
-
-                _document.Images.TryGetValue(image.Id, out var record);
-                string path;
-                try
-                {
-                    path = ProjectService.ResolveImagePath(project.RootPath, image);
-                }
-                catch
-                {
-                    path = "";
-                }
-
-                Images.Add(new SegmentationImageItem
-                {
-                    ImageId = image.Id,
-                    FileName = image.FileName,
-                    FilePath = path,
-                    DisplayIndex = image.DisplayIndex,
-                    StatusText = FormatStatus(record),
-                    IsAnnotated = record is not null && record.Status != SegmentationImageStatus.Unlabeled,
-                    DisplayText = $"{image.DisplayIndex:000}  {image.FileName}  [{FormatStatus(record)}]"
-                });
-            }
-
-            // 下拉被清空後要寫回原本的 Tag，否則畫面會變成空白。
-            _selectedImageTagId = keepTag;
-            _searchText = keepSearch;
-            OnPropertyChanged(nameof(SelectedImageTagId));
-            OnPropertyChanged(nameof(SearchText));
-
-            if (keepId is not null)
-            {
-                // 同一張圖只換清單項目，不重新載入畫布，避免保存後又觸發一次換圖。
-                _selectedImage = Images.FirstOrDefault(i => i.ImageId == keepId) ?? Images.FirstOrDefault();
-                OnPropertyChanged(nameof(SelectedImage));
-            }
-        }
-        finally
-        {
-            _suppressListReload = false;
+                ImageId = image.Id,
+                FileName = image.FileName,
+                FilePath = ProjectService.ResolveImagePath(project.RootPath, image),
+                StatusText = FormatStatus(record),
+                DisplayText = $"{image.DisplayIndex:000}  {image.FileName}  [{FormatStatus(record)}]",
+                DisplayIndexText = image.DisplayIndex.ToString("000"),
+                AnnotationBadgeText = FormatStatus(record)
+            });
         }
 
         ReloadVisibleThumbnails();
+
+        if (!string.IsNullOrEmpty(keepTag))
+            SelectedImageTagId = keepTag;
+        if (keepId is not null)
+            SelectedImage = Images.FirstOrDefault(i => i.ImageId == keepId) ?? Images.FirstOrDefault();
+        _suppressListReload = false;
     }
 
-    private void LoadImage(SegmentationImageItem item) => BeginLoadImage(item);
+    private void LoadImage(SegmentationImageItem item)
+    {
+        // 只有標注有改才寫檔，避免換圖時把未修改的遮罩再寫一次。
+        PersistCurrentCanvas();
+        _loadTracker.BeginLoad();
+        var project = _session.ActiveProject!;
+        var record = project.Catalog.Images.First(i => i.Id == item.ImageId);
+        var path = ProjectService.ResolveImagePath(project.RootPath, record);
+        CurrentImagePath = path;
+        CurrentImageFileName = string.IsNullOrWhiteSpace(record.FileName) ? Path.GetFileName(path) : record.FileName;
+        try
+        {
+            CurrentBitmap = AcquireDisplayBitmap(path);
+            _dirtySave.MarkClean();
+        }
+        catch (Exception ex)
+        {
+            CurrentBitmap = null;
+            ReleaseDisplayLease();
+            StatusText = "無法載入影像：" + ex.Message;
+            return;
+        }
+
+        int width = CurrentBitmap.PixelWidth;
+        int height = CurrentBitmap.PixelHeight;
+        var viewId = ReloadViews(item.ImageId, width, height);
+        SwitchView(viewId, force: true);
+        RequestFit?.Invoke();
+        ReloadComponents();
+    }
 
     /// <summary>
     /// 重建視圖下拉清單。只讀上游視圖轉換「已套用」的快照（LastApplied）；
@@ -893,7 +978,8 @@ public sealed partial class SegmentationViewModel : ViewModelBase
         Views.Clear();
         Views.Add(new SegmentationViewChoice { ViewId = ViewClipBuilder.FullViewId, DisplayText = "整張圖" });
         var project = _session.ActiveProject!;
-        var resolution = SegmentationUpstreamViews.Resolve(
+        var dynamicViews = VzAiStudio.Core.Viewing.DynamicCropResolver.ResolveForEditor(project, _nodeId, imageId, width, height);
+        var resolution = dynamicViews ?? SegmentationUpstreamViews.Resolve(
             project.Flow,
             _nodeId,
             imageId,
@@ -906,7 +992,7 @@ public sealed partial class SegmentationViewModel : ViewModelBase
             Views.Add(new SegmentationViewChoice
             {
                 ViewId = view.ViewId,
-                DisplayText = $"已套用視圖 {i++}（{view.Width:0}×{view.Height:0}）",
+                DisplayText = $"{(dynamicViews is null ? "已套用視圖" : "個體")} {i++}（{view.Width:0}×{view.Height:0}）",
                 View = view
             });
         }
@@ -951,7 +1037,7 @@ public sealed partial class SegmentationViewModel : ViewModelBase
     private void SwitchView(string viewId, bool force = false)
     {
         if (!force)
-            PersistCurrentCanvas(waitForDisk: false);
+            PersistCurrentCanvas();
         if (CurrentBitmap is null || SelectedImage is null)
             return;
         int width = CurrentBitmap.PixelWidth;
@@ -966,8 +1052,7 @@ public sealed partial class SegmentationViewModel : ViewModelBase
         MaskCanvas canvas;
         try
         {
-            lock (_documentGate)
-                canvas = LoadCanvasWithProtection(project.RootPath, imageId, viewId, width, height, view, notes, ref writeBlocked);
+            canvas = LoadCanvasWithProtection(project.RootPath, imageId, viewId, width, height, view, notes, ref writeBlocked);
         }
         catch (Exception ex)
         {
@@ -993,7 +1078,6 @@ public sealed partial class SegmentationViewModel : ViewModelBase
         _editor.MagicFillHoles = MagicFillHoles;
         _loadedViewGeometry = view;
         _loadTracker.MarkLoaded(imageId, viewId, writeBlocked);
-        _dirtySave.MarkClean();
 
         string viewText = viewId == ViewClipBuilder.FullViewId
             ? "目前檢視：整張圖"
@@ -1008,6 +1092,8 @@ public sealed partial class SegmentationViewModel : ViewModelBase
 
     private void RefreshPredictionOverlayForCurrentImage(string projectRoot, string imageId, int width, int height)
     {
+        _isLocateTarget = _session.ActiveProject is { } p0 && FlowNodeRoles.IsLocateTarget(p0, _nodeId);
+        IsJudgmentTarget = false;
         _currentPredictionMask = null;
         _currentPredictionRegions = Array.Empty<PredictedRegion>();
 
@@ -1029,12 +1115,21 @@ public sealed partial class SegmentationViewModel : ViewModelBase
                 var binary = new byte[expected];
                 for (int i = 0; i < expected; i++)
                 {
-                    if (applied.Mask[i] != 0)
-                        binary[i] = 1;
+                    // 保留類別 ID，畫布才能用調色盤中該類別的顏色繪製。
+                        binary[i] = (byte)Math.Min(255, (int)applied.Mask[i]);
                 }
                 _currentPredictionMask = binary;
             }
             _currentPredictionRegions = applied.Regions;
+            if (_isLocateTarget && _session.ActiveProject is { } roleProject)
+            {
+                int found = FlowNodeRoles.CountTargets(roleProject, _nodeId, applied.Regions.Select(r => ((int)r.ClassId, (int)r.Area)));
+                JudgmentBadgeText = FlowNodeRoles.DescribeTargets(found);
+                IsJudgmentTarget = found > 0;
+                IsJudgmentOk = false;
+                IsJudgmentNg = found == 0;
+                return;
+            }
             bool isNg = applied.Regions.Count > 0;
             JudgmentBadgeText = isNg ? "NG" : "OK";
             IsJudgmentOk = !isNg;
@@ -1053,10 +1148,6 @@ public sealed partial class SegmentationViewModel : ViewModelBase
     /// </summary>
     private MaskCanvas LoadCanvasWithProtection(string root, string imageId, string viewId, int width, int height, ViewItem? view, List<string> notes, ref bool writeBlocked)
     {
-        // 上一張若還在背景存檔，先用記憶體快照，避免讀到尚未寫完的舊檔。
-        if (TryGetPendingCanvas(imageId, viewId, width, height, out var pending))
-            return pending;
-
         var seg = _session.Segmentations;
         var inspection = seg.InspectMaskSize(root, _nodeId, imageId, viewId, width, height);
         if (inspection.SizeMismatch)
@@ -1143,34 +1234,142 @@ public sealed partial class SegmentationViewModel : ViewModelBase
         return RequestMaskChoice?.Invoke(title, message) ?? MaskConflictChoice.ViewOnly;
     }
 
-    /// <summary>離開標注工作區或開啟訓練前，把目前畫布的標注寫回。離開時會等到磁碟寫完，避免遺失。</summary>
+    /// <summary>離開標注工作區或開啟訓練前，把目前畫布的標注寫回（與切換圖像時的自動保存行為一致）。</summary>
     public void FlushPendingAnnotation()
     {
-        PersistCurrentCanvas(waitForDisk: true);
-        _saveQueue.Flush();
+        PersistCurrentCanvas();
+        WaitForAutoSave();
     }
 
-    /// <summary>畫布被編輯後標成 dirty。未標記者換圖不會寫檔。</summary>
-    public void MarkAnnotationDirty() => _dirtySave.MarkDirty();
+    /// <summary>去抖動自動儲存。連續筆劃會合併成一次背景寫入。</summary>
+    private readonly DebouncedSaveCoordinator _autoSave = new(TimeSpan.FromMilliseconds(400));
 
-    private void PersistCurrentCanvas(bool waitForDisk = false)
+    /// <summary>尚未寫入磁碟的標注項目。</summary>
+    public UnsavedChangeTracker UnsavedChanges { get; } = new();
+
+    private bool _autoSaveHooked;
+
+    /// <summary>自動儲存狀態文字，例如「已自動儲存 08:35:12」。</summary>
+    public string AutoSaveStatusText
+    {
+        get => _autoSaveStatusText;
+        private set => SetProperty(ref _autoSaveStatusText, value);
+    }
+
+    private string _autoSaveStatusText = "";
+
+    /// <summary>自動儲存失敗時為 true，狀態列以紅字顯示。</summary>
+    public bool AutoSaveFailed
+    {
+        get => _autoSaveFailed;
+        private set => SetProperty(ref _autoSaveFailed, value);
+    }
+
+    private bool _autoSaveFailed;
+
+    private void EnsureAutoSaveHook()
+    {
+        if (_autoSaveHooked)
+            return;
+        _autoSaveHooked = true;
+        _editor.AnnotationEdited += OnAnnotationEdited;
+        _autoSave.Saved += _ => PostAutoSaveStatus("已自動儲存 " + DateTime.Now.ToString("HH:mm:ss"), failed: false);
+        _autoSave.Failed += (key, ex) =>
+        {
+            _session.Logs.Error("分割標注自動儲存", "自動儲存失敗：" + key + "\n" + ex, ex);
+            PostAutoSaveStatus("自動儲存失敗：" + ex.Message, failed: true);
+        };
+    }
+
+    private void PostAutoSaveStatus(string text, bool failed)
+    {
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        void Apply()
+        {
+            AutoSaveFailed = failed;
+            AutoSaveStatusText = text;
+            if (!failed)
+                UnsavedChanges.MarkClean("segmentation:" + _nodeId);
+        }
+        if (dispatcher is null || dispatcher.CheckAccess())
+            Apply();
+        else
+            dispatcher.BeginInvoke(Apply);
+    }
+
+    private void OnAnnotationEdited()
+    {
+        EnsureAutoSaveHook();
+        var target = _loadTracker.PersistTarget;
+        if (target is null || CurrentBitmap is null)
+            return;
+        var project = _session.ActiveProject;
+        if (project is null)
+            return;
+
+        if (_layer == AnnotationLayerType.FocusLearning)
+        {
+            var check = _editor.ValidateFocusSave();
+            if (!check.Success && _editor.Canvas.HasAny(_editor.Canvas.Focus))
+            {
+                RequestNotice?.Invoke("重點學習區", check.Message);
+                return;
+            }
+        }
+
+        var (imageId, viewId) = target.Value;
+        var snapshot = _editor.Canvas.Clone();
+        var root = project.RootPath;
+        var geometry = _loadedViewGeometry;
+        var key = _nodeId + "/" + imageId + "/" + viewId;
+        _dirtySave.MarkDirty();
+        UnsavedChanges.MarkDirty("segmentation:" + _nodeId, "分割標注");
+        AutoSaveStatusText = "標注已變更，稍後自動儲存…";
+        AutoSaveFailed = false;
+        _autoSave.NotifyChanged(key, () =>
+        {
+            _session.Segmentations.SaveCanvas(root, _document, imageId, viewId, snapshot);
+            if (geometry is not null)
+                _session.Segmentations.SetViewGeometry(root, _document, imageId, viewId, geometry);
+            return Task.CompletedTask;
+        });
+    }
+
+    /// <summary>使用者選擇「不儲存離開」時，丟棄尚未寫入的自動儲存。</summary>
+    public void DiscardPendingAutoSave()
+    {
+        _autoSave.DiscardPending();
+        UnsavedChanges.MarkClean("segmentation:" + _nodeId);
+    }
+
+    /// <summary>目前畫布是否還有尚未寫入的標注。</summary>
+    public bool HasUnsavedAnnotation => !UnsavedChanges.IsClean || _autoSave.HasPending;
+
+    private void WaitForAutoSave()
+    {
+        try
+        {
+            _autoSave.FlushAsync().GetAwaiter().GetResult();
+        }
+        catch (Exception ex)
+        {
+            _session.Logs.Error("分割標注自動儲存", "等待自動儲存完成時失敗：\n" + ex, ex);
+        }
+    }
+
+    private void PersistCurrentCanvas(bool waitForDisk = true)
+    {
+        PersistCurrentCanvasCore();
+        if (waitForDisk)
+            WaitForAutoSave();
+    }
+
+    private void PersistCurrentCanvasCore()
     {
         // 畫布尚未真正載入（例如剛建構時的 1×1 佔位畫布）時，禁止寫回磁碟。
         var target = _loadTracker.PersistTarget;
         if (target is null || CurrentBitmap is null)
-        {
-            if (waitForDisk)
-                _saveQueue.Flush();
             return;
-        }
-
-        if (!_dirtySave.ShouldSave())
-        {
-            if (waitForDisk)
-                _saveQueue.Flush();
-            return;
-        }
-
         var (persistImageId, persistViewId) = target.Value;
         var project = _session.ActiveProject;
         if (project is null)
@@ -1187,38 +1386,22 @@ public sealed partial class SegmentationViewModel : ViewModelBase
                 }
             }
 
-            // 先快照，再背景寫入。換圖不必等硬碟，但快照綁定當初載入的影像與視圖。
-            // 只有 dirty 才會走到這裡，未修改的影像不會寫檔，也不會留下自動保存日誌。
-            var snapshot = _editor.Canvas.Clone();
-            var geometry = _loadedViewGeometry;
-            var root = project.RootPath;
-            RememberPendingCanvas(persistImageId, persistViewId, snapshot);
-            _dirtySave.MarkClean();
-            _saveQueue.Enqueue(() =>
-            {
-                lock (_documentGate)
-                {
-                    _session.Segmentations.SaveCanvas(root, _document, persistImageId, persistViewId, snapshot);
-                    if (geometry is not null)
-                        _session.Segmentations.SetViewGeometry(root, _document, persistImageId, persistViewId, geometry);
-                }
-
-                _dirtySave.RecordSuccessfulWrite();
-                lock (_documentGate)
-                    _pendingCanvases.Remove(PendingKey(persistImageId, persistViewId));
-                _session.Logs.Info("分割標注存檔（離開或切換時自動保存）：節點 " + _nodeId + "，影像 " + persistImageId + "，視圖 " + persistViewId);
-            });
-
-            if (waitForDisk)
-                _saveQueue.Flush();
+            if (!_dirtySave.ShouldSave())
+                return;
+            WaitForAutoSave();
+            _session.Segmentations.SaveCanvas(project.RootPath, _document, persistImageId, persistViewId, _editor.Canvas);
+            _dirtySave.RecordSuccessfulWrite();
+            UnsavedChanges.MarkClean("segmentation:" + _nodeId);
+            _session.Logs.Info("分割標注存檔（離開或切換時自動保存）：節點 " + _nodeId + "，影像 " + persistImageId + "，視圖 " + persistViewId);
+            if (_loadedViewGeometry is not null)
+                _session.Segmentations.SetViewGeometry(project.RootPath, _document, persistImageId, persistViewId, _loadedViewGeometry);
         }
         catch (Exception ex)
         {
-            _dirtySave.RecordFailedWrite();
             StatusText = ex.Message;
+            AutoSaveFailed = true;
+            AutoSaveStatusText = "自動儲存失敗：" + ex.Message;
             _session.Logs.Error("分割標注存檔", "切換或離開時保存標注失敗：\n" + ex, ex);
-            if (waitForDisk)
-                throw;
         }
     }
 
@@ -1243,13 +1426,9 @@ public sealed partial class SegmentationViewModel : ViewModelBase
         var project = _session.ActiveProject!;
         try
         {
-            // 手動保存前先等背景佇列寫完，避免舊快照覆蓋這次結果。
-            _saveQueue.Flush();
             if (_layer == AnnotationLayerType.FocusLearning)
             {
-                SegmentationOperationResult check;
-                lock (_documentGate)
-                    check = _session.Segmentations.SaveFocusLearning(project.RootPath, _document, imageId, viewId, _editor.Canvas);
+                var check = _session.Segmentations.SaveFocusLearning(project.RootPath, _document, imageId, viewId, _editor.Canvas);
                 if (!check.Success)
                 {
                     RequestNotice?.Invoke("重點學習區", check.Message);
@@ -1258,14 +1437,12 @@ public sealed partial class SegmentationViewModel : ViewModelBase
             }
             else if (asOk)
             {
-                lock (_documentGate)
-                    _session.Segmentations.SaveAsOk(project.RootPath, _document, imageId, viewId, _editor.Canvas);
+                _session.Segmentations.SaveAsOk(project.RootPath, _document, imageId, viewId, _editor.Canvas);
                 _session.Logs.Info("分割標注存檔（保存為 OK）：節點 " + _nodeId + "，影像 " + imageId + "，視圖 " + viewId);
             }
             else
             {
-                lock (_documentGate)
-                    _session.Segmentations.SaveCanvas(project.RootPath, _document, imageId, viewId, _editor.Canvas);
+                _session.Segmentations.SaveCanvas(project.RootPath, _document, imageId, viewId, _editor.Canvas);
                 _session.Logs.Info("分割標注存檔：節點 " + _nodeId + "，影像 " + imageId + "，視圖 " + viewId);
             }
 
@@ -1275,7 +1452,6 @@ public sealed partial class SegmentationViewModel : ViewModelBase
             }
 
             StatusText = asOk ? "已保存為 OK 圖。" : "已保存當前缺陷標注。";
-            _dirtySave.MarkClean();
             ReloadImageList(keepSelection: true);
             ReloadComponents();
             if (jumpNext)
@@ -1342,8 +1518,6 @@ public sealed partial class SegmentationViewModel : ViewModelBase
     private void ApplySmart()
     {
         var result = _editor.ApplySmartPreview();
-        if (result.Success)
-            MarkAnnotationDirty();
         StatusText = result.Message;
         if (!result.Success)
             RequestNotice?.Invoke("智能標注", result.Message);
@@ -1356,8 +1530,6 @@ public sealed partial class SegmentationViewModel : ViewModelBase
         int radius = MorphRadius;
         var shape = MorphSquare ? StructuringElementShape.Square : StructuringElementShape.Circle;
         var result = _editor.Morphology(classId, radius, shape);
-        if (result.Success)
-            MarkAnnotationDirty();
         StatusText = result.Message;
         if (!result.Success)
             RequestNotice?.Invoke("腐蝕膨脹", result.Message);
@@ -1368,9 +1540,12 @@ public sealed partial class SegmentationViewModel : ViewModelBase
     {
         try
         {
-            LabelPaletteService.Add(_document.Palette, NewLabelName, NewLabelColor);
+            // 欄位還是目前類別的顏色（使用者沒另外挑色）時，自動分配下一個可用顏色。
+            bool unchanged = string.Equals(NewLabelColor?.Trim(), SelectedLabel?.Color, StringComparison.OrdinalIgnoreCase);
+            var added = LabelPaletteService.Add(_document.Palette, NewLabelName, unchanged ? null : NewLabelColor);
             PersistPalette();
             ReloadLabels();
+            StatusText = $"已新增類別「{added.Name}」，顏色 {added.Color}。";
         }
         catch (Exception ex)
         {
@@ -1398,10 +1573,7 @@ public sealed partial class SegmentationViewModel : ViewModelBase
         if (SelectedLabel is null) return;
         try
         {
-            LabelPaletteService.ChangeColor(_document.Palette, SelectedLabel.Id, NewLabelColor);
-            PersistPalette();
-            ReloadLabels();
-            RequestRefresh?.Invoke();
+            SetLabelColor(SelectedLabel.Id, NewLabelColor);
         }
         catch (Exception ex)
         {
@@ -1469,6 +1641,8 @@ public sealed partial class SegmentationViewModel : ViewModelBase
         EraseTargetNames = targets;
         OnPropertyChanged(nameof(EraseTargetNames));
         SelectedLabel = Labels.FirstOrDefault(l => l.Id == _document.Palette.SelectedLabelId) ?? Labels.FirstOrDefault();
+        if (SelectedLabel is not null)
+            NewLabelColor = SelectedLabel.Color;
         RefreshAttributeChoices();
         SyncSelectedLabelAttribute();
         LabelPaletteService.Normalize(_document.Palette);
@@ -1483,15 +1657,13 @@ public sealed partial class SegmentationViewModel : ViewModelBase
         if (project is null || CurrentBitmap is null)
             return;
 
-        // 元件清單讀磁碟。只有目前畫布真的改過才先寫回，避免未修改影像被重寫。
-        if (_dirtySave.IsDirty)
-            PersistCurrentCanvas(waitForDisk: true);
+        PersistCurrentCanvas();
         var targets = new List<(string ImageId, string ViewId, int Width, int Height)>();
         IEnumerable<SegmentationImageItem> source = _listScope switch
         {
             AnnotationListScope.CurrentImage when SelectedImage is not null => [SelectedImage],
             AnnotationListScope.CurrentFilteredList => Images,
-            _ => project.Catalog.Images.Select(i => new SegmentationImageItem { ImageId = i.Id, FileName = i.FileName })
+            _ => VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(project, _nodeId).Select(i => new SegmentationImageItem { ImageId = i.Id, FileName = i.FileName })
         };
 
         foreach (var image in source)
@@ -1695,7 +1867,7 @@ public sealed partial class SegmentationViewModel : ViewModelBase
         return null;
     }
 
-    private static string FormatStatus(SegmentationImageRecord? record)
+    private string FormatStatus(SegmentationImageRecord? record)
     {
         if (record is null)
             return "未標注";
@@ -1703,7 +1875,7 @@ public sealed partial class SegmentationViewModel : ViewModelBase
         parts.Add(record.Status switch
         {
             SegmentationImageStatus.Ok => "OK",
-            SegmentationImageStatus.Ng => "NG",
+            SegmentationImageStatus.Ng => _isLocateTarget ? "已標目標" : "NG",
             _ => "未標注"
         });
         if (record.HasFocusLearning) parts.Add("重點學習");
@@ -1727,36 +1899,24 @@ public enum SegmentationCanvasToolKind
     Eraser,
     Pan,
     EdgeSnapBox,
-    EdgeSnapPoint
+    EdgeSnapPoint,
+    Sam
 }
 
 public sealed class SegmentationImageItem : ViewModelBase
 {
-    private System.Windows.Media.Imaging.BitmapSource? _thumbnail;
+    private BitmapSource? _thumbnail;
     private bool _isThumbnailLoading;
-    private bool _isAnnotated;
 
     public string ImageId { get; set; } = "";
     public string FileName { get; set; } = "";
     public string FilePath { get; set; } = "";
-    public int DisplayIndex { get; set; }
-    public string DisplayIndexText => DisplayIndex.ToString("000");
     public string StatusText { get; set; } = "";
     public string DisplayText { get; set; } = "";
+    public string DisplayIndexText { get; set; } = "";
+    public string AnnotationBadgeText { get; set; } = "";
 
-    public bool IsAnnotated
-    {
-        get => _isAnnotated;
-        set
-        {
-            if (SetProperty(ref _isAnnotated, value))
-                OnPropertyChanged(nameof(AnnotationBadgeText));
-        }
-    }
-
-    public string AnnotationBadgeText => IsAnnotated ? "已標註" : "未標註";
-
-    public System.Windows.Media.Imaging.BitmapSource? Thumbnail
+    public BitmapSource? Thumbnail
     {
         get => _thumbnail;
         set => SetProperty(ref _thumbnail, value);
@@ -1783,6 +1943,7 @@ public sealed class LabelClassItem
     public string Color { get; set; } = "";
     public bool Visible { get; set; }
     public string DisplayText { get; set; } = "";
+    public System.Windows.Media.Brush Swatch => LabelColorBrushes.From(Color);
 }
 
 public sealed class AnnotationComponentItem

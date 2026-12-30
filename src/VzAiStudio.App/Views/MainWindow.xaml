@@ -42,6 +42,10 @@
         <KeyBinding Modifiers="Control" Key="Subtract" Command="{Binding ZoomOutCommand}" />
         <KeyBinding Key="PageUp" Command="{Binding PreviousImageCommand}" />
         <KeyBinding Key="PageDown" Command="{Binding NextImageCommand}" />
+        <KeyBinding Modifiers="Control" Key="L" Command="{Binding ToggleLiveLogPanelCommand}" />
+        <KeyBinding Key="F12" Command="{Binding ToggleLiveLogPanelCommand}" />
+        <KeyBinding Key="Home" Command="{Binding FirstImageCommand}" />
+        <KeyBinding Key="End" Command="{Binding LastImageCommand}" />
     </Window.InputBindings>
 
     <Grid>
@@ -52,7 +56,11 @@
             <RowDefinition Height="Auto" />
             <!-- 3. 主工作區（中間畫布 + 右側圖庫與功能區） -->
             <RowDefinition Height="*" />
-            <!-- 4. 底部狀態列 -->
+            <!-- 4. 即時記錄面板的拖曳分隔列；面板關閉時高度為 0 -->
+            <RowDefinition x:Name="LiveLogSplitterRow" Height="0" />
+            <!-- 5. 即時記錄面板；流程列仍固定在上方 Row 1，不受此列影響 -->
+            <RowDefinition x:Name="LiveLogPanelRow" Height="0" MinHeight="0" />
+            <!-- 6. 底部狀態列（含共用長時間作業進度區塊） -->
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
@@ -160,7 +168,10 @@
                 <MenuItem Header="標注互轉" Command="{Binding AnnotationConvertCommand}" />
                 <MenuItem Header="Labelme／LabelImg 標注匯入" Command="{Binding ThirdPartyImportCommand}" />
                 <MenuItem Header="Labelme 標注匯出" Command="{Binding LabelmeExportCommand}" />
+                <MenuItem Header="匯出到外部標註工具（X-AnyLabeling／ISAT）" Command="{Binding ExternalLabelingExportCommand}" />
+                <MenuItem Header="從外部標註工具匯入" Command="{Binding ExternalLabelingImportCommand}" />
                 <MenuItem Header="批量標註匯入／匯出（Mask PNG／YOLO／COCO）" Command="{Binding AnnotationInterchangeCommand}" />
+                <MenuItem Header="公開資料集匯入／預訓練與授權" Click="OnOpenExternalData" />
             </MenuItem>
 
             <MenuItem Header="訓練推理(_R)">
@@ -196,6 +207,14 @@
                 <MenuItem Header="啟用 OK／NG 顯示" IsCheckable="True" IsChecked="{Binding ShowOkNgBadge, Mode=TwoWay}" />
                 <Separator />
                 <MenuItem Header="顯示進階參數" IsCheckable="True" IsChecked="{Binding ShowAdvancedParameters, Mode=TwoWay}" />
+            </MenuItem>
+
+            <MenuItem Header="檢視(_E)">
+                <MenuItem Header="即時記錄"
+                          IsCheckable="True"
+                          IsChecked="{Binding ShowLiveLogPanel, Mode=TwoWay}"
+                          InputGestureText="Ctrl+L"
+                          ToolTip="在主視窗下方開啟或關閉即時記錄面板（Ctrl+L 或 F12）" />
             </MenuItem>
 
             <MenuItem Header="幫助(_H)">
@@ -531,13 +550,18 @@
                         </DockPanel>
                     </Border>
 
-                    <!-- 圖庫進階控制列（第 3 階段：篩選、排序、Tag、重置） -->
+                    <!-- 圖庫進階控制列：搜尋 ID、篩選、排序、全選、檢視模式與縮圖大小 -->
                     <Border Grid.Row="1"
                             Background="{StaticResource BgElevatedBrush}"
                             BorderBrush="{StaticResource BorderSubtleBrush}"
                             BorderThickness="0,0,0,1"
                             Padding="8,5">
                         <StackPanel>
+                            <DockPanel Margin="0,0,0,4">
+                                <TextBox Text="{Binding GallerySearchText, UpdateSourceTrigger=PropertyChanged}"
+                                         ToolTip="搜尋 ID、檔名或備註。輸入 2 會找出顯示序號或檔名含 2 的影像。"
+                                         VerticalAlignment="Center" />
+                            </DockPanel>
                             <DockPanel>
                                 <Button DockPanel.Dock="Left" Content="篩選" Margin="0,0,4,0" Style="{StaticResource SubtleButtonStyle}"
                                         Command="{Binding OpenGalleryFilterCommand}" />
@@ -555,33 +579,40 @@
                                           SelectedValue="{Binding SelectedSortField, Mode=TwoWay}"
                                           ToolTip="排序欄位。檔名採自然排序：img2 會排在 img10 前面。" />
                             </DockPanel>
-                            <!-- 右側圖庫欄在 120% 縮放時可能只有約 260 寬，控制項改為可換行，避免裁切或重疊。 -->
-                            <WrapPanel Margin="0,4,0,0">
-                                <TextBlock Text="{Binding GalleryIndexText}"
+                            <DockPanel Margin="0,4,0,0">
+                                <CheckBox DockPanel.Dock="Left"
+                                          Content="全選"
+                                          IsChecked="{Binding GallerySelectAll, Mode=TwoWay}"
+                                          VerticalAlignment="Center"
+                                          Margin="0,0,8,0"
+                                          ToolTip="選取目前篩選結果中的全部影像（Ctrl+A）" />
+                                <TextBlock DockPanel.Dock="Left"
+                                           Text="{Binding GalleryIndexText}"
                                            FontFamily="Consolas"
                                            FontSize="11.5"
                                            VerticalAlignment="Center"
-                                           Margin="0,0,8,2"
                                            Foreground="{StaticResource TextSecondaryBrush}"
                                            ToolTip="目前索引／總數" />
-                                <Button Content="清快取"
-                                        Margin="0,0,4,2"
+                                <Button DockPanel.Dock="Right"
+                                        Content="{Binding GalleryViewModeToggleText}"
                                         Style="{StaticResource SubtleButtonStyle}"
-                                        Command="{Binding ClearThumbnailCacheCommand}"
-                                        ToolTip="清除縮圖磁碟快取，不會刪除原圖或標注。" />
-                                <ComboBox Width="64"
-                                          Margin="0,0,4,2"
+                                        Command="{Binding ToggleGalleryViewModeCommand}"
+                                        ToolTip="切換小圖／詳細檢視。狀態會記入偏好設定。" />
+                                <ComboBox DockPanel.Dock="Right"
+                                          Width="64"
+                                          Margin="0,0,4,0"
                                           ItemsSource="{Binding ThumbnailSizeOptions}"
                                           DisplayMemberPath="Label"
                                           SelectedValuePath="DecodeWidth"
                                           SelectedValue="{Binding GalleryThumbnailDecodeWidth, Mode=TwoWay}"
                                           ToolTip="小圖縮圖大小" />
-                                <Button Content="{Binding GalleryViewModeToggleText}"
-                                        Margin="0,0,0,2"
+                                <Button DockPanel.Dock="Right"
+                                        Content="清快取"
+                                        Margin="0,0,4,0"
                                         Style="{StaticResource SubtleButtonStyle}"
-                                        Command="{Binding ToggleGalleryViewModeCommand}"
-                                        ToolTip="切換小圖／詳細檢視。狀態會記入偏好設定。" />
-                            </WrapPanel>
+                                        Command="{Binding ClearThumbnailCacheCommand}"
+                                        ToolTip="清除縮圖磁碟快取，不會刪除原圖或標注。" />
+                            </DockPanel>
                             <TextBlock Text="{Binding GalleryFilterSummary}"
                                        Foreground="{StaticResource TextMutedBrush}"
                                        FontSize="10.5"
@@ -689,7 +720,7 @@
                             <ListBox.ItemTemplate>
                                 <DataTemplate>
                                     <Grid>
-                                    <!-- 小圖模式：單欄縮圖，角落顯示編號與已標註 -->
+                                    <!-- 小圖模式：單欄縮圖，左上 ID、左下序號、狀態角標 -->
                                     <Grid Visibility="{Binding DataContext.IsCompactGallery, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}">
                                         <Border Background="{StaticResource BgDeepBrush}"
                                                 BorderBrush="{StaticResource BorderSubtleBrush}"
@@ -708,9 +739,26 @@
                                                            VerticalAlignment="Center"
                                                            Visibility="{Binding IsThumbnailLoading, Converter={StaticResource BoolToVis}}" />
                                                 <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="4,4,0,0"
-                                                        CornerRadius="3" Padding="5,1" Background="#CC2563EB">
+                                                        CornerRadius="3" Padding="5,1" Background="#CCDC2626">
+                                                    <Border.Style>
+                                                        <Style TargetType="Border">
+                                                            <Setter Property="Background" Value="#CC2563EB" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IdBadgeIsAlert}" Value="True">
+                                                                    <Setter Property="Background" Value="#CCDC2626" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Border.Style>
                                                     <TextBlock Text="{Binding DisplayId}" FontSize="10" FontWeight="SemiBold" Foreground="White" FontFamily="Consolas" />
                                                 </Border>
+                                                <TextBlock Text="{Binding Id}"
+                                                           FontSize="10"
+                                                           FontFamily="Consolas"
+                                                           Foreground="White"
+                                                           Margin="5,0,0,3"
+                                                           HorizontalAlignment="Left"
+                                                           VerticalAlignment="Bottom" />
                                                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,4,3">
                                                     <Border Background="#CC111827" CornerRadius="2" Padding="4,0" Margin="2,0,0,0"
                                                             Visibility="{Binding HasAnnotation, Converter={StaticResource BoolToVis}}">
@@ -718,6 +766,10 @@
                                                     </Border>
                                                     <Border Background="#CC111827" CornerRadius="2" Padding="4,0" Margin="2,0,0,0">
                                                         <TextBlock Text="{Binding StatusText}" FontSize="9.5" Foreground="White" />
+                                                    </Border>
+                                                    <Border Background="#CC111827" CornerRadius="2" Padding="4,0" Margin="2,0,0,0"
+                                                            Visibility="{Binding HasSplitLabel, Converter={StaticResource BoolToVis}}">
+                                                        <TextBlock Text="{Binding SplitLabel}" FontSize="9.5" Foreground="#FF93C5FD" />
                                                     </Border>
                                                 </StackPanel>
                                             </Grid>
@@ -908,69 +960,79 @@
             </Grid>
         </Grid>
 
-        <!-- ==================== 4. 底部狀態列 ==================== -->
-        <Border Grid.Row="3"
+        <!-- ==================== 4. 即時記錄：嵌在主工作區下方，可拖曳調整高度 ==================== -->
+        <GridSplitter x:Name="LiveLogSplitter"
+                      Grid.Row="3"
+                      Height="4"
+                      HorizontalAlignment="Stretch"
+                      VerticalAlignment="Stretch"
+                      ResizeDirection="Rows"
+                      ResizeBehavior="PreviousAndNext"
+                      Visibility="Collapsed"
+                      DragCompleted="OnLiveLogSplitterDragCompleted"
+                      ToolTip="拖曳以調整即時記錄面板高度" />
+        <controls:LiveLogPanel x:Name="LiveLogPanelHost"
+                               Grid.Row="4"
+                               Visibility="Collapsed" />
+
+        <!-- ==================== 6. 底部狀態列 ==================== -->
+        <Border Grid.Row="5"
+                Height="Auto"
+                MinHeight="26"
                 Background="{StaticResource BgPanelBrush}"
                 BorderBrush="{StaticResource BorderSubtleBrush}"
                 BorderThickness="0,1,0,0"
-                Padding="10,2"
-                MinHeight="26"
-                SizeChanged="OnStatusBarSizeChanged">
-            <DockPanel VerticalAlignment="Center">
-                <!-- 長時間作業：開專案或匯入後把影像載入記憶體。空間不足時文字換行，停止鈕仍留在右側。 -->
+                Padding="10,0">
+            <DockPanel>
+                <controls:LongOperationProgressPanel DockPanel.Dock="Top" x:Name="SharedLongOperationProgressPanel" />
                 <DockPanel DockPanel.Dock="Top"
-                           Margin="0,0,0,2"
+                           Margin="0,2,0,2"
                            Visibility="{Binding IsImageMemoryLoadVisible, Converter={StaticResource BoolToVis}}">
                     <Button DockPanel.Dock="Right"
                             Content="停止"
-                            Margin="8,0,0,0"
-                            Padding="8,0"
-                            Height="22"
-                            Style="{StaticResource SubtleButtonStyle}"
                             Command="{Binding StopImageMemoryLoadCommand}"
-                            ToolTip="停止把影像載入記憶體。已載入的圖會留在記憶體，其餘換圖時再從硬碟讀取。" />
+                            Padding="8,1"
+                            Margin="8,0,0,0" />
                     <ProgressBar DockPanel.Dock="Right"
                                  Width="120"
-                                 Height="8"
-                                 Margin="8,0,0,0"
+                                 Height="10"
                                  Minimum="0"
                                  Maximum="100"
-                                 VerticalAlignment="Center"
-                                 Value="{Binding ImageMemoryLoadPercent}" />
+                                 Value="{Binding ImageMemoryLoadPercent}"
+                                 Margin="8,0,0,0"
+                                 VerticalAlignment="Center" />
                     <TextBlock Text="{Binding ImageMemoryLoadText}"
                                FontSize="11.5"
                                Foreground="{StaticResource TextSecondaryBrush}"
-                               TextWrapping="Wrap"
+                               TextTrimming="CharacterEllipsis"
                                VerticalAlignment="Center" />
                 </DockPanel>
-                <!-- 混合格式警告是獨立小區塊，不佔用狀態文字，也不依賴硬體使用狀態頁籤。 -->
+            <DockPanel VerticalAlignment="Center">
+                <!-- 混合格式警告：獨立區塊，不蓋住既有狀態文字。寬度不足時只留圖示，tooltip 仍完整。 -->
                 <Border x:Name="MixedFormatWarningBadge"
                         DockPanel.Dock="Right"
                         Margin="8,0,0,0"
                         Padding="6,1"
                         CornerRadius="3"
-                        Background="#33F2C04C"
-                        BorderBrush="#FFF2C04C"
+                        Background="#33F5C542"
+                        BorderBrush="#FFF5C542"
                         BorderThickness="1"
                         VerticalAlignment="Center"
                         Visibility="{Binding IsMixedFormatWarningVisible, Converter={StaticResource BoolToVis}}"
-                        ToolTip="{Binding MixedFormatWarningTooltip}"
-                        ToolTipService.InitialShowDelay="150"
-                        ToolTipService.ShowDuration="20000">
+                        ToolTip="{Binding MixedFormatWarningTooltip}">
                     <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="{Binding MixedFormatWarningText}"
-                                   FontSize="11.5"
-                                   Foreground="#FFF2C04C"
-                                   VerticalAlignment="Center"
-                                   Visibility="{Binding IsMixedFormatWarningTextVisible, Converter={StaticResource BoolToVis}}" />
                         <TextBlock Text="⚠"
                                    FontSize="12"
-                                   Foreground="#FFF2C04C"
+                                   Foreground="#FFF5C542"
+                                   VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding MixedFormatWarningText}"
+                                   FontSize="11.5"
+                                   Foreground="#FFF5C542"
+                                   Margin="4,0,0,0"
                                    VerticalAlignment="Center"
-                                   Visibility="{Binding IsMixedFormatWarningCompact, Converter={StaticResource BoolToVis}}" />
+                                   Visibility="{Binding IsMixedFormatWarningTextVisible, Converter={StaticResource BoolToVis}}" />
                     </StackPanel>
                 </Border>
-
                 <!-- 右側：座標、像素值、縮放與圖庫數 -->
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal"
@@ -1026,17 +1088,21 @@
                                VerticalAlignment="Center" />
                 </StackPanel>
             </DockPanel>
+            </DockPanel>
         </Border>
         <!-- ==================== 6. 內嵌節點工作區（嚴格位於流程圖下方 Row 2，上方流程列永遠常駐） ==================== -->
         <ContentControl x:Name="SegmentationWorkspaceHost"
                         Grid.Row="2"
                         Panel.ZIndex="50"
                         Visibility="Collapsed" />
+        <Border x:Name="EvaluationOnlyBanner" Grid.Row="2" Panel.ZIndex="51" VerticalAlignment="Top" Height="24" Background="#8E2A22" Padding="10,0" Visibility="Collapsed" Cursor="Hand" MouseLeftButtonUp="OnOpenExternalData" ToolTip="點一下開啟公開資料與授權頁">
+            <TextBlock x:Name="EvaluationOnlyBannerText" Foreground="White" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+        </Border>
 
         <!-- ==================== 5. 歡迎首頁（沒有開啟工程，或從工作區按「首頁」時顯示） ==================== -->
         <views:WelcomeHomeView x:Name="WelcomeHome"
                                Grid.Row="1"
-                               Grid.RowSpan="3"
+                               Grid.RowSpan="5"
                                Panel.ZIndex="100"
                                Visibility="{Binding ShowWelcomeHomeVisible, Converter={StaticResource BoolToVis}}" />
     </Grid>

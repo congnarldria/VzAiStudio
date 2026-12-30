@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -21,16 +22,15 @@ namespace VzAiStudio.Runtime
         public int ReservedCoresForSystem { get; set; } = -1;
 
         /// <summary>
-        /// 是否在排程器初始化時將 LibTorch 內部 OpenMP 設為 (1, 1)。
-        /// 預設 true：徹底避免 OpenMP 互搶與同步發呆，交由無鎖 Worker 池鋪滿核心。
+        /// 舊欄位保留相容。多模型 CPU 不再強制 intra=1，改由 VzCpuShare 依「實體核心÷CPU 模型數」分配。
         /// </summary>
-        public bool DisableInternalOpenMp { get; set; } = true;
+        public bool DisableInternalOpenMp { get; set; } = false;
 
         /// <summary>工作佇列上限（0 表示無上限）。</summary>
         public int MaxQueueLength { get; set; }
     }
 
-    /// <summary>Windows 實體核心數探測工具（使用 Win32 GetLogicalProcessorInformation，不依賴 WMI）。</summary>
+    /// <summary>Windows 實體核心數探測工具（優先 GetLogicalProcessorInformationEx，不依賴 WMI）。</summary>
     public static class VzCpuTopology
     {
         public static int LogicalCoreCount => Math.Max(1, Environment.ProcessorCount);
@@ -40,6 +40,14 @@ namespace VzAiStudio.Runtime
         {
             try
             {
+                int fromLinux = TryGetLinuxPhysicalCores();
+                if (fromLinux > 0)
+                    return fromLinux;
+
+                int fromEx = TryGetPhysicalCoresEx();
+                if (fromEx > 0)
+                    return fromEx;
+
                 uint len = 0;
                 GetLogicalProcessorInformation(IntPtr.Zero, ref len);
                 if (len == 0)
@@ -90,6 +98,71 @@ namespace VzAiStudio.Runtime
             return Math.Max(4, cores - 2);
         }
 
+        /// <summary>Linux 以 core_id 去重，避免把邏輯處理器當成實體核心。</summary>
+        private static int TryGetLinuxPhysicalCores()
+        {
+            try
+            {
+                if (!Directory.Exists("/sys/devices/system/cpu"))
+                    return 0;
+                var seen = new HashSet<string>(StringComparer.Ordinal);
+                for (int cpu = 0; cpu < 4096; cpu++)
+                {
+                    string corePath = "/sys/devices/system/cpu/cpu" + cpu + "/topology/core_id";
+                    if (!File.Exists(corePath))
+                        break;
+                    string coreId = File.ReadAllText(corePath).Trim();
+                    string pkgPath = "/sys/devices/system/cpu/cpu" + cpu + "/topology/physical_package_id";
+                    string pkgId = File.Exists(pkgPath) ? File.ReadAllText(pkgPath).Trim() : "0";
+                    seen.Add(pkgId + ":" + coreId);
+                }
+                return seen.Count;
+            }
+            catch
+            {
+                return 0;
+            }
+        }
+
+        private static int TryGetPhysicalCoresEx()
+        {
+            try
+            {
+                uint len = 0;
+                GetLogicalProcessorInformationEx(0, IntPtr.Zero, ref len); // RelationProcessorCore = 0
+                if (len == 0)
+                    return 0;
+                IntPtr buffer = Marshal.AllocHGlobal((int)len);
+                try
+                {
+                    if (!GetLogicalProcessorInformationEx(0, buffer, ref len))
+                        return 0;
+                    int cores = 0;
+                    int offset = 0;
+                    int total = (int)len;
+                    while (offset + 8 <= total)
+                    {
+                        int relationship = Marshal.ReadInt32(buffer, offset);
+                        int size = Marshal.ReadInt32(buffer, offset + 4);
+                        if (size <= 0)
+                            break;
+                        if (relationship == 0)
+                            cores++;
+                        offset += size;
+                    }
+                    return cores;
+                }
+                finally
+                {
+                    Marshal.FreeHGlobal(buffer);
+                }
+            }
+            catch
+            {
+                return 0;
+            }
+        }
+
         [StructLayout(LayoutKind.Sequential)]
         private struct SYSTEM_LOGICAL_PROCESSOR_INFORMATION
         {
@@ -101,13 +174,16 @@ namespace VzAiStudio.Runtime
 
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool GetLogicalProcessorInformation(IntPtr buffer, ref uint returnLength);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetLogicalProcessorInformationEx(int relationshipType, IntPtr buffer, ref uint returnedLength);
     }
 
     /// <summary>
     /// 非 OpenMP、無綁核（不設 ProcessorAffinity）、無全域大鎖的多 .vzmodel 產線並發排程器。
     /// 設計原則：
-    /// 1. 關閉 LibTorch 內部 OpenMP（intra_op=1, inter_op=1），避免小圖喚醒同步開銷與 DLL 衝突。
-    /// 2. 絕不手動綁核，讓 Windows 排程器自由將滿載 Worker 鋪滿可用實體核心。
+    /// 1. CPU 推論執行緒數由 VzCpuShare 自動分配（實體核心÷CPU 模型數），不再強制 intra=1。
+    /// 2. 絕不手動綁核，讓 Windows 排程器自由排程。
     /// 3. Worker 數不超過實體核心數（並預留系統／取像／HALCON 核心），避免 L1/L2/L3 快取與 AVX 暫存器互踢。
     /// 4. 同模型多 ROI 優先用 SubmitBatchAsync 湊成 Batch=N，不同相機／站別模型平行派工。
     /// </summary>
@@ -132,16 +208,13 @@ namespace VzAiStudio.Runtime
 
             MaxConcurrency = targetWorkers;
 
-            if (opt.DisableInternalOpenMp)
+            try
             {
-                try
-                {
-                    VzNativeBridge.SetCpuThreads(1, 1);
-                }
-                catch
-                {
-                    // 無原生 DLL 的純單元測試情境允許延後處理。
-                }
+                VzCpuShare.PrepareBeforeNativeLoad();
+            }
+            catch
+            {
+                // 無原生 DLL 的純單元測試情境允許延後處理。
             }
 
             _queue = opt.MaxQueueLength > 0
@@ -188,8 +261,6 @@ namespace VzAiStudio.Runtime
         {
             if (session == null) throw new ArgumentNullException(nameof(session));
             if (image == null) throw new ArgumentNullException(nameof(image));
-            if (DisableInternalOpenMp && session.CpuIntraThreads != 1)
-                session.CpuIntraThreads = 1;
             return EnqueueAsync(() => session.Inspect(image), cancellationToken);
         }
 
@@ -201,8 +272,6 @@ namespace VzAiStudio.Runtime
         {
             if (session == null) throw new ArgumentNullException(nameof(session));
             if (images == null) throw new ArgumentNullException(nameof(images));
-            if (DisableInternalOpenMp && session.CpuIntraThreads != 1)
-                session.CpuIntraThreads = 1;
             return EnqueueAsync(() => session.InspectBatch(images), cancellationToken);
         }
 
@@ -229,7 +298,6 @@ namespace VzAiStudio.Runtime
 
             var tasks = list.Select(s => EnqueueAsync(() =>
             {
-                if (DisableInternalOpenMp) s.CpuIntraThreads = 1;
                 s.Warmup(iterations);
                 return true;
             }, cancellationToken)).ToArray();

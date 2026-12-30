@@ -1,0 +1,19 @@
+{
+  "name": "MobileSAM",
+  "license": "Apache-2.0",
+  "sourceUrl": "https://huggingface.co/enzim/MobileSAM-ONNX",
+  "originalSourceUrl": "https://github.com/ChaoningZhang/MobileSAM",
+  "encoderFile": "encoder.onnx",
+  "decoderFile": "decoder.onnx",
+  "encoderSha256": "f04642fac98b9b61597adec652b3f94f5165fafdcb2d2f6cda50615dcf075c2e",
+  "decoderSha256": "b2f74183732e1bd499ec8087d8338f4bcd46272dde4d927831ad6488ccd622c0",
+  "inputSize": 1024,
+  "maskSize": 256,
+  "keepAspectRatio": true,
+  "padWithNotAPoint": true,
+  "hasSingleMaskOutput": false,
+  "encoderInput": "normalized",
+  "pixelMean": [123.675, 116.28, 103.53],
+  "pixelStd": [58.395, 57.12, 57.375],
+  "padColor": [123.675, 116.28, 103.53]
+}

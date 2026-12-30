@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>VzAiStudio.SamWorker</RootNamespace>
+    <AssemblyName>VzAiStudio.SamWorker</AssemblyName>
+    <Product>VzAiStudio</Product>
+    <Description>VzAiStudio SAM 獨立 worker：只載入 ONNX Runtime 與 sam-cuda 的 CUDA 12.8，不載入 LibTorch。</Description>
+    <Version>0.15.0</Version>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 只參考 SAM 推論組件。worker 行程不呼叫 LibTorch，也不載入 torch CUDA DLL。 -->
+    <ProjectReference Include="..\VzAiStudio.Sam\VzAiStudio.Sam.csproj" />
+  </ItemGroup>
+</Project>

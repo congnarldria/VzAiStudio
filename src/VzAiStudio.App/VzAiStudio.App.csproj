@@ -19,7 +19,36 @@
   <ItemGroup>
     <ProjectReference Include="..\VzAiStudio.Core\VzAiStudio.Core.csproj" />
     <ProjectReference Include="..\VzAiStudio.Sdk\VzAiStudio.Sdk.csproj" />
+    <ProjectReference Include="..\VzAiStudio.Sam\VzAiStudio.Sam.csproj" />
+    <!-- 只建置 worker，不把 worker 組件參考進主程式；執行時以獨立行程啟動。 -->
+    <ProjectReference Include="..\VzAiStudio.SamWorker\VzAiStudio.SamWorker.csproj">
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+      <Private>false</Private>
+    </ProjectReference>
   </ItemGroup>
+
+  <!-- 把 SAM worker、onnxruntime 與 sam-cuda DLL 複製到 App 輸出資料夾。 -->
+  <Target Name="CopySamWorkerAndCudaRuntime" AfterTargets="Build">
+    <PropertyGroup>
+      <_SamWorkerOut>$(MSBuildThisFileDirectory)..\VzAiStudio.SamWorker\bin\$(Configuration)\net10.0-windows\</_SamWorkerOut>
+      <_SamWorkerDest>$(OutDir)sam-worker\</_SamWorkerDest>
+      <_SamCudaSrc Condition="'$(LOCALAPPDATA)' != ''">$(LOCALAPPDATA)\VzAiStudio\runtime\sam-cuda\</_SamCudaSrc>
+    </PropertyGroup>
+    <ItemGroup>
+      <_SamWorkerFiles Include="$(_SamWorkerOut)**\*.*" Condition="Exists('$(_SamWorkerOut)VzAiStudio.SamWorker.exe')" />
+      <_SamNativeOnnx Include="$(_SamWorkerOut)runtimes\win-x64\native\onnxruntime*.dll" Condition="Exists('$(_SamWorkerOut)runtimes\win-x64\native\onnxruntime.dll')" />
+      <_SamCudaDlls Include="$(_SamCudaSrc)*.dll" Condition="'$(_SamCudaSrc)' != '' and Exists('$(_SamCudaSrc)')" />
+      <_SamCudaDlls Include="$(OutDir)sam-cuda\*.dll" Condition="Exists('$(OutDir)sam-cuda')" />
+    </ItemGroup>
+    <MakeDir Directories="$(_SamWorkerDest)" Condition="'@(_SamWorkerFiles)' != ''" />
+    <Copy SourceFiles="@(_SamWorkerFiles)" DestinationFiles="@(_SamWorkerFiles->'$(_SamWorkerDest)%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" Condition="'@(_SamWorkerFiles)' != ''" />
+    <!-- 原生 onnxruntime 也放到 worker 目錄根，避免只靠 runtimes 子路徑才找得到。 -->
+    <Copy SourceFiles="@(_SamNativeOnnx)" DestinationFolder="$(_SamWorkerDest)" SkipUnchangedFiles="true" Condition="'@(_SamNativeOnnx)' != ''" />
+    <MakeDir Directories="$(OutDir)sam-cuda" Condition="'@(_SamCudaDlls)' != ''" />
+    <Copy SourceFiles="@(_SamCudaDlls)" DestinationFolder="$(OutDir)sam-cuda" SkipUnchangedFiles="true" Condition="'@(_SamCudaDlls)' != ''" />
+    <MakeDir Directories="$(_SamWorkerDest)sam-cuda" Condition="'@(_SamCudaDlls)' != '' and '@(_SamWorkerFiles)' != ''" />
+    <Copy SourceFiles="@(_SamCudaDlls)" DestinationFolder="$(_SamWorkerDest)sam-cuda" SkipUnchangedFiles="true" Condition="'@(_SamCudaDlls)' != '' and '@(_SamWorkerFiles)' != ''" />
+  </Target>
 
   <ItemGroup>
     <InternalsVisibleTo Include="VzAiStudio.Tests" />
@@ -27,6 +56,8 @@
 
   <ItemGroup>
     <None Include="..\..\docs\SECONDARY_DEVELOPMENT.md" Link="docs\SECONDARY_DEVELOPMENT.md" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\docs\EXTERNAL_LABELING.md" Link="docs\EXTERNAL_LABELING.md" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\THIRD_PARTY_NOTICES" Link="THIRD_PARTY_NOTICES" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

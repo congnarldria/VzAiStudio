@@ -1,13 +1,12 @@
 using System.Diagnostics;
 using VzAiStudio.Core.Gallery;
 using VzAiStudio.Core.Imaging;
-using VzAiStudio.Core.Segmentation;
 using Xunit;
 using Xunit.Abstractions;
 
 namespace VzAiStudio.Tests;
 
-/// <summary>縮圖快取命中與失效、預讀視窗，以及只有 dirty 才存檔。</summary>
+/// <summary>圖庫 LRU、磁碟縮圖快取鍵、失效、預讀視窗與取消邏輯。</summary>
 public sealed class GalleryCacheAndPrefetchTests
 {
     private readonly ITestOutputHelper _output;
@@ -97,6 +96,35 @@ public sealed class GalleryCacheAndPrefetchTests
     }
 
     [Fact]
+    public void GrayBmp_StrideAndThumbnail_DoNotReadPastRowPadding()
+    {
+        var dir = CreateTempDir();
+        try
+        {
+            // 寬度 5 會產生 stride=8 的填充，用來確認不會把填充位元組當成像素。
+            var path = Path.Combine(dir, "stride.bmp");
+            var pixels = GrayBmpCodec.CreatePattern(5, 3, 9);
+            GrayBmpCodec.Write(path, 5, 3, pixels);
+            var read = GrayBmpCodec.Read(path);
+            Assert.Equal(5, read.Width);
+            Assert.Equal(3, read.Height);
+            Assert.Equal(pixels, read.Pixels);
+            Assert.Equal(8, GrayBmpCodec.Stride(5));
+
+            var thumb = GrayBmpThumbnail.Create(path, 4);
+            Assert.Equal(5, thumb.OriginalWidth);
+            Assert.Equal(3, thumb.OriginalHeight);
+            Assert.True(thumb.ThumbWidth <= 4);
+            Assert.Equal(CachedThumbnail.FormatGray8, thumb.PixelFormat);
+            Assert.Equal(thumb.ThumbWidth * thumb.ThumbHeight, thumb.Pixels.Length);
+        }
+        finally
+        {
+            TryDelete(dir);
+        }
+    }
+
+    [Fact]
     public void PrefetchWindow_ReturnsNeighborsWithinBounds()
     {
         Assert.Equal([1, 3, 0, 4], PrefetchWindow.NeighborIndices(2, 5, 2));
@@ -149,77 +177,9 @@ public sealed class GalleryCacheAndPrefetchTests
     }
 
     [Fact]
-    public void Prefetch_LoadsNeighborsOnce_AndSecondSwitchHitsCache()
+    public void Measure_FiveHundredGrayBmps_FirstAndSecondPass()
     {
-        var keys = Enumerable.Range(0, 8).Select(i => "img-" + i).ToList();
-        var cache = new FullImagePrefetchCache();
-        Assert.False(cache.GetOrLoad(keys[3], () => [3], out _));
-        int loaded = cache.PrefetchNeighbors(keys, 3, key => [(byte)key[^1]]);
-        Assert.Equal(4, loaded);
-        Assert.Equal(5, cache.DecodeCount);
-
-        Assert.True(cache.GetOrLoad(keys[4], () => [99], out var hit));
-        Assert.Equal((byte)'4', hit[0]);
-        Assert.Equal(5, cache.DecodeCount);
-    }
-
-    [Fact]
-    public void DirtyGate_SkipsCleanSwitch_AndWritesOnlyAfterEdit()
-    {
-        var gate = new AnnotationDirtySaveGate();
-        var writes = 0;
-        for (int i = 0; i < 20; i++)
-        {
-            if (gate.ShouldSave())
-                writes++;
-        }
-
-        Assert.Equal(0, writes);
-        Assert.Equal(0, gate.WriteCount);
-        Assert.Equal(20, gate.SkippedCleanCount);
-
-        gate.MarkDirty();
-        Assert.True(gate.ShouldSave());
-        gate.RecordSuccessfulWrite();
-        Assert.Equal(1, gate.WriteCount);
-        Assert.False(gate.IsDirty);
-        Assert.False(gate.ShouldSave());
-    }
-
-    [Fact]
-    public void SaveQueue_DoesNotBlockCaller_AndFlushPersistsDirtyCanvas()
-    {
-        var dir = CreateTempDir();
-        try
-        {
-            var path = Path.Combine(dir, "mask.bin");
-            var queue = new AnnotationSaveQueue();
-            var started = new ManualResetEventSlim(false);
-            var release = new ManualResetEventSlim(false);
-            var sw = Stopwatch.StartNew();
-            queue.Enqueue(() =>
-            {
-                started.Set();
-                release.Wait();
-                File.WriteAllText(path, "saved");
-            });
-            Assert.True(started.Wait(TimeSpan.FromSeconds(2)));
-            Assert.True(sw.Elapsed < TimeSpan.FromSeconds(1), "排入存檔不應阻塞呼叫端。");
-            Assert.False(File.Exists(path));
-            release.Set();
-            queue.Flush();
-            Assert.Equal("saved", File.ReadAllText(path));
-        }
-        finally
-        {
-            TryDelete(dir);
-        }
-    }
-
-    [Fact]
-    public void Measure_ThreeHundredGrayBmps_FirstAndSecondPass()
-    {
-        const int count = 300;
+        const int count = 500;
         const int width = 782;
         const int height = 582;
         const int decodeWidth = 128;
@@ -235,10 +195,9 @@ public sealed class GalleryCacheAndPrefetchTests
                 GrayBmpCodec.Write(paths[i], width, height, GrayBmpCodec.CreatePattern(width, height, i));
             }
 
-            var pipeline = new GalleryThumbnailPipeline(new DiskThumbnailCache(Path.Combine(dir, "cache", "thumbs")));
-            var visible = PrefetchWindow.VisibleRangeWithBuffer(0, 11, count, 4);
+            var pipeline = new GalleryThumbnailPipeline(new DiskThumbnailCache(Path.Combine(dir, "thumbs")));
             var first = Stopwatch.StartNew();
-            for (int i = visible.Start; i <= visible.EndInclusive; i++)
+            for (int i = 0; i < count; i++)
                 pipeline.LoadGrayBmp(paths[i], decodeWidth);
             first.Stop();
             var firstSnap = pipeline.Stats.Snapshot();
@@ -246,60 +205,21 @@ public sealed class GalleryCacheAndPrefetchTests
             pipeline.ClearMemory();
             pipeline.Stats.Reset();
             var second = Stopwatch.StartNew();
-            for (int i = visible.Start; i <= visible.EndInclusive; i++)
+            for (int i = 0; i < count; i++)
                 pipeline.LoadGrayBmp(paths[i], decodeWidth);
             second.Stop();
             var secondSnap = pipeline.Stats.Snapshot();
 
-            // 對照：若一次把全部縮圖都解碼（舊行為），第二次應全部命中磁碟快取。
-            pipeline.ClearMemory();
-            pipeline.Stats.Reset();
-            var fullFirst = Stopwatch.StartNew();
-            for (int i = 0; i < count; i++)
-                pipeline.LoadGrayBmp(paths[i], decodeWidth);
-            fullFirst.Stop();
-            var fullFirstSnap = pipeline.Stats.Snapshot();
-            pipeline.ClearMemory();
-            pipeline.Stats.Reset();
-            var fullSecond = Stopwatch.StartNew();
-            for (int i = 0; i < count; i++)
-                pipeline.LoadGrayBmp(paths[i], decodeWidth);
-            fullSecond.Stop();
-            var fullSecondSnap = pipeline.Stats.Snapshot();
+            _output.WriteLine($"第一次載入 {count} 張 {width}×{height} 灰階 BMP：{first.Elapsed.TotalMilliseconds:F1} ms，未命中 {firstSnap.Misses}，平均解碼 {firstSnap.AverageDecodeMs:F2} ms");
+            _output.WriteLine($"第二次載入（清記憶體、留磁碟快取）：{second.Elapsed.TotalMilliseconds:F1} ms，磁碟命中 {secondSnap.DiskHits}，命中率 {secondSnap.HitRate:P0}");
 
-            var fullCache = new FullImagePrefetchCache(16);
-            var keys = paths.ToList();
-            var switchWatch = Stopwatch.StartNew();
-            int switches = 20;
-            for (int i = 0; i < switches; i++)
-            {
-                fullCache.GetOrLoad(keys[i], () => GrayBmpCodec.Read(keys[i]).Pixels, out _);
-                fullCache.PrefetchNeighbors(keys, i, key => GrayBmpCodec.Read(key).Pixels);
-            }
-            switchWatch.Stop();
-
-            var gate = new AnnotationDirtySaveGate();
-            int annotationWrites = 0;
-            for (int i = 0; i < switches; i++)
-            {
-                if (gate.ShouldSave())
-                    annotationWrites++;
-            }
-
-            _output.WriteLine($"第一次開專案，可見縮圖 {visible.EndInclusive - visible.Start + 1} 張：{first.Elapsed.TotalMilliseconds:F1} ms，未命中 {firstSnap.Misses}");
-            _output.WriteLine($"第二次開專案（磁碟快取）：{second.Elapsed.TotalMilliseconds:F1} ms，磁碟命中 {secondSnap.DiskHits}，命中率 {secondSnap.HitRate:P0}");
-            _output.WriteLine($"全部 {count} 張第一次：{fullFirst.Elapsed.TotalMilliseconds:F1} ms，未命中 {fullFirstSnap.Misses}，磁碟命中 {fullFirstSnap.DiskHits}");
-            _output.WriteLine($"全部 {count} 張第二次：{fullSecond.Elapsed.TotalMilliseconds:F1} ms，磁碟命中 {fullSecondSnap.DiskHits}，命中率 {fullSecondSnap.HitRate:P0}");
-            _output.WriteLine($"連續換圖 {switches} 張平均：{switchWatch.Elapsed.TotalMilliseconds / switches:F2} ms，解碼次數 {fullCache.DecodeCount}");
-            _output.WriteLine($"換 {switches} 張未修改影像的標註寫檔次數：{annotationWrites}");
-
-            Assert.Equal(visible.EndInclusive - visible.Start + 1, firstSnap.Misses);
-            Assert.Equal(firstSnap.Misses, secondSnap.DiskHits);
+            Assert.Equal(count, firstSnap.Misses);
+            Assert.Equal(count, firstSnap.DecodeCount);
+            Assert.Equal(count, secondSnap.DiskHits);
             Assert.Equal(0, secondSnap.Misses);
-            Assert.Equal(count, fullSecondSnap.DiskHits);
-            Assert.Equal(0, fullSecondSnap.Misses);
-            Assert.Equal(0, annotationWrites);
-            Assert.True(fullCache.DecodeCount < switches * 5);
+            Assert.Equal(0, secondSnap.DecodeCount);
+            Assert.Equal(1.0, secondSnap.HitRate);
+            // 牆鐘時間受機器負載影響，只寫入輸出供參考，不以第二次比較快作為通過條件。
         }
         finally
         {

@@ -114,7 +114,8 @@ public sealed class SegmentationGalleryReloadTests
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(30) };
         timer.Tick += (_, _) =>
         {
-            if ((vm.StatusText?.Contains("目前檢視", StringComparison.Ordinal) ?? false) || DateTime.UtcNow >= deadline)
+            // stage5 開啟工作區後會把狀態列改成 SAM 權重說明，不能再用「目前檢視」判斷載入完成。
+            if ((vm.CurrentBitmap is { PixelWidth: > 1 } && vm.SelectedImage is not null) || DateTime.UtcNow >= deadline)
             {
                 timer.Stop();
                 frame.Continue = false;
@@ -123,7 +124,7 @@ public sealed class SegmentationGalleryReloadTests
         timer.Start();
         Dispatcher.PushFrame(frame);
 
-        if (vm.StatusText?.Contains("目前檢視", StringComparison.Ordinal) != true)
+        if (vm.CurrentBitmap is not { PixelWidth: > 1 } || vm.SelectedImage is null)
             throw new TimeoutException("第一張圖未在時限內載入。狀態：" + vm.StatusText + "，清單 " + vm.Images.Count + " 張。");
     }
 

@@ -40,7 +40,61 @@ public static class JudgmentSampleBuilder
             nodes.Add(BuildNode(project, node, imageId, image));
         }
 
-        return new JudgmentSample(imageId, image, nodes);
+        var sample = new JudgmentSample(imageId, image, nodes);
+        try { AttachInstances(project, flow, sample, nodes); }
+        catch (Exception ex) when (ex is Exceptions.StudioException or IOException)
+        {
+            // 讀不到個體資訊時退回整張圖判定。
+            sample.HasInstanceFlow = false;
+            sample.Instances.Clear();
+        }
+        return sample;
+    }
+
+    /// <summary>找出參與判定的下游節點所檢查的個體，並把結果對應到個體。</summary>
+    private static void AttachInstances(OpenProjectState project, FlowDocument flow, JudgmentSample sample, List<JudgmentNodeResult> nodes)
+    {
+        var svc = new SegmentationTrainingService();
+        var offsets = new Dictionary<string, (int Offset, HashSet<string> Views, JudgmentNodeResult Owner)>(StringComparer.OrdinalIgnoreCase);
+        foreach (var n in nodes)
+        {
+            if (n.TypeId is "input" or "view-converter" or "integration") continue;
+            if (DynamicCropResolver.FindActive(project, n.NodeId) is not { } dc) continue;
+            if (!offsets.TryGetValue(dc.Id, out var slot))
+            {
+                List<DynamicCropInstance> found;
+                if (n.TypeId == "segment" && InstancePredictionStore.TryLoad(svc, project.RootPath, n.NodeId, sample.ImageId) is { } rec)
+                    found = rec.Record.Instances;
+                else
+                {
+                    var crop = DynamicCropResolver.ResolveCached(project, dc.Id, dc.Doc, sample.ImageId, sample.Image.Width, sample.Image.Height, sample.Image.GrayPixels);
+                    if (!crop.HasUpstreamResult) continue;
+                    found = crop.Instances;
+                }
+                slot = (sample.Instances.Count, found.Select(f => f.ViewId).ToHashSet(), n);
+                offsets[dc.Id] = slot;
+                sample.HasInstanceFlow = true;
+                foreach (var f in found)
+                    sample.Instances.Add(new JudgmentInstance
+                    {
+                        Index = sample.Instances.Count, SourceNodeId = f.SourceNodeId, ViewId = f.ViewId,
+                        X = f.X, Y = f.Y, Width = f.Width, Height = f.Height,
+                        CropX = f.CropX, CropY = f.CropY, CropWidth = f.CropWidth, CropHeight = f.CropHeight, Score = f.Score
+                    });
+            }
+            n.PerInstance = true;
+            var mine = sample.Instances.Skip(slot.Offset).Take(slot.Views.Count).ToList();
+            int Map(int i, double x, double y)
+            {
+                if (i >= 0 || mine.Count == 0) return i < 0 || i >= mine.Count ? -1 : i + slot.Offset;
+                var hit = mine.FirstOrDefault(m => x >= m.CropX && y >= m.CropY && x < m.CropX + m.CropWidth && y < m.CropY + m.CropHeight);
+                return (hit ?? mine[0]).Index;
+            }
+            foreach (var r in n.Regions) r.InstanceIndex = Map(r.InstanceIndex, r.CenterX, r.CenterY);
+            foreach (var r in n.Locations) r.InstanceIndex = Map(r.InstanceIndex, r.X, r.Y);
+            foreach (var r in n.OcrChars) r.InstanceIndex = Map(r.InstanceIndex, r.X, r.Y);
+            foreach (var r in n.InstanceClasses) r.InstanceIndex = Map(r.InstanceIndex, 0, 0);
+        }
     }
 
     public static JudgmentNodeResult BuildNode(OpenProjectState project, FlowNodeRecord node, string imageId, JudgmentImage image)
@@ -49,7 +103,8 @@ public static class JudgmentSampleBuilder
         {
             NodeId = node.Id,
             DisplayName = node.DisplayName,
-            TypeId = node.TypeId
+            TypeId = node.TypeId,
+            IsLocateTarget = FlowNodeRoles.IsLocateTarget(project.RootPath, project.Flow, node)
         };
 
         try
@@ -141,13 +196,17 @@ public static class JudgmentSampleBuilder
         if (pred is not null)
         {
             var infer = training.LoadThresholdsOrDefault(project.RootPath, node.Id);
-            var applied = SegmentationThresholdEngine.Apply(pred, infer, image.GrayPixels);
+            var each = InstancePredictionStore.TryApplyEach(training, project.RootPath, node.Id, imageId, infer, image.GrayPixels);
+            var tagged = each is not null
+                ? each.SelectMany((e, i) => e.Regions.Select(r => (r, i))).ToList()
+                : SegmentationThresholdEngine.Apply(pred, infer, image.GrayPixels).Regions.Select(r => (r, i: -1)).ToList();
             var effectivePalette = palette ?? LabelPaletteService.CreateDefault();
-            foreach (var region in applied.Regions)
+            foreach (var (region, slot) in tagged)
             {
                 var clsName = effectivePalette.Classes.FirstOrDefault(c => c.Id == region.ClassId)?.Name ?? $"類別{region.ClassId}";
                 result.Regions.Add(new JudgmentRegion
                 {
+                    InstanceIndex = slot,
                     NodeId = node.Id,
                     ClassName = clsName,
                     Area = region.Area,
@@ -185,6 +244,9 @@ public static class JudgmentSampleBuilder
 
     private static List<ModuleViewTarget> ResolveViews(OpenProjectState project, string nodeId, string imageId)
     {
+        if (DynamicCropResolver.FindActive(project, nodeId) is { } dc)
+            return DynamicCropResolver.ResolveCached(project, dc.Id, dc.Doc, imageId, 0, 0).Views
+                .Select((v, i) => new ModuleViewTarget { ViewId = v.ViewId, DisplayText = v.ViewId, View = v, InstanceSlot = i }).ToList();
         var vc = new ViewConverterService();
         return UpstreamViewResolver.ResolveExecutionTargets(
             project.Flow, nodeId, imageId, vcId => vc.PeekOrDefault(project.RootPath, vcId));
@@ -249,7 +311,7 @@ public static class JudgmentSampleBuilder
                 var mapped = ViewImageCropper.MapBoxToOriginal(target.View, box.X, box.Y, box.Width, box.Height);
                 var name = palette?.Classes.FirstOrDefault(c => c.Id == box.ClassId)?.Name ?? $"類別{box.ClassId}";
                 result.Regions.Add(new JudgmentRegion
-                {
+                { InstanceIndex = target.InstanceSlot,
                     NodeId = node.Id,
                     ClassName = name,
                     X = mapped.X,
@@ -331,7 +393,7 @@ public static class JudgmentSampleBuilder
                     ? box.ClassName
                     : palette?.Classes.FirstOrDefault(c => c.Id == box.ClassId)?.Name ?? $"類別{box.ClassId}";
                 result.Regions.Add(new JudgmentRegion
-                {
+                { InstanceIndex = target.InstanceSlot,
                     NodeId = node.Id,
                     ClassName = name,
                     X = mapped.X,
@@ -410,7 +472,7 @@ public static class JudgmentSampleBuilder
                     var mapped = ViewImageCropper.MapPointToOriginal(target.View, pt.X, pt.Y);
                     var name = doc.Palette.Classes.FirstOrDefault(c => c.Id == pt.ClassId)?.Name ?? $"類別{pt.ClassId}";
                     result.Locations.Add(new JudgmentLocation
-                    {
+                    { InstanceIndex = target.InstanceSlot,
                         NodeId = node.Id,
                         ClassName = name,
                         X = mapped.X,
@@ -592,6 +654,8 @@ public static class JudgmentSampleBuilder
                 continue;
             var clsName = palette?.Classes.FirstOrDefault(c => c.Id == pred.PredictedClassId)?.Name ?? $"類別{pred.PredictedClassId}";
             preds.Add((clsName, pred.Confidence));
+            if (target.InstanceSlot >= 0)
+                result.InstanceClasses.Add(new JudgmentClassResult { NodeId = node.Id, ClassName = clsName, Judgment = clsName, Score = pred.Confidence, InstanceIndex = target.InstanceSlot });
         }
 
         string name = "";
@@ -643,7 +707,12 @@ public static class JudgmentSampleBuilder
             var path = Path.Combine(project.RootPath, StudioFormat.ModelsFolderName, node.Id, StudioFormat.PredictionsFolderName,
                 cacheId + StudioFormat.UnsuperClsPredictionSuffix);
             if (File.Exists(path))
-                preds.Add(JsonFileStore.Read<UnsupervisedClsPrediction>(path, "非監督分類推理"));
+            {
+                var one = JsonFileStore.Read<UnsupervisedClsPrediction>(path, "非監督分類推理");
+                preds.Add(one);
+                if (target.InstanceSlot >= 0)
+                    result.InstanceClasses.Add(new JudgmentClassResult { NodeId = node.Id, ClassName = one.Judgment, Judgment = one.Judgment, Score = one.Score, InstanceIndex = target.InstanceSlot });
+            }
         }
 
         if (preds.Count > 0)

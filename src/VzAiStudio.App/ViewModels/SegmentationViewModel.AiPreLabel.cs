@@ -105,7 +105,17 @@ public sealed partial class SegmentationViewModel
         if (project is null)
             return (false, "尚未開啟專案，無法執行 AI 不規則預標。");
 
+        var hub = VzAiStudio.App.Services.LongOperationHub.Shared;
+        bool ownsHub = false;
+        if (ct == default)
+        {
+            if (!hub.TryBegin("AI 自動標註", "正在準備 AI 自動標註…", out ct))
+                return (false, "已有長時間作業執行中，請等待完成或先按「停止」。");
+            ownsHub = true;
+        }
         IsPreLabelBusy = true;
+        string hubOutcome = "完成";
+        string hubFinal = "";
         try
         {
             bool needDefectScore = selectionRequest.Mode == AutoLabelBatchMode.RandomCount && selectionRequest.PrioritizeDefective;
@@ -132,6 +142,7 @@ public sealed partial class SegmentationViewModel
             {
                 ct.ThrowIfCancellationRequested();
                 StatusText = $"AI 不規則預標進行中：第 {target.OneBasedIndex} 張（{target.FileName}）...";
+                hub.Report($"正在自動標註 影像 {okCount + failCount + 1}/{picked.Selected.Count}：{target.FileName}", okCount + failCount, picked.Selected.Count, $"影像 {okCount + failCount + 1}/{picked.Selected.Count}");
 
                 var imgRec = project.Catalog.Images.FirstOrDefault(x => string.Equals(x.Id, target.ImageId, StringComparison.OrdinalIgnoreCase));
                 if (imgRec is null)
@@ -152,8 +163,12 @@ public sealed partial class SegmentationViewModel
                 RgbImageBuffer rgb;
                 try
                 {
-                    var bmp = _loader.LoadFullImage(imgPath);
-                    rgb = RgbImageBufferConverter.FromBitmap(bmp);
+                    // 讀圖放到背景執行緒，避免大圖解碼卡住 UI。
+                    rgb = await Task.Run(() =>
+                    {
+                        var bmp = _loader.LoadFullImage(imgPath);
+                        return RgbImageBufferConverter.FromBitmap(bmp);
+                    }, ct);
                 }
                 catch (Exception ex)
                 {
@@ -209,9 +224,18 @@ public sealed partial class SegmentationViewModel
             StatusText = summary;
             return (true, summary);
         }
+        catch (OperationCanceledException)
+        {
+            hubOutcome = "已停止";
+            StatusText = "AI 自動標註已停止。已產生的草稿仍保留，可檢視後接受或放棄。";
+            hubFinal = StatusText;
+            return (false, StatusText);
+        }
         finally
         {
             IsPreLabelBusy = false;
+            if (ownsHub)
+                hub.Finish(hubOutcome, string.IsNullOrEmpty(hubFinal) ? StatusText : hubFinal);
         }
     }
 

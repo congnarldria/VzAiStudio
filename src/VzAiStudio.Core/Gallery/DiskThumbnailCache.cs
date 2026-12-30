@@ -21,11 +21,7 @@ public sealed class DiskThumbnailCache
     public string DirectoryPath => _directory;
 
     public static string DefaultDirectory() =>
-        Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "VzAiStudio",
-            "cache",
-            "thumbs");
+        Path.Combine(VzAiStudio.Runtime.StudioAppPaths.UserHome(), "cache", "thumbs");
 
     public string PathFor(ThumbnailCacheKey key) =>
         Path.Combine(_directory, key.ToFileName());

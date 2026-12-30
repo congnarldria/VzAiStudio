@@ -1,3 +1,4 @@
+using VzAiStudio.Core.IO;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -29,11 +30,11 @@ public sealed class AnnotationInterchangeResult
 /// </summary>
 public static class AnnotationInterchangeService
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
+    private static readonly JsonSerializerOptions JsonOptions = new JsonSerializerOptions
     {
         WriteIndented = true,
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
-    };
+    }.WithFiniteNumbers();
 
     /// <summary>匯出分割模組每張圖的 Mask PNG（像素值＝類別編號）。</summary>
     public static AnnotationInterchangeResult ExportMaskPng(StudioSession session, OpenProjectState project, string nodeId, string outputDir)
