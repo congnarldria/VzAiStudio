@@ -35,9 +35,25 @@ public sealed class ImageLoaderService
             throw new InvalidDataException("影像檔案不包含任何有效影格。");
 
         var frame = decoder.Frames[0];
-        if (frame.CanFreeze)
-            frame.Freeze();
-        return frame;
+        // 解碼器屬於建立它的執行緒。背景載入後若只 Freeze 影格，UI 執行緒再做格式轉換仍會碰到原解碼器。
+        // 因此在解碼執行緒上依原格式複製像素並凍結，之後任何執行緒都能讀取，灰階圖也不會被改成彩色。
+        int width = frame.PixelWidth;
+        int height = frame.PixelHeight;
+        var format = frame.Format;
+        int stride = (width * format.BitsPerPixel + 7) / 8;
+        var pixels = new byte[checked(stride * height)];
+        frame.CopyPixels(pixels, stride, 0);
+        var copy = BitmapSource.Create(
+            width,
+            height,
+            frame.DpiX > 0 ? frame.DpiX : 96,
+            frame.DpiY > 0 ? frame.DpiY : 96,
+            format,
+            frame.Palette,
+            pixels,
+            stride);
+        copy.Freeze();
+        return copy;
     }
 
     /// <summary>

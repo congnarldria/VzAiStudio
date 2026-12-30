@@ -139,10 +139,15 @@ public sealed partial class SegmentationViewModel
         if (item.Thumbnail is BitmapSource thumb)
             CurrentBitmap = thumb;
 
-        _ = LoadFullImageAsync(item, path, generation, token);
+        _ = LoadFullImageAsync(item, path, generation, token, System.Windows.Threading.Dispatcher.CurrentDispatcher);
     }
 
-    private async Task LoadFullImageAsync(SegmentationImageItem item, string path, int generation, CancellationToken token)
+    private async Task LoadFullImageAsync(
+        SegmentationImageItem item,
+        string path,
+        int generation,
+        CancellationToken token,
+        System.Windows.Threading.Dispatcher dispatcher)
     {
         try
         {
@@ -157,8 +162,8 @@ public sealed partial class SegmentationViewModel
 
             _fullImageCache.Set(path, bmp);
             void Apply() => ApplyLoadedImage(item, bmp, generation);
-            var dispatcher = Application.Current?.Dispatcher;
-            if (dispatcher is null || dispatcher.CheckAccess())
+            // 一律回到開始載入時的 UI 執行緒，避免背景執行緒直接改畫面繫結。
+            if (dispatcher.CheckAccess())
                 Apply();
             else
                 dispatcher.Invoke(Apply);
@@ -179,8 +184,7 @@ public sealed partial class SegmentationViewModel
                 StatusText = "無法載入影像：" + ex.Message;
             }
 
-            var dispatcher = Application.Current?.Dispatcher;
-            if (dispatcher is null || dispatcher.CheckAccess())
+            if (dispatcher.CheckAccess())
                 Fail();
             else
                 dispatcher.Invoke(Fail);

@@ -1,0 +1,230 @@
+<UserControl x:Class="VzAiStudio.App.Views.JudgmentWorkspaceView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:VzAiStudio.App.Controls"
+             Background="{StaticResource BgDeepBrush}"
+             Foreground="{StaticResource TextPrimaryBrush}"
+             Focusable="True">
+    <DockPanel>
+        <!-- 頂部工具列（不含返回按鈕，上方流程列常駐切換） -->
+        <Border DockPanel.Dock="Top"
+                Background="{StaticResource BgPanelBrush}"
+                BorderBrush="{StaticResource BorderSubtleBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="10,6">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="EvaluateCurrentButton"
+                            Content="執行目前影像判定"
+                            Style="{StaticResource PrimaryButtonStyle}"
+                            Margin="0,0,6,0"
+                            Click="OnEvaluate" />
+                    <Button x:Name="CycleOverlayButton"
+                            Content="切換疊圖 (空白鍵)"
+                            Style="{StaticResource SubtleButtonStyle}"
+                            Margin="0,0,6,0"
+                            Click="OnCycleOverlay" />
+                    <Button x:Name="SaveRulesButton"
+                            Content="儲存規則"
+                            Style="{StaticResource SubtleButtonStyle}"
+                            Click="OnSaveRules" />
+                </StackPanel>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock x:Name="TitleText" Text="綜合判定" FontSize="15" FontWeight="SemiBold" />
+                    <TextBlock x:Name="ModeHintText"
+                               Foreground="{StaticResource TextMutedBrush}"
+                               FontSize="11"
+                               Text="右側可直接管理自定義缺陷與篩選條件；條件 UI 與 C# 腳本嚴格二選一。" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- 底部狀態列 -->
+        <Border DockPanel.Dock="Bottom"
+                Background="{StaticResource BgPanelBrush}"
+                BorderBrush="{StaticResource BorderSubtleBrush}"
+                BorderThickness="0,1,0,0"
+                Padding="10,4">
+            <TextBlock x:Name="StatusText" Text="就緒" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" />
+        </Border>
+
+        <!-- 主內容：左側圖庫清單 + 中間綜合判定疊圖畫布 + 右側自定義缺陷／圖形化腳本／AI Agent -->
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="210" MinWidth="150" />
+                <ColumnDefinition Width="4" />
+                <ColumnDefinition Width="*" MinWidth="280" />
+                <ColumnDefinition Width="4" />
+                <ColumnDefinition Width="440" MinWidth="340" />
+            </Grid.ColumnDefinitions>
+
+            <!-- 左側：圖庫影像清單 -->
+            <DockPanel Grid.Column="0" Margin="6">
+                <TextBlock DockPanel.Dock="Top" Text="圖庫影像" FontWeight="SemiBold" Margin="0,0,0,6" />
+                <ListBox x:Name="ImageGalleryList"
+                         DisplayMemberPath="Name"
+                         SelectionChanged="OnImageSelectionChanged" />
+            </DockPanel>
+
+            <GridSplitter Grid.Column="1" Width="4" HorizontalAlignment="Stretch" />
+
+            <!-- 中間：影像畫布＋左下角 OK／NG 最終判定徽章 -->
+            <Grid Grid.Column="2" Margin="4">
+                <controls:ImageCanvasControl x:Name="PreviewCanvas" />
+                <Border x:Name="FinalBadgeBorder"
+                        HorizontalAlignment="Left"
+                        VerticalAlignment="Bottom"
+                        Margin="12"
+                        Padding="12,6"
+                        CornerRadius="6"
+                        Background="#CC3B4252"
+                        BorderBrush="{StaticResource BorderStrongBrush}"
+                        BorderThickness="1">
+                    <StackPanel>
+                        <TextBlock x:Name="FinalBadgeText"
+                                   Text="未判定 (--)"
+                                   FontSize="16"
+                                   FontWeight="Bold"
+                                   Foreground="White" />
+                        <TextBlock x:Name="OverlayCaptionText"
+                                   Text="尚未執行綜合判定"
+                                   FontSize="11"
+                                   Foreground="#FFE5E9F0" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <GridSplitter Grid.Column="3" Width="4" HorizontalAlignment="Stretch" />
+
+            <!-- 右側面板：主打「自定義缺陷」 -->
+            <TabControl x:Name="JudgmentRightTabControl" Grid.Column="4" Margin="6">
+                <!-- 分頁 1：自定義缺陷（預設頁） -->
+                <TabItem x:Name="CustomDefectTab" Header="自定義缺陷">
+                    <DockPanel Margin="6">
+                        <!-- 上方：最終判定類別清單 -->
+                        <StackPanel DockPanel.Dock="Top">
+                            <TextBlock Text="最終判定類別（依優先順序判定）" FontWeight="SemiBold" Margin="0,0,0,4" />
+                            <WrapPanel Margin="0,0,0,4">
+                                <Button Content="新增" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Click="OnAddClass" />
+                                <Button Content="刪除" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Click="OnDeleteClass" />
+                                <Button Content="重新命名" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Click="OnRenameClass" />
+                                <Button Content="上移" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Click="OnMoveClassUp" />
+                                <Button Content="下移" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Click="OnMoveClassDown" />
+                                <Button Content="顯示色" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Click="OnChangeColor" />
+                            </WrapPanel>
+                            <ListBox x:Name="ClassList"
+                                     Height="120"
+                                     Margin="0,0,0,8"
+                                     SelectionChanged="OnClassSelected"
+                                     DisplayMemberPath="Display" />
+                        </StackPanel>
+
+                        <!-- 底部：參與模組摺疊區 -->
+                        <Expander DockPanel.Dock="Bottom"
+                                  Header="參與模組（輸入固定勾選）"
+                                  IsExpanded="False"
+                                  Margin="0,6,0,0">
+                            <ListBox x:Name="ParticipantList" Height="110" Margin="0,4,0,0" />
+                        </Expander>
+
+                        <!-- 中段：篩選條件清單＋條件屬性編輯器 -->
+                        <Grid x:Name="UiPanel">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="100" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <WrapPanel Grid.Row="0" Margin="0,0,0,4">
+                                <TextBlock Text="篩選條件" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,8,4" />
+                                <Button Content="新增條件" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Click="OnAddCondition" />
+                                <Button Content="刪除條件" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Click="OnDeleteCondition" />
+                                <Button Content="條件間且／或" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Click="OnToggleBetween" />
+                            </WrapPanel>
+                            <ListBox x:Name="ConditionList"
+                                     Grid.Row="1"
+                                     Margin="0,0,0,6"
+                                     SelectionChanged="OnConditionSelected" />
+                            <TextBlock Grid.Row="2"
+                                       Text="條件屬性（條件內屬性為且 AND）"
+                                       FontWeight="SemiBold"
+                                       Margin="0,0,0,4" />
+                            <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto">
+                                <StackPanel x:Name="ConditionEditor" />
+                            </ScrollViewer>
+                        </Grid>
+                    </DockPanel>
+                </TabItem>
+
+                <!-- 分頁 2：圖形化／腳本 -->
+                <TabItem x:Name="GraphScriptTab" Header="圖形化／腳本">
+                    <DockPanel Margin="6">
+                        <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                            <RadioButton x:Name="UiModeRadio"
+                                         Content="條件 UI"
+                                         GroupName="EmbeddedJudgeMode"
+                                         IsChecked="True"
+                                         Margin="0,0,10,4"
+                                         Checked="OnModeChanged" />
+                            <RadioButton x:Name="ScriptModeRadio"
+                                         Content="C# 腳本"
+                                         GroupName="EmbeddedJudgeMode"
+                                         Margin="0,0,10,4"
+                                         Checked="OnModeChanged" />
+                            <Button Content="圖形化編輯" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Click="OnShowGraphSubView" />
+                            <Button Content="C# 腳本編輯" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Click="OnShowScriptSubView" />
+                            <Button Content="從 UI 產生 C# 腳本" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,4" Click="OnGenerateScript" />
+                            <Button Content="判定函數庫" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,0,4" Click="OnOpenLibrary" />
+                        </WrapPanel>
+
+                        <Grid>
+                            <controls:GraphicalRuleEditorControl x:Name="GraphEditor" Visibility="Visible" />
+                            <DockPanel x:Name="ScriptPanel" Visibility="Collapsed">
+                                <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                                    <TextBlock Text="已註冊函數：" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                    <ComboBox x:Name="RegisteredFunctionBox" Width="160" Margin="0,0,6,0" />
+                                    <Button Content="插入呼叫範本" Style="{StaticResource SubtleButtonStyle}" Click="OnInsertFunction" />
+                                </WrapPanel>
+                                <TextBox x:Name="ScriptBox"
+                                         AcceptsReturn="True"
+                                         TextWrapping="Wrap"
+                                         FontFamily="Consolas"
+                                         VerticalScrollBarVisibility="Auto" />
+                            </DockPanel>
+                        </Grid>
+                    </DockPanel>
+                </TabItem>
+
+                <!-- 分頁 3：AI Agent -->
+                <TabItem x:Name="AiAgentTab" Header="AI Agent">
+                    <DockPanel Margin="6">
+                        <TextBlock DockPanel.Dock="Top" Text="AI Agent 規則產生器" FontWeight="SemiBold" />
+                        <TextBlock x:Name="AgentModeText"
+                                   DockPanel.Dock="Top"
+                                   TextWrapping="Wrap"
+                                   Margin="0,4,0,8"
+                                   Foreground="{StaticResource TextSecondaryBrush}" />
+                        <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                            <Button Content="設定本機端點" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,6,4" Click="OnEditLlm" />
+                            <Button Content="產生草稿" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,6,4" Click="OnGenerateDraft" />
+                            <Button Content="套用到條件 UI" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,6,4" Click="OnApplyDraftUi" />
+                            <Button Content="套用到 C# 編輯器" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,6,4" Click="OnApplyDraftScript" />
+                        </WrapPanel>
+                        <TextBox x:Name="AgentPromptBox"
+                                 DockPanel.Dock="Top"
+                                 Height="90"
+                                 AcceptsReturn="True"
+                                 TextWrapping="Wrap"
+                                 Text="如果分割-1 檢出面積大於 250、平均灰階大於 20 的刮傷，就判 NG，其他 OK" />
+                        <TextBlock DockPanel.Dock="Top" Text="草稿（請檢視修改後再套用）" Margin="0,8,0,4" />
+                        <TextBox x:Name="AgentDraftBox"
+                                 AcceptsReturn="True"
+                                 TextWrapping="Wrap"
+                                 VerticalScrollBarVisibility="Auto"
+                                 FontFamily="Consolas" />
+                    </DockPanel>
+                </TabItem>
+            </TabControl>
+        </Grid>
+    </DockPanel>
+</UserControl>

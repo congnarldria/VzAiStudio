@@ -125,6 +125,7 @@ public sealed class LocationTrainingViewModel : ViewModelBase
 
     private async Task TrainAsync(bool resume)
     {
+        _session.Logs.Info("開始訓練：定位／裝配節點 " + _nodeId);
         var project = _session.ActiveProject;
         if (project is null) return;
         _train.TrainMode = resume ? TrainMode.Resume : TrainMode.Regular;
@@ -141,10 +142,12 @@ public sealed class LocationTrainingViewModel : ViewModelBase
         StatusText = result.Success ? "訓練完成。" : result.Message;
         if (!result.Success)
             RequestNotice?.Invoke("定位訓練", result.Message);
+        _session.Logs.Info("結束訓練：定位／裝配節點 " + _nodeId + "，狀態：" + StatusText);
     }
 
     private async Task InferAsync()
     {
+        _session.Logs.Info("開始推論：定位／裝配節點 " + _nodeId);
         var project = _session.ActiveProject;
         if (project is null || project.Catalog.Images.Count == 0) return;
         StatusText = "推理中…";
@@ -199,6 +202,7 @@ public sealed class LocationTrainingViewModel : ViewModelBase
         EvalSummary = lastJson;
         if (fail > 0)
             RequestNotice?.Invoke("定位推理", StatusText + "\n" + lastError);
+        _session.Logs.Info("結束推論：定位／裝配節點 " + _nodeId + "，狀態：" + StatusText);
     }
 
     private void Evaluate()

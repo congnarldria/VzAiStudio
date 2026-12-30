@@ -101,13 +101,27 @@
     </UserControl.Resources>
     <DockPanel>
         <!-- ==================== 頂部單行標題與動作列（42px） ==================== -->
-        <Border DockPanel.Dock="Top" Height="42"
+        <Border DockPanel.Dock="Top" MinHeight="42"
                 Background="{StaticResource BgPanelBrush}"
                 BorderBrush="{StaticResource BorderSubtleBrush}"
                 BorderThickness="0,0,0,1"
-                Padding="8,0">
-            <DockPanel>
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                Padding="8,4"
+                ClipToBounds="True">
+            <WrapPanel>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
+                    <TextBlock Text="{Binding NodeTitle}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,14,0" MaxWidth="280" TextTrimming="CharacterEllipsis" ToolTip="{Binding NodeTitle}" />
+                    <Border Background="{StaticResource BgDeepBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="15" Padding="2">
+                        <StackPanel Orientation="Horizontal">
+                            <Button x:Name="LayerDefectButton" Content="缺陷" Style="{StaticResource SegModePillStyle}" Command="{Binding LayerDefectCommand}"
+                                    ToolTip="缺陷標注 — 切換到缺陷圖層，繪製工具會把缺陷區域寫入目前選取的類別" />
+                            <Button x:Name="LayerFocusButton" Content="重點學習" Style="{StaticResource SegModePillStyle}" Command="{Binding LayerFocusCommand}"
+                                    ToolTip="重點學習區 — 切換到重點學習圖層，標出訓練時要特別學習的區域" />
+                            <Button x:Name="LayerIgnoreButton" Content="不學習" Style="{StaticResource SegModePillStyle}" Command="{Binding LayerIgnoreCommand}"
+                                    ToolTip="不學習區 — 切換到不學習圖層，標出訓練時要忽略的區域" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <Button x:Name="UndoIconButton" Style="{StaticResource SegTopIconButtonStyle}" Command="{Binding UndoCommand}"
                             ToolTip="復原 — 復原上一步標注編輯（Ctrl+Z）">
                         <Grid Width="18" Height="18">
@@ -179,7 +193,7 @@
                     <Button x:Name="OpenTrainingButton" Content="訓練／測試／評估" Style="{StaticResource PrimaryButtonStyle}"
                             Height="30" Padding="12,0" Margin="2,0" Command="{Binding OpenTrainingCommand}"
                             ToolTipService.InitialShowDelay="150" ToolTipService.ShowDuration="8000"
-                            ToolTip="訓練／測試／評估 — 開啟此分割節點的訓練、測試與評估視窗" />
+                            ToolTip="訓練參數 — 切換到右側訓練參數與推理參數分頁" />
                     <Button x:Name="HelpIconButton" Style="{StaticResource SegTopIconButtonStyle}" Click="OnHelpClick"
                             ToolTipService.InitialShowDelay="150" ToolTipService.ShowDuration="8000">
                         <Button.ToolTip>
@@ -196,25 +210,7 @@
                         </Grid>
                     </Button>
                 </StackPanel>
-
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button x:Name="BackButton" Content="← 返回主流程" Style="{StaticResource SubtleButtonStyle}"
-                            Height="28" Padding="10,0" Margin="0,0,10,0" Command="{Binding BackCommand}"
-                            ToolTipService.InitialShowDelay="150" ToolTipService.ShowDuration="8000"
-                            ToolTip="返回主流程 — 保存目前畫布的標注並回到主流程畫面" />
-                    <TextBlock Text="{Binding NodeTitle}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,14,0" />
-                    <Border Background="{StaticResource BgDeepBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="15" Padding="2">
-                        <StackPanel Orientation="Horizontal">
-                            <Button x:Name="LayerDefectButton" Content="缺陷" Style="{StaticResource SegModePillStyle}" Command="{Binding LayerDefectCommand}"
-                                    ToolTip="缺陷標注 — 切換到缺陷圖層，繪製工具會把缺陷區域寫入目前選取的類別" />
-                            <Button x:Name="LayerFocusButton" Content="重點學習" Style="{StaticResource SegModePillStyle}" Command="{Binding LayerFocusCommand}"
-                                    ToolTip="重點學習區 — 切換到重點學習圖層，標出訓練時要特別學習的區域" />
-                            <Button x:Name="LayerIgnoreButton" Content="不學習" Style="{StaticResource SegModePillStyle}" Command="{Binding LayerIgnoreCommand}"
-                                    ToolTip="不學習區 — 切換到不學習圖層，標出訓練時要忽略的區域" />
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
-            </DockPanel>
+            </WrapPanel>
         </Border>
 
         <!-- ==================== 底部狀態列 ==================== -->
@@ -226,16 +222,17 @@
             <TextBlock Text="{Binding StatusText}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11.5" />
         </Border>
 
-        <!-- 單行動態屬性列：橫跨整個工作區寬度，確保 1280 寬螢幕下所有控制項都不被裁切 -->
+        <!-- 屬性列：寬度不足時透明度控制項換到下一行，避免 1600×900 於 120% 縮放時被裁切。 -->
         <DockPanel>
-                    <Border DockPanel.Dock="Top" Height="38"
+                    <Border DockPanel.Dock="Top" MinHeight="38"
                             Background="{StaticResource BgElevatedBrush}"
                             BorderBrush="{StaticResource BorderSubtleBrush}"
                             BorderThickness="0,0,0,1"
-                            Padding="8,0">
-                        <DockPanel>
-                            <!-- 標注透明度：各工具共用，固定在屬性列右側 -->
-                            <StackPanel x:Name="OpacityGroup" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                            Padding="8,2">
+                        <DockPanel LastChildFill="True">
+                            <!-- 標注透明度：各工具共用。空間足夠時靠右，不足時整組換行。 -->
+                            <WrapPanel>
+                            <StackPanel x:Name="OpacityGroup" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,12,2">
                                 <Border Width="1" Background="{StaticResource BorderSubtleBrush}" Margin="6,8" />
                                 <TextBlock Text="標注透明度" VerticalAlignment="Center" Margin="0,0,6,0" ToolTip="調整標注筆與遮罩疊加的填色不透明度。0% 為透明（純外框），只保留彩色輪廓邊線，方便看清底圖紋理。" />
                                 <Slider Width="80" Minimum="0" Maximum="1" TickFrequency="0.05" IsSnapToTickEnabled="False" Value="{Binding OverlayOpacity}" VerticalAlignment="Center" Margin="0,0,4,0" ToolTip="標注填色不透明度 0%～100%" />
@@ -316,6 +313,7 @@
                                     <TextBlock x:Name="PropHintText" Text="" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
                                 </StackPanel>
                             </Grid>
+                            </WrapPanel>
                         </DockPanel>
                     </Border>
         <Grid>
@@ -640,7 +638,7 @@
 
             <GridSplitter Grid.Column="4" Width="4" HorizontalAlignment="Stretch" />
 
-            <TabControl Grid.Column="5" Margin="8">
+            <TabControl x:Name="RightSideTabControl" Grid.Column="5" Margin="8" SelectionChanged="OnRightTabSelectionChanged">
                 <TabItem Header="標籤">
                     <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8">
                         <StackPanel>
@@ -870,6 +868,222 @@
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+                            <TabItem x:Name="TrainingParamsTab" Header="訓練參數" DataContext="{x:Null}">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8">
+                        <StackPanel>
+                            <TextBlock Text="運算裝置與硬體探測" FontWeight="SemiBold" Margin="0,0,0,4" />
+                            <TextBlock Text="{Binding DeviceText, Mode=OneWay}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,4" />
+                            <Button Content="重新探測 GPU／LibTorch" Style="{StaticResource SubtleButtonStyle}" Command="{Binding ProbeCommand}" HorizontalAlignment="Left" Margin="0,0,0,6" />
+                            <Label Content="訓練裝置（Auto／CUDA／CPU）" />
+                            <ComboBox ItemsSource="{Binding DeviceModeNames}" SelectedIndex="{Binding DeviceModeIndex}" Margin="0,0,0,6" />
+                            <Label Content="CPU 執行緒數（0＝自動）" />
+                            <TextBox Text="{Binding CpuThreads}" Margin="0,0,0,6" />
+
+                            <TextBlock Text="模型與解析度" FontWeight="SemiBold" Margin="0,4,0,4" />
+                            <Label Content="模型架構" />
+                            <ComboBox ItemsSource="{Binding ArchitectureNames}" SelectedIndex="{Binding ArchitectureIndex}" Margin="0,0,0,4" />
+                            <Label Content="骨幹架構" />
+                            <ComboBox ItemsSource="{Binding BackboneNames}" SelectedIndex="{Binding BackboneIndex}" Margin="0,0,0,4" />
+                            <CheckBox Content="自動推薦精度等級" IsChecked="{Binding AutoPrecision}" Margin="0,2,0,4" />
+                            <Label Content="人工精度等級（1～20）" />
+                            <TextBox Text="{Binding PrecisionLevel}" Margin="0,0,0,4" />
+                            <Grid Margin="0,0,0,6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="8" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <Label Content="輸入寬（0＝自動）" />
+                                    <TextBox Text="{Binding CustomWidth}" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <Label Content="輸入高（0＝自動）" />
+                                    <TextBox Text="{Binding CustomHeight}" />
+                                </StackPanel>
+                            </Grid>
+
+                            <TextBlock Text="核心訓練超參數" FontWeight="SemiBold" Margin="0,4,0,4" />
+                            <Grid Margin="0,0,0,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="8" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <Label Content="訓練輪數 (Epochs)" />
+                                    <TextBox Text="{Binding Epochs}" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <Label Content="批次大小 (Batch)" />
+                                    <TextBox Text="{Binding BatchSize}" />
+                                </StackPanel>
+                            </Grid>
+                            <Label Content="基礎學習率" />
+                            <TextBox Text="{Binding LearningRate}" Margin="0,0,0,4" />
+                            <Label Content="學習率排程（Cosine／固定）" />
+                            <ComboBox ItemsSource="{Binding LrScheduleModeNames}" SelectedIndex="{Binding LrScheduleModeIndex}" Margin="0,0,0,4" />
+                            <Label Content="難例採樣率（0～1）" />
+                            <Slider Minimum="0" Maximum="1" Value="{Binding HardExampleRate}" Margin="0,0,0,6" />
+
+                            <CheckBox Content="灰階基準通道" IsChecked="{Binding ChannelGray}" Margin="0,0,0,3" />
+                            <CheckBox Content="增量訓練（從既有權重接續）" IsChecked="{Binding Incremental}" Margin="0,0,0,3" />
+                            <CheckBox Content="啟用權重平滑（EMA）" IsChecked="{Binding UseEma}" Margin="0,0,0,3" />
+                            <CheckBox Content="保留驗證集最佳檢查點（早停保護）" IsChecked="{Binding KeepBestValidationCheckpoint}" Margin="0,0,0,6" />
+
+                            <Border Background="{StaticResource BgPanelBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="4" Padding="6" Margin="0,0,0,6">
+                                <StackPanel>
+                                    <TextBlock Text="預訓練權重微調（.vzmodel／.pt）" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                    <DockPanel Margin="0,0,0,4">
+                                        <Button DockPanel.Dock="Right" Content="清空" Style="{StaticResource SubtleButtonStyle}" Command="{Binding ClearPretrainedModelCommand}" Padding="6,2" Margin="4,0,0,0" />
+                                        <Button DockPanel.Dock="Right" Content="瀏覽" Style="{StaticResource SubtleButtonStyle}" Command="{Binding BrowsePretrainedModelCommand}" Padding="6,2" Margin="4,0,0,0" />
+                                        <TextBox Text="{Binding PretrainedModelPath, UpdateSourceTrigger=PropertyChanged}" />
+                                    </DockPanel>
+                                    <TextBlock Text="{Binding EffectiveLearningRateText, Mode=OneWay}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Border>
+
+                            <Expander Header="小缺陷模式／損失函數／前處理" IsExpanded="False" Margin="0,0,0,6">
+                                <StackPanel Margin="4,6,0,0">
+                                    <CheckBox Content="啟用高解析切片（Tiling，適用小瑕疵）" IsChecked="{Binding EnableTiling}" Margin="0,0,0,4" />
+                                    <StackPanel IsEnabled="{Binding TilingOptionsEnabled}" Margin="10,0,0,6">
+                                        <Label Content="切片寬度" /><TextBox Text="{Binding TileWidth}" />
+                                        <Label Content="切片高度" /><TextBox Text="{Binding TileHeight}" />
+                                        <Label Content="重疊像素" /><TextBox Text="{Binding TileOverlap}" />
+                                    </StackPanel>
+                                    <Label Content="損失函數模式" />
+                                    <ComboBox ItemsSource="{Binding LossModeNames}" SelectedIndex="{Binding LossModeIndex}" Margin="0,0,0,4" />
+                                    <CheckBox Content="啟用像素級 OHEM" IsChecked="{Binding UsePixelOhem}" Margin="0,0,0,4" />
+                                    <Label Content="輸入色彩前處理" />
+                                    <ComboBox ItemsSource="{Binding ColorPreprocessModeNames}" SelectedIndex="{Binding ColorPreprocessModeIndex}" Margin="0,0,0,4" />
+                                    <CheckBox Content="啟用前景瑕疵貼紙增強（Copy-Paste）" IsChecked="{Binding EnableDefectCopyPaste}" />
+                                </StackPanel>
+                            </Expander>
+
+                            <Expander Header="資料增強設定" IsExpanded="False" Margin="0,0,0,8">
+                                <StackPanel Margin="4,6,0,0">
+                                    <CheckBox Content="垂直翻轉" IsChecked="{Binding FlipV}" />
+                                    <CheckBox Content="水平翻轉" IsChecked="{Binding FlipH}" />
+                                    <CheckBox Content="垂直旋轉（90° 倍數）" IsChecked="{Binding Rot90}" />
+                                    <CheckBox Content="中心對稱旋轉（180°）" IsChecked="{Binding Rot180}" />
+                                    <CheckBox Content="輕微旋轉" IsChecked="{Binding SlightRotate}" />
+                                    <CheckBox Content="水平／垂直移動" IsChecked="{Binding ShiftH}" />
+                                    <CheckBox Content="縮放增強" IsChecked="{Binding ScaleAug}" />
+                                    <Label Content="光照變化（0～2）" /><Slider Minimum="0" Maximum="2" Value="{Binding Lighting}" />
+                                    <Label Content="對比度變化（0～2）" /><Slider Minimum="0" Maximum="2" Value="{Binding Contrast}" />
+                                    <Label Content="雜訊（0～2）" /><Slider Minimum="0" Maximum="2" Value="{Binding Noise}" />
+                                </StackPanel>
+                            </Expander>
+
+                            <WrapPanel Margin="0,4,0,6">
+                                <Button x:Name="EmbeddedStartTrainButton" Content="開始訓練" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding StartTrainCommand}" Margin="0,0,6,4" />
+                                <Button x:Name="EmbeddedStopTrainButton" Content="停止訓練" Style="{StaticResource SubtleButtonStyle}" Command="{Binding StopTrainCommand}" Margin="0,0,6,4" />
+                                <Button Content="預估速度" Style="{StaticResource SubtleButtonStyle}" Command="{Binding EstimateSpeedCommand}" Margin="0,0,0,4" />
+                            </WrapPanel>
+
+                            <Border Background="{StaticResource BgCanvasBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="4" Padding="6" Margin="0,0,0,6">
+                                <StackPanel>
+                                    <TextBlock Text="{Binding StatusText, Mode=OneWay}" FontWeight="SemiBold" FontSize="11.5" TextWrapping="Wrap" />
+                                    <TextBlock Text="{Binding CurveSummary, Mode=OneWay}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,2,0,0" />
+                                    <TextBlock Text="{Binding TimingText, Mode=OneWay}" Foreground="{StaticResource TextMutedBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,2,0,0" />
+                                    <TextBlock Text="{Binding BestCheckpointSummary, Mode=OneWay}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,2,0,0" />
+                                    <TextBlock Text="{Binding SpeedEstimateText, Mode=OneWay}" Foreground="{StaticResource TextMutedBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,2,0,0" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Background="{StaticResource BgCanvasBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="4" Height="150">
+                                <Canvas x:Name="EmbeddedCurveCanvas" ClipToBounds="True" />
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+
+                <TabItem x:Name="InferenceParamsTab" Header="推理參數" DataContext="{x:Null}">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8">
+                        <StackPanel>
+                            <TextBlock Text="推論裝置與加速設定" FontWeight="SemiBold" Margin="0,0,0,4" />
+                            <Label Content="推理裝置（CPU 一律 FP32）" />
+                            <ComboBox ItemsSource="{Binding DeviceModeNames}" SelectedIndex="{Binding InferDeviceModeIndex}" Margin="0,0,0,4" />
+                            <Label Content="推理模式" />
+                            <ComboBox ItemsSource="{Binding InferModeNames}" SelectedIndex="{Binding InferModeIndex}" Margin="0,0,0,4" />
+                            <Label Content="推論精度模式" />
+                            <ComboBox ItemsSource="{Binding InferencePrecisionModeNames}" SelectedIndex="{Binding InferencePrecisionModeIndex}" Margin="0,0,0,4" />
+                            <Label Content="推理批次大小" />
+                            <TextBox Text="{Binding InferBatch}" Margin="0,0,0,4" />
+                            <CheckBox Content="極速判定模式（產線純判 OK／NG）" IsChecked="{Binding FastDecisionMode}" Margin="0,2,0,3" />
+                            <CheckBox Content="高解析自動切塊推理" IsChecked="{Binding AutoSplitEnabled}" Margin="0,0,0,6" />
+
+                            <TextBlock Text="門檻與缺陷過濾" FontWeight="SemiBold" Margin="0,4,0,4" />
+                            <DockPanel>
+                                <TextBlock DockPanel.Dock="Right" Text="{Binding PixelThreshold, StringFormat={}{0:0.00}}" FontFamily="Consolas" VerticalAlignment="Center" />
+                                <Label Content="像素機率門檻（0～1）" />
+                            </DockPanel>
+                            <Slider Minimum="0" Maximum="1" Value="{Binding PixelThreshold}" Margin="0,0,0,4" />
+                            <DockPanel>
+                                <TextBlock DockPanel.Dock="Right" Text="{Binding RegionThreshold, StringFormat={}{0:0.00}}" FontFamily="Consolas" VerticalAlignment="Center" />
+                                <Label Content="區域門檻（0～1）" />
+                            </DockPanel>
+                            <Slider Minimum="0" Maximum="1" Value="{Binding RegionThreshold}" Margin="0,0,0,6" />
+
+                            <Grid Margin="0,0,0,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="8" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <Label Content="最小缺陷面積 (px)" />
+                                    <TextBox Text="{Binding PostMinArea}" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <Label Content="最大缺陷面積 (0＝不限)" />
+                                    <TextBox Text="{Binding PostMaxArea}" />
+                                </StackPanel>
+                            </Grid>
+                            <Label Content="最小平均信心分數（0～1）" />
+                            <TextBox Text="{Binding MinMeanConfidence}" Margin="0,0,0,4" />
+                            <Grid Margin="0,0,0,6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="8" />
+                                    <ColumnDefinition Width="70" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <Label Content="形態學後處理" />
+                                    <ComboBox ItemsSource="{Binding MorphologyNames}" SelectedIndex="{Binding MorphologyIndex}" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <Label Content="半徑" />
+                                    <TextBox Text="{Binding MorphologyRadius}" />
+                                </StackPanel>
+                            </Grid>
+
+                            <WrapPanel Margin="0,6,0,6">
+                                <Button x:Name="EmbeddedTestSingleButton" Content="測試單張" Style="{StaticResource SubtleButtonStyle}" Command="{Binding RefreshPostResultCommand}" Margin="0,0,6,4" />
+                                <Button x:Name="EmbeddedInferAllButton" Content="全資料夾推論" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding InferCommand}" Margin="0,0,6,4" />
+                                <Button x:Name="EmbeddedEvaluateButton" Content="評估指標" Style="{StaticResource SubtleButtonStyle}" Command="{Binding EvaluateCommand}" Margin="0,0,6,4" />
+                                <Button Content="保存推論為標注" Style="{StaticResource SubtleButtonStyle}" Command="{Binding SaveAsLabelCommand}" Margin="0,0,6,4" />
+                                <Button x:Name="EmbeddedExportVzModelButton" Content="匯出 .vzmodel" Style="{StaticResource SubtleButtonStyle}" Click="OnExportVzModelClick" Margin="0,0,0,4" />
+                            </WrapPanel>
+
+                            <Border Background="{StaticResource BgCanvasBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="4" Padding="6" Margin="0,0,0,8">
+                                <StackPanel>
+                                    <TextBlock Text="推論與評估結果" FontWeight="SemiBold" FontSize="11.5" Margin="0,0,0,3" />
+                                    <TextBlock Text="{Binding StatusText, Mode=OneWay}" FontSize="11.5" TextWrapping="Wrap" />
+                                    <TextBlock Text="{Binding PostResultSummary, Mode=OneWay}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,3,0,0" />
+                                    <TextBlock Text="{Binding EvalSummary, Mode=OneWay}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,3,0,0" />
+                                </StackPanel>
+                            </Border>
+
+                            <DockPanel Margin="0,0,0,4">
+                                <Button DockPanel.Dock="Right" Content="重整版本" Style="{StaticResource SubtleButtonStyle}" Command="{Binding RefreshModelVersionsCommand}" Padding="6,2" />
+                                <TextBlock Text="模型版本" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            </DockPanel>
+                            <TextBlock Text="{Binding ActiveModelVersionText, Mode=OneWay}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,4" />
+                            <ListBox ItemsSource="{Binding ModelVersions}" DisplayMemberPath="DisplayLabel" Height="100" />
                         </StackPanel>
                     </ScrollViewer>
                 </TabItem>

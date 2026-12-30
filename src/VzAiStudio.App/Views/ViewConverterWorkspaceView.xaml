@@ -1,0 +1,211 @@
+
+<UserControl x:Class="VzAiStudio.App.Views.ViewConverterWorkspaceView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:VzAiStudio.App.Controls"
+             Background="{StaticResource BgDeepBrush}"
+             Foreground="{StaticResource TextPrimaryBrush}"
+             Focusable="True">
+    <DockPanel>
+        <Border DockPanel.Dock="Top"
+                Background="{StaticResource BgPanelBrush}"
+                BorderBrush="{StaticResource BorderSubtleBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="10,8">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <Button x:Name="ApplyViewButton" Content="套用視圖" Style="{StaticResource PrimaryButtonStyle}" MinWidth="88" Command="{Binding ApplyCommand}" />
+                    
+                </StackPanel>
+                <StackPanel>
+                    <TextBlock Text="{Binding NodeTitle}" FontSize="16" FontWeight="SemiBold" />
+                    <TextBlock Text="視圖轉換器：畫框、過濾、遮罩、自動切分。完成後按右上角「套用」。" Foreground="{StaticResource TextMutedBrush}" FontSize="11.5" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <Border DockPanel.Dock="Bottom"
+                Background="{StaticResource BgPanelBrush}"
+                BorderBrush="{StaticResource BorderSubtleBrush}"
+                BorderThickness="0,1,0,0"
+                Padding="10,4">
+            <TextBlock Text="{Binding StatusText}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11.5" />
+        </Border>
+
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="260" MinWidth="200" />
+                <ColumnDefinition Width="4" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="4" />
+                <ColumnDefinition Width="340" MinWidth="280" />
+            </Grid.ColumnDefinitions>
+
+            <DockPanel Grid.Column="0" Margin="8">
+                <TextBlock DockPanel.Dock="Top" Text="圖像清單" FontWeight="SemiBold" Margin="0,0,0,6" />
+                <TextBox DockPanel.Dock="Top" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6" ToolTip="依圖像名稱搜尋" />
+                <ComboBox DockPanel.Dock="Top"
+                          Margin="0,0,0,6"
+                          ItemsSource="{Binding ImageTags}"
+                          DisplayMemberPath="Name"
+                          SelectedValuePath="Id"
+                          SelectedValue="{Binding SelectedImageTagId}"
+                          ToolTip="依圖像 Tag 篩選" />
+                <ListBox ItemsSource="{Binding Images}"
+                         DisplayMemberPath="DisplayText"
+                         SelectedItem="{Binding SelectedImage}" />
+            </DockPanel>
+
+            <GridSplitter Grid.Column="1" Width="4" HorizontalAlignment="Stretch" />
+
+            <DockPanel Grid.Column="2" Margin="4">
+                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,4">
+                    <Button Content="選取" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,0" Command="{Binding SelectToolCommand}" />
+                    <Button Content="繪製視圖" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,0" Command="{Binding DrawViewToolCommand}" />
+                    <Button Content="矩形遮罩" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,0" Command="{Binding DrawMaskRectCommand}" />
+                    <Button Content="多邊形遮罩" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,0" Command="{Binding DrawMaskPolygonCommand}" />
+                    <Button Content="適應視窗" Style="{StaticResource SubtleButtonStyle}" Command="{Binding FitCommand}" />
+                </StackPanel>
+                <controls:ViewConverterCanvasControl x:Name="Canvas" />
+            </DockPanel>
+
+            <GridSplitter Grid.Column="3" Width="4" HorizontalAlignment="Stretch" />
+
+            <TabControl Grid.Column="4" Margin="8">
+                <TabItem Header="變換">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8">
+                        <StackPanel>
+                            <TextBlock Text="{Binding GroupText}" Foreground="{StaticResource AccentBlueBrush}" Margin="0,0,0,8" TextWrapping="Wrap" />
+                            <CheckBox Content="使用比例（%）單位" IsChecked="{Binding UsePercent}" />
+                            <Label Content="寬" /><TextBox Text="{Binding Width}" />
+                            <Label Content="高" /><TextBox Text="{Binding Height}" />
+                            <Label Content="橫向偏移" /><TextBox Text="{Binding OffsetX}" />
+                            <Label Content="縱向偏移" /><TextBox Text="{Binding OffsetY}" />
+                            <Label Content="角度" /><TextBox Text="{Binding Angle}" />
+                            <Label Content="腐蝕膨脹" /><TextBox Text="{Binding Erode}" />
+                            <Button Content="套用變換參數" Style="{StaticResource SubtleButtonStyle}" Margin="0,8,0,4" Command="{Binding ApplyParamsCommand}" />
+                            <Button Content="獨立成新群組" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,0,8" Command="{Binding IndependentGroupCommand}" />
+                            <Label Content="劃分欄數" /><TextBox Text="{Binding SplitCols}" />
+                            <Label Content="劃分列數" /><TextBox Text="{Binding SplitRows}" />
+                            <Label Content="橫向間隔" /><TextBox Text="{Binding GapX}" />
+                            <Label Content="縱向間隔" /><TextBox Text="{Binding GapY}" />
+                            <Button Content="劃分" Style="{StaticResource SubtleButtonStyle}" Margin="0,8,0,4" Command="{Binding SplitCommand}" />
+                            <Button Content="合併選取視圖" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,0,8" Command="{Binding MergeCommand}" />
+                            <Button Content="參數初始化" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,0,4" Command="{Binding ResetCommand}" />
+                            <Button Content="刪除選取視圖" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,0,4" Command="{Binding DeleteSelectedCommand}" />
+                            <Button Content="刪除全部視圖" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,0,8" Command="{Binding DeleteAllCommand}" />
+                            <StackPanel Orientation="Horizontal">
+                                <Button Content="撤回" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,0" Command="{Binding UndoCommand}" />
+                                <Button Content="重做" Style="{StaticResource SubtleButtonStyle}" Command="{Binding RedoCommand}" />
+                            </StackPanel>
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+                <TabItem Header="自動切分（分割）">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8">
+                        <StackPanel>
+                            <Label Content="切塊寬度（px）" /><TextBox Text="{Binding TileWidth}" />
+                            <Label Content="切塊高度（px）" /><TextBox Text="{Binding TileHeight}" />
+                            <Label Content="重疊度" /><TextBox Text="{Binding Overlap}" />
+                            <CheckBox Content="重疊度使用比例（%）" IsChecked="{Binding OverlapPercent}" />
+                            <Label Content="邊界處理模式" />
+                            <ComboBox ItemsSource="{Binding BoundaryModeNames}" SelectedIndex="{Binding BoundaryModeIndex}" />
+                            <CheckBox Content="略過被遮罩完全覆蓋的空白視圖" IsChecked="{Binding SkipMasked}" Margin="0,8,0,8" />
+                            <TextBlock Text="{Binding AutoSplitSummary}" TextWrapping="Wrap" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,8" />
+                            <Button Content="預覽切分" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,0,4" Command="{Binding PreviewSplitCommand}" />
+                            <Button Content="一鍵產生視圖" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,0,4" Command="{Binding GenerateTilesCommand}" />
+                            <Button Content="儲存預設組態" Style="{StaticResource SubtleButtonStyle}" Command="{Binding SaveSplitCommand}" />
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+                <TabItem Header="遮罩與過濾">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8">
+                        <StackPanel>
+                            <TextBlock Text="{Binding MaskHint}" TextWrapping="Wrap" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,8" />
+                            <CheckBox Content="用整張圖作為測試來源" IsChecked="{Binding UseFullImageMask}" />
+                            <Button Content="自動生成遮罩" Style="{StaticResource SubtleButtonStyle}" Margin="0,6,0,6" Command="{Binding AutoMaskCommand}" />
+                            <CheckBox Content="反選遮罩" IsChecked="{Binding InvertMask}" />
+                            <ListBox ItemsSource="{Binding MaskItems}" Height="120" Margin="0,8,0,8" MouseDoubleClick="OnMaskDoubleClick" />
+                            <TextBlock Text="雙擊清單可刪除該遮罩。手動遮罩請用上方工具繪製。" Foreground="{StaticResource TextMutedBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,8" />
+                            <CheckBox Content="保留 OK 圖作為視圖來源" IsChecked="{Binding KeepOk}" />
+                            <CheckBox Content="保留所有 NG 類別" IsChecked="{Binding KeepAllNg}" />
+                            <Button Content="套用過濾條件" Style="{StaticResource SubtleButtonStyle}" Margin="0,8,0,0" Command="{Binding ApplyFilterCommand}" />
+                            <TextBlock Text="第 5 階段尚無真實推理結果，影像判定多為未判定；未判定圖會保留為視圖來源。" Foreground="{StaticResource TextMutedBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,8,0,0" />
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+                <TabItem Header="視圖 Tag">
+                    <DockPanel Margin="8">
+                        <TextBlock DockPanel.Dock="Top" Text="對目前選取的單一或多個視圖勾選／取消視圖 Tag。定義與第 3 階段 Tag 系統共用。" TextWrapping="Wrap" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,8" />
+                        <ListBox ItemsSource="{Binding ViewTags}" DisplayMemberPath="DisplayText" MouseDoubleClick="OnViewTagDoubleClick" />
+                    </DockPanel>
+                </TabItem>
+                <TabItem Header="定位對齊">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8">
+                        <StackPanel>
+                            <TextBlock Text="{Binding AlignSourceHint}" Foreground="{StaticResource AccentBlueBrush}" TextWrapping="Wrap" Margin="0,0,0,8" />
+                            <CheckBox Content="啟用跟隨上游定位／幾何匹配自動轉正對齊" IsChecked="{Binding AlignEnabled}" Margin="0,0,0,6" />
+                            <CheckBox Content="補償旋轉角（自動轉正至標準方向）" IsChecked="{Binding AlignCompensateRotation}" Margin="0,0,0,4" />
+                            <CheckBox Content="補償匹配縮放比例" IsChecked="{Binding AlignCompensateScale}" Margin="0,0,0,8" />
+                            <Label Content="ROI 尺寸模式" />
+                            <ComboBox ItemsSource="{Binding AlignRoiModeNames}" SelectedIndex="{Binding AlignRoiModeIndex}" Margin="0,0,0,6" />
+                            <Label Content="固定 ROI 寬度（px）" /><TextBox Text="{Binding AlignRoiWidth}" />
+                            <Label Content="固定 ROI 高度（px）" /><TextBox Text="{Binding AlignRoiHeight}" />
+                            <Label Content="自動尺寸倍率（自動模式）" /><TextBox Text="{Binding AlignSizeScale}" />
+                            <Label Content="相對橫向偏移（px，轉正座標）" /><TextBox Text="{Binding AlignOffsetX}" />
+                            <Label Content="相對縱向偏移（px，轉正座標）" /><TextBox Text="{Binding AlignOffsetY}" />
+                            <Label Content="範本基準角度（度）" /><TextBox Text="{Binding AlignReferenceAngleDeg}" />
+                            <Label Content="額外微調角度（度）" /><TextBox Text="{Binding AlignExtraAngleDeg}" />
+                            <Label Content="最低匹配分數門檻（0～1）" /><TextBox Text="{Binding AlignMinScore}" />
+                            <Label Content="最多輸出目標數（0＝不限）" /><TextBox Text="{Binding AlignMaxTargets}" />
+                            <Button Content="儲存對齊設定" Style="{StaticResource SubtleButtonStyle}" Margin="0,10,0,4" Command="{Binding SaveAlignSettingsCommand}" />
+                            <Button Content="依上游匹配產生目前影像對齊視圖" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,0,6" Command="{Binding GenerateAlignedViewsCommand}" />
+                            <TextBlock Text="啟用後，一鍵推理、工廠模式與 SDK 流程皆會自動依上游偵測到的中心與旋轉角轉正裁切送下游分割，並將分割結果精準反投影回原圖座標。" Foreground="{StaticResource TextMutedBrush}" FontSize="11" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+                            <TabItem Header="ROI 模板庫">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8">
+                        <StackPanel>
+                            <TextBlock Text="多型號 ROI 模板複用（區域建模）：把目前視圖的 ROI 與定位對齊規則存成模板，之後可套用到其他型號或不同解析度的影像。" TextWrapping="Wrap" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,8" />
+                            <TextBlock Text="儲存目前視圖為模板" FontWeight="SemiBold" Margin="0,0,0,4" />
+                            <Label Content="模板名稱（必填）" /><TextBox Text="{Binding RoiTemplateName, UpdateSourceTrigger=PropertyChanged}" />
+                            <Label Content="適用型號／系列" /><TextBox Text="{Binding RoiTemplateModelSeries, UpdateSourceTrigger=PropertyChanged}" />
+                            <Label Content="區域建模說明" /><TextBox Text="{Binding RoiTemplateDescription, UpdateSourceTrigger=PropertyChanged}" />
+                            <CheckBox Content="同名模板已存在時允許覆蓋" IsChecked="{Binding RoiTemplateOverwrite}" Margin="0,6,0,4" />
+                            <Button Content="將目前視圖存為模板" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,0,10" Command="{Binding SaveRoiTemplateCommand}" />
+
+                            <TextBlock Text="模板庫清單" FontWeight="SemiBold" Margin="0,0,0,4" />
+                            <Label Content="依型號或名稱篩選" /><TextBox Text="{Binding RoiTemplateFilter, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,4" />
+                            <ListBox ItemsSource="{Binding RoiTemplates}"
+                                     DisplayMemberPath="DisplayText"
+                                     SelectedItem="{Binding SelectedRoiTemplate}"
+                                     Height="130"
+                                     Margin="0,0,0,4" />
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                <Button Content="重新整理" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,0" Command="{Binding RefreshRoiTemplatesCommand}" />
+                                <Button Content="刪除選取模板" Style="{StaticResource SubtleButtonStyle}" Command="{Binding DeleteRoiTemplateCommand}" />
+                            </StackPanel>
+                            <TextBlock Text="{Binding RoiTemplateLibraryPathText}" Foreground="{StaticResource TextMutedBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,10" />
+
+                            <TextBlock Text="套用模板到目前視圖" FontWeight="SemiBold" Margin="0,0,0,4" />
+                            <Label Content="套用模式" />
+                            <ComboBox ItemsSource="{Binding RoiTemplateApplyModeNames}" SelectedIndex="{Binding RoiTemplateApplyModeIndex}" Margin="0,0,0,4" />
+                            <CheckBox Content="沿用模板保存的定位對齊規則（目標尚未啟用時）" IsChecked="{Binding RoiTemplateReuseAlignment}" Margin="0,0,0,6" />
+                            <Button Content="套用模板到目前視圖" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,0,4" Command="{Binding ApplyRoiTemplateCommand}" />
+                            <Button Content="預覽套用結果（不寫入）" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,0,4" Command="{Binding PreviewRoiTemplateCommand}" />
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                <Button Content="匯出模板 (.vzroi.json)" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,4,0" Command="{Binding ExportRoiTemplateCommand}" />
+                                <Button Content="匯入模板" Style="{StaticResource SubtleButtonStyle}" Command="{Binding ImportRoiTemplateCommand}" />
+                            </StackPanel>
+
+                            <TextBlock Text="狀態與摘要" FontWeight="SemiBold" Margin="0,0,0,4" />
+                            <TextBlock Text="{Binding RoiTemplateStatusText}" Foreground="{StaticResource AccentBlueBrush}" TextWrapping="Wrap" Margin="0,0,0,4" />
+                            <TextBox Text="{Binding RoiTemplateSummaryText, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" MinHeight="90" MaxHeight="240" />
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+            </TabControl>
+        </Grid>
+    </DockPanel>
+</UserControl>

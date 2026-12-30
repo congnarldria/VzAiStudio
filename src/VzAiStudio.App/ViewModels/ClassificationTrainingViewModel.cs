@@ -266,6 +266,7 @@ public sealed class ClassificationTrainingViewModel : ViewModelBase
 
     private async Task StartTrainAsync(TrainMode mode)
     {
+        _session.Logs.Info("開始訓練：分類節點 " + _nodeId);
         var project = RequireProject();
         var guard = ContrastiveLearningGuard.Evaluate(Contrastive, _labels.Images.Values);
         if (!guard.Allowed)
@@ -322,10 +323,12 @@ public sealed class ClassificationTrainingViewModel : ViewModelBase
         {
             _busy = false;
         }
+        _session.Logs.Info("結束訓練：分類節點 " + _nodeId + "，狀態：" + StatusText);
     }
 
     private async Task InferAsync()
     {
+        _session.Logs.Info("開始推論：分類節點 " + _nodeId);
         var project = RequireProject();
         _busy = true;
         try
@@ -367,6 +370,7 @@ public sealed class ClassificationTrainingViewModel : ViewModelBase
         {
             _busy = false;
         }
+        _session.Logs.Info("結束推論：分類節點 " + _nodeId + "，狀態：" + StatusText);
     }
 
     private void Evaluate()
