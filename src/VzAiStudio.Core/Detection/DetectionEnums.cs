@@ -47,21 +47,118 @@ public enum DetectionArchitecture
     RtDetrR18 = 5,
 
     /// <summary>D-FINE-N：官方 COCO 預訓練，LibTorch 載入 TorchScript 後微調。</summary>
-    DFineN = 6
+    DFineN = 6,
+
+    /// <summary>D-FINE-S：官方 COCO 預訓練（Apache-2.0）。</summary>
+    DFineS = 7,
+
+    /// <summary>D-FINE-M：官方 COCO 預訓練（Apache-2.0）。</summary>
+    DFineM = 8,
+
+    /// <summary>D-FINE-L：官方 COCO 預訓練（Apache-2.0）。</summary>
+    DFineL = 9,
+
+    /// <summary>D-FINE-X：官方 COCO 預訓練（Apache-2.0）。</summary>
+    DFineX = 10,
+
+    /// <summary>DEIM-D-FINE-N：DEIM v1 官方 COCO 預訓練（Apache-2.0）。</summary>
+    DeimN = 11,
+
+    /// <summary>DEIM-D-FINE-S：DEIM v1 官方 COCO 預訓練（Apache-2.0）。</summary>
+    DeimS = 12,
+
+    /// <summary>DEIM-D-FINE-M：DEIM v1 官方 COCO 預訓練（Apache-2.0）。</summary>
+    DeimM = 13,
+
+    /// <summary>DEIM-D-FINE-L：DEIM v1 官方 COCO 預訓練（Apache-2.0）。</summary>
+    DeimL = 14,
+
+    /// <summary>DEIM-D-FINE-X：DEIM v1 官方 COCO 預訓練（Apache-2.0）。</summary>
+    DeimX = 15,
+
+    /// <summary>RT-DETRv2-R18：官方 COCO 預訓練（Apache-2.0）。</summary>
+    RtDetrV2R18 = 16,
+
+    /// <summary>RT-DETRv2-R34：官方 COCO 預訓練（Apache-2.0）。</summary>
+    RtDetrV2R34 = 17,
+
+    /// <summary>RT-DETRv2-R50：官方 COCO 預訓練（Apache-2.0）。</summary>
+    RtDetrV2R50 = 18,
+
+    /// <summary>RT-DETRv2-R101：官方 COCO 預訓練（Apache-2.0）。</summary>
+    RtDetrV2R101 = 19,
+
+    /// <summary>RT-DETRv4-S：官方 COCO 預訓練（程式碼 Apache-2.0，權重授權未明示）。</summary>
+    RtDetrV4S = 20,
+
+    /// <summary>RT-DETRv4-M：官方 COCO 預訓練（程式碼 Apache-2.0，權重授權未明示）。</summary>
+    RtDetrV4M = 21,
+
+    /// <summary>RT-DETRv4-L：官方 COCO 預訓練（程式碼 Apache-2.0，權重授權未明示）。</summary>
+    RtDetrV4L = 22,
+
+    /// <summary>RT-DETRv4-X：官方 COCO 預訓練（程式碼 Apache-2.0，權重授權未明示）。</summary>
+    RtDetrV4X = 23,
+
+    /// <summary>RF-DETR-Nano：官方 COCO 預訓練（Apache-2.0，輸入 384）。</summary>
+    RfDetrNano = 24,
+
+    /// <summary>RF-DETR-Small：官方 COCO 預訓練（Apache-2.0，輸入 512）。</summary>
+    RfDetrSmall = 25,
+
+    /// <summary>RF-DETR-Medium：官方 COCO 預訓練（Apache-2.0，輸入 576）。</summary>
+    RfDetrMedium = 26,
+
+    /// <summary>RF-DETR-Large：官方 COCO 預訓練（Apache-2.0，輸入 704）。</summary>
+    RfDetrLarge = 27,
+
+    /// <summary>RF-DETR-Atto：官方 COCO 預訓練（PML-1.0，輸入 380）。</summary>
+    RfDetrAtto = 28,
+
+    /// <summary>RF-DETR-Femto：官方 COCO 預訓練（PML-1.0，輸入 384）。</summary>
+    RfDetrFemto = 29,
+
+    /// <summary>RF-DETR-Pico：官方 COCO 預訓練（PML-1.0，輸入 560）。</summary>
+    RfDetrPico = 30,
+
+    /// <summary>RF-DETR-XLarge：官方 COCO 預訓練（PML-1.0，輸入 700）。</summary>
+    RfDetrXLarge = 31,
+
+    /// <summary>RF-DETR-2XLarge：官方 COCO 預訓練（PML-1.0，輸入 880）。</summary>
+    RfDetr2XLarge = 32,
+
+    /// <summary>LW-DETR-Tiny：官方 COCO 預訓練（程式碼 Apache-2.0，權重經 Objects365 預訓練，純 PyTorch fallback）。</summary>
+    LwDetrTiny = 33,
+
+    /// <summary>LW-DETR-Small：官方 COCO 預訓練（程式碼 Apache-2.0，權重經 Objects365 預訓練，純 PyTorch fallback）。</summary>
+    LwDetrSmall = 34,
+
+    /// <summary>LW-DETR-Medium：官方 COCO 預訓練（程式碼 Apache-2.0，權重經 Objects365 預訓練，純 PyTorch fallback）。</summary>
+    LwDetrMedium = 35,
+
+    /// <summary>LW-DETR-Large：官方 COCO 預訓練（程式碼 Apache-2.0，權重經 Objects365 預訓練，純 PyTorch fallback）。</summary>
+    LwDetrLarge = 36,
+
+    /// <summary>LW-DETR-XLarge：官方 COCO 預訓練（程式碼 Apache-2.0，權重經 Objects365 預訓練，純 PyTorch fallback）。</summary>
+    LwDetrXLarge = 37
 }
 
 /// <summary>檢測架構輔助：辨識 DETR 系與權重檔名。</summary>
 public static class DetectionArchitectureHelper
 {
     public static bool IsDetrFamily(DetectionArchitecture architecture) =>
-        architecture is DetectionArchitecture.RtDetrR18 or DetectionArchitecture.DFineN;
+        architecture >= DetectionArchitecture.RtDetrR18 && architecture <= DetectionArchitecture.LwDetrXLarge;
 
     public static bool IsDetrFamily(string? architecture)
     {
         if (string.IsNullOrWhiteSpace(architecture))
             return false;
         var a = architecture.Trim().Replace("-", "").Replace("_", "").ToLowerInvariant();
-        return a is "rtdetrr18" or "rtdetr" or "dfinen" or "dfine";
+        return a.StartsWith("rtdetr", StringComparison.Ordinal) ||
+               a.StartsWith("dfine", StringComparison.Ordinal) ||
+               a.StartsWith("deim", StringComparison.Ordinal) ||
+               a.StartsWith("rfdetr", StringComparison.Ordinal) ||
+               a.StartsWith("lwdetr", StringComparison.Ordinal);
     }
 
     public static string WireName(DetectionArchitecture architecture) => architecture.ToString();
