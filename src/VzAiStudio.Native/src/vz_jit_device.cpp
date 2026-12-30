@@ -1,10 +1,13 @@
 #include "vz_jit_device.h"
 
 #include "vz_json.h"
+#include "vz_torch_runtime.h"
 #include "vz_utf8_path.h"
 
 #include <torch/csrc/jit/ir/constants.h>
 #include <torch/csrc/jit/ir/ir.h>
+#include <torch/csrc/jit/runtime/graph_executor.h>
+#include <cmath>
 
 #include <filesystem>
 #include <sstream>
@@ -204,6 +207,45 @@ def forward(self, x):
     return root;
 }
 
+
+// 對改寫後的模組實際跑一次前向，確認輸出有定義、在目標裝置上，且數值有限。
+// 與產品 DETR 前向相同，期間關閉 GraphExecutor 最佳化：LibTorch 2.9 SIMPLE executor
+// 在 CUDA 上對改寫過的 DETR 子模組圖做最佳化時會丟 invalid vector subscript。
+std::string forward_check_device_graph(torch::jit::script::Module& module, const torch::Device& device, const std::string& label) {
+    torch::jit::GraphOptimizerEnabledGuard no_graph_optimizer(false);
+    torch::NoGradGuard ng;
+    // 不切 eval：D-FINE 訓練圖在 eval 模式前向會出現 Double/Float 型別不符，產品訓練路徑也不切 eval。
+    auto x = torch::rand({1, 3, 640, 640}).to(device);
+    auto out = module.forward({x});
+    if (device.is_cuda()) torch::cuda::synchronize();
+    std::vector<torch::Tensor> tensors;
+    if (out.isTensor()) {
+        tensors.push_back(out.toTensor());
+    } else if (out.isTuple()) {
+        for (const auto& e : out.toTuple()->elements()) {
+            const c10::IValue item = e;
+            if (item.isTensor()) tensors.push_back(item.toTensor());
+        }
+    } else if (out.isList()) {
+        for (const auto& e : out.toList()) {
+            const c10::IValue item = e;
+            if (item.isTensor()) tensors.push_back(item.toTensor());
+        }
+    }
+    if (tensors.empty()) {
+        throw std::runtime_error(label + " 前向沒有回傳張量。");
+    }
+    for (const auto& t : tensors) {
+        if (!t.defined()) throw std::runtime_error(label + " 前向輸出未定義。");
+        if (t.device().type() != device.type()) {
+            throw std::runtime_error(label + " 前向輸出裝置是 " + t.device().str() + "，預期 " + device.str() + "。");
+        }
+        const double s = t.to(torch::kCPU).to(torch::kFloat64).sum().item<double>();
+        if (!std::isfinite(s)) throw std::runtime_error(label + " 前向輸出含有非有限數值。");
+    }
+    return device.str();
+}
+
 }  // namespace
 
 void move_script_module_to_device(torch::jit::script::Module& module, const torch::Device& device) {
@@ -216,6 +258,12 @@ void move_script_module_to_device(torch::jit::script::Module& module, const torc
     move_named_attributes(module, device);
     rewrite_module_graphs(module, device);
     assert_no_hardcoded_device_constants(module);
+    // LibTorch 2.9 的 SIMPLE executor 若開啟 GraphExecutor 最佳化，CUDA 執行改寫過裝置的 DETR 子模組圖
+    // （D-FINE 的 infer／train、RT-DETR 的 train）會丟 RuntimeError: invalid vector subscript。
+    // 直接把裝置常數換成目標裝置、或只在第一次前向關閉最佳化，之後恢復，都仍會復發。
+    // 這個函式只由 DETR 載入路徑呼叫；關閉後不恢復，後續前向與反向才不會再走到有問題的最佳化圖。
+    // 旗標是行程全域，載入 DETR 之後，同一行程裡其他 TorchScript 模型也不再做這項圖最佳化。
+    torch::jit::setGraphExecutorOptimize(false);
 }
 
 int count_hardcoded_device_constants(torch::jit::script::Module& module) {
@@ -256,7 +304,14 @@ std::string run_jit_device_graph_self_test(const std::string& json) {
         }
     }
 
+    // 圖裝置自我測試的進入點不會設定 executor。產品預設關閉 profiling，走 SIMPLE executor。
+    // 這裡比照產品，否則測試會走 profiling executor，攔不到 SIMPLE executor 的 CUDA 錯誤。
+    torch::jit::getProfilingMode() = false;
+    torch::jit::getExecutorMode() = false;
+    prepare_cuda_runtime_for_process();
     int loaded = 0;
+    int cpu_forward = 0;
+    int cuda_forward = 0;
     int before_load = 0;
     const std::string models_dir = js.get_string("modelsDir");
     if (!models_dir.empty()) {
@@ -275,6 +330,18 @@ std::string run_jit_device_graph_self_test(const std::string& json) {
             if (count_hardcoded_device_constants(module) != 0) {
                 throw std::runtime_error(std::string(name) + " 改寫後仍有寫死的 device 常數。");
             }
+            // 不只數常數：真的跑前向。先前只檢查常數個數，沒攔到改寫後前向的 invalid vector subscript。
+            forward_check_device_graph(module, torch::Device(torch::kCPU), std::string(name) + " CPU");
+            ++cpu_forward;
+            if (cuda_available_safe()) {
+                auto cuda_module = torch::jit::load(path_to_utf8(path), torch::Device(torch::kCUDA, 0));
+                move_script_module_to_device(cuda_module, torch::Device(torch::kCUDA, 0));
+                if (count_hardcoded_device_constants(cuda_module) != 0) {
+                    throw std::runtime_error(std::string(name) + " 搬到 CUDA 後仍有寫死的 device 常數。");
+                }
+                forward_check_device_graph(cuda_module, torch::Device(torch::kCUDA, 0), std::string(name) + " CUDA");
+                ++cuda_forward;
+            }
             ++loaded;
         }
         if (loaded > 0 && before_load <= 0) {
@@ -287,6 +354,8 @@ std::string run_jit_device_graph_self_test(const std::string& json) {
        << ",\"tinyAfter\":" << after
        << ",\"loadedModels\":" << loaded
        << ",\"modelsBeforeRewrite\":" << before_load
+       << ",\"cpuForward\":" << cpu_forward
+       << ",\"cudaForward\":" << cuda_forward
        << "}";
     return os.str();
 }
