@@ -133,6 +133,56 @@ public partial class SegmentationWorkspaceView : UserControl
     /// <summary>離開工作區前，把目前畫布的標注寫回（與切換圖像時的自動保存行為一致）。</summary>
     public void FlushPendingAnnotation() => _vm.FlushPendingAnnotation();
 
+    /// <summary>畫布正在畫筆劃或平移時，上下鍵不應切換影像。</summary>
+    public bool IsCanvasStrokeInProgress => Canvas.IsStrokeInProgress;
+
+    /// <summary>依專案影像識別碼切換標注畫布。切換前會先處理尚未寫入的標注。</summary>
+    public bool TrySelectImageByProjectId(string imageId)
+    {
+        if (string.IsNullOrWhiteSpace(imageId))
+            return false;
+        var item = _vm.Images.FirstOrDefault(i => string.Equals(i.ImageId, imageId, StringComparison.OrdinalIgnoreCase));
+        if (item is null)
+            return false;
+        if (ReferenceEquals(_vm.SelectedImage, item))
+            return true;
+        _vm.SelectedImage = item;
+        return true;
+    }
+
+    private void OnImageListLoaded(object sender, RoutedEventArgs e) => UpdateImageListVisibleRange();
+
+    private void OnImageListScrollChanged(object sender, System.Windows.Controls.ScrollChangedEventArgs e) =>
+        UpdateImageListVisibleRange();
+
+    private void UpdateImageListVisibleRange()
+    {
+        if (ImageListBox.Items.Count == 0)
+        {
+            _vm.NotifyVisibleImageRange(0, -1);
+            return;
+        }
+
+        int first = int.MaxValue;
+        int last = -1;
+        for (int i = 0; i < ImageListBox.Items.Count; i++)
+        {
+            if (ImageListBox.ItemContainerGenerator.ContainerFromIndex(i) is System.Windows.Controls.ListBoxItem)
+            {
+                if (i < first) first = i;
+                if (i > last) last = i;
+            }
+        }
+
+        if (last < 0)
+        {
+            first = 0;
+            last = Math.Min(ImageListBox.Items.Count - 1, 11);
+        }
+
+        _vm.NotifyVisibleImageRange(first, last);
+    }
+
     private void RefreshCanvas()
     {
         Canvas.OverlayOpacity = _vm.OverlayOpacity;
@@ -300,6 +350,17 @@ public partial class SegmentationWorkspaceView : UserControl
             // Esc 同時清除多邊形預覽與貼邊預覽；貼邊預覽取消時不改動正式標注。
             _vm.CancelEdgeSnap();
             Canvas.CancelPreview();
+            e.Handled = true;
+            return true;
+        }
+
+        // 上下鍵快速換圖。文字框與下拉選單內不攔截；畫筆拖曳中也不切圖。
+        if (key is Key.Up or Key.Down &&
+            Keyboard.FocusedElement is not TextBox &&
+            Keyboard.FocusedElement is not ComboBox &&
+            !Canvas.IsStrokeInProgress)
+        {
+            _vm.TryNavigateImage(key == Key.Up ? -1 : 1);
             e.Handled = true;
             return true;
         }

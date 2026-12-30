@@ -272,6 +272,8 @@ public sealed partial class SegmentationViewModel
         StatusText = res.Message;
         if (!res.Success)
             RequestNotice?.Invoke("AI 不規則預標", res.Message);
+        else
+            _dirtySave.MarkClean();
         RequestRefresh?.Invoke();
     }
 

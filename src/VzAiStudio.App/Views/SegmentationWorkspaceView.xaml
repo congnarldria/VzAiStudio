@@ -328,13 +328,65 @@
                 <ColumnDefinition Width="330" MinWidth="280" />
             </Grid.ColumnDefinitions>
 
-            <!-- 左側圖像清單 -->
+            <!-- 左側圖像清單：預設縮圖，可切回詳細文字清單 -->
             <DockPanel Grid.Column="0" Margin="8">
-                <TextBlock DockPanel.Dock="Top" Text="圖像清單" FontWeight="SemiBold" Margin="0,0,0,6" />
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                    <Button DockPanel.Dock="Right"
+                            Content="{Binding ImageListModeToggleText}"
+                            Command="{Binding ToggleImageListModeCommand}"
+                            Padding="8,2"
+                            ToolTip="切換縮圖／詳細清單。選擇會記住，下次開啟仍使用同一模式。" />
+                    <TextBlock Text="圖像清單" FontWeight="SemiBold" VerticalAlignment="Center" />
+                </DockPanel>
                 <TextBox DockPanel.Dock="Top" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6" ToolTip="依圖像名稱搜尋" />
-                <ComboBox DockPanel.Dock="Top" Margin="0,0,0,6" ItemsSource="{Binding ImageTags}" DisplayMemberPath="Name" SelectedValuePath="Id" SelectedValue="{Binding SelectedImageTagId}" />
+                <ComboBox DockPanel.Dock="Top" Margin="0,0,0,6" ItemsSource="{Binding ImageTags}" DisplayMemberPath="Name" SelectedValuePath="Id" SelectedValue="{Binding SelectedImageTagId, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                 <ComboBox DockPanel.Dock="Top" Margin="0,0,0,6" ItemsSource="{Binding Views}" DisplayMemberPath="DisplayText" SelectedItem="{Binding SelectedView}" ToolTip="整張圖或第 5 階段視圖" />
-                <ListBox ItemsSource="{Binding Images}" DisplayMemberPath="DisplayText" SelectedItem="{Binding SelectedImage}" />
+                <ListBox x:Name="ImageListBox"
+                         ItemsSource="{Binding Images}"
+                         SelectedItem="{Binding SelectedImage}"
+                         VirtualizingPanel.IsVirtualizing="True"
+                         VirtualizingPanel.VirtualizationMode="Recycling"
+                         VirtualizingPanel.ScrollUnit="Pixel"
+                         ScrollViewer.CanContentScroll="True"
+                         Loaded="OnImageListLoaded"
+                         ScrollViewer.ScrollChanged="OnImageListScrollChanged">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <Grid>
+                                <!-- 縮圖模式：縮圖下方顯示編號與是否已標註 -->
+                                <StackPanel Visibility="{Binding DataContext.IsThumbnailImageList, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVis}}">
+                                    <Border Height="72"
+                                            Background="{StaticResource BgDeepBrush}"
+                                            BorderBrush="{StaticResource BorderSubtleBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="3"
+                                            ClipToBounds="True">
+                                        <Grid>
+                                            <Image Source="{Binding Thumbnail}" Stretch="Uniform" />
+                                            <TextBlock Text="載入中"
+                                                       FontSize="10"
+                                                       Foreground="{StaticResource TextMutedBrush}"
+                                                       HorizontalAlignment="Center"
+                                                       VerticalAlignment="Center"
+                                                       Visibility="{Binding IsThumbnailLoading, Converter={StaticResource BoolToVis}}" />
+                                            <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="3" Padding="4,0" CornerRadius="2" Background="#CC2563EB">
+                                                <TextBlock Text="{Binding DisplayIndexText}" FontSize="10" FontFamily="Consolas" Foreground="White" />
+                                            </Border>
+                                            <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="3" Padding="4,0" CornerRadius="2" Background="#CC111827">
+                                                <TextBlock Text="{Binding AnnotationBadgeText}" FontSize="10" Foreground="#FFFCA5A5" />
+                                            </Border>
+                                        </Grid>
+                                    </Border>
+                                    <TextBlock Text="{Binding FileName}" FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,2,0,4" ToolTip="{Binding DisplayText}" />
+                                </StackPanel>
+                                <!-- 詳細模式：維持原本編號＋檔名一列一張 -->
+                                <TextBlock Text="{Binding DisplayText}"
+                                           TextTrimming="CharacterEllipsis"
+                                           Visibility="{Binding DataContext.IsThumbnailImageList, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVisInv}}" />
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
             </DockPanel>
 
             <GridSplitter Grid.Column="1" Width="4" HorizontalAlignment="Stretch" />

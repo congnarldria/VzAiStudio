@@ -24,6 +24,14 @@ public sealed class StudioLogService
     public string DirectoryPath => _directory;
     public string FilePath => _file;
 
+    public void Info(string message) => Write("資訊", message);
+
+    public void Error(string title, string message, Exception? exception = null)
+    {
+        var detail = exception is null ? message : message + "\n" + exception;
+        Write("錯誤", string.IsNullOrWhiteSpace(title) ? detail : title + "：" + detail);
+    }
+
     public void Write(string level, string message)
     {
         var line = $"{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss.fff}\t{level}\t{message}{Environment.NewLine}";

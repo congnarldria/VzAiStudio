@@ -22,6 +22,15 @@ public sealed class StudioPreferencesDocument
     /// </summary>
     public double AnnotationFillOpacity { get; set; } = Segmentation.AnnotationOverlayComposer.DefaultFillOpacity;
 
+    /// <summary>主圖庫檢視模式：「詳細」或「小圖」。舊設定檔沒有此欄位時預設小圖。</summary>
+    public string GalleryViewMode { get; set; } = Gallery.GalleryViewSettings.CompactMode;
+
+    /// <summary>小圖模式縮圖解碼寬度。允許 96、128、160、192。</summary>
+    public int GalleryThumbnailDecodeWidth { get; set; } = 128;
+
+    /// <summary>分割標注工作區影像清單模式：「縮圖」或「詳細」。預設縮圖，選擇會記住。</summary>
+    public string SegmentationImageListMode { get; set; } = Gallery.GalleryViewSettings.ThumbnailMode;
+
     public void Clamp()
     {
         if (string.IsNullOrWhiteSpace(ThemeName))
@@ -31,6 +40,9 @@ public sealed class StudioPreferencesDocument
         DefaultWorkspaceFolder ??= "";
         DefaultProjectFolder ??= "";
         AnnotationFillOpacity = Segmentation.AnnotationOverlayComposer.ClampOpacity(AnnotationFillOpacity);
+        GalleryViewMode = Gallery.GalleryViewSettings.NormalizeMode(GalleryViewMode);
+        GalleryThumbnailDecodeWidth = Gallery.GalleryViewSettings.NormalizeDecodeWidth(GalleryThumbnailDecodeWidth);
+        SegmentationImageListMode = Gallery.GalleryViewSettings.NormalizeSegmentationListMode(SegmentationImageListMode);
     }
 }
 

@@ -555,6 +555,34 @@
                                           SelectedValue="{Binding SelectedSortField, Mode=TwoWay}"
                                           ToolTip="排序欄位。檔名採自然排序：img2 會排在 img10 前面。" />
                             </DockPanel>
+                            <DockPanel Margin="0,4,0,0">
+                                <TextBlock DockPanel.Dock="Left"
+                                           Text="{Binding GalleryIndexText}"
+                                           FontFamily="Consolas"
+                                           FontSize="11.5"
+                                           VerticalAlignment="Center"
+                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                           ToolTip="目前索引／總數" />
+                                <Button DockPanel.Dock="Right"
+                                        Content="{Binding GalleryViewModeToggleText}"
+                                        Style="{StaticResource SubtleButtonStyle}"
+                                        Command="{Binding ToggleGalleryViewModeCommand}"
+                                        ToolTip="切換小圖／詳細檢視。狀態會記入偏好設定。" />
+                                <ComboBox DockPanel.Dock="Right"
+                                          Width="64"
+                                          Margin="0,0,4,0"
+                                          ItemsSource="{Binding ThumbnailSizeOptions}"
+                                          DisplayMemberPath="Label"
+                                          SelectedValuePath="DecodeWidth"
+                                          SelectedValue="{Binding GalleryThumbnailDecodeWidth, Mode=TwoWay}"
+                                          ToolTip="小圖縮圖大小" />
+                                <Button DockPanel.Dock="Right"
+                                        Content="清快取"
+                                        Margin="0,0,4,0"
+                                        Style="{StaticResource SubtleButtonStyle}"
+                                        Command="{Binding ClearThumbnailCacheCommand}"
+                                        ToolTip="清除縮圖磁碟快取，不會刪除原圖或標注。" />
+                            </DockPanel>
                             <TextBlock Text="{Binding GalleryFilterSummary}"
                                        Foreground="{StaticResource TextMutedBrush}"
                                        FontSize="10.5"
@@ -577,8 +605,17 @@
                                  VirtualizingPanel.IsVirtualizingWhenGrouping="True"
                                  VirtualizingPanel.VirtualizationMode="Recycling"
                                  VirtualizingPanel.ScrollUnit="Pixel"
+                                 VirtualizingPanel.CacheLength="4"
+                                 VirtualizingPanel.CacheLengthUnit="Item"
                                  ScrollViewer.CanContentScroll="True"
+                                 Loaded="OnGalleryListLoaded"
+                                 ScrollViewer.ScrollChanged="OnGalleryScrollChanged"
                                  Padding="6">
+                            <ListBox.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <VirtualizingStackPanel Orientation="Vertical" />
+                                </ItemsPanelTemplate>
+                            </ListBox.ItemsPanel>
                             <ListBox.ContextMenu>
                                 <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
                                     <MenuItem Header="設定／管理圖像 Tag" Command="{Binding OpenTagManagerCommand}" />
@@ -652,6 +689,42 @@
                             <ListBox.ItemTemplate>
                                 <DataTemplate>
                                     <Grid>
+                                    <!-- 小圖模式：單欄縮圖，角落顯示編號與已標註 -->
+                                    <Grid Visibility="{Binding DataContext.IsCompactGallery, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}">
+                                        <Border Background="{StaticResource BgDeepBrush}"
+                                                BorderBrush="{StaticResource BorderSubtleBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="3"
+                                                ClipToBounds="True"
+                                                Height="{Binding DataContext.CompactThumbHeight, RelativeSource={RelativeSource AncestorType=Window}}">
+                                            <Grid>
+                                                <Image Source="{Binding Thumbnail}"
+                                                       Stretch="Uniform"
+                                                       RenderOptions.BitmapScalingMode="LowQuality" />
+                                                <TextBlock Text="載入中"
+                                                           FontSize="10"
+                                                           Foreground="{StaticResource TextMutedBrush}"
+                                                           HorizontalAlignment="Center"
+                                                           VerticalAlignment="Center"
+                                                           Visibility="{Binding IsThumbnailLoading, Converter={StaticResource BoolToVis}}" />
+                                                <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="4,4,0,0"
+                                                        CornerRadius="3" Padding="5,1" Background="#CC2563EB">
+                                                    <TextBlock Text="{Binding DisplayId}" FontSize="10" FontWeight="SemiBold" Foreground="White" FontFamily="Consolas" />
+                                                </Border>
+                                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,4,3">
+                                                    <Border Background="#CC111827" CornerRadius="2" Padding="4,0" Margin="2,0,0,0"
+                                                            Visibility="{Binding HasAnnotation, Converter={StaticResource BoolToVis}}">
+                                                        <TextBlock Text="已標註" FontSize="9.5" Foreground="#FFFCA5A5" />
+                                                    </Border>
+                                                    <Border Background="#CC111827" CornerRadius="2" Padding="4,0" Margin="2,0,0,0">
+                                                        <TextBlock Text="{Binding StatusText}" FontSize="9.5" Foreground="White" />
+                                                    </Border>
+                                                </StackPanel>
+                                            </Grid>
+                                        </Border>
+                                    </Grid>
+                                    <!-- 詳細模式：保留原本縮圖加檔名、解析度與 Tag -->
+                                    <Grid Visibility="{Binding DataContext.IsCompactGallery, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVisInv}}">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="76" />
                                             <ColumnDefinition Width="*" />
@@ -730,6 +803,7 @@
                                                        Foreground="{StaticResource TextMutedBrush}"
                                                        Visibility="{Binding HasExtraTags, Converter={StaticResource BoolToVis}}" />
                                         </StackPanel>
+                                    </Grid>
                                     </Grid>
                                 </DataTemplate>
                             </ListBox.ItemTemplate>

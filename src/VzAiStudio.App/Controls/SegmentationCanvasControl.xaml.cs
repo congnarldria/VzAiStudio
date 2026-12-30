@@ -45,6 +45,10 @@ public partial class SegmentationCanvasControl : System.Windows.Controls.UserCon
     private bool _panning;
     private Point _lastPan;
     private bool _drawing;
+
+    /// <summary>正在拖曳畫筆或平移時為 true，此時上下鍵不應切換影像。</summary>
+    public bool IsStrokeInProgress => _drawing || _panning;
+
     private MaskPoint _lastPixel;
     private MaskPoint _startPixel;
     private MaskPoint _hoverPixel;
