@@ -21,6 +21,8 @@ public sealed partial class MainViewModel
     public event Action? RequestExportFolderDialog;
     public event Action<string>? RequestCopyText;
     public event Action<string>? RequestRevealPath;
+    public event Action<string, string>? RequestShowImageProperties;
+    public ICommand SetSelectedImagesAsTestSetCommand { get; private set; } = null!;
 
     private void InitializeGalleryCommands()
     {
@@ -36,6 +38,7 @@ public sealed partial class MainViewModel
         ExportSelectedImagesCommand = new RelayCommand(() => RequestExportFolderDialog?.Invoke(), () => HasOpenProject && GetTargetImages().Count > 0);
         RemoveSelectedImagesCommand = new RelayCommand(RemoveSelectedImages, () => HasOpenProject && GetTargetImages().Count > 0);
         ShowSelectedImageDetailsCommand = new RelayCommand(ShowSelectedImageDetails, () => GetTargetImages().Count > 0);
+        SetSelectedImagesAsTestSetCommand = new RelayCommand(SetSelectedImagesAsTestSet, () => HasOpenProject && GetTargetImages().Count > 0);
         ApplyImageTagCommand = new RelayCommand(ApplyImageTagFromMenu);
         RemoveImageTagCommand = new RelayCommand(RemoveImageTagFromMenu);
     }
@@ -327,6 +330,7 @@ public sealed partial class MainViewModel
                 _session.Gallery.RemoveImages(_session.ActiveProject!, ids, deleteProjectCopies));
             ReloadGalleryFromProject();
             RefreshProjectUi();
+            _session.Logs.Info("刪除影像：已從專案移除 " + result.RemovedCount + " 張，刪除專案複製檔 " + result.DeletedCopyCount + " 個。");
             var extra = result.Messages.Count == 0 ? "" : "\n" + string.Join("\n", result.Messages);
             RequestShowInfo?.Invoke(
                 "從專案移除影像",
@@ -347,12 +351,34 @@ public sealed partial class MainViewModel
 
         if (HasOpenProject && _session.ActiveProject is not null)
         {
-            var sources = items
-                .Select(item => _session.ActiveProject.Catalog.Images.FirstOrDefault(r => r.Id == item.ProjectImageId))
-                .Where(r => r is not null)
-                .Select(r => GalleryOperationService.FromRecord(_session.ActiveProject.RootPath, r!));
-            var text = _session.Gallery.FormatImageDetails(_session.ActiveProject, sources, _session.ActiveProject.Tags);
-            RequestShowInfo?.Invoke("影像詳細資訊", text);
+            var blocks = new List<string>();
+            string copyPath = items[0].FilePath;
+            foreach (var item in items)
+            {
+                var record = _session.ActiveProject.Catalog.Images.FirstOrDefault(r => r.Id == item.ProjectImageId);
+                if (record is null)
+                {
+                    blocks.Add("檔名：" + item.FileName + "\n完整路徑：" + item.FilePath + "\n（專案清單中找不到這張影像的紀錄）");
+                    continue;
+                }
+
+                var fullPath = item.FilePath;
+                try { fullPath = ProjectService.ResolveImagePath(_session.ActiveProject.RootPath, record); }
+                catch { fullPath = item.FilePath; }
+                copyPath = fullPath;
+                blocks.Add(VzAiStudio.Core.Diagnostics.StudioContextSummaryService.DescribeImage(
+                    _session.ActiveProject,
+                    record,
+                    fullPath,
+                    _flowEditor.SelectedNodeId,
+                    item.PixelFormatName));
+            }
+
+            var text = string.Join("\n\n----------\n\n", blocks);
+            if (RequestShowImageProperties is not null)
+                RequestShowImageProperties.Invoke(text, copyPath);
+            else
+                RequestShowInfo?.Invoke("影像內容／屬性", text);
             return;
         }
 
@@ -361,6 +387,45 @@ public sealed partial class MainViewModel
         RequestShowInfo?.Invoke("影像詳細資訊", browse);
     }
 
+
+    /// <summary>圖庫右鍵「設為測試集」：把選取影像寫入目前訓練節點 split.json 的測試集，並從訓練集移除。</summary>
+    private void SetSelectedImagesAsTestSet()
+    {
+        if (!HasOpenProject || _session.ActiveProject is null)
+        {
+            RequestShowError?.Invoke("設為測試集", "請先開啟專案。");
+            return;
+        }
+
+        var ids = _selectedGalleryImages.Count > 0
+            ? _selectedGalleryImages.Select(i => i.ProjectImageId).Where(id => !string.IsNullOrWhiteSpace(id)).Cast<string>().ToList()
+            : SelectedImage?.ProjectImageId is string one ? [one] : [];
+        if (ids.Count == 0)
+        {
+            RequestShowError?.Invoke("設為測試集", "請先在圖庫選取影像。");
+            return;
+        }
+
+        var node = ResolveTrainableNode();
+        if (node is null)
+        {
+            RequestShowError?.Invoke("設為測試集", "請先選取支援資料劃分的訓練模組（分割、檢測、分類或非監督）。");
+            return;
+        }
+
+        try
+        {
+            var message = VzAiStudio.Core.Diagnostics.StudioContextSummaryService.AssignSplit(
+                _session.ActiveProject.RootPath, node.Id, ids, toTrain: false);
+            StatusMessage = "「" + node.DisplayName + "」" + message;
+            _session.Logs.Info("設為測試集：節點 " + node.Id + "（" + node.DisplayName + "），影像 " + ids.Count + " 張。" + message);
+        }
+        catch (Exception ex)
+        {
+            _session.Logs.Error("設為測試集", ex.Message, ex);
+            RequestShowError?.Invoke("設為測試集", ex.Message);
+        }
+    }
     private void PersistImageDimensions(ImageItem item)
     {
         if (!HasOpenProject || _session.ActiveProject is null || string.IsNullOrWhiteSpace(item.ProjectImageId))

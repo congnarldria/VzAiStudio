@@ -133,12 +133,37 @@ public static class JudgmentSampleBuilder
 
     private static void FillSegmentation(OpenProjectState project, FlowNodeRecord node, string imageId, JudgmentImage image, JudgmentNodeResult result)
     {
-        var pred = new SegmentationTrainingService().TryLoadPrediction(project.RootPath, node.Id, imageId);
+        var training = new SegmentationTrainingService();
+        LabelPalette? palette = null;
+        try { palette = new SegmentationService().LoadOrCreate(project, node.Id).Palette; } catch { /* 尚無調色盤 */ }
+
+        var pred = training.TryLoadPrediction(project.RootPath, node.Id, imageId);
         if (pred is not null)
         {
-            var mask = ProbabilityToMask(pred);
-            ExtractMaskRegions(mask, pred.Width, pred.Height, imageId, node.Id, result, "分割推理");
-            result.SourceNote = "使用分割推理快取。";
+            var infer = training.LoadThresholdsOrDefault(project.RootPath, node.Id);
+            var applied = SegmentationThresholdEngine.Apply(pred, infer, image.GrayPixels);
+            var effectivePalette = palette ?? LabelPaletteService.CreateDefault();
+            foreach (var region in applied.Regions)
+            {
+                var clsName = effectivePalette.Classes.FirstOrDefault(c => c.Id == region.ClassId)?.Name ?? $"類別{region.ClassId}";
+                result.Regions.Add(new JudgmentRegion
+                {
+                    NodeId = node.Id,
+                    ClassName = clsName,
+                    Area = region.Area,
+                    LongSide = region.LongSide,
+                    ShortSide = region.ShortSide,
+                    Score = region.Score,
+                    X = region.MinX,
+                    Y = region.MinY,
+                    Width = Math.Max(1, region.MaxX - region.MinX + 1),
+                    Height = Math.Max(1, region.MaxY - region.MinY + 1),
+                    CenterX = (region.MinX + region.MaxX) * 0.5,
+                    CenterY = (region.MinY + region.MaxY) * 0.5,
+                    PixelIndices = region.PixelIndices.ToList()
+                });
+            }
+            result.SourceNote = "使用分割推理快取（已套用分割閾值與調色盤）。";
             return;
         }
 

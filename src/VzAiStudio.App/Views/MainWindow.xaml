@@ -272,7 +272,7 @@
                                        Foreground="{StaticResource TextSecondaryBrush}"
                                        FontSize="12"
                                        VerticalAlignment="Center" />
-                            <ComboBox Width="180"
+                            <ComboBox x:Name="ProjectSwitcherComboBox" Width="180"
                                       ItemsSource="{Binding OpenedProjects}"
                                       SelectedItem="{Binding SelectedOpenedProject, Mode=TwoWay}"
                                       DisplayMemberPath="DisplayText"
@@ -602,15 +602,16 @@
                                     </MenuItem>
                                     <Separator />
                                     <MenuItem Header="設為專案縮圖" Command="{Binding SetProjectThumbnailFromSelectionCommand}" />
-                                    <MenuItem Header="在檔案總管中顯示" Command="{Binding RevealInExplorerCommand}" />
+                                    <MenuItem Header="開啟檔案所在資料夾" Command="{Binding RevealInExplorerCommand}" />
                                     <MenuItem Header="複製檔名" Command="{Binding CopyFileNameCommand}" />
                                     <MenuItem Header="複製完整路徑" Command="{Binding CopyFullPathCommand}" />
                                     <Separator />
                                     <MenuItem Header="匯出選取影像..." Command="{Binding ExportSelectedImagesCommand}" />
-                                    <MenuItem Header="從專案移除..." Command="{Binding RemoveSelectedImagesCommand}" />
-                                    <MenuItem Header="檢視影像詳細資訊" Command="{Binding ShowSelectedImageDetailsCommand}" />
+                                    <MenuItem Header="刪除影像..." Command="{Binding RemoveSelectedImagesCommand}" />
+                                    <MenuItem Header="影像內容／屬性" Command="{Binding ShowSelectedImageDetailsCommand}" />
                                     <Separator />
-                                    <MenuItem Header="加入訓練集" Command="{Binding AddSelectedImagesToTrainSetCommand}" />
+                                    <MenuItem Header="設為訓練集" Command="{Binding AddSelectedImagesToTrainSetCommand}" />
+                                    <MenuItem Header="設為測試集" Command="{Binding SetSelectedImagesAsTestSetCommand}" />
                                     <MenuItem Header="標注" Command="{Binding AnnotateSelectedImagesCommand}" />
                                     <MenuItem Header="送入工廠模式" Command="{Binding SendToFactoryCommand}" />
                                 </ContextMenu>
@@ -984,17 +985,17 @@
                 </DockPanel>
             </DockPanel>
         </Border>
-        <!-- ==================== 6. 內嵌分割標注工作區（單一主視窗內切換，不再另開視窗） ==================== -->
+        <!-- ==================== 6. 內嵌節點工作區（嚴格位於流程圖下方 Row 2，上方流程列永遠常駐） ==================== -->
         <ContentControl x:Name="SegmentationWorkspaceHost"
-                        Grid.Row="0"
-                        Grid.RowSpan="4"
-                        Panel.ZIndex="100"
+                        Grid.Row="2"
+                        Panel.ZIndex="50"
                         Visibility="Collapsed" />
 
         <!-- ==================== 5. 歡迎首頁（沒有開啟工程，或從工作區按「首頁」時顯示） ==================== -->
         <views:WelcomeHomeView x:Name="WelcomeHome"
                                Grid.Row="1"
                                Grid.RowSpan="3"
+                               Panel.ZIndex="100"
                                Visibility="{Binding ShowWelcomeHomeVisible, Converter={StaticResource BoolToVis}}" />
     </Grid>
 </Window>

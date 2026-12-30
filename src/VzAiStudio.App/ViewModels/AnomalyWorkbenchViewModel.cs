@@ -314,6 +314,7 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
 
     private void Train()
     {
+        _session.Logs.Info("開始訓練：非監督節點 " + _nodeId);
         try
         {
             if (_typeId is "unsuper-segment" or "unsuper-classify")
@@ -325,6 +326,7 @@ public sealed class AnomalyWorkbenchViewModel : ViewModelBase
         {
             RequestNotice?.Invoke(TitleOf(_typeId), ex.Message);
         }
+        _session.Logs.Info("結束訓練：非監督節點 " + _nodeId + "，狀態：" + StatusText);
     }
 
     private void BrowsePretrainedModel()

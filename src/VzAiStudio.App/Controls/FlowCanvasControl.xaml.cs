@@ -1,3 +1,4 @@
+using System.Windows.Automation;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -50,6 +51,8 @@ public partial class FlowCanvasControl : UserControl
     public event Action<string>? RequestDeletePair;
     public event Action<string>? RequestOpenShell;
     public event Action<string>? RequestOpenTraining;
+    public event Action<string>? RequestNodeProperties;
+    public event Action<string>? RequestManageTrainingSet;
     public event Action<string, string>? RequestConnect;
     public event Action? RequestUndo;
     public event Action? RequestRedo;
@@ -228,8 +231,8 @@ public partial class FlowCanvasControl : UserControl
             Opacity = node.Enabled ? 1.0 : 0.55,
             Tag = node.Id,
             ToolTip = BuildTooltip(node, descriptor) + (isLeft
-                ? "\n（成對物件左半：雙擊開視圖轉換器，拖曳整組同步移動）"
-                : "\n（成對物件右半：雙擊開配對模組工作區，拖曳整組同步移動）")
+                ? "\n（成對物件左半：單擊切到視圖轉換器，拖曳整組同步移動）"
+                : "\n（成對物件右半：單擊切到配對模組工作區，拖曳整組同步移動）")
         };
 
         var root = new DockPanel();
@@ -243,6 +246,8 @@ public partial class FlowCanvasControl : UserControl
         root.Children.Add(stripe);
 
         root.Children.Add(BuildNodeBody(node, descriptor));
+        AutomationProperties.SetAutomationId(half, "FlowNode_" + node.Id);
+        AutomationProperties.SetName(half, node.DisplayName);
         half.Child = root;
         return half;
     }
@@ -265,6 +270,8 @@ public partial class FlowCanvasControl : UserControl
             Cursor = Cursors.Hand,
             ToolTip = BuildTooltip(node, descriptor)
         };
+        AutomationProperties.SetAutomationId(card, "FlowNode_" + node.Id);
+        AutomationProperties.SetName(card, node.DisplayName);
 
         var root = new DockPanel();
         var stripe = new Border
@@ -580,6 +587,10 @@ public partial class FlowCanvasControl : UserControl
 
         var pair = FlowPairing.FindPairForNode(_editor.Document, node.Id);
         var menu = new ContextMenu();
+        menu.Items.Add(CreateMenu("節點內容／屬性", () => RequestNodeProperties?.Invoke(node.Id)));
+        if (VzAiStudio.Core.Diagnostics.StudioContextSummaryService.IsTrainableNode(node.TypeId))
+            menu.Items.Add(CreateMenu("管理訓練集", () => RequestManageTrainingSet?.Invoke(node.Id)));
+        menu.Items.Add(new Separator());
         menu.Items.Add(CreateMenu("從此節點後新增子節點", () => RequestAddChild?.Invoke(node.Id)));
         menu.Items.Add(CreateMenu("新增綜合判定", () => RequestAddIntegration?.Invoke(node.Id)));
         menu.Items.Add(new Separator());

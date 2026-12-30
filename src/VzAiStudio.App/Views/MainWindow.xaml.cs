@@ -47,6 +47,12 @@ public partial class MainWindow : Window
             dlg.ShowDialog();
         };
 
+        _vm.RequestShowImageProperties += (body, path) =>
+        {
+            var props = new ImagePropertiesDialog(body, path) { Owner = this };
+            props.ShowDialog();
+        };
+
         _vm.RequestShowInfo += (title, body) =>
         {
             var dlg = new InfoDialog(title, body) { Owner = this };
@@ -222,7 +228,10 @@ public partial class MainWindow : Window
 
     private void WireFlowCanvas()
     {
-        FlowCanvas.NodeSelected += id => _vm.SelectFlowNode(id);
+        FlowCanvas.NodeSelected += OnFlowNodeSelected;
+        _vm.BeforeActiveProjectChanged += CloseEmbeddedWorkspace;
+        _vm.ActiveProjectChanged += CloseEmbeddedWorkspace;
+        _vm.WelcomeHomeShown += () => { _embeddedSegmentation?.FlushPendingAnnotation(); _embeddedJudgment?.SaveRulesQuietly(); };
         FlowCanvas.RequestAddNode += OnAddFlowNode;
         FlowCanvas.RequestAddChild += OnAddFlowChild;
         FlowCanvas.RequestAddIntegration += OnAddIntegration;
@@ -234,6 +243,8 @@ public partial class MainWindow : Window
         FlowCanvas.RequestDeletePair += OnDeleteFlowPair;
         FlowCanvas.RequestOpenShell += OnOpenNodeShell;
         FlowCanvas.RequestOpenTraining += OnOpenSegmentationTraining;
+        FlowCanvas.RequestNodeProperties += OnShowFlowNodeProperties;
+        FlowCanvas.RequestManageTrainingSet += OnManageFlowNodeTrainingSet;
         FlowCanvas.RequestConnect += (from, to) => _vm.HandleFlowConnect(from, to);
         FlowCanvas.RequestUndo += () => _vm.UndoFlow();
         FlowCanvas.RequestRedo += () => _vm.RedoFlow();
@@ -247,7 +258,7 @@ public partial class MainWindow : Window
         _vm.RequestOpenNodeShell += OnOpenNodeShell;
         _vm.RequestOpenViewConverterAfterAdd += vcId => Dispatcher.BeginInvoke(() => OnOpenViewConverter(vcId));
         _vm.RequestOpenSegmentationTraining += OnOpenSegmentationTraining;
-        _vm.RequestOpenJudgmentWorkbench += OnOpenJudgmentWorkbench;
+        _vm.RequestOpenJudgmentWorkbench += () => OnOpenJudgmentWorkbench(null);
         _vm.RequestOpenJudgmentLibrary += OnOpenJudgmentLibrary;
         PreviewKeyDown += OnMainPreviewKeyDown;
         // 關閉主視窗時，若內嵌分割標注工作區仍開著，先把目前畫布標注寫回。
@@ -259,6 +270,7 @@ public partial class MainWindow : Window
         Closing += (_, _) =>
         {
             _embeddedSegmentation?.FlushPendingAnnotation();
+            _embeddedJudgment?.SaveRulesQuietly();
             _vm.ShutdownAiGateway();
             _vm.ShutdownHardwareUsage();
         };
@@ -456,7 +468,7 @@ public partial class MainWindow : Window
 
         if (string.Equals(node.TypeId, VzAiStudio.Core.Flow.ToolRegistry.IntegrationTypeId, StringComparison.OrdinalIgnoreCase))
         {
-            OnOpenJudgmentWorkbench();
+            OnOpenJudgmentWorkbench(node.Id);
             return;
         }
 
@@ -472,6 +484,58 @@ public partial class MainWindow : Window
         dlg.ShowDialog();
     }
 
+
+    private void OnShowFlowNodeProperties(string nodeId)
+    {
+        if (!_vm.HasOpenProject || _vm.Session.ActiveProject is null)
+        {
+            new NoticeDialog("節點內容／屬性", "請先開啟或建立專案。", isError: true) { Owner = this }.ShowDialog();
+            return;
+        }
+
+        try
+        {
+            var text = VzAiStudio.Core.Diagnostics.StudioContextSummaryService.DescribeNode(
+                _vm.Session.ActiveProject,
+                _vm.FlowEditor.Document,
+                nodeId);
+            _vm.Session.Logs.Info("查看節點內容：節點 " + nodeId);
+            new InfoDialog("節點內容／屬性", text) { Owner = this }.ShowDialog();
+        }
+        catch (Exception ex)
+        {
+            _vm.Session.Logs.Error("節點內容／屬性", ex.Message, ex);
+            new NoticeDialog("節點內容／屬性", ex.Message, isError: true) { Owner = this }.ShowDialog();
+        }
+    }
+
+    private void OnManageFlowNodeTrainingSet(string nodeId)
+    {
+        if (!_vm.HasOpenProject || _vm.Session.ActiveProject is null)
+        {
+            new NoticeDialog("管理訓練集", "請先開啟或建立專案。", isError: true) { Owner = this }.ShowDialog();
+            return;
+        }
+
+        var node = _vm.FindFlowNode(nodeId);
+        if (node is null || !VzAiStudio.Core.Diagnostics.StudioContextSummaryService.IsTrainableNode(node.TypeId))
+        {
+            new NoticeDialog("管理訓練集", "這個節點沒有訓練集／測試集劃分。", isError: true) { Owner = this }.ShowDialog();
+            return;
+        }
+
+        try
+        {
+            _vm.Session.Logs.Info("開啟管理訓練集：節點 " + node.Id + "（" + node.DisplayName + "，" + node.TypeId + "）");
+            var dlg = new TrainingSetManagerDialog(_vm.Session.ActiveProject, node.Id, node.DisplayName) { Owner = this };
+            dlg.ShowDialog();
+        }
+        catch (Exception ex)
+        {
+            _vm.Session.Logs.Error("管理訓練集", ex.Message, ex);
+            new NoticeDialog("管理訓練集", ex.Message, isError: true) { Owner = this }.ShowDialog();
+        }
+    }
     private void OnOpenSegmentationTraining(string nodeId)
     {
         if (!_vm.HasOpenProject || _vm.Session.ActiveProject is null)
@@ -546,8 +610,8 @@ public partial class MainWindow : Window
                 return;
             }
 
-            var dlg = new SegmentationTrainingWindow(_vm.Session, nodeId) { Owner = this };
-            dlg.ShowDialog();
+            // 單一主視窗內嵌：直接切到分割工作區的「訓練參數」分頁，不再彈獨立視窗。
+            ShowEmbeddedSegmentationWorkspace(nodeId, openTrainingTab: true);
         }
         catch (Exception ex)
         {
@@ -735,6 +799,19 @@ public partial class MainWindow : Window
             }
         }
 
+        if (_embeddedViewConverter is not null && SegmentationWorkspaceHost.Visibility == Visibility.Visible)
+        {
+            if (_embeddedViewConverter.HandleShortcut(e))
+                return;
+        }
+
+        if (_embeddedJudgment is not null && SegmentationWorkspaceHost.Visibility == Visibility.Visible && e.Key == Key.Space && Keyboard.FocusedElement is not System.Windows.Controls.TextBox)
+        {
+            _embeddedJudgment.CycleOverlay();
+            e.Handled = true;
+            return;
+        }
+
         if (e.Key != Key.Space)
             return;
         if (Keyboard.FocusedElement is System.Windows.Controls.TextBox)
@@ -748,7 +825,7 @@ public partial class MainWindow : Window
         new JudgmentFunctionLibraryWindow(_vm.Session) { Owner = this }.ShowDialog();
     }
 
-    private void OnOpenJudgmentWorkbench()
+    private void OnOpenJudgmentWorkbench(string? explicitNodeId = null)
     {
         if (!_vm.HasOpenProject || _vm.Session.ActiveProject is null)
         {
@@ -756,7 +833,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        var nodeId = _vm.FindJudgmentNodeId();
+        var nodeId = string.IsNullOrWhiteSpace(explicitNodeId) ? _vm.FindJudgmentNodeId() : explicitNodeId;
         if (string.IsNullOrWhiteSpace(nodeId))
         {
             new NoticeDialog("綜合判定", "流程中還沒有綜合判定節點。請先新增綜合判定工具。", isError: true) { Owner = this }.ShowDialog();
@@ -767,35 +844,11 @@ public partial class MainWindow : Window
         {
             _vm.Session.ActiveProject.Flow = VzAiStudio.Core.Flow.FlowGraph.Clone(_vm.FlowEditor.Document);
             _vm.Session.SaveActiveProjectFlow();
-            var images = new List<(string Name, System.Windows.Media.Imaging.BitmapSource Bitmap, string ImageId)>();
-            int index = 0;
-            int i = 0;
-            foreach (var item in _vm.GalleryImages)
-            {
-                if (item.IsMissing || !File.Exists(item.FilePath))
-                    continue;
-                try
-                {
-                    var bmp = new ImageLoaderService().LoadFullImage(item.FilePath);
-                    images.Add((item.FileName, bmp, item.ProjectImageId ?? item.FileName));
-                    if (_vm.SelectedImage is not null && item.Id == _vm.SelectedImage.Id)
-                        index = i;
-                    i++;
-                }
-                catch
-                {
-                    // 缺檔或無法解碼的影像略過，其餘仍可切換。
-                }
-            }
-
-            var dlg = new JudgmentWorkbenchWindow(_vm.Session, nodeId, images, index) { Owner = this };
-            dlg.ShowDialog();
-            if (!string.IsNullOrWhiteSpace(dlg.LastFinalClass))
-                _vm.ApplyJudgmentBadge(dlg.LastFinalClass, dlg.LastFinalColor ?? "#7D8798");
-            _vm.EvaluateActiveJudgment();
+            ShowEmbeddedJudgmentWorkspace(nodeId);
         }
         catch (Exception ex)
         {
+            _vm.Session.Logs.Error("綜合判定", "開啟內嵌綜合判定工作區失敗：" + ex.Message, ex);
             new NoticeDialog("綜合判定", ex.Message, isError: true) { Owner = this }.ShowDialog();
         }
     }
@@ -883,33 +936,11 @@ public partial class MainWindow : Window
         {
             _vm.Session.ActiveProject.Flow = VzAiStudio.Core.Flow.FlowGraph.Clone(_vm.FlowEditor.Document);
             _vm.Session.SaveActiveProjectFlow();
-            var pairedBefore = VzAiStudio.Core.Flow.FlowPairing.FindPairForNode(_vm.FlowEditor.Document, nodeId);
-            var dlg = new ViewConverterWindow(_vm.Session, nodeId, suppressAppliedPopup: pairedBefore is not null) { Owner = this };
-            dlg.ShowDialog();
-            if (dlg.Applied)
-            {
-                var pairedAfter = VzAiStudio.Core.Flow.FlowPairing.FindPairForNode(_vm.FlowEditor.Document, nodeId);
-                if (pairedAfter is not null)
-                {
-                    var targetModuleId = pairedAfter.Module.Id;
-                    _vm.SelectFlowNode(targetModuleId);
-                    RefreshFlowCanvas();
-                    // 成對動線：視圖轉換器按套用後自動跳進配對的 AI 模組工作區。
-                    Dispatcher.BeginInvoke(() => OnOpenNodeShell(targetModuleId));
-                }
-                else
-                {
-                    var downstream = VzAiStudio.Core.Flow.FlowGraph.Outgoing(_vm.FlowEditor.Document, nodeId).FirstOrDefault();
-                    if (downstream is not null)
-                    {
-                        _vm.SelectFlowNode(downstream.ToNodeId);
-                        RefreshFlowCanvas();
-                    }
-                }
-            }
+            ShowEmbeddedViewConverterWorkspace(nodeId);
         }
         catch (Exception ex)
         {
+            _vm.Session.Logs.Error("視圖轉換器", "開啟內嵌視圖轉換工作區失敗：" + ex.Message, ex);
             new NoticeDialog("視圖轉換器", ex.Message, isError: true) { Owner = this }.ShowDialog();
         }
     }
@@ -1250,44 +1281,182 @@ public partial class MainWindow : Window
     // ==================== 內嵌分割標注工作區 ====================
 
     private SegmentationWorkspaceView? _embeddedSegmentation;
+    private ViewConverterWorkspaceView? _embeddedViewConverter;
+    private JudgmentWorkspaceView? _embeddedJudgment;
+    private string? _embeddedNodeId;
 
     /// <summary>目前是否正在主視窗內顯示分割標注工作區。</summary>
     public bool IsSegmentationWorkspaceEmbedded => _embeddedSegmentation is not null && SegmentationWorkspaceHost.Visibility == Visibility.Visible;
 
-    /// <summary>在主視窗內嵌顯示指定分割節點的標注工作區（不另開視窗）。</summary>
-    private void ShowEmbeddedSegmentationWorkspace(string nodeId)
+    /// <summary>單擊流程節點直接切換流程列下方的內嵌工作區（不再彈出獨立視窗、也不需要返回主流程鍵）。</summary>
+    private void OnFlowNodeSelected(string nodeId)
     {
-        if (_embeddedSegmentation is not null)
-            CloseEmbeddedSegmentationWorkspace();
+        _vm.SelectFlowNode(nodeId);
+        if (!_vm.HasOpenProject || _vm.Session.ActiveProject is null || string.IsNullOrWhiteSpace(nodeId))
+        {
+            CloseEmbeddedWorkspace();
+            return;
+        }
 
-        var view = new SegmentationWorkspaceView(_vm.Session, nodeId);
-        view.RequestClose += CloseEmbeddedSegmentationWorkspace;
-        _embeddedSegmentation = view;
+        var node = _vm.FindFlowNode(nodeId);
+        if (node is null)
+        {
+            CloseEmbeddedWorkspace();
+            return;
+        }
+
+        if (string.Equals(node.TypeId, VzAiStudio.Core.Flow.ToolRegistry.InputTypeId, StringComparison.OrdinalIgnoreCase))
+        {
+            CloseEmbeddedWorkspace();
+            return;
+        }
+
+        if (string.Equals(node.TypeId, VzAiStudio.Core.Flow.ToolRegistry.ViewConverterTypeId, StringComparison.OrdinalIgnoreCase))
+        {
+            if (_embeddedViewConverter is not null && string.Equals(_embeddedNodeId, node.Id, StringComparison.OrdinalIgnoreCase))
+                return;
+            OnOpenViewConverter(node.Id);
+            return;
+        }
+
+        if (string.Equals(node.TypeId, "segment", StringComparison.OrdinalIgnoreCase))
+        {
+            if (_embeddedSegmentation is not null && string.Equals(_embeddedNodeId, node.Id, StringComparison.OrdinalIgnoreCase))
+                return;
+            if (!GuardFactoryAnnotation("分割標注"))
+                return;
+            OnOpenSegmentation(node.Id);
+            return;
+        }
+
+        if (string.Equals(node.TypeId, VzAiStudio.Core.Flow.ToolRegistry.IntegrationTypeId, StringComparison.OrdinalIgnoreCase))
+        {
+            if (_embeddedJudgment is not null && string.Equals(_embeddedNodeId, node.Id, StringComparison.OrdinalIgnoreCase))
+                return;
+            OnOpenJudgmentWorkbench(node.Id);
+        }
+    }
+
+    /// <summary>在流程列下方內嵌顯示視圖轉換器工作區。</summary>
+    private void ShowEmbeddedViewConverterWorkspace(string nodeId)
+    {
+        CloseEmbeddedWorkspace();
+
+        var pairedBefore = VzAiStudio.Core.Flow.FlowPairing.FindPairForNode(_vm.FlowEditor.Document, nodeId);
+        var view = new ViewConverterWorkspaceView(_vm.Session, nodeId, suppressAppliedPopup: pairedBefore is not null);
+        view.AppliedCompleted += () =>
+        {
+            var pairedAfter = VzAiStudio.Core.Flow.FlowPairing.FindPairForNode(_vm.FlowEditor.Document, nodeId);
+            if (pairedAfter is not null)
+            {
+                var targetModuleId = pairedAfter.Module.Id;
+                _vm.SelectFlowNode(targetModuleId);
+                RefreshFlowCanvas();
+                Dispatcher.BeginInvoke(() => OnFlowNodeSelected(targetModuleId));
+            }
+            else
+            {
+                var downstream = VzAiStudio.Core.Flow.FlowGraph.Outgoing(_vm.FlowEditor.Document, nodeId).FirstOrDefault();
+                if (downstream is not null)
+                {
+                    _vm.SelectFlowNode(downstream.ToNodeId);
+                    RefreshFlowCanvas();
+                    Dispatcher.BeginInvoke(() => OnFlowNodeSelected(downstream.ToNodeId));
+                }
+            }
+        };
+
+        _embeddedViewConverter = view;
+        _embeddedNodeId = nodeId;
         SegmentationWorkspaceHost.Content = view;
         SegmentationWorkspaceHost.Visibility = Visibility.Visible;
         view.Focus();
     }
 
-    /// <summary>離開內嵌分割標注工作區：先把目前畫布標注寫回，再釋放工作區並回到主流程。</summary>
-    private void CloseEmbeddedSegmentationWorkspace()
+    /// <summary>在主視窗流程列下方內嵌顯示指定分割節點的標注工作區（不另開視窗）。</summary>
+    private void ShowEmbeddedSegmentationWorkspace(string nodeId) =>
+        ShowEmbeddedSegmentationWorkspace(nodeId, openTrainingTab: false);
+
+    private void ShowEmbeddedSegmentationWorkspace(string nodeId, bool openTrainingTab)
     {
-        var view = _embeddedSegmentation;
-        if (view is null)
+        if (_embeddedSegmentation is not null && string.Equals(_embeddedNodeId, nodeId, StringComparison.OrdinalIgnoreCase))
+        {
+            if (openTrainingTab)
+                _embeddedSegmentation.SelectTrainingTab();
             return;
-        try
-        {
-            view.FlushPendingAnnotation();
-        }
-        catch (Exception ex)
-        {
-            new NoticeDialog("分割標注", "返回主流程時保存標注失敗：" + ex.Message, isError: true) { Owner = this }.ShowDialog();
         }
 
+        CloseEmbeddedWorkspace();
+
+        var view = new SegmentationWorkspaceView(_vm.Session, nodeId);
+        view.RequestClose += CloseEmbeddedWorkspace;
+        _embeddedSegmentation = view;
+        _embeddedNodeId = nodeId;
+        SegmentationWorkspaceHost.Content = view;
+        SegmentationWorkspaceHost.Visibility = Visibility.Visible;
+        if (openTrainingTab)
+            view.SelectTrainingTab();
+        view.Focus();
+    }
+
+    /// <summary>在流程列下方內嵌顯示綜合判定工作區（右側直接編輯自定義缺陷）。</summary>
+    private void ShowEmbeddedJudgmentWorkspace(string nodeId)
+    {
+        CloseEmbeddedWorkspace();
+
+        var images = new List<JudgmentWorkbenchImage>();
+        int index = 0;
+        foreach (var item in _vm.GalleryImages)
+        {
+            if (item.IsMissing || !File.Exists(item.FilePath))
+                continue;
+            if (_vm.SelectedImage is not null && item.Id == _vm.SelectedImage.Id)
+                index = images.Count;
+            images.Add(new JudgmentWorkbenchImage(item.FileName, item.ProjectImageId ?? item.FileName, item.FilePath));
+        }
+
+        var view = new JudgmentWorkspaceView(_vm.Session, nodeId, images, index);
+        view.JudgmentEvaluated += (finalClass, finalColor) =>
+        {
+            if (!string.IsNullOrWhiteSpace(finalClass))
+                _vm.ApplyJudgmentBadge(finalClass, finalColor ?? "#7D8798");
+        };
+
+        _embeddedJudgment = view;
+        _embeddedNodeId = nodeId;
+        SegmentationWorkspaceHost.Content = view;
+        SegmentationWorkspaceHost.Visibility = Visibility.Visible;
+        view.Focus();
+    }
+
+    /// <summary>離開目前內嵌工作區：先安全寫回分割標注或綜合判定規則，再釋放工作區並顯示主畫布。</summary>
+    private void CloseEmbeddedWorkspace()
+    {
+        var seg = _embeddedSegmentation;
+        if (seg is not null)
+        {
+            try
+            {
+                seg.FlushPendingAnnotation();
+            }
+            catch (Exception ex)
+            {
+                _vm.Session.Logs.Error("分割標注", "切換節點時保存標注失敗：" + ex.Message, ex);
+                new NoticeDialog("分割標注", "切換工作區時保存標注失敗：" + ex.Message, isError: true) { Owner = this }.ShowDialog();
+            }
+        }
+
+        _embeddedJudgment?.SaveRulesQuietly();
+
+        bool hadEmbedded = _embeddedSegmentation is not null || _embeddedViewConverter is not null || _embeddedJudgment is not null;
         _embeddedSegmentation = null;
+        _embeddedViewConverter = null;
+        _embeddedJudgment = null;
+        _embeddedNodeId = null;
         SegmentationWorkspaceHost.Visibility = Visibility.Collapsed;
         SegmentationWorkspaceHost.Content = null;
-        // 標注可能已改變，回到主流程後重新整理流程畫布。
-        RefreshFlowCanvas();
+
+        if (hadEmbedded && _vm.HasOpenProject)
+            RefreshFlowCanvas();
     }
 }
-

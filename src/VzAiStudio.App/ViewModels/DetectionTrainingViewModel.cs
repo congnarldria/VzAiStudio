@@ -331,6 +331,7 @@ public sealed class DetectionTrainingViewModel : ViewModelBase
 
     private async Task StartTrainAsync(bool resume)
     {
+        _session.Logs.Info("開始訓練：檢測節點 " + _nodeId);
         var project = RequireProject();
         _busy = true;
         _stopRequested = false;
@@ -382,10 +383,12 @@ public sealed class DetectionTrainingViewModel : ViewModelBase
         {
             _busy = false;
         }
+        _session.Logs.Info("結束訓練：檢測節點 " + _nodeId + "，狀態：" + StatusText);
     }
 
     private async Task InferAsync()
     {
+        _session.Logs.Info("開始推論：檢測節點 " + _nodeId);
         var project = RequireProject();
         _busy = true;
         try
@@ -425,6 +428,7 @@ public sealed class DetectionTrainingViewModel : ViewModelBase
         {
             _busy = false;
         }
+        _session.Logs.Info("結束推論：檢測節點 " + _nodeId + "，狀態：" + StatusText);
     }
 
     private void Recalc()
