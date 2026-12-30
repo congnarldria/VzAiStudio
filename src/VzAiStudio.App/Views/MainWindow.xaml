@@ -410,7 +410,8 @@
                 </Border>
 
                 <!-- 2b. 算法畫布：輸入、視圖轉換、工具節點與綜合判定。雙擊視圖轉換器可開啟編輯。 -->
-                <Border Background="{StaticResource BgDeepBrush}"
+                <Border x:Name="FlowCanvasHostBorder"
+                        Background="{StaticResource BgDeepBrush}"
                         BorderBrush="{StaticResource BorderSubtleBrush}"
                         BorderThickness="0,1,0,0"
                         Height="248">
@@ -428,6 +429,32 @@
                         <controls:FlowCanvasControl x:Name="FlowCanvas" />
                     </DockPanel>
                 </Border>
+                <!-- 流程區與下方工作區交界的上下拖曳分隔線；雙擊恢復預設高度 -->
+                <Thumb x:Name="FlowWorkspaceSplitter"
+                       Height="7"
+                       HorizontalAlignment="Stretch"
+                       Cursor="SizeNS"
+                       ToolTip="上下拖曳調整流程區與工作區高度；雙擊恢復預設高度"
+                       DragDelta="OnFlowWorkspaceSplitterDragDelta"
+                       MouseDoubleClick="OnFlowWorkspaceSplitterDoubleClick">
+                    <Thumb.Template>
+                        <ControlTemplate TargetType="Thumb">
+                            <Border Background="Transparent" Cursor="SizeNS">
+                                <Grid>
+                                    <Border Height="1"
+                                            VerticalAlignment="Center"
+                                            Background="{StaticResource BorderSubtleBrush}" />
+                                    <Border Width="42"
+                                            Height="3"
+                                            CornerRadius="1.5"
+                                            HorizontalAlignment="Center"
+                                            VerticalAlignment="Center"
+                                            Background="{StaticResource BorderStrongBrush}" />
+                                </Grid>
+                            </Border>
+                        </ControlTemplate>
+                    </Thumb.Template>
+                </Thumb>
             </StackPanel>
         </Border>
 

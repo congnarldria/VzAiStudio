@@ -2366,4 +2366,24 @@ public partial class MainWindow : Window
             return;
         _vm.LiveLogPanelHeight = LiveLogPanelRow.ActualHeight;
     }
+
+    private const double DefaultFlowCanvasHeight = 248;
+    private const double MinFlowCanvasHeight = 80;
+
+    private void OnFlowWorkspaceSplitterDragDelta(object sender, System.Windows.Controls.Primitives.DragDeltaEventArgs e)
+    {
+        if (FlowCanvasHostBorder is null)
+            return;
+        double current = double.IsNaN(FlowCanvasHostBorder.Height) ? DefaultFlowCanvasHeight : FlowCanvasHostBorder.Height;
+        double maxHeight = Math.Max(220, ActualHeight - 280);
+        FlowCanvasHostBorder.Height = Math.Clamp(current + e.VerticalChange, MinFlowCanvasHeight, maxHeight);
+    }
+
+    private void OnFlowWorkspaceSplitterDoubleClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (FlowCanvasHostBorder is null)
+            return;
+        FlowCanvasHostBorder.Height = DefaultFlowCanvasHeight;
+        e.Handled = true;
+    }
 }

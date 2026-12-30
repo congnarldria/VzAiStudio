@@ -492,6 +492,8 @@
                 <ListBox x:Name="ImageListBox"
                          ItemsSource="{Binding Images}"
                          SelectedItem="{Binding SelectedImage}"
+                         HorizontalContentAlignment="Stretch"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                          VirtualizingPanel.IsVirtualizing="True"
                          VirtualizingPanel.VirtualizationMode="Recycling"
                          VirtualizingPanel.ScrollUnit="Pixel"
@@ -500,10 +502,17 @@
                          ScrollViewer.ScrollChanged="OnImageListScrollChanged">
                     <ListBox.ItemTemplate>
                         <DataTemplate>
-                            <Grid>
-                                <!-- 縮圖模式：縮圖下方顯示編號與是否已標註 -->
-                                <StackPanel Visibility="{Binding DataContext.IsThumbnailImageList, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVis}}">
-                                    <Border Height="72"
+                            <Grid ToolTip="{Binding DisplayText}">
+                                <!-- 縮圖模式：左方 56×56 緊湊方縮圖＋右側編號與標註狀態，不顯示長檔名（懸停可看全名） -->
+                                <Grid Margin="0,2"
+                                      Visibility="{Binding DataContext.IsThumbnailImageList, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVis}}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="56" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0"
+                                            Width="56"
+                                            Height="56"
                                             Background="{StaticResource BgDeepBrush}"
                                             BorderBrush="{StaticResource BorderSubtleBrush}"
                                             BorderThickness="1"
@@ -512,21 +521,22 @@
                                         <Grid>
                                             <Image Source="{Binding Thumbnail}" Stretch="Uniform" />
                                             <TextBlock Text="載入中"
-                                                       FontSize="10"
+                                                       FontSize="9"
                                                        Foreground="{StaticResource TextMutedBrush}"
                                                        HorizontalAlignment="Center"
                                                        VerticalAlignment="Center"
                                                        Visibility="{Binding IsThumbnailLoading, Converter={StaticResource BoolToVis}}" />
-                                            <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="3" Padding="4,0" CornerRadius="2" Background="#CC2563EB">
-                                                <TextBlock Text="{Binding DisplayIndexText}" FontSize="10" FontFamily="Consolas" Foreground="White" />
-                                            </Border>
-                                            <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="3" Padding="4,0" CornerRadius="2" Background="#CC111827">
-                                                <TextBlock Text="{Binding AnnotationBadgeText}" FontSize="10" Foreground="#FFFCA5A5" />
-                                            </Border>
                                         </Grid>
                                     </Border>
-                                    <TextBlock Text="{Binding FileName}" FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,2,0,4" ToolTip="{Binding DisplayText}" />
-                                </StackPanel>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="8,0,2,0">
+                                        <Border HorizontalAlignment="Left" Padding="5,1" CornerRadius="2" Background="#CC2563EB" Margin="0,0,0,5">
+                                            <TextBlock Text="{Binding DisplayIndexText}" FontSize="11" FontFamily="Consolas" Foreground="White" />
+                                        </Border>
+                                        <Border HorizontalAlignment="Left" Padding="5,1" CornerRadius="2" Background="#CC111827">
+                                            <TextBlock Text="{Binding AnnotationBadgeText}" FontSize="11" Foreground="#FFFCA5A5" />
+                                        </Border>
+                                    </StackPanel>
+                                </Grid>
                                 <!-- 詳細模式：維持原本編號＋檔名一列一張 -->
                                 <TextBlock Text="{Binding DisplayText}"
                                            TextTrimming="CharacterEllipsis"
