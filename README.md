@@ -10,6 +10,15 @@ VzAiStudio 是獨立開發的 Windows 工業視覺工作站，用來做螺絲等
 
 本程式為獨立開發的工作站，不含外部授權鎖。模型與專案格式為 VzAiStudio 自有格式，不能被其他軟體載入。
 
+## 開發方式
+
+本專案的程式碼全部由 AI 撰寫，沒有人工撰寫的程式碼。仁杰（congnarldria）負責需求、決策和實機測試。
+
+- 開發工具：Cursor 的 Grok Build 雲端代理，以及 Grok Bot。
+- 使用模型：主要是 Grok（grok-4.7 系列），少量使用 Claude（claude-opus-5-5）。作者的 Cursor 帳單中，只有超額用量有按模型分；以這部分計算，Grok 約占 97%（US$122.23），Claude 約占 3%（US$3.38）。方案內含的用量沒有按模型分。
+- 本專案從 2026-12-23 開始開發，期間使用 Cursor Ultra 方案，每月 US$200。
+- 作者 2026 年 7 月到 12 月的 Cursor 帳單累計 US$665.37，其中包含其他專案，不只本專案。
+
 ## 授權
 
 Copyright (C) 2026 仁杰 盧 (congnarldria)

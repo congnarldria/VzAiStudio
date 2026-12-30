@@ -10,6 +10,15 @@ VzAiStudio is an independently developed Windows industrial-vision workstation f
 
 This program is an independently developed workstation. It has no external license dongle and does not read or write `.vfmodel`. Model and project formats belong to VzAiStudio.
 
+## Development
+
+All code in this project was written by AI; there is no hand-written code. 仁杰 (congnarldria) is responsible for requirements, decisions, and testing on real hardware.
+
+- Development tools: Cursor's Grok Build cloud agents and Grok Bot.
+- Models: mainly Grok (grok-4.7 series), with a small amount of Claude (claude-opus-5-5). In the author's Cursor bill, only overage usage is broken down by model; by that measure, Grok accounts for about 97% (US$122.23) and Claude about 3% (US$3.38). Usage included in the plan is not broken down by model.
+- Development of this project started on 2026-12-23, using the Cursor Ultra plan at US$200 per month.
+- The author's Cursor bills from July to December 2026 total US$665.37, which includes other projects, not only this one.
+
 ## License
 
 Copyright (C) 2026 仁杰 盧 (congnarldria)
