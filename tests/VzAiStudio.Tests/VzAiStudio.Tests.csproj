@@ -37,6 +37,7 @@
 
   <ItemGroup>
     <Compile Include="..\Shared\StudioTestIsolation.cs" Link="StudioTestIsolation.cs" />
+    <Compile Include="..\Shared\OnScreenKeyboardEditingTests.cs" Link="OnScreenKeyboardEditingTests.cs" />
     <Compile Include="..\Shared\NativeRuntimeDiag.cs" Link="NativeRuntimeDiag.cs" />
   </ItemGroup>
 

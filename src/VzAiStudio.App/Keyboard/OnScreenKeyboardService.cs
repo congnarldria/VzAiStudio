@@ -25,6 +25,7 @@ public sealed class OnScreenKeyboardService
     private FrameworkElement? _target;
     private bool _suppressUntilBlur;
     private bool _started;
+    private bool _stopped;
     private Point? _lastAutoPosition;
     private Point? _detachedPosition;
     private StudioPreferencesDocument _settings = new();
@@ -45,8 +46,24 @@ public sealed class OnScreenKeyboardService
         _current.Attach();
     }
 
+    /// <summary>主視窗真正關閉時，銷毀隱藏或顯示中的螢幕鍵盤，避免程式殘留。</summary>
+    public void Stop()
+    {
+        if (_stopped)
+            return;
+        _stopped = true;
+
+        // EventManager 類別處理常式無法逐一移除，改由 _stopped 阻止延後事件重開鍵盤。
+        var window = _window;
+        _window = null;
+        _target = null;
+        window?.Close();
+    }
+
     public void ReloadSettings()
     {
+        if (_stopped)
+            return;
         _settings = _preferences.LoadPreferences();
         if (!_settings.OnScreenKeyboardAutoShow)
             HideKeyboard();
@@ -82,6 +99,9 @@ public sealed class OnScreenKeyboardService
 
     public void SendZhuyinKey(ushort virtualKey)
     {
+        if (_stopped || _target is null ||
+            !OnScreenKeyboardPolicy.ShouldShow(true, CreateFocusSnapshot(_target)))
+            return;
         EnsureTargetFocused();
         var hwnd = GetTargetHwnd();
         if (!WindowsBopomofoIme.TryActivate(hwnd, out var error))
@@ -158,6 +178,8 @@ public sealed class OnScreenKeyboardService
 
     private void OnGotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
     {
+        if (_stopped)
+            return;
         var focused = e.NewFocus as DependencyObject;
         if (IsKeyboardElement(focused))
             return;
@@ -172,20 +194,20 @@ public sealed class OnScreenKeyboardService
 
     private void OnLostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
     {
+        if (_stopped)
+            return;
         _dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
         {
+            if (_stopped)
+                return;
             var focused = Keyboard.FocusedElement as DependencyObject;
             if (IsKeyboardElement(focused))
                 return;
 
             var input = FindTextInput(focused);
-            var snapshot = new OnScreenKeyboardFocusSnapshot
-            {
-                IsTextInput = input is not null,
-                IsReadOnlyOrDisabled = input is not null && IsReadOnlyOrDisabled(input),
-                IsOnScreenKeyboard = false,
-                IsNonInputSurface = input is null
-            };
+            var snapshot = input is not null
+                ? CreateFocusSnapshot(input)
+                : new OnScreenKeyboardFocusSnapshot { IsNonInputSurface = true };
 
             if (OnScreenKeyboardPolicy.ShouldHideAfterFocusChange(snapshot))
             {
@@ -243,12 +265,10 @@ public sealed class OnScreenKeyboardService
 
     private void ShowFor(FrameworkElement input)
     {
+        if (_stopped)
+            return;
         ReloadSettings();
-        var snapshot = new OnScreenKeyboardFocusSnapshot
-        {
-            IsTextInput = true,
-            IsReadOnlyOrDisabled = IsReadOnlyOrDisabled(input)
-        };
+        var snapshot = CreateFocusSnapshot(input);
         if (_suppressUntilBlur)
             return;
         if (!OnScreenKeyboardPolicy.ShouldShow(_settings.OnScreenKeyboardAutoShow, snapshot))
@@ -385,6 +405,9 @@ public sealed class OnScreenKeyboardService
     {
         state = new NumericEditState();
         writer = _ => { };
+        if (_stopped || _target is null ||
+            !OnScreenKeyboardPolicy.ShouldShow(true, CreateFocusSnapshot(_target)))
+            return false;
         EnsureTargetFocused();
         if (_target is TextBox textBox)
         {
@@ -534,14 +557,41 @@ public sealed class OnScreenKeyboardService
         return type.Name;
     }
 
+    private static OnScreenKeyboardFocusSnapshot CreateFocusSnapshot(FrameworkElement input)
+    {
+        var combo = input as ComboBox ?? FindParentComboBox(input);
+        return new OnScreenKeyboardFocusSnapshot
+        {
+            IsTextInput = true,
+            IsReadOnlyOrDisabled = IsReadOnlyOrDisabled(input),
+            IsOnScreenKeyboard = false,
+            IsNonInputSurface = false,
+            IsComboBox = combo is not null,
+            ComboBoxIsEditable = combo?.IsEditable == true,
+            ComboBoxIsReadOnly = combo?.IsReadOnly == true,
+            SuppressAutoShow = OnScreenKeyboardAssist.GetSuppressAutoShow(input) ||
+                               (combo is not null && OnScreenKeyboardAssist.GetSuppressAutoShow(combo))
+        };
+    }
+
     private static FrameworkElement? FindTextInput(DependencyObject? node)
     {
         while (node is not null)
         {
+            if (OnScreenKeyboardAssist.GetSuppressAutoShow(node))
+                return null;
+
             if (node is TextBox textBox)
             {
+                if (textBox.IsReadOnly)
+                    return null;
                 if (FindParentComboBox(textBox) is ComboBox owner)
-                    return owner.IsEditable ? owner : null;
+                {
+                    if (!owner.IsEditable || owner.IsReadOnly ||
+                        OnScreenKeyboardAssist.GetSuppressAutoShow(owner))
+                        return null;
+                    return owner;
+                }
                 return textBox;
             }
 
@@ -549,9 +599,9 @@ public sealed class OnScreenKeyboardService
                 return password;
 
             if (node is ComboBox combo)
-                return combo.IsEditable ? combo : null;
+                return !IsReadOnlyOrDisabled(combo) ? combo : null;
 
-            node = VisualTreeHelper.GetParent(node) ?? LogicalTreeHelper.GetParent(node);
+            node = GetInputParent(node);
         }
 
         return null;
@@ -562,22 +612,46 @@ public sealed class OnScreenKeyboardService
         if (!input.IsEnabled)
             return true;
         if (input is TextBox textBox)
-            return textBox.IsReadOnly;
+        {
+            if (textBox.IsReadOnly)
+                return true;
+            var owner = FindParentComboBox(textBox);
+            return owner is not null && IsReadOnlyOrDisabled(owner);
+        }
         if (input is ComboBox combo)
-            return !combo.IsEditable || !combo.IsEnabled;
+        {
+            if (!combo.IsEditable || combo.IsReadOnly)
+                return true;
+            var inner = FindEditableTextBox(combo);
+            return inner is not null && (inner.IsReadOnly || !inner.IsEnabled);
+        }
         return false;
     }
 
     private static ComboBox? FindParentComboBox(DependencyObject? node)
     {
+        node = node is null ? null : GetInputParent(node);
         while (node is not null)
         {
             if (node is ComboBox combo)
                 return combo;
-            node = VisualTreeHelper.GetParent(node) ?? LogicalTreeHelper.GetParent(node);
+            node = GetInputParent(node);
         }
 
         return null;
+    }
+
+    private static DependencyObject? GetInputParent(DependencyObject node)
+    {
+        if (node is Visual or System.Windows.Media.Media3D.Visual3D)
+        {
+            var visual = VisualTreeHelper.GetParent(node);
+            if (visual is not null)
+                return visual;
+        }
+        if (node is FrameworkElement { TemplatedParent: not null } element)
+            return element.TemplatedParent;
+        return LogicalTreeHelper.GetParent(node);
     }
 
     private static TextBox? FindEditableTextBox(ComboBox combo)

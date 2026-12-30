@@ -32,7 +32,14 @@ public static class OnScreenKeyboardPolicy
             return false;
         if (focus.IsOnScreenKeyboard)
             return false;
-        if (!focus.IsTextInput || focus.IsReadOnlyOrDisabled)
+        return IsWritableInput(focus);
+    }
+
+    private static bool IsWritableInput(OnScreenKeyboardFocusSnapshot focus)
+    {
+        if (focus.SuppressAutoShow || !focus.IsTextInput || focus.IsReadOnlyOrDisabled)
+            return false;
+        if (focus.IsComboBox && (!focus.ComboBoxIsEditable || focus.ComboBoxIsReadOnly))
             return false;
         return true;
     }
@@ -47,9 +54,7 @@ public static class OnScreenKeyboardPolicy
             return true;
         if (newFocus.IsOnScreenKeyboard)
             return false;
-        if (newFocus.IsTextInput && !newFocus.IsReadOnlyOrDisabled)
-            return false;
-        return true;
+        return !IsWritableInput(newFocus);
     }
 
     /// <summary>單行欄位按 Enter 視為完成並收起；允許多行的欄位則保留鍵盤以便換行。</summary>
@@ -109,7 +114,7 @@ public static class OnScreenKeyboardPolicy
     }
 
     /// <summary>
-    /// 全鍵盤在指定工作區內的建議尺寸。寬度以大千第一列 11 鍵估算，高度含標題、提示與六列按鍵。
+    /// 全鍵盤在指定工作區內的建議尺寸。寬度以大千第一列 11 鍵加退格估算，高度含標題、提示、選字列、四列按鍵與底部操作列。
     /// 呼叫端應先把鍵盤縮到這個範圍，再計算位置，避免 1600×900、120% 縮放時裁切。
     /// </summary>
     public static (double Width, double Height) EstimateKeyboardSize(
@@ -124,9 +129,9 @@ public static class OnScreenKeyboardPolicy
         if (kind == OnScreenKeyboardKind.Numeric)
             return (Math.Min(340, maxW), Math.Min(withHint ? 420 : 380, maxH));
 
-        // 大千第一列 11 鍵約 658 DIP；含提示時高度約 450 DIP。
-        var width = Math.Min(660, maxW);
-        var height = withHint ? 450 : 400;
+        // 大千第一列 11 鍵加退格約 730 DIP；含提示與選字列時高度約 480 DIP。
+        var width = Math.Min(760, maxW);
+        var height = withHint ? 480 : 400;
         return (width, Math.Min(height, maxH));
     }
 

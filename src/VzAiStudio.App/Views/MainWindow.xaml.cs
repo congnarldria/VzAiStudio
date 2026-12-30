@@ -444,6 +444,8 @@ public partial class MainWindow : Window
                 Dispatcher.BeginInvoke(UpdateStatusBarHardwareLayout);
             }
         };
+        // 只在確認關閉後執行；使用者取消關閉時仍保留螢幕鍵盤。
+        Closed += (_, _) => VzAiStudio.App.ScreenKeyboard.OnScreenKeyboardService.Current?.Stop();
         Loaded += (_, _) => UpdateStatusBarHardwareLayout();
         DpiChanged += (_, _) => Dispatcher.BeginInvoke(UpdateStatusBarHardwareLayout);
     }

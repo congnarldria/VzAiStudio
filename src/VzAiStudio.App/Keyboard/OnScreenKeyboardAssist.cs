@@ -8,6 +8,19 @@ namespace VzAiStudio.App.ScreenKeyboard;
 /// </summary>
 public static class OnScreenKeyboardAssist
 {
+    /// <summary>此欄位不自動彈出螢幕鍵盤，仍保留原本的實體鍵盤輸入。</summary>
+    public static readonly DependencyProperty SuppressAutoShowProperty = DependencyProperty.RegisterAttached(
+        "SuppressAutoShow",
+        typeof(bool),
+        typeof(OnScreenKeyboardAssist),
+        new PropertyMetadata(false));
+
+    public static void SetSuppressAutoShow(DependencyObject element, bool value) =>
+        element.SetValue(SuppressAutoShowProperty, value);
+
+    public static bool GetSuppressAutoShow(DependencyObject element) =>
+        (bool)element.GetValue(SuppressAutoShowProperty);
+
     public static readonly DependencyProperty KindProperty = DependencyProperty.RegisterAttached(
         "Kind",
         typeof(string),

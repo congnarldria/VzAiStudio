@@ -53,6 +53,11 @@ public sealed class OnScreenKeyboardFocusSnapshot
 
     /// <summary>是否為標註畫布或其他非輸入元件。</summary>
     public bool IsNonInputSurface { get; init; }
+
+    public bool IsComboBox { get; init; }
+    public bool ComboBoxIsEditable { get; init; }
+    public bool ComboBoxIsReadOnly { get; init; }
+    public bool SuppressAutoShow { get; init; }
 }
 
 /// <summary>欄位分類用的中繼資料，讓單元測試不必啟動 WPF。</summary>

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using Microsoft.Win32;
+using VzAiStudio.Core.Keyboard;
 
 namespace VzAiStudio.App.ScreenKeyboard;
 
@@ -19,6 +20,7 @@ internal static class WindowsBopomofoIme
     private const uint KlfActivate = 0x00000001;
     private const int WmInputLangChangeRequest = 0x0050;
     private const uint InputKeyboard = 1;
+    private const uint KeyeventfExtendedKey = 0x0001;
     private const uint KeyeventfKeyup = 0x0002;
     private const uint KeyeventfScancode = 0x0008;
     private const int ImeCmodeNative = 0x0001;
@@ -85,16 +87,19 @@ internal static class WindowsBopomofoIme
                 {
                     wVk = virtualKey,
                     wScan = scan,
-                    dwFlags = 0
+                    dwFlags = FlagsFor(virtualKey)
                 }
             }
         };
         var up = down;
-        up.U.ki.dwFlags = KeyeventfKeyup;
+        up.U.ki.dwFlags = FlagsFor(virtualKey) | KeyeventfKeyup;
         var inputs = new[] { down, up };
         SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
         _ = KeyeventfScancode;
     }
+
+    private static uint FlagsFor(ushort virtualKey) =>
+        OnScreenKeyboardEditingKeys.IsExtendedKey(virtualKey) ? KeyeventfExtendedKey : 0;
 
     private static bool TipRegistered()
     {

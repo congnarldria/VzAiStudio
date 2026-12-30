@@ -89,7 +89,7 @@ public partial class OnScreenKeyboardWindow : Window
         if (_mode == OnScreenKeyboardInputMode.ChineseZhuyin && !zhuyinAvailable)
             SetHint(zhuyinError ?? WindowsBopomofoIme.MissingImeMessage);
         else if (_mode == OnScreenKeyboardInputMode.ChineseZhuyin)
-            SetHint("注音組字與候選字由 Windows 微軟注音顯示。選字請點系統候選窗，或在組字完成後按完成。");
+            SetHint(OnScreenKeyboardEditingKeys.ZhuyinHint);
         else
             SetHint(null);
     }
@@ -127,25 +127,26 @@ public partial class OnScreenKeyboardWindow : Window
         AddRow(("－", () => _service.ApplyNumeric(NumericKeyboardKey.Minus)),
             ("0", () => _service.ApplyNumeric(NumericKeyboardKey.Digit0)),
             ("．", () => _service.ApplyNumeric(NumericKeyboardKey.Decimal)));
-        AddRow(("退格", () => _service.ApplyNumeric(NumericKeyboardKey.Backspace)),
-            ("清除", () => _service.ApplyNumeric(NumericKeyboardKey.Clear)),
-            ("完成", () => _service.FinishAndHide()));
+        var actions = NewRow();
+        actions.Children.Add(MakeBackspaceKey(() => _service.ApplyNumeric(NumericKeyboardKey.Backspace), 0));
+        actions.Children.Add(MakeKey("清除", () => _service.ApplyNumeric(NumericKeyboardKey.Clear), 0));
+        actions.Children.Add(MakeKey("完成", () => _service.FinishAndHide(), 0));
+        KeysHost.Children.Add(actions);
     }
 
     private void BuildEnglish()
     {
         AddCharRow("1234567890");
+        AddFullBackspace(true);
         AddCharRow(_shift ? "QWERTYUIOP" : "qwertyuiop");
         AddCharRow(_shift ? "ASDFGHJKL" : "asdfghjkl");
         AddCharRow(_shift ? "ZXCVBNM" : "zxcvbnm");
-        AddRow(("Shift", ToggleShift),
-            ("空白", () => _service.InsertText(" ")),
-            ("退格", _service.BackspaceText),
-            ("完成", () => _service.FinishAndHide()));
     }
 
     private void BuildZhuyin(bool available)
     {
+        AddCandidateBar(available);
+        var first = true;
         foreach (var row in ZhuyinDaqianLayout.Rows)
         {
             var panel = NewRow();
@@ -165,70 +166,65 @@ public partial class OnScreenKeyboardWindow : Window
             }
 
             KeysHost.Children.Add(panel);
+            if (first)
+            {
+                AddFullBackspace(available);
+                first = false;
+            }
         }
 
-        AddRow(("一聲／轉換", () =>
-            {
-                if (!available)
-                {
-                    SetHint(WindowsBopomofoIme.MissingImeMessage);
-                    return;
-                }
-
-                _service.SendZhuyinKey(0x20);
-            }),
-            ("退格", () =>
-            {
-                if (!available)
-                {
-                    SetHint(WindowsBopomofoIme.MissingImeMessage);
-                    return;
-                }
-
-                _service.SendZhuyinKey(0x08);
-            }),
-            ("完成", () => _service.FinishAndHide()));
     }
 
     private void BuildSymbols()
     {
         AddCharRow("1234567890");
+        AddFullBackspace(true);
         AddLiteralRow(["!", "@", "#", "$", "%", "^", "&", "*", "(", ")"]);
         AddLiteralRow(["-", "_", "=", "+", "[", "]", "{", "}", ";", ":"]);
         AddLiteralRow(["'", "\"", ",", ".", "/", "?", "\\", "|", "`", "~"]);
-        AddRow(("空白", () => _service.InsertText(" ")),
-            ("退格", _service.BackspaceText),
-            ("完成", () => _service.FinishAndHide()));
     }
 
     private void BuildFullFooter(bool zhuyinAvailable)
     {
         var langLabel = _mode == OnScreenKeyboardInputMode.ChineseZhuyin ? "中" : "英";
-        AddRow((langLabel + "／切換", () =>
+        var footerKeys = new List<(string Label, Action Click)>();
+        if (_mode == OnScreenKeyboardInputMode.ChineseZhuyin)
+        {
+            footerKeys.Add(("一聲／轉換", () => SendZhuyinIfAvailable(zhuyinAvailable, 0x20)));
+        }
+        else
+        {
+            if (_mode == OnScreenKeyboardInputMode.English)
+                footerKeys.Add(("Shift", ToggleShift));
+            footerKeys.Add(("空白", () => _service.InsertText(" ")));
+        }
+        footerKeys.Add(("完成", () => _service.FinishAndHide()));
+        footerKeys.Add((langLabel + "／切換", () =>
+        {
+            if (_mode == OnScreenKeyboardInputMode.ChineseZhuyin)
             {
-                if (_mode == OnScreenKeyboardInputMode.ChineseZhuyin)
-                {
-                    _mode = OnScreenKeyboardInputMode.English;
-                    _service.SwitchToEnglish();
-                }
-                else
-                {
-                    _mode = OnScreenKeyboardInputMode.ChineseZhuyin;
-                    _service.SwitchToChinese();
-                }
+                _mode = OnScreenKeyboardInputMode.English;
+                _service.SwitchToEnglish();
+            }
+            else
+            {
+                _mode = OnScreenKeyboardInputMode.ChineseZhuyin;
+                _service.SwitchToChinese();
+            }
 
-                ApplyZhuyinHint(zhuyinAvailable, WindowsBopomofoIme.MissingImeMessage);
-                RebuildKeys(zhuyinAvailable);
-            }),
-            (_mode == OnScreenKeyboardInputMode.Symbols ? "ABC" : "123／符號", () =>
-            {
-                _mode = _mode == OnScreenKeyboardInputMode.Symbols
-                    ? OnScreenKeyboardInputMode.English
-                    : OnScreenKeyboardInputMode.Symbols;
-                ApplyZhuyinHint(zhuyinAvailable, null);
-                RebuildKeys(zhuyinAvailable);
-            }),
-            ("Esc", () => _service.FinishAndHide()));
+            ApplyZhuyinHint(zhuyinAvailable, WindowsBopomofoIme.MissingImeMessage);
+            RebuildKeys(zhuyinAvailable);
+        }));
+        footerKeys.Add((_mode == OnScreenKeyboardInputMode.Symbols ? "ABC" : "123／符號", () =>
+        {
+            _mode = _mode == OnScreenKeyboardInputMode.Symbols
+                ? OnScreenKeyboardInputMode.English
+                : OnScreenKeyboardInputMode.Symbols;
+            ApplyZhuyinHint(zhuyinAvailable, null);
+            RebuildKeys(zhuyinAvailable);
+        }));
+        footerKeys.Add(("Esc", () => _service.FinishAndHide()));
+        AddRow(footerKeys.ToArray());
     }
 
     private void AddCharRow(string chars)
