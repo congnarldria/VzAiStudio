@@ -21,6 +21,8 @@ Copyright (C) 2026 仁杰 盧 (congnarldria)
 - 專案格式：[`docs/project-format.md`](docs/project-format.md)
 - 無顯卡／CPU 執行：[`docs/CPU_ONLY_GUIDE.md`](docs/CPU_ONLY_GUIDE.md)
 - C# 二次開發：[`docs/SECONDARY_DEVELOPMENT.md`](docs/SECONDARY_DEVELOPMENT.md)
+- 產線 Runtime SDK：[`docs/SDK_GUIDE.md`](docs/SDK_GUIDE.md)
+- 產線範例：`samples/VzAiStudio.RuntimeConsole`（.NET Framework 4.7.2 x64）、`samples/VzAiStudio.RuntimeViewer`（net10.0-windows）
 - 多模型 CPU 執行緒：見 [`docs/CPU_ONLY_GUIDE.md`](docs/CPU_ONLY_GUIDE.md) 與 `samples/VzAiStudio.FlowCli`
 - SAM 智能標注：[`docs/SAM_ANNOTATION.md`](docs/SAM_ANNOTATION.md)
 - 外部標註工具（X-AnyLabeling／ISAT）：[`docs/EXTERNAL_LABELING.md`](docs/EXTERNAL_LABELING.md)
