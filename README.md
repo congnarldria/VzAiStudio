@@ -2,7 +2,7 @@
 
 VzAiStudio 是獨立開發的 Windows 工業視覺工作站，用來做螺絲等零件的缺陷檢測、標注、訓練與推論。技術棧為 C# WPF（`net10.0-windows`）、C／C++ 原生 DLL，以及 LibTorch C++。
 
-本程式並非阿丘科技官方軟體，不含官方授權鎖，也不讀寫 `.vfmodel`。模型與專案格式為 VzAiStudio 自有格式。
+本程式為獨立開發產品，不含授權鎖。模型與專案格式為 VzAiStudio 自有格式，不能被其他軟體載入。
 
 ## 授權
 

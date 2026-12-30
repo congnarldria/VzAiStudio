@@ -133,7 +133,7 @@ namespace VzAiStudio.Runtime
         public string Format { get; set; } = FormatId;
         public int FormatVersion { get; set; } = CurrentFormatVersion;
         public string Product { get; set; } = "VzAiStudio";
-        public string CompatibilityNote { get; set; } = "VzAiStudio 自有 .vzmodel 封裝格式，與第三方 .vfmodel 不相容。";
+        public string CompatibilityNote { get; set; } = "VzAiStudio 自有 .vzmodel 封裝格式，不能被其他軟體載入。";
         public DateTimeOffset CreatedUtc { get; set; } = DateTimeOffset.UtcNow;
         public string Backbone { get; set; } = "StandardUNet";
         public int InputChannels { get; set; } = 3;

@@ -144,8 +144,10 @@ public sealed class SdkPhase15Tests
         var vf = Path.Combine(tmp.Root, "假模型.vfmodel");
         File.WriteAllText(vf, "not-aidi");
         var vfEx = Assert.Throws<InvalidOperationException>(() => runner.LoadProject(vf));
-        Assert.Contains(".vfmodel", vfEx.Message);
-        Assert.Contains("不相容", vfEx.Message);
+        Assert.Contains("其他軟體的模型封裝", vfEx.Message);
+        Assert.Contains("不能載入", vfEx.Message);
+        Assert.DoesNotContain(".vfmodel", vfEx.Message);
+        Assert.DoesNotContain("阿丘", vfEx.Message);
     }
 
     [Fact]
@@ -182,7 +184,7 @@ public sealed class SdkPhase15Tests
         File.WriteAllText(Path.Combine(dishonest, "manifest.json"),
             """{"format":"vzmodel-export","formatVersion":1,"product":"VzAiStudio","compatibilityNote":"看起來像官方格式","nodeId":"n","typeId":"el-classify","moduleName":"x","files":[]}""");
         var honesty = Assert.Throws<InvalidOperationException>(() => runner.LoadModelPackage(dishonest));
-        Assert.Contains("不相容", honesty.Message);
+        Assert.Contains("不能被其他軟體載入", honesty.Message);
     }
 
     [Fact]

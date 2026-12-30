@@ -43,7 +43,7 @@ public sealed class SecondaryDevWindow : Window
         _maxGpuBox.SelectedIndex = 0;
 
         var root = new StackPanel { Margin = new Thickness(16) };
-        root.Children.Add(Phase14Ui.Label("以 VzInferenceRunner 對目前專案或第 14 階段模型封裝做一次真實推理。無顯卡時 Auto 會改用 CPU；CUDA 無顯卡會誠實失敗。本 SDK 僅支援 VzAiStudio 自有格式，與阿丘 .vfmodel／AIDIRunner.dll 不相容。"));
+        root.Children.Add(Phase14Ui.Label("以 VzInferenceRunner 對目前專案或模型封裝做一次真實推理。無顯卡時 Auto 會改用 CPU；CUDA 無顯卡會誠實失敗。本 SDK 僅支援 VzAiStudio 自有格式，不能載入其他軟體的模型或推理執行庫。"));
 
         var sourceRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
         sourceRow.Children.Add(_useProject);
@@ -260,12 +260,12 @@ public sealed class SecondaryDevWindow : Window
     private static string Escape(string path) => path.Replace("\"", "\"\"");
 }
 
-/// <summary>舊版外部標注誠實說明：VzAiStudio 不讀取其他商用軟體的專有格式。</summary>
-public sealed class AqLabelHonestyDialog : Window
+/// <summary>舊版外部標注誠實說明：VzAiStudio 不讀取其他軟體的專有格式。</summary>
+public sealed class LegacyLabelHonestyDialog : Window
 {
-    public AqLabelHonestyDialog()
+    public LegacyLabelHonestyDialog()
     {
-        Title = "舊版 aqlabel 標注轉換";
+        Title = "舊版標註目錄說明";
         Width = 560;
         Height = 280;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -273,10 +273,11 @@ public sealed class AqLabelHonestyDialog : Window
         Foreground = Phase14Ui.Text;
         var panel = new StackPanel { Margin = new Thickness(16) };
         panel.Children.Add(Phase14Ui.Label(
-            "VzAiStudio 不讀取、不轉換阿丘舊版 aqlabel，也不相容 .vfmodel。\n\n" +
+            "VzAiStudio 不讀取、不轉換其他軟體的專有標註格式，也不能載入其他軟體的模型封裝。\n\n" +
             "請改用本程式自己的標注，或使用已完成的功能：\n" +
             "• 影像 → 標注互轉（分割／檢測／OCR／定位／裝配）\n" +
-            "• 影像 → Labelme／LabelImg 標注匯入"));
+            "• 影像 → Labelme／LabelImg 標注匯入\n" +
+            "• 影像 → 舊版標註目錄匯入"));
         panel.Children.Add(Phase14Ui.Btn("關閉", (_, _) => Close()));
         Content = panel;
     }

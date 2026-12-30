@@ -88,12 +88,11 @@ public sealed partial class MainViewModel
         get
         {
             // 標題列同步顯示目前工程名稱，切換工程時會一起更新。
-            var baseTitle = FactoryMode
-                ? "VzAiStudio — 工業視覺工作站（第 15 階段：二次開發 SDK）〔工廠模式〕"
-                : "VzAiStudio — 工業視覺工作站（第 15 階段：二次開發 SDK）";
-            return _session.ActiveProject is null
-                ? $"{baseTitle} — 未開啟工程"
-                : $"{baseTitle} — {_session.ActiveProject.Document.Name}";
+            var projectName = _session.ActiveProject?.Document.Name;
+            var title = string.IsNullOrWhiteSpace(projectName)
+                ? "VzAiStudio"
+                : $"VzAiStudio — {projectName}";
+            return FactoryMode ? $"{title}〔工廠模式〕" : title;
         }
     }
 

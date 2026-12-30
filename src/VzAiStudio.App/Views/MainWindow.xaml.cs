@@ -245,7 +245,7 @@ public partial class MainWindow : Window
         _vm.RequestOpenLocalHelp += OpenOperationManual;
         _vm.RequestSampleProject += OpenSampleProject;
         _vm.RequestSecondaryDev += () => new SecondaryDevWindow(_vm.Session) { Owner = this }.ShowDialog();
-        _vm.RequestAqLabelHonesty += () => new AqlabelImportDialog(_vm.Session, _vm.FactoryMode) { Owner = this }.ShowDialog();
+        _vm.RequestLegacyLabelImport += () => new AqlabelImportDialog(_vm.Session, _vm.FactoryMode) { Owner = this }.ShowDialog();
     }
 
     private void OpenOperationManual()

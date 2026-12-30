@@ -24,7 +24,7 @@ VzAiStudio 本身以 AGPL-3.0 授權。下列第三方元件**沒有**以原始�
 | Microsoft.NET.Test.Sdk 17.14.1 | MIT | 相容 | 僅測試 |
 | NVIDIA CUDA 執行期（若使用 CUDA 版 LibTorch） | NVIDIA CUDA Toolkit EULA（專有） | **不是**開源授權；本倉庫未散布 CUDA 二進位 | 使用者自行安裝驅動／LibTorch CUDA 套件時適用 |
 
-未發現 CC BY-NC、僅限非商業、或禁止再散布的資料集與權重。未發現阿丘 AIDI 的 exe、dll、模型或說明書圖片。
+未發現 CC BY-NC、僅限非商業、或禁止再散布的資料集與權重。未發現其他商用視覺軟體的 exe、dll、模型或說明書圖片。
 
 ---
 
@@ -119,7 +119,7 @@ MIT 授權允許與 AGPL-3.0 程式一併使用與散布，須保留著作權與
 - 未 vendored OpenCV、nlohmann/json、stb、CUDA 原始碼或任何 `.cu`。原生 JSON 為自寫的 `vz_json`。
 - 倉庫內未包含預先訓練的 ImageNet／偵測骨幹權重。一般訓練從本程式自己的網路結構開始，或由使用者指定本機 `.pt`／`.vzmodel`；PatchCore 讀取使用者另外放在本機的 torchvision 預訓練骨幹（見第 10 節）。
 - 未包含 MVTec Anomaly Detection（CC BY-NC-SA 4.0，非商業）或其他公開瑕疵資料集。
-- 讀取 Labelme、LabelImg、舊版 aqlabel 僅為格式互通的自行實作，未複製那些工具的原始碼。
+- 讀取 Labelme、LabelImg、舊版標註目錄僅為格式互通的自行實作，未複製那些工具的原始碼。
 
 ## 9. Anomalib
 

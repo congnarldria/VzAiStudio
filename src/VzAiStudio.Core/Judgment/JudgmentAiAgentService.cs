@@ -14,7 +14,7 @@ namespace VzAiStudio.Core.Judgment;
 public sealed class JudgmentAiAgentService
 {
     public const string OfflineHonesty =
-        "目前使用離線中文規則產生器（無需網路、無需金鑰）。未連接阿丘雲端，也未假裝已接 LLM。";
+        "目前使用離線中文規則產生器（無需網路、無需金鑰）。未連接外部廠商雲端，也未假裝已接 LLM。";
 
     private readonly string _settingsPath;
 

@@ -63,7 +63,7 @@ public sealed class AqlabelImportDialog : Window
 {
     public AqlabelImportDialog(StudioSession session, bool factoryMode)
     {
-        Title = "舊版 aqlabel 目錄匯入";
+        Title = "舊版標註目錄匯入";
         Width = 680;
         Height = 560;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -88,7 +88,7 @@ public sealed class AqlabelImportDialog : Window
         panel.Children.Add(Phase14Ui.Label(
             "選擇同時包含 source 與 label 同層資料夾的根目錄。source 內的影像（png／jpg／jpeg／bmp／tif／tiff）會匯入專案圖庫；" +
             "label 內同名的標注檔會寫入目標模組。支援遮罩 PNG／BMP、Labelme 或多邊形／框 JSON、LabelImg XML 與簡單文字標注。\n" +
-            "阿丘專有的 .aqlabel 或其他二進位格式不會被讀取或解析，會在摘要中如實列為略過並說明原因。"));
+            "不支援的專有二進位標註格式不會被讀取或解析，會在摘要中如實列為略過並說明原因。"));
         if (factoryMode)
             panel.Children.Add(Phase14Ui.Label("工廠模式是驗證專用，禁止標注。請切回常規模式後再匯入。"));
         panel.Children.Add(Phase14Ui.Label("根目錄（含 source 與 label）"));
@@ -125,7 +125,7 @@ public sealed class AqlabelImportDialog : Window
             catch (Exception ex)
             {
                 summary.Text = "匯入失敗：" + ex.Message;
-                Phase14Ui.Info(this, "舊版 aqlabel 目錄匯入", ex.Message, true);
+                Phase14Ui.Info(this, "舊版標註目錄匯入", ex.Message, true);
             }
         }));
         panel.Children.Add(Phase14Ui.Label("匯入摘要"));

@@ -11,7 +11,7 @@ public sealed class ModelExportManifest
     public int FormatVersion { get; set; } = 1;
     public string Product { get; set; } = "VzAiStudio";
     public string CompatibilityNote { get; set; } =
-        "VzAiStudio 格式，與阿丘 .vfmodel 不相容。本封裝只供 VzAiStudio 使用，不能載入 AIDI。";
+        "VzAiStudio 自有格式，不能被其他軟體載入。本封裝只供 VzAiStudio 使用。";
     public string NodeId { get; set; } = "";
     public string TypeId { get; set; } = "";
     public string ModuleName { get; set; } = "";
@@ -23,7 +23,7 @@ public sealed class ModelExportManifest
 /// <summary>匯出 VzAiStudio 自訂模型封裝。</summary>
 public sealed class ModelExportService
 {
-    public const string HonestyNote = "VzAiStudio 格式，與阿丘 .vfmodel 不相容";
+    public const string HonestyNote = "VzAiStudio 自有格式，不能被其他軟體載入";
 
     public string Export(OpenProjectState project, string nodeId, string typeId, string moduleName, string destinationDir, bool allowEvaluationOnly = false)
     {
@@ -74,7 +74,7 @@ public sealed class ModelExportService
         JsonFileStore.Write(Path.Combine(destinationDir, "manifest.json"), manifest);
         File.WriteAllText(
             Path.Combine(destinationDir, "README.txt"),
-            "VzAiStudio 模型封裝\n" + HonestyNote + "\n請勿把本資料夾當成阿丘 .vfmodel 使用。\n" + (prov.EvaluationOnly ? prov.RestrictionNote + "\n" : ""));
+            "VzAiStudio 模型封裝\n" + HonestyNote + "\n本資料夾只供 VzAiStudio 使用。\n" + (prov.EvaluationOnly ? prov.RestrictionNote + "\n" : ""));
         return destinationDir;
     }
 
@@ -82,10 +82,10 @@ public sealed class ModelExportService
     {
         var path = Path.Combine(exportDir, "manifest.json");
         var manifest = JsonFileStore.Read<ModelExportManifest>(path, "模型匯出清單");
-        if (!manifest.CompatibilityNote.Contains(".vfmodel", StringComparison.OrdinalIgnoreCase) ||
+        if (!manifest.CompatibilityNote.Contains("不能被其他軟體載入", StringComparison.Ordinal) &&
             !manifest.CompatibilityNote.Contains("不相容", StringComparison.Ordinal))
         {
-            throw new StudioException("模型匯出清單缺少與 .vfmodel 不相容的誠實標示。");
+            throw new StudioException("模型匯出清單缺少「僅供 VzAiStudio 使用、不能被其他軟體載入」的誠實標示。");
         }
 
         return manifest;

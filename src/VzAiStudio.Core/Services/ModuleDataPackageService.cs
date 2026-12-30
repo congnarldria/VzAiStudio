@@ -11,7 +11,7 @@ public sealed class ModulePackageManifest
     public string Format { get; set; } = "vzpack";
     public int FormatVersion { get; set; } = 1;
     public string Product { get; set; } = "VzAiStudio";
-    public string CompatibilityNote { get; set; } = "VzAiStudio 模組資料包，與阿丘 AIDI 資料包不相容。";
+    public string CompatibilityNote { get; set; } = "VzAiStudio 模組資料包，不能被其他軟體載入。";
     public string NodeId { get; set; } = "";
     public string TypeId { get; set; } = "";
     public string ModuleName { get; set; } = "";

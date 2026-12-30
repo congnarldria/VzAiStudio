@@ -18,7 +18,7 @@ public sealed class VzInferenceRunner : IDisposable
 {
     /// <summary>誠實聲明：本介面只接受 VzAiStudio 自有格式，不能被其他軟體當成相容套件使用。</summary>
     public const string CompatibilityHonesty =
-        "本 SDK 僅支援 VzAiStudio 自有格式，與阿丘 .vfmodel／AIDIRunner.dll 不相容。";
+        "本 SDK 僅支援 VzAiStudio 自有格式，不能載入其他軟體的模型封裝或推理執行庫。";
 
     private readonly object _gate = new();
     private readonly VzInferenceOptions _options;
@@ -100,7 +100,7 @@ public sealed class VzInferenceRunner : IDisposable
             throw new InvalidOperationException("專案資料夾不可空白。");
         if (projectFolder.EndsWith(".vfmodel", StringComparison.OrdinalIgnoreCase) ||
             Directory.Exists(projectFolder) && Directory.GetFiles(projectFolder, "*.vfmodel").Length > 0)
-            throw new InvalidOperationException("偵測到 .vfmodel。" + CompatibilityHonesty);
+            throw new InvalidOperationException("偵測到其他軟體的模型封裝。" + CompatibilityHonesty);
 
         if (!Directory.Exists(projectFolder))
             throw new InvalidOperationException($"找不到專案資料夾：{projectFolder}");
@@ -144,11 +144,11 @@ public sealed class VzInferenceRunner : IDisposable
             throw new InvalidOperationException("模型封裝資料夾不可空白。");
         if (packageFolder.EndsWith(".vfmodel", StringComparison.OrdinalIgnoreCase) ||
             File.Exists(packageFolder) && packageFolder.EndsWith(".vfmodel", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("不可載入 .vfmodel。" + CompatibilityHonesty);
+            throw new InvalidOperationException("不可載入其他軟體的模型封裝。" + CompatibilityHonesty);
         if (!Directory.Exists(packageFolder))
             throw new InvalidOperationException($"找不到模型封裝資料夾：{packageFolder}");
         if (Directory.GetFiles(packageFolder, "*.vfmodel", SearchOption.AllDirectories).Length > 0)
-            throw new InvalidOperationException("封裝內含 .vfmodel。" + CompatibilityHonesty);
+            throw new InvalidOperationException("封裝內含其他軟體的模型檔。" + CompatibilityHonesty);
 
         var manifestPath = Path.Combine(packageFolder, "manifest.json");
         if (!File.Exists(manifestPath))

@@ -79,7 +79,7 @@ public sealed class ReportExportService
         sb.AppendLine("<title>VzAiStudio 報表</title>");
         sb.AppendLine("<style>body{font-family:'Microsoft JhengHei',sans-serif;background:#1b1f24;color:#e8edf2;padding:24px;}table{border-collapse:collapse;width:100%;margin:12px 0;}th,td{border:1px solid #3a4450;padding:6px 8px;text-align:left;}h1,h2{color:#7ec8ff;} .muted{color:#9aa7b5;}</style></head><body>");
         sb.AppendLine("<h1>VzAiStudio 驗證報表</h1>");
-        sb.AppendLine("<p class=\"muted\">本報表由 VzAiStudio 產生，與阿丘 AIDI 報表格式無關，也不讀取 .vfmodel。</p>");
+        sb.AppendLine("<p class=\"muted\">本報表由 VzAiStudio 產生，使用 VzAiStudio 自有格式，不能被其他軟體載入。</p>");
         sb.AppendLine($"<p>專案：{Html(request.ProjectName)}　模組：{Html(request.ModuleName)}　產出時間：{DateTime.Now:yyyy-MM-dd HH:mm:ss}</p>");
         sb.AppendLine($"<p>篩選條件：{Html(request.FilterSummary)}</p>");
 

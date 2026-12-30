@@ -470,7 +470,7 @@ public sealed class AqlabelImportService
 
         bool binary = head.Any(b => b == 0) || (head.Length > 0 && head.Count(b => b < 9 || (b > 13 && b < 32)) > head.Length / 4);
         if (ext == ".aqlabel")
-            return $"{Path.GetFileName(path)}：.aqlabel 是阿丘專有格式，VzAiStudio 不讀取、不解析專有格式，已略過。請改用遮罩 PNG／BMP、Labelme JSON、LabelImg XML 或文字標注。";
+            return $"{Path.GetFileName(path)}：這是不支援的專有二進位標註格式，VzAiStudio 不讀取、不解析專有格式，已略過。請改用遮罩 PNG／BMP、Labelme JSON、LabelImg XML 或文字標注。";
         return $"{Path.GetFileName(path)}：不支援的標注格式「{ext}」{(binary ? "（內容為二進位）" : "")}，已略過。";
     }
 

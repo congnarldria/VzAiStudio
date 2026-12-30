@@ -10,7 +10,7 @@ using VzAiStudio.Core.Services;
 namespace VzAiStudio.App.Views;
 
 /// <summary>
-/// 內嵌於主視窗流程列下方的綜合判定工作區（UserControl，對齊 AIDI 右側「自定義缺陷」動線）。
+/// 內嵌於主視窗流程列下方的綜合判定工作區（UserControl，右側為自定義缺陷動線）。
 /// </summary>
 public partial class JudgmentWorkspaceView : UserControl
 {
