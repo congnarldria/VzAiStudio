@@ -216,7 +216,7 @@ public sealed class AnnotationBrushOpacityTests
 
         palette.UseDefaultLabel = true;
         palette.DefaultLabelId = 1;
-        Assert.Equal(((byte)0xE7, (byte)0x4C, (byte)0x3C), AnnotationOverlayComposer.ResolveBrushColor(palette, AnnotationLayerType.Defect));
+        Assert.Equal(((byte)0x2E, (byte)0xCC, (byte)0x71), AnnotationOverlayComposer.ResolveBrushColor(palette, AnnotationLayerType.Defect));
     }
 
     [Fact]

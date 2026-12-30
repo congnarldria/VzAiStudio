@@ -44,7 +44,15 @@ Windows 雲端／無顯卡機器可用 [`scripts/setup-windows.ps1`](scripts/set
 - 專案格式：[`docs/project-format.md`](docs/project-format.md)
 - 無顯卡／CPU 執行：[`docs/CPU_ONLY_GUIDE.md`](docs/CPU_ONLY_GUIDE.md)
 - C# 二次開發：[`docs/SECONDARY_DEVELOPMENT.md`](docs/SECONDARY_DEVELOPMENT.md)
+- 多模型 CPU 執行緒：見 [`docs/CPU_ONLY_GUIDE.md`](docs/CPU_ONLY_GUIDE.md) 與 `samples/VzAiStudio.FlowCli`
+- SAM 智能標注：[`docs/SAM_ANNOTATION.md`](docs/SAM_ANNOTATION.md)
+- 外部標註工具（X-AnyLabeling／ISAT）：[`docs/EXTERNAL_LABELING.md`](docs/EXTERNAL_LABELING.md)
+- PatchCore：[`docs/PATCHCORE.md`](docs/PATCHCORE.md)
+- EfficientAD：[`docs/EFFICIENTAD.md`](docs/EFFICIENTAD.md)
+- RT-DETR／D-FINE 檢測：[`docs/DETR_DETECTION.md`](docs/DETR_DETECTION.md)
 - 原生 DLL：[`src/VzAiStudio.Native/README.md`](src/VzAiStudio.Native/README.md)
+- YOLO11 偵測與實例分割：[`docs/YOLO11.md`](docs/YOLO11.md)
+- 授權受限資源移除指南：[`docs/授權受限資源移除指南.md`](docs/授權受限資源移除指南.md)
 - 本機說明頁：[`docs/help/index.html`](docs/help/index.html)
 
 ---
@@ -90,4 +98,6 @@ Do not commit production part images, datasets, model weights, or `.env` secrets
 - CPU-only / no-GPU execution: [`docs/CPU_ONLY_GUIDE.md`](docs/CPU_ONLY_GUIDE.md)
 - C# secondary development: [`docs/SECONDARY_DEVELOPMENT.md`](docs/SECONDARY_DEVELOPMENT.md)
 - Native DLL: [`src/VzAiStudio.Native/README.md`](src/VzAiStudio.Native/README.md)
+- YOLO11 detection and instance segmentation: [`docs/YOLO11.md`](docs/YOLO11.md)
+- Guide for removing license-restricted resources: [`docs/授權受限資源移除指南.md`](docs/授權受限資源移除指南.md)
 - Local help page: [`docs/help/index.html`](docs/help/index.html)

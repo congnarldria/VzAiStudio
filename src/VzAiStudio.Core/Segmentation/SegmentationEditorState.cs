@@ -5,7 +5,7 @@ namespace VzAiStudio.Core.Segmentation;
 /// <summary>
 /// 不依賴 WPF 的分割標注編輯狀態。繪圖、智能標注預覽、Undo／Redo 與保存規則都經過這裡。
 /// </summary>
-public sealed class SegmentationEditorState
+public sealed partial class SegmentationEditorState
 {
     private readonly MaskUndoStack _undo = new();
     private MaskCanvas? _strokeBefore;
@@ -51,6 +51,7 @@ public sealed class SegmentationEditorState
         SmartStrokes.Clear();
         _edgeSnapPreview = null;
         _edgeSnapLastResult = null;
+        ClearSam();
     }
 
     public void BeginStroke()
@@ -58,12 +59,16 @@ public sealed class SegmentationEditorState
         _strokeBefore = Canvas.Clone();
     }
 
+    /// <summary>正式標注內容被修改（筆劃結束、填滿、復原、重做等）時觸發，供自動儲存使用。</summary>
+    public event Action? AnnotationEdited;
+
     public void EndStroke()
     {
         if (_strokeBefore is null)
             return;
         _undo.Push(_strokeBefore, Canvas);
         _strokeBefore = null;
+        AnnotationEdited?.Invoke();
     }
 
     public void PaintStamp(int x, int y)
@@ -120,6 +125,38 @@ public sealed class SegmentationEditorState
             MorphologyEngine.Invert(Canvas, Layer, (byte)PaintValue(), Clip);
             return new MaskRect(0, 0, Canvas.Width, Canvas.Height);
         });
+    }
+
+    /// <summary>清空目前畫布（單一影像、單一視圖）目前圖層的全部標注，可復原，並觸發自動儲存。</summary>
+    public SegmentationOperationResult ClearCurrentLayer()
+    {
+        string name = Layer switch
+        {
+            AnnotationLayerType.FocusLearning => "重點學習",
+            AnnotationLayerType.Ignore => "不學習",
+            _ => "缺陷"
+        };
+        bool any = Layer switch
+        {
+            AnnotationLayerType.FocusLearning => Canvas.HasAny(Canvas.Focus),
+            AnnotationLayerType.Ignore => Canvas.HasAny(Canvas.Ignore),
+            _ => Canvas.HasAnyDefect()
+        };
+        if (!any)
+            return SegmentationOperationResult.Fail($"目前影像的「{name}」圖層沒有標注可清空。");
+
+        Mutate(() =>
+        {
+            // 每個視圖有自己獨立的遮罩，所以直接清空這張遮罩的整個圖層。
+            switch (Layer)
+            {
+                case AnnotationLayerType.FocusLearning: Array.Clear(Canvas.Focus); break;
+                case AnnotationLayerType.Ignore: Array.Clear(Canvas.Ignore); break;
+                default: Array.Clear(Canvas.Defect); break;
+            }
+            return new MaskRect(0, 0, Canvas.Width, Canvas.Height);
+        });
+        return SegmentationOperationResult.Ok($"已清空目前影像的「{name}」標注，可按 Ctrl+Z 復原。");
     }
 
     public SegmentationOperationResult Morphology(byte classId, int signedRadius, StructuringElementShape shape)
@@ -196,14 +233,20 @@ public sealed class SegmentationEditorState
     {
         _smartPreview = null;
         CancelEdgeSnapPreview();
-        return _undo.Undo(Canvas);
+        bool changed = _undo.Undo(Canvas);
+        if (changed)
+            AnnotationEdited?.Invoke();
+        return changed;
     }
 
     public bool Redo()
     {
         _smartPreview = null;
         CancelEdgeSnapPreview();
-        return _undo.Redo(Canvas);
+        bool changed = _undo.Redo(Canvas);
+        if (changed)
+            AnnotationEdited?.Invoke();
+        return changed;
     }
 
     public SegmentationOperationResult DeleteClass(byte classId, bool remapToDefault)
@@ -267,6 +310,7 @@ public sealed class SegmentationEditorState
         var before = Canvas.Clone();
         action();
         _undo.Push(before, Canvas);
+        AnnotationEdited?.Invoke();
     }
 
     // ---------- 半自動貼邊標注（預覽 → 確認） ----------
@@ -288,8 +332,8 @@ public sealed class SegmentationEditorState
 
     public bool HasEdgeSnapPreview => _edgeSnapPreview is not null;
 
-    /// <summary>畫布疊加層要顯示的預覽：智能標注預覽優先，其次為貼邊預覽。</summary>
-    public byte[]? CombinedPreviewMask => _smartPreview ?? _edgeSnapPreview;
+    /// <summary>畫布疊加層要顯示的預覽：SAM 草稿優先，其次為智能標注預覽，再次為貼邊預覽。</summary>
+    public byte[]? CombinedPreviewMask => _samPreview ?? _smartPreview ?? _edgeSnapPreview;
 
     /// <summary>貼邊框選：只產生預覽，不修改正式標注。</summary>
     public EdgeSnapResult PreviewEdgeSnapBox(MaskRect box)

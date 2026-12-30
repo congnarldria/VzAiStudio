@@ -30,8 +30,7 @@ public sealed class VlmTrainingService
     {
         _native = native ?? new NativeSegmentationBridge();
         _vlm = vlm ?? new VlmOpenAiClient();
-        _settingsDirectory = settingsDirectory ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VzAiStudio");
+        _settingsDirectory = settingsDirectory ?? VzAiStudio.Runtime.StudioAppPaths.UserHome();
         Directory.CreateDirectory(_settingsDirectory);
     }
 
@@ -182,6 +181,17 @@ public sealed class VlmTrainingService
         VlmPalette palette,
         IReadOnlyList<VlmTrainSample> samples,
         Func<bool>? shouldStop = null,
+        Action<int, int, double, double, double>? progress = null) =>
+        config is null ? TrainCore(project, nodeId, config!, palette, samples!, shouldStop, progress) : ExternalData.TrainingProvenanceStore.Guard(project, () => NodeDir(project.RootPath, nodeId), config.TrainMode, config.InheritWeightsPath,
+            (samples ?? []).Select(s => s.ImageId), () => TrainCore(project, nodeId, config!, palette, samples!, shouldStop, progress));
+
+    private NativeCallResult TrainCore(
+        OpenProjectState project,
+        string nodeId,
+        VlmTrainConfig config,
+        VlmPalette palette,
+        IReadOnlyList<VlmTrainSample> samples,
+        Func<bool>? shouldStop = null,
         Action<int, int, double, double, double>? progress = null)
     {
         config.Clamp();
@@ -208,8 +218,9 @@ public sealed class VlmTrainingService
         Directory.CreateDirectory(work);
         var sampleJson = WriteSamples(work, samples);
         int numClasses = Math.Max(1, palette.Classes.Count);
-        var json = BuildTrainJson(config, palette, numClasses, dir, device);
-        var result = _native.TrainVlmAdapter(json, sampleJson, dir, shouldStop, progress);
+        var json = BuildTrainJson(config!, palette, numClasses, dir, device);
+        var result = NativeProgressLog.RunTrain(project, nodeId, "VLM 本機微調訓練", device, shouldStop,
+            () => _native.TrainVlmAdapter(json, sampleJson, dir, shouldStop, progress));
         if (!result.Success || !NativeSegmentationBridge.DidSaveCheckpoint(result.Json))
             return result;
         PersistTrainResult(project.RootPath, nodeId, config, palette, result, device);
@@ -227,6 +238,7 @@ public sealed class VlmTrainingService
     {
         RequireNode(project, nodeId);
         infer.Clamp();
+        cancellationToken.ThrowIfCancellationRequested();
         VlmInferResult outcome;
         if (infer.Backend == VlmBackendKind.OpenAiCompatible)
         {
@@ -237,6 +249,8 @@ public sealed class VlmTrainingService
         {
             outcome = InferLocal(project, nodeId, image, palette, infer);
         }
+        // 被取消的推理不覆寫先前的快取。
+        cancellationToken.ThrowIfCancellationRequested();
 
         var cache = new VlmPredictionCache
         {
@@ -260,7 +274,7 @@ public sealed class VlmTrainingService
         {
             Success = local.Success,
             Message = local.Message,
-            Json = JsonSerializer.Serialize(local.Boxes)
+            Json = JsonSerializer.Serialize(local.Boxes, JsonFinite.Compact)
         };
     }
 

@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Windows.Input;
+using VzAiStudio.App.Services;
 using VzAiStudio.Core.Training;
 
 namespace VzAiStudio.App.ViewModels;
@@ -56,7 +57,8 @@ public sealed partial class SegmentationTrainingViewModel
     {
         if (_searchCts is null)
             return;
-        _searchCts.Cancel();
+        LongOperationHub.Shared.RequestStop();
+        _searchCts?.Cancel();
         _stopRequested = true;
         SearchProgressText = "正在停止自動參數搜尋，等待目前這一組安全結束…";
     }
@@ -73,11 +75,19 @@ public sealed partial class SegmentationTrainingViewModel
             return;
         }
 
+        var hub = LongOperationHub.Shared;
+        if (!hub.TryBegin("自動參數搜尋", "正在準備訓練集與驗證集樣本…", out var hubToken))
+        {
+            RequestNotice?.Invoke("自動參數搜尋", "已有長時間作業執行中，請等待完成或先按「停止」。");
+            return;
+        }
+        string outcome = "完成";
         _busy = true;
         _searchRunning = true;
         _stopRequested = false;
         _searchBest = null;
-        _searchCts = new CancellationTokenSource();
+        _searchCts = CancellationTokenSource.CreateLinkedTokenSource(hubToken);
+        using var stopReg = hubToken.Register(() => _stopRequested = true);
         var token = _searchCts.Token;
         SearchTrials.Clear();
         System.Windows.Input.CommandManager.InvalidateRequerySuggested();
@@ -86,7 +96,9 @@ public sealed partial class SegmentationTrainingViewModel
         try
         {
             var samples = await Task.Run(() => BuildTrainSamples(project));
+            token.ThrowIfCancellationRequested();
             var valSamples = await Task.Run(() => BuildValidationSamples(project));
+            token.ThrowIfCancellationRequested();
 
             var lrList = AutoHyperparameterSearchService.ParseNumberList(SearchLearningRatesText);
             var epochNumbers = AutoHyperparameterSearchService.ParseNumberList(SearchEpochsText);
@@ -106,8 +118,11 @@ public sealed partial class SegmentationTrainingViewModel
 
             var reporter = new Progress<AutoHyperparameterSearchProgress>(p =>
             {
+                // Progress 是非同步回報，晚到的訊息不可蓋掉最終結果。
+                if (!_searchRunning) return;
                 SearchProgressText = p.Message;
                 StatusText = p.Message;
+                hub.Report(p.Message, Math.Max(0, p.CurrentTrial - 1), p.TotalTrials, $"第 {p.CurrentTrial}/{p.TotalTrials} 組");
             });
 
             var service = new AutoHyperparameterSearchService(_session.Training);
@@ -118,9 +133,18 @@ public sealed partial class SegmentationTrainingViewModel
             _searchBest = result.BestTrial;
             SearchProgressText = result.SummaryText;
             StatusText = result.SummaryText;
+            outcome = result.Cancelled || token.IsCancellationRequested ? "已停止" : result.Success ? "完成" : "失敗";
+        }
+        catch (OperationCanceledException)
+        {
+            outcome = "已停止";
+            SearchProgressText = "自動參數搜尋已停止。";
+            StatusText = SearchProgressText;
         }
         catch (Exception ex)
         {
+            outcome = "失敗";
+            _session.Logs.Error("自動參數搜尋", "自動參數搜尋發生例外：" + ex.Message, ex);
             SearchProgressText = "自動參數搜尋失敗：" + ex.Message;
             StatusText = SearchProgressText;
         }
@@ -130,6 +154,7 @@ public sealed partial class SegmentationTrainingViewModel
             _searchCts = null;
             _searchRunning = false;
             _busy = false;
+            hub.Finish(outcome, SearchProgressText);
             System.Windows.Input.CommandManager.InvalidateRequerySuggested();
         }
     }

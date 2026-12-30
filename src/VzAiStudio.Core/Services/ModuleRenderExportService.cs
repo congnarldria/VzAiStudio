@@ -33,7 +33,7 @@ public sealed class ModulePackageRenderedEntry
 /// 模組資料包「包含渲染圖」：把原圖疊加上該模組的標注與推理結果，輸出可獨立檢視的 PNG。
 /// 純 C# 實作（使用 Core 既有的 StudioImageCodec 解碼與 VlmPngEncoder 編碼），不依賴 WPF。
 /// 疊加規則：
-/// - 分割：標注遮罩半透明填色＋輪廓；推理機率圖經閾值轉成遮罩後以另一色系半透明填色＋虛線感輪廓。
+/// - 分割：標注遮罩半透明填色＋輪廓；推理機率圖經閾值轉成遮罩後，以同一類別顏色的斜紋填色＋虛線輪廓顯示。
 /// - 非監督分割：OK 標注綠框、推理異常區域半透明填色＋輪廓。
 /// - 檢測／VLM／OCR：標注框實線、推理框以對角色（青色）框線。
 /// - 定位／裝配：標注點十字、推理點以青色十字。
@@ -243,12 +243,13 @@ public sealed class ModuleRenderExportService
         var merged = _segs.LoadMergedCanvas(project.RootPath, doc, image.Id, canvas.Width, canvas.Height);
         foreach (var u in merged.Unreadable)
             state.Notes.Add(u);
+        var colors = new Dictionary<int, (byte, byte, byte)>();
+        foreach (var c in doc.Palette.Classes)
+            colors[c.Id] = AnnotationOverlayComposer.ParseColor(c.Color, AnnotationOverlayComposer.DefaultDefectRgb);
+        (byte, byte, byte) fallbackColor = AnnotationOverlayComposer.ResolveClassColor(doc.Palette, -1);
         if (merged.Canvas.HasAnyDefect())
         {
-            var colors = new Dictionary<int, (byte, byte, byte)>();
-            foreach (var c in doc.Palette.Classes)
-                colors[c.Id] = AnnotationOverlayComposer.ParseColor(c.Color, (0xE7, 0x4C, 0x3C));
-            canvas.OverlayMask(i => merged.Canvas.Defect[i], id => colors.TryGetValue(id, out var c) ? c : ((byte)0xE7, (byte)0x4C, (byte)0x3C), 110, outline: null);
+            canvas.OverlayMask(i => merged.Canvas.Defect[i], id => colors.TryGetValue(id, out var c) ? c : fallbackColor, 110, outline: null);
             state.HasLabel = true;
         }
 
@@ -258,12 +259,19 @@ public sealed class ModuleRenderExportService
             if (map.Width == canvas.Width && map.Height == canvas.Height)
             {
                 var applied = SegmentationThresholdEngine.Apply(map, _segTrain.LoadThresholdsOrDefault(project.RootPath, nodeId));
-                if (applied.Mask.Length >= canvas.Width * canvas.Height && applied.Mask.Any(v => v != 0))
+                bool locate = VzAiStudio.Core.Flow.FlowNodeRoles.IsLocateTarget(project, nodeId);
+                if (locate)
                 {
-                    canvas.OverlayMask(i => applied.Mask[i], _ => PredictionColor, 90, outline: PredictionColor);
+                    int found = VzAiStudio.Core.Flow.FlowNodeRoles.CountTargets(project, nodeId, applied.Regions.Select(r => ((int)r.ClassId, (int)r.Area)));
+                    state.Notes.Add("定位目標：" + VzAiStudio.Core.Flow.FlowNodeRoles.DescribeTargets(found) + "。");
                     state.HasPrediction = true;
                 }
-                else
+                if (applied.Mask.Length >= canvas.Width * canvas.Height && applied.Mask.Any(v => v != 0))
+                {
+                    canvas.OverlayMask(i => applied.Mask[i], id => colors.TryGetValue(id, out var c) ? c : fallbackColor, 90, outline: null, predictionStyle: true);
+                    state.HasPrediction = true;
+                }
+                else if (!locate)
                 {
                     // 推理已完成但沒有檢出缺陷：以綠色外框表示推理結果為 OK。
                     canvas.DrawBorder(OkColor, 3);
@@ -768,7 +776,7 @@ internal sealed class RenderCanvas
     }
 
     /// <summary>半透明疊加類別遮罩，並在邊界畫輪廓。</summary>
-    public void OverlayMask(Func<int, int> valueAt, Func<int, (byte, byte, byte)> colorOf, byte fillAlpha, (byte, byte, byte)? outline)
+    public void OverlayMask(Func<int, int> valueAt, Func<int, (byte, byte, byte)> colorOf, byte fillAlpha, (byte, byte, byte)? outline, bool predictionStyle = false)
     {
         int w = Width, h = Height;
         var values = new int[w * h];
@@ -784,7 +792,14 @@ internal sealed class RenderCanvas
                 bool boundary = x == 0 || y == 0 || x == w - 1 || y == h - 1
                     || values[y * w + x - 1] != v || values[y * w + x + 1] != v
                     || values[(y - 1) * w + x] != v || values[(y + 1) * w + x] != v;
-                if (boundary)
+                if (predictionStyle)
+                {
+                    if (boundary)
+                        Blend(x, y, AnnotationOverlayComposer.IsPredictionDash(x, y) ? colorOf(v) : ((byte)255, (byte)255, (byte)255), 235);
+                    else
+                        Blend(x, y, colorOf(v), AnnotationOverlayComposer.IsPredictionHatch(x, y) ? fillAlpha : (byte)(fillAlpha / 2));
+                }
+                else if (boundary)
                     Blend(x, y, outline ?? colorOf(v), 235);
                 else
                     Blend(x, y, colorOf(v), fillAlpha);

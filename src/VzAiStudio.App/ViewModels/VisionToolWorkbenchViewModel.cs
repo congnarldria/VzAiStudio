@@ -188,49 +188,186 @@ public sealed class VisionToolWorkbenchViewModel : ViewModelBase
             Images.Add(new LocationImageItem { Id = img.Id, FileName = img.FileName });
     }
 
-    private void RunCurrent()
+    private bool _busy;
+    private const string BusyMessage = "已有長時間作業執行中，請等待完成或先按底部進度區塊旁的「停止」。";
+
+    private async void RunCurrent()
     {
         if (CurrentBitmap is null || SelectedImage is null) return;
-        ApplyUiToDocument();
-        var rgb = RgbImageBufferConverter.FromBitmap(CurrentBitmap);
-        var result = _session.VisionTools.Execute(_session.ActiveProject!, _document, SelectedImage.Id, rgb);
-        ResultText = FormatResult(result);
-        StatusText = result.Message;
-        if (!result.Success)
-            RequestNotice?.Invoke(NodeTitle, result.Message);
-        var cached = _session.VisionTools.TryLoadCache(_session.ActiveProject!.RootPath, _nodeId, SelectedImage.Id);
-        if (cached is not null)
-            PreviewBitmap = ToBitmap(cached);
-        PluginStatus = _session.VisionTools.InspectNativePlugin(_document.NativePluginPath).Message;
-    }
-
-    private void RunBatch()
-    {
-        ApplyUiToDocument();
-        var project = _session.ActiveProject!;
-        var images = new List<(string, Core.Segmentation.RgbImageBuffer)>();
-        foreach (var item in project.Catalog.Images)
+        var hub = VzAiStudio.App.Services.LongOperationHub.Shared;
+        if (_busy || !hub.TryBegin("傳統視覺工具推理", "正在推理目前影像…", out var token))
         {
-            var bmp = _loader.LoadFullImage(ProjectService.ResolveImagePath(project.RootPath, item));
-            images.Add((item.Id, RgbImageBufferConverter.FromBitmap(bmp)));
+            StatusText = BusyMessage;
+            return;
         }
 
-        var batch = _session.VisionTools.ExecuteBatch(project, _document, images);
-        ResultText = batch.Message + Environment.NewLine + string.Join(Environment.NewLine, batch.Images.Select(FormatResult));
-        StatusText = batch.Message;
+        _busy = true;
+        string outcome = "完成";
+        string finalStatus = "推理完成。";
+        try
+        {
+            ApplyUiToDocument();
+            var rgb = RgbImageBufferConverter.FromBitmap(CurrentBitmap);
+            var project = _session.ActiveProject!;
+            var imageId = SelectedImage.Id;
+            hub.Report("正在推理目前影像…", 0, 0, "", force: true);
+            var result = await Task.Run(() => _session.VisionTools.Execute(project, _document, imageId, rgb), token);
+            ResultText = FormatResult(result);
+            StatusText = result.Message;
+            finalStatus = result.Message;
+            if (!result.Success)
+            {
+                outcome = "失敗";
+                RequestNotice?.Invoke(NodeTitle, result.Message);
+            }
+            var cached = _session.VisionTools.TryLoadCache(project.RootPath, _nodeId, imageId);
+            if (cached is not null)
+                PreviewBitmap = ToBitmap(cached);
+            PluginStatus = _session.VisionTools.InspectNativePlugin(_document.NativePluginPath).Message;
+        }
+        catch (OperationCanceledException)
+        {
+            StatusText = "傳統視覺工具推理已停止。";
+            outcome = "已停止";
+            finalStatus = StatusText;
+        }
+        catch (Exception ex)
+        {
+            _session.Logs.Error("傳統視覺工具", "推理發生例外：" + ex.Message, ex);
+            StatusText = "推理失敗：" + ex.Message;
+            outcome = "失敗";
+            finalStatus = StatusText;
+        }
+        finally
+        {
+            _busy = false;
+            hub.Finish(outcome, finalStatus);
+        }
     }
 
-    private void TrainCustom()
+    private async void RunBatch()
+    {
+        var hub = VzAiStudio.App.Services.LongOperationHub.Shared;
+        if (_busy || !hub.TryBegin("傳統視覺工具批次推理", "正在準備批次推理…", out var token))
+        {
+            StatusText = BusyMessage;
+            return;
+        }
+
+        _busy = true;
+        string outcome = "完成";
+        string finalStatus = "批次完成。";
+        _session.Logs.Info("開始批次推理：傳統視覺工具節點 " + _nodeId);
+        try
+        {
+            ApplyUiToDocument();
+            var project = _session.ActiveProject!;
+            var catalog = project.Catalog.Images.ToList();
+            int total = catalog.Count;
+            var batch = await Task.Run(() =>
+            {
+                // 逐張執行，並在每張之間檢查停止；彙總方式與 VisionToolService.ExecuteBatch 相同。
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                var result = new Core.Tooling.VisionToolBatchResult();
+                int done = 0;
+                foreach (var item in catalog)
+                {
+                    if (token.IsCancellationRequested)
+                        break;
+                    done++;
+                    hub.Report($"正在推理 影像 {done}/{total}：{item.FileName}", done - 1, total, $"影像 {done}/{total}");
+                    var bmp = _loader.LoadFullImage(ProjectService.ResolveImagePath(project.RootPath, item));
+                    result.Images.Add(_session.VisionTools.Execute(project, _document, item.Id, RgbImageBufferConverter.FromBitmap(bmp)));
+                    hub.Report($"正在推理 影像 {done}/{total}：{item.FileName}", done, total, $"影像 {done}/{total}");
+                }
+                sw.Stop();
+                result.TotalElapsedMs = sw.Elapsed.TotalMilliseconds;
+                result.RegionCount = result.Images.Sum(i => i.Regions.Count);
+                result.TotalArea = result.Images.Sum(i => i.TotalArea);
+                result.Message = $"批次完成 {result.Images.Count} 張，區域 {result.RegionCount}，總面積 {result.TotalArea:0}，耗時 {result.TotalElapsedMs:0.00} ms。";
+                return result;
+            }, token);
+
+            if (token.IsCancellationRequested)
+            {
+                outcome = "已停止";
+                StatusText = $"批次推理已停止：已完成 {batch.Images.Count}/{total} 張。已完成的結果都已保存。";
+                finalStatus = StatusText;
+                ResultText = StatusText + Environment.NewLine + string.Join(Environment.NewLine, batch.Images.Select(FormatResult));
+                return;
+            }
+
+            ResultText = batch.Message + Environment.NewLine + string.Join(Environment.NewLine, batch.Images.Select(FormatResult));
+            StatusText = batch.Message;
+            finalStatus = batch.Message;
+        }
+        catch (OperationCanceledException)
+        {
+            StatusText = "批次推理已停止。";
+            outcome = "已停止";
+            finalStatus = StatusText;
+        }
+        catch (Exception ex)
+        {
+            _session.Logs.Error("傳統視覺工具", "批次推理發生例外：" + ex.Message, ex);
+            StatusText = "批次推理失敗：" + ex.Message;
+            outcome = "失敗";
+            finalStatus = StatusText;
+        }
+        finally
+        {
+            _busy = false;
+            hub.Finish(outcome, finalStatus);
+        }
+        _session.Logs.Info("結束批次推理：傳統視覺工具節點 " + _nodeId + "，狀態：" + StatusText);
+    }
+
+    private async void TrainCustom()
     {
         if (!IsCustom || CurrentBitmap is null) return;
-        ApplyUiToDocument();
-        var rgb = RgbImageBufferConverter.FromBitmap(CurrentBitmap);
-        var result = _session.VisionTools.TrainCustom(_document, rgb);
-        _session.VisionTools.Save(_session.ActiveProject!.RootPath, _document);
-        StatusText = result.Message;
-        ResultText = result.Success
-            ? "Train 完成。狀態：" + string.Join("，", _document.CustomTrainState.Select(kv => kv.Key + "=" + kv.Value))
-            : result.Message;
+        var hub = VzAiStudio.App.Services.LongOperationHub.Shared;
+        if (_busy || !hub.TryBegin("傳統視覺工具自訂訓練", "正在訓練…", out var token))
+        {
+            StatusText = BusyMessage;
+            return;
+        }
+
+        _busy = true;
+        string outcome = "完成";
+        string finalStatus = "訓練完成。";
+        try
+        {
+            ApplyUiToDocument();
+            var rgb = RgbImageBufferConverter.FromBitmap(CurrentBitmap);
+            hub.Report("正在訓練自訂工具…", 0, 0, "", force: true);
+            var result = await Task.Run(() => _session.VisionTools.TrainCustom(_document, rgb), token);
+            _session.VisionTools.Save(_session.ActiveProject!.RootPath, _document);
+            StatusText = result.Message;
+            finalStatus = result.Message;
+            if (!result.Success)
+                outcome = "失敗";
+            ResultText = result.Success
+                ? "Train 完成。狀態：" + string.Join("，", _document.CustomTrainState.Select(kv => kv.Key + "=" + kv.Value))
+                : result.Message;
+        }
+        catch (OperationCanceledException)
+        {
+            StatusText = "自訂工具訓練已停止。";
+            outcome = "已停止";
+            finalStatus = StatusText;
+        }
+        catch (Exception ex)
+        {
+            _session.Logs.Error("傳統視覺工具", "訓練發生例外：" + ex.Message, ex);
+            StatusText = "訓練失敗：" + ex.Message;
+            outcome = "失敗";
+            finalStatus = StatusText;
+        }
+        finally
+        {
+            _busy = false;
+            hub.Finish(outcome, finalStatus);
+        }
     }
 
     private void Save()

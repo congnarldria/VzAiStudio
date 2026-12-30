@@ -118,29 +118,6 @@ public sealed class ViewFilterSettings
     };
 }
 
-/// <summary>分割自動切分預設組態，供第 7 階段訓練與推理直接呼叫。</summary>
-public sealed class AutoSplitSettings
-{
-    public bool Enabled { get; set; }
-    public double TileWidth { get; set; } = 512;
-    public double TileHeight { get; set; } = 512;
-    public double Overlap { get; set; }
-    public AutoSplitOverlapUnit OverlapUnit { get; set; } = AutoSplitOverlapUnit.Pixel;
-    public AutoSplitBoundaryMode BoundaryMode { get; set; } = AutoSplitBoundaryMode.ShiftIn;
-    public bool SkipFullyMasked { get; set; }
-
-    public AutoSplitSettings Clone() => new()
-    {
-        Enabled = Enabled,
-        TileWidth = TileWidth,
-        TileHeight = TileHeight,
-        Overlap = Overlap,
-        OverlapUnit = OverlapUnit,
-        BoundaryMode = BoundaryMode,
-        SkipFullyMasked = SkipFullyMasked
-    };
-}
-
 /// <summary>上次套用時的視圖快照，供分類／非監督分類大幅改動偵測。</summary>
 public sealed class AppliedViewSnapshot
 {
@@ -228,6 +205,8 @@ public sealed class ViewConverterDocument
     public ViewFilterSettings Filter { get; set; } = new();
     public AutoSplitSettings AutoSplit { get; set; } = new();
     public ViewLocationAlignSettings LocationAlign { get; set; } = new();
+    /// <summary>依上游分割結果動態裁切。</summary>
+    public ViewDynamicCropSettings DynamicCrop { get; set; } = new();
     public List<AppliedViewSnapshot> LastApplied { get; set; } = new();
     public bool Applied { get; set; }
 
@@ -249,6 +228,7 @@ public sealed class ViewConverterDocument
             Filter = Filter.Clone(),
             AutoSplit = AutoSplit.Clone(),
             LocationAlign = (LocationAlign ?? new ViewLocationAlignSettings()).Clone(),
+            DynamicCrop = (DynamicCrop ?? new ViewDynamicCropSettings()).Clone(),
             LastApplied = LastApplied.Select(s => new AppliedViewSnapshot
             {
                 ImageId = s.ImageId,
@@ -267,32 +247,6 @@ public sealed class ViewOperationResult
 
     public static ViewOperationResult Ok(string message) => new() { Success = true, Message = message };
     public static ViewOperationResult Fail(string message) => new() { Success = false, Message = message };
-}
-
-/// <summary>自動切分預覽摘要。</summary>
-public sealed class AutoSplitPreview
-{
-    public int TileCount { get; init; }
-    public int Columns { get; init; }
-    public int Rows { get; init; }
-    public double OverlapXPx { get; init; }
-    public double OverlapYPx { get; init; }
-    public string BoundaryDescription { get; init; } = "";
-    public string SummaryText { get; init; } = "";
-    public IReadOnlyList<AutoSplitTile> Tiles { get; init; } = Array.Empty<AutoSplitTile>();
-}
-
-/// <summary>單一自動切分切塊。</summary>
-public sealed class AutoSplitTile
-{
-    public int Row { get; init; }
-    public int Col { get; init; }
-    public double X { get; init; }
-    public double Y { get; init; }
-    public double Width { get; init; }
-    public double Height { get; init; }
-    public double PadRight { get; init; }
-    public double PadBottom { get; init; }
 }
 
 /// <summary>大幅改動偵測閾值與結果。</summary>

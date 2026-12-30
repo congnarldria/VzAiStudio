@@ -44,6 +44,7 @@ EngineResult infer_detection(
     int height,
     int channels);
 EngineResult run_detection_self_test(const std::string& work_dir);
+EngineResult run_detr_self_test(const std::string& work_dir);
 
 EngineResult train_classification(
     const std::string& config_json,
@@ -170,6 +171,15 @@ EngineResult infer_segmentation_fast(
     int height,
     int channels);
 
+
+EngineResult eval_segmentation_loss(
+    const std::string& config_json,
+    const float* logits,
+    int batch,
+    int classes,
+    int height,
+    int width,
+    const int* labels);
 
 int set_cpu_threads(int intra_op, int inter_op);
 void get_cpu_threads(int& intra_op, int& inter_op);

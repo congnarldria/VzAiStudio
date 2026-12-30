@@ -150,6 +150,8 @@ public sealed class DetectionTrainConfig
     public string? PretrainedModelPath { get; set; }
     /// <summary>微調學習率倍率（僅在指定 PretrainedModelPath 時套用）。</summary>
     public double FineTuneLrScale { get; set; } = Training.PretrainedWeightsLoader.DefaultFineTuneLrScale;
+    /// <summary>DETR 系微調範圍：true＝只微調偵測頭，false＝微調全網。</summary>
+    public bool FineTuneHeadOnly { get; set; }
 
     /// <summary>套用指定速度／精度預設的建議參數（最大邊長、批次大小等），後續仍可手動調整。</summary>
     public void ApplySpeedPreset(DetectionSpeedPreset preset) =>
@@ -261,6 +263,12 @@ public sealed class ResumeMetaDocument
     public bool UsePixelOhem { get; set; }
     /// <summary>P1-1：困難背景保留比例。</summary>
     public double OhemTopKRatio { get; set; } = 0.25;
+    /// <summary>訓練使用的類別權重模式。</summary>
+    public string ClassWeightMode { get; set; } = "legacy";
+    /// <summary>訓練實際使用的每類 loss 權重（含背景）。</summary>
+    public List<double> ClassWeights { get; set; } = new();
+    public double FocalGamma { get; set; } = 2.0;
+    public double DiceMix { get; set; } = 0.5;
     /// <summary>訓練使用的基礎學習率。</summary>
     public double LearningRate { get; set; } = 0.001;
     /// <summary>學習率排程模式（"cosine_annealing" 或 "constant"），續訓時沿用。</summary>
@@ -294,6 +302,7 @@ public sealed class DetectionOperationResult
 }
 
 /// <summary>把分割 LabelClass 對應到檢測類別顯示。</summary>
+#if !VZ_SHARED_RUNTIME // 以下只在工作站使用，產線 SDK 不編入
 public static class DetectionPaletteConvert
 {
     public static LabelPalette ToSegmentationPalette(DetectionPalette palette)
@@ -319,3 +328,4 @@ public static class DetectionPaletteConvert
         return dest;
     }
 }
+#endif

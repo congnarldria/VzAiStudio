@@ -1,3 +1,4 @@
+using System.Threading;
 using VzAiStudio.Core.Models;
 
 namespace VzAiStudio.Core.Training;
@@ -9,6 +10,8 @@ public static class HardwareRuntime
 {
     private static readonly object Gate = new();
     private static HardwareSettingsDocument _current = HardwareSettingsDocument.CreateDefault();
+    private static readonly AsyncLocal<ComputeDeviceMode?> ForcedInferMode = new();
+    private static readonly AsyncLocal<int?> ForcedInferThreads = new();
 
     public static HardwareSettingsDocument Current
     {
@@ -39,7 +42,50 @@ public static class HardwareRuntime
         bool cudaAvailable,
         bool requestedFp16,
         int cpuThreads = 0)
-        => Resolve(Current.Infer, requested, cudaAvailable, requestedFp16, cpuThreads);
+    {
+        if (ForcedInferMode.Value is { } forced)
+            requested = forced;
+        if (ForcedInferThreads.Value is { } forcedThreads && forcedThreads > 0)
+            cpuThreads = forcedThreads;
+
+        var channel = Current.Infer;
+        channel.Clamp();
+        int threads = cpuThreads > 0 ? cpuThreads : channel.CpuThreads;
+        var mode = channel.DeviceMode == ComputeDeviceMode.Cpu ? ComputeDeviceMode.Cpu : requested;
+        if (channel.MaxGpuCount == 0)
+            mode = ComputeDeviceMode.Cpu;
+        var decision = ComputeDeviceSelector.Resolve(mode, cudaAvailable, requestedFp16, threads > 0 ? threads : 1, channel.MaxGpuCount);
+        // 推論 0 表示自動分配，不要改寫成邏輯核心數。
+        return new ComputeDeviceDecision
+        {
+            Success = decision.Success,
+            Requested = decision.Requested,
+            Resolved = decision.Resolved,
+            UseCuda = decision.UseCuda,
+            UseFp16 = decision.UseFp16,
+            CpuThreads = threads > 0 ? threads : 0,
+            Message = decision.Message
+        };
+    }
+
+    /// <summary>無頭命令列在單次推論期間強制裝置與 CPU 執行緒；結束時還原。</summary>
+    public static IDisposable ForceInfer(ComputeDeviceMode mode, int cpuThreads = 1)
+    {
+        var prevMode = ForcedInferMode.Value;
+        var prevThreads = ForcedInferThreads.Value;
+        ForcedInferMode.Value = mode;
+        ForcedInferThreads.Value = Math.Max(1, cpuThreads);
+        return new RestoreForce(prevMode, prevThreads);
+    }
+
+    private sealed class RestoreForce(ComputeDeviceMode? mode, int? threads) : IDisposable
+    {
+        public void Dispose()
+        {
+            ForcedInferMode.Value = mode;
+            ForcedInferThreads.Value = threads;
+        }
+    }
 
     public static ComputeDeviceDecision Resolve(
         HardwareChannelSettings channel,

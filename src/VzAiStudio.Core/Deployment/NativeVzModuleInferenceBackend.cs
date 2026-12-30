@@ -1,3 +1,4 @@
+using VzAiStudio.Runtime.Pipeline;
 using System.Text.Json;
 using VzAiStudio.Core.Training;
 
@@ -104,7 +105,7 @@ public sealed class NativeVzModuleInferenceBackend : IVzModuleInferenceBackend
               "inputWidth": {{request.Config.InputWidth}},
               "inputHeight": {{request.Config.InputHeight}},
               "deviceMode": "{{device}}",
-              "cpuThreads": {{Math.Max(1, Environment.ProcessorCount)}},
+              "cpuThreads": {{HardwareRuntime.Current.Infer.CpuThreads}},
               "scoreFloor": 0.3
             }
             """;
@@ -122,7 +123,7 @@ public sealed class NativeVzModuleInferenceBackend : IVzModuleInferenceBackend
 
         try
         {
-            using var doc = JsonDocument.Parse(SanitizeNativeJson(call.Json));
+            using var doc = JsonDocument.Parse(VzJsonSafe.Sanitize(call.Json));
             var root = doc.RootElement;
             if (root.TryGetProperty("elapsedMs", out var e) && e.ValueKind == JsonValueKind.Number)
                 output.ElapsedMs = e.GetDouble();
@@ -195,22 +196,6 @@ public sealed class NativeVzModuleInferenceBackend : IVzModuleInferenceBackend
                 });
             }
         }
-    }
-
-    /// <summary>把原生 JSON 中的 NaN／Infinity 換成 0，避免 System.Text.Json 解析失敗。</summary>
-    private static string SanitizeNativeJson(string? json)
-    {
-        if (string.IsNullOrWhiteSpace(json))
-            return "{}";
-        return json
-            .Replace(": -nan", ": 0", StringComparison.OrdinalIgnoreCase)
-            .Replace(": nan", ": 0", StringComparison.OrdinalIgnoreCase)
-            .Replace(": -inf", ": 0", StringComparison.OrdinalIgnoreCase)
-            .Replace(": inf", ": 0", StringComparison.OrdinalIgnoreCase)
-            .Replace(":-nan", ":0", StringComparison.OrdinalIgnoreCase)
-            .Replace(":nan", ":0", StringComparison.OrdinalIgnoreCase)
-            .Replace(":-inf", ":0", StringComparison.OrdinalIgnoreCase)
-            .Replace(":inf", ":0", StringComparison.OrdinalIgnoreCase);
     }
 
     private static VzModuleInferenceOutput Fail(string message) => new()

@@ -14,6 +14,143 @@ CPU 是一等公民：沒有 NVIDIA 顯卡、也沒有 `nvcuda.dll` 的電腦，
 
 本階段不提供 LabVIEW 介面。
 
+## 0. 整條流程一次呼叫（VzAiStudio.Runtime，.NET Framework 4.7.2／.NET 10）
+
+在 VzAiStudio 按「模型匯出 → 匯出整條流程 .vzmodel」，所有 AI 模組的權重、視圖轉換設定與綜合判定規則會打包成一個檔案。產線端引用 `VzAiStudio.Runtime.dll` 與 `Newtonsoft.Json.dll`，並把 `VzAiStudio.Native.dll` 和 LibTorch 相依檔放在 exe 旁。
+
+### 呼叫方式
+
+```csharp
+using VzAiStudio.Runtime;
+
+// VzInspectionResult Run(VzCameraImage image, VzRunOptions? options = null)
+using (var session = VzModelSession.Open(@"D:\models\screw.vzmodel")) // Auto：沒有 GPU 或 nvcuda.dll 時自動改用 CPU FP32
+{
+    // Open 預設已逐段預熱；必要時可再呼叫 Warmup()，或讀 session.LastWarmup。
+    var image = new VzCameraImage(width, height, channels, pixels, stride); // 1ch 灰階或 3ch RGB；stride 含 BMP 補位
+    VzInspectionResult r = session.Run(image);
+
+    Console.WriteLine($"{r.Decision} {r.DecisionMessage} {r.TotalElapsedMs:F1} ms");
+    foreach (VzInstanceResult part in r.Instances)
+        Console.WriteLine($"個體 {part.Index} {part.DecisionClass}: ({part.Rect.X},{part.Rect.Y},{part.Rect.Width},{part.Rect.Height}) 面積 {part.Area} 分數 {part.Score:F2}");
+    foreach (VzDefectRegion d in r.Defects)
+        Console.WriteLine($"個體 {d.InstanceIndex} 的缺陷 {d.ClassName}: {d.Rect} 面積 {d.Area} 分數 {d.Score:F2}");
+    foreach (VzStageTiming t in r.StageTimings)
+        Console.WriteLine($"{t.StageName}: {t.ElapsedMs:F1} ms");
+
+    // 需要遮罩或可取消時：
+    // session.Run(image, new VzRunOptions { ReturnMasks = true, CancellationToken = cts.Token });
+}
+```
+
+- 所有矩形都是**原圖座標**的軸對齊矩形 `(X, Y, Width, Height)`，X、Y 是左上角。
+- `Instances`：被下游動態裁切的上游結果（以及定位、OCR、裝配檢查的結果）。`Rect` 不含餘量，`CropRect` 是實際裁切範圍。
+- `Defects`：其餘分割、檢測結果。`InstanceIndex` 指向所屬個體，沒有時為 -1。分類結果在 `Classifications`。
+- 有綜合判定規則時照規則判定；`DecisionClass` 是規則輸出的類別名，名稱以 OK 開頭或為「良品」「合格」時 `IsOk = true`。沒有規則時，有任何缺陷即 NG；動態裁切找不到個體也是 NG（可設 `NgWhenNoInstance = false` 關閉）。
+- **`VzDefectRegion.Score`（分割）＝該區域前景像素的平均機率**，與 `MeanProbability` 相同。`MaxProbability` 是區域內最高像素機率。版本 1 與版本 2 都依此填寫。
+- **`RawNativeJson`**：版本 1 是該次原生推論原文。版本 2 是依階段名稱區分的物件，例如 `{"分割":["{...}"],"分割 2":["{...}","{...}"]}`。預設保留；可在 `runtime_config.json` 設 `"keepRawNativeJson": false`，或 `Run` 時設 `KeepRawNativeJson = false` 以省記憶體。
+
+### 指定原生 DLL 目錄
+
+舊的 `Open(path)` 仍從 exe 旁、`VZ_LIBTORCH_DIR` 搜尋。產線若把 DLL 放在其他目錄，請在第一次載入原生引擎之前使用：
+
+```csharp
+using (var session = VzModelSession.Open(@"D:\models\screw.vzmodel", new VzModelOpenOptions
+{
+    DeviceMode = VzDeviceMode.Cpu,
+    CpuIntraThreads = 1,
+    NativeDllDirectory = @"D:\vzai\native",          // 內含 VzAiStudio.Native.dll
+    LibTorchDirectory = @"C:\third_party\libtorch-cpu" // 可給根目錄或 lib 目錄
+}))
+{
+    var r = session.Run(image, new VzRunOptions { KeepRawNativeJson = true });
+    Console.WriteLine(r.RawNativeJson);
+}
+```
+
+載入前會呼叫 `SetDllDirectory` 與 `AddDllDirectory`。原生 DLL 一旦載入，之後再改目錄不會換成另一份已載入的模組。
+
+### 分割判定方式（argmax／類別機率門檻）
+
+| 方式 | 像素如何算前景 | 預設 |
+| --- | --- | --- |
+| `ArgMax` | 先取含背景在內機率最高的類別；最高者是背景，或最高值未達像素門檻，則為背景 | 工作站、格式版本 2 |
+| `ClassProbabilityThreshold` | 前景類別只要自身機率 ≥ 門檻就算該類，不必贏過背景 | 格式版本 1 |
+
+小模型若某像素前景最高 0.41、背景 0.63：argmax 判成背景，找不到個體；類別機率門檻在門檻 ≤ 0.41 時仍會出框。兩種方式的區域分數都是入選像素的平均機率。
+
+工作站可在分割節點右鍵「分割判定方式」，或在推理參數選擇。匯出後寫入 `runtime_config.json`：
+
+```csharp
+session.UpdateRuntimeConfig(cfg =>
+{
+    // 版本 2
+    cfg.GetStageConfig("分割").LabelDecisionMode = VzLabelDecisionMode.ClassProbabilityThreshold;
+    cfg.GetStageConfig("分割").PixelThreshold = 0.40;
+    // 版本 1
+    cfg.LabelDecisionMode = VzLabelDecisionMode.ArgMax;
+    cfg.ScoreThreshold = 0.40;
+    cfg.KeepRawNativeJson = true;
+});
+```
+
+### 修改參數
+
+```csharp
+session.UpdateRuntimeConfig(cfg =>
+{
+    cfg.GetStageConfig("分割 2").MinArea = 30;          // 用階段名稱或 Id
+    cfg.GetStageConfig("視圖轉換 2").CropPadding = 16;
+    cfg.GetStageConfig("視圖轉換 2").EnableRotationDeskew = true;
+});
+session.SaveRuntimeConfig();
+```
+
+可調欄位在 `runtime_config.json` 的 `stageConfigs`：`inputWidth/inputHeight`、`batchSize`、`pixelThreshold`、`regionThreshold`、`minArea`、`labelDecisionMode`（`ArgMax` 或 `ClassProbabilityThreshold`）、`confidenceThreshold`、`advanced`（其餘後處理）、`cropPadding`、`enableRotationDeskew`、`minComponentArea`、`largestComponentOnly`、`maxComponents`、`fixedCropWidth/fixedCropHeight`、`judgmentRules`。全域有效欄位為 `deviceMode`、`enableFp16`、`roi`、`ngWhenNoInstance`、`keepRawNativeJson`、`cpuThreadMode`（`auto`／`fixed`，預設 `auto`）、`cpuThreads`（固定模式的 N）。舊的「多模型 CPU 時 intra=1」已改為自動分配（實體核心÷CPU 模型數）。版本 1 另可用全域 `scoreThreshold`、`minDefectArea`、`labelDecisionMode`。manifest 中的結構唯讀。
+
+### 封裝格式（版本 2）
+
+```
+screw.vzmodel (zip)
+├─ manifest.json          唯讀結構
+├─ runtime_config.json    可調參數
+└─ weights/stage1_model.vzseg.pt、stage2_model.vzseg.pt …
+```
+
+```json
+{
+  "format": "vzmodel-pack", "formatVersion": 2,
+  "flow": { "projectName": "螺絲檢測", "endpoints": ["judge"], "decisionMode": "Judgment" },
+  "stages": [
+    { "id": "seg1", "kind": "Segmentation", "name": "分割", "weightsFile": "stage1_model.vzseg.pt",
+      "classes": [{ "id": 1, "name": "螺絲" }],
+      "flow": { "typeId": "segment", "inputStageId": "", "role": "Instance", "architecture": "SmallDefect", "classCount": 2 } },
+    { "id": "vc2", "kind": "CropView", "name": "視圖轉換 2",
+      "flow": { "typeId": "view-converter", "inputStageId": "seg1", "crop": { "mode": "Components", "classIds": [] } } },
+    { "id": "seg2", "kind": "Segmentation", "name": "分割 2", "weightsFile": "stage2_model.vzseg.pt",
+      "flow": { "typeId": "segment", "inputStageId": "vc2", "role": "Defect" } },
+    { "id": "judge", "kind": "Judgment", "name": "綜合判定", "flow": { "typeId": "integration" } }
+  ]
+}
+```
+（節錄）`crop.mode` 為 `PassThrough`、`Fixed` 或 `Components`。舊的版本 1 封裝仍可用同一個 `Open` 載入，`Run` 會轉給原本的 `Inspect`。本章之後的 `VzAiStudio.Core.Deployment.VzModelRuntime` 只讀版本 1。
+
+### 動態裁切與限制
+
+在視圖轉換的「動態裁切」分頁設定上游類別、外擴量、是否旋轉（預設關）、最小面積、最多個數與固定尺寸。分割後面接另一個分割、沒有靜態視圖、且前後段沒有使用互不相交的影像時自動啟用；上游角色設為「定位目標」也會啟用。
+
+- **節點角色**：流程節點右鍵「節點角色」。「定位目標」找到的區域算個體，不算缺陷，對應 manifest 的 `role: "Instance"`。
+- **個體樣本**：下游分割用「原圖＋視圖 id」訓練、推理與評估。標注仍畫在原圖上，訓練／測試劃分以原圖為單位，同一張原圖的個體不會分到兩邊。不必把裁切圖另外匯入圖庫。
+- **影像範圍**：流程節點右鍵「此節點使用的影像」，可依標籤、檔名開頭、選取或目前劃分限定，下游預設跟隨上游。支援分割、檢測、分類、定位、OCR、VLM 與視圖轉換。此設定只影響工作站。
+- **個體合成判定**：`judgmentRules.aggregation` 可為 `Auto`、`WholeImage`、`AnyInstanceDefect`、`PerInstanceRules`。`Auto` 在沒有條件時採任一個體有缺陷即 NG，有條件時整張圖套用。`VzInstanceResult.IsOk` 與 `DecisionClass` 是各個體的判定。
+- **舊式兩段工程**：前後段各用不同影像或保有靜態視圖的工程照舊運作。要轉換時，在中間的視圖轉換按右鍵「此節點使用的影像 → 把舊式兩段工程轉為動態裁切」。影像、標注與權重不刪，下游舊劃分會備份；舊裁切圖上的標注不會自動搬回原圖。
+
+工作站與 SDK 共用 `VzCropPlanner` 與同一份後處理、判定原始碼，後處理都在各個體的裁切圖內計算。多層巢狀裁切的座標與結果兩邊仍可能不同。
+
+不支援匯出：EL、VLM、幾何匹配、傳統視覺工具、定位對齊、C# 腳本判定。
+
+完整範例：`samples/VzAiStudio.FlowSample`。量測速度：`VzAiStudio.FlowSample.exe model.vzmodel img.bmp cuda 100`，或 `VzAiStudio.RuntimeBench.exe --flow`。
+
 ### 1. 引用 SDK
 
 建議直接參考獨立類別庫 `src/VzAiStudio.Sdk/VzAiStudio.Sdk.csproj`（`net10.0`，只依賴 `VzAiStudio.Core`，不依賴 WPF）。產線控制台、Windows 服務或測試專案都可以引用。
@@ -49,7 +186,9 @@ CPU 是一等公民：沒有 NVIDIA 顯卡、也沒有 `nvcuda.dll` 的電腦，
 | `DeviceMode = Cuda` | 沒有可用顯卡時誠實失敗，絕不假裝成功 |
 | `DeviceMode = Cpu` | 強制 float32，`UsedFp16` 必為 `false` |
 | `MaxGpuCount = 0` | 無論 Auto／CUDA／CPU，一律強制走 CPU |
-| `CpuThreads = 0` | 自動使用邏輯核心數 |
+| `CpuThreadMode = auto`（預設）且 `CpuThreads = 0` | 自動：`max(1, 實體核心 ÷ 目前開著的 CPU 模型數)`。GPU 模型不計入。這取代舊的「多模型 CPU 時 intra=1」。 |
+| `CpuThreadMode = fixed` 且 `CpuThreads = N` | 每個 CPU 推論固定使用 N 條 intra-op 執行緒 |
+| 機器已設 `OMP_NUM_THREADS`／`MKL_NUM_THREADS` | 依機器設定，不自動分配 |
 
 ### 3. 灰階 1 通道與彩色 3 通道
 
@@ -67,6 +206,7 @@ var options = new VzInferenceOptions
 {
     DeviceMode = VzDeviceMode.Auto,
     MaxGpuCount = 1,
+    CpuThreadMode = "auto",
     CpuThreads = 0,
     StrictVerifyWeights = true
 };

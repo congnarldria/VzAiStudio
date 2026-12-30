@@ -52,11 +52,26 @@ public sealed partial class SegmentationTrainingViewModel
         AddSelectedToTrainCommand = new RelayCommand(AddSelectedCasesToTrainSet);
     }
 
-    private List<EvaluationImageSample> BuildDetailedSamples(Core.Models.OpenProjectState project)
+    private List<EvaluationImageSample> BuildDetailedSamples(
+        Core.Models.OpenProjectState project,
+        CancellationToken token = default,
+        VzAiStudio.App.Services.LongOperationHub? hub = null)
     {
         var samples = new List<EvaluationImageSample>();
-        foreach (var image in project.Catalog.Images)
+        var evalCrop = VzAiStudio.Core.Viewing.DynamicCropResolver.FindActive(project, _nodeId);
+        var images = VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(project, _nodeId);
+        int done = 0;
+        foreach (var image in images)
         {
+            token.ThrowIfCancellationRequested();
+            done++;
+            hub?.Report($"正在讀取詳細評估資料 影像 {done}/{images.Count}：{image.FileName}", done, Math.Max(1, images.Count), $"影像 {done}/{images.Count}");
+            if (evalCrop is { } ec)
+            {
+                samples.AddRange(VzAiStudio.Core.Viewing.InstanceSampleBuilder.BuildEval(project, _session.Training, _nodeId, ec, image,
+                    (w, h) => LoadTrainingCanvas(project, image.Id, w, h), _split, _infer, true));
+                continue;
+            }
             if (image.Width <= 0 || image.Height <= 0)
                 continue;
             var canvas = LoadTrainingCanvas(project, image.Id, image.Width, image.Height);
@@ -92,7 +107,13 @@ public sealed partial class SegmentationTrainingViewModel
             return;
         _infer.FeatureThresholds = FeatureRows.ToList();
         var samples = BuildDetailedSamples(project);
-        _detailed = SegmentationEvaluationEngine.EvaluateDetailed(samples, _infer);
+        ApplyDetailedEvaluation(SegmentationEvaluationEngine.EvaluateDetailed(samples, _infer));
+    }
+
+    /// <summary>把已在背景算好的詳細評估結果套用到畫面（必須在 UI 執行緒呼叫）。</summary>
+    private void ApplyDetailedEvaluation(SegmentationDetailedEvaluation detailed)
+    {
+        _detailed = detailed;
 
         if (!_detailed.HasData)
         {
@@ -177,7 +198,7 @@ public sealed partial class SegmentationTrainingViewModel
         _infer.Clamp();
         _session.Training.SaveThresholds(project.RootPath, _nodeId, _infer);
         int ok = 0;
-        foreach (var image in project.Catalog.Images)
+        foreach (var image in VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(project, _nodeId))
         {
             if (!_session.Training.HasPrediction(project.RootPath, _nodeId, image.Id))
                 continue;
@@ -192,7 +213,7 @@ public sealed partial class SegmentationTrainingViewModel
     private void AddSelectedCasesToTrainSet()
     {
         var project = RequireProject();
-        var ids = EvalCases.Where(c => c.IsSelected).Select(c => c.ImageId).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var ids = EvalCases.Where(c => c.IsSelected).Select(c => VzAiStudio.Core.Viewing.InstancePredictionStore.OriginId(c.ImageId)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if (ids.Count == 0)
         {
             AddToTrainResult = "尚未勾選任何樣本。";

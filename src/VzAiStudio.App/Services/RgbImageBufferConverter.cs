@@ -13,6 +13,14 @@ public static class RgbImageBufferConverter
     public static RgbImageBuffer FromBitmap(BitmapSource source)
     {
         ArgumentNullException.ThrowIfNull(source);
+        // 未凍結且屬於其他執行緒的點陣圖，必須回到擁有者執行緒再讀像素。
+        if (!source.IsFrozen && source.Dispatcher is not null && !source.Dispatcher.CheckAccess())
+        {
+            RgbImageBuffer? marshaled = null;
+            source.Dispatcher.Invoke(() => marshaled = FromBitmap(source));
+            return marshaled!;
+        }
+
         bool isGrayscale = IsGrayscaleSource(source);
         BitmapSource bitmap = source;
         if (bitmap.Format != PixelFormats.Bgra32 && bitmap.Format != PixelFormats.Pbgra32 && bitmap.Format != PixelFormats.Bgr32)
@@ -88,11 +96,12 @@ public static class RgbImageBufferConverter
         double defectOpacity,
         byte[]? smartPreview,
         OverlayVisibilityOptions? visibility = null,
-        byte[]? predictionMask = null)
+        byte[]? predictionMask = null,
+        byte? previewClassId = null)
     {
         var bmp = new WriteableBitmap(canvas.Width, canvas.Height, 96, 96, PixelFormats.Bgra32, null);
         // 透明度、類別顏色、圖層開關、推論預測遮罩與 0% 純外框輪廓統一由 Core 的 AnnotationOverlayComposer 計算。
-        var pixels = AnnotationOverlayComposer.ComposeBgra(canvas, palette, defectOpacity, smartPreview, visibility, predictionMask);
+        var pixels = AnnotationOverlayComposer.ComposeBgra(canvas, palette, defectOpacity, smartPreview, visibility, predictionMask, previewClassId);
         bmp.WritePixels(new Int32Rect(0, 0, canvas.Width, canvas.Height), pixels, canvas.Width * 4, 0);
         bmp.Freeze();
         return bmp;

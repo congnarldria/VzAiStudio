@@ -41,5 +41,7 @@ public sealed class VersionImageRecord
     public List<string> TagIds { get; set; } = new();
     public JudgmentStatus JudgmentStatus { get; set; } = JudgmentStatus.Unknown;
     public string Notes { get; set; } = "";
+    /// <summary>公開資料來源標記；自家影像為 null。</summary>
+    public VzAiStudio.Core.ExternalData.ExternalImageTag? ExternalSource { get; set; }
     public DateTimeOffset ImportedUtc { get; set; }
 }

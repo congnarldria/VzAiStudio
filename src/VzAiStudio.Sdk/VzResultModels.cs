@@ -1,3 +1,4 @@
+using VzAiStudio.Core.IO;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -199,23 +200,23 @@ public sealed class VzJudgmentResult
 /// </summary>
 public sealed class VzInferenceResult
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
+    private static readonly JsonSerializerOptions JsonOptions = new JsonSerializerOptions
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         WriteIndented = true,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
         Converters = { new JsonStringEnumConverter() }
-    };
+    }.WithFiniteNumbers();
 
-    private static readonly JsonSerializerOptions CompactJsonOptions = new()
+    private static readonly JsonSerializerOptions CompactJsonOptions = new JsonSerializerOptions
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         WriteIndented = false,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
         Converters = { new JsonStringEnumConverter() }
-    };
+    }.WithFiniteNumbers();
 
     /// <summary>執行是否成功。CUDA 無顯卡、輸入無效、已釋放後呼叫都會是 false。</summary>
     public bool Ok { get; set; }

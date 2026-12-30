@@ -140,6 +140,23 @@
                         <ListBox ItemsSource="{Binding ViewTags}" DisplayMemberPath="DisplayText" MouseDoubleClick="OnViewTagDoubleClick" />
                     </DockPanel>
                 </TabItem>
+                <TabItem Header="動態裁切">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8">
+                        <StackPanel>
+                            <TextBlock Text="{Binding DynamicCropHint}" Foreground="{StaticResource AccentBlueBrush}" TextWrapping="Wrap" Margin="0,0,0,8" />
+                            <CheckBox Content="依上游結果動態裁切" IsChecked="{Binding DynamicCropEnabled}" Margin="0,0,0,6" />
+                            <CheckBox Content="旋轉轉正（依個體方向）" IsChecked="{Binding DynamicCropRotation}" Margin="0,0,0,8" />
+                            <Label Content="邊界餘量（px）" /><TextBox Text="{Binding DynamicCropPadding, UpdateSourceTrigger=PropertyChanged}" />
+                            <Label Content="最小區塊面積（px）" /><TextBox Text="{Binding DynamicCropMinArea, UpdateSourceTrigger=PropertyChanged}" />
+                            <Label Content="最多裁切數量（0＝不限）" /><TextBox Text="{Binding DynamicCropMaxCount, UpdateSourceTrigger=PropertyChanged}" />
+                            <Label Content="固定裁切寬度（px，0＝依外框）" /><TextBox Text="{Binding DynamicCropWidth, UpdateSourceTrigger=PropertyChanged}" />
+                            <Label Content="固定裁切高度（px，0＝依外框）" /><TextBox Text="{Binding DynamicCropHeight, UpdateSourceTrigger=PropertyChanged}" />
+                            <Label Content="只裁切類別編號（0＝全部）" /><TextBox Text="{Binding DynamicCropClassId, UpdateSourceTrigger=PropertyChanged}" />
+                            <TextBlock Text="修改後立即儲存。下游分割的訓練、推理與匯出的 .vzmodel 都使用這組設定。" TextWrapping="Wrap" Opacity="0.75" Margin="0,8,0,0" />
+                            <Button Content="依上游結果產生全部影像視圖" Style="{StaticResource PrimaryButtonStyle}" Margin="0,10,0,6" Command="{Binding GenerateDynamicViewsCommand}" />
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
                 <TabItem Header="定位對齊">
                     <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8">
                         <StackPanel>

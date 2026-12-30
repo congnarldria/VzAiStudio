@@ -15,7 +15,7 @@ public sealed class HardwareChannelSettings
     /// <summary>多卡優先權順序，數字為 GPU 索引，越前面越優先。</summary>
     public List<int> GpuPriority { get; set; } = new() { 0 };
 
-    /// <summary>CPU 執行緒數。0 表示自動偵測邏輯核心數。</summary>
+    /// <summary>CPU 執行緒數。0 表示自動（推論為實體核心÷CPU 模型數；訓練為實體核心數）。</summary>
     public int CpuThreads { get; set; }
 
     public HardwareChannelSettings Clone() => new()

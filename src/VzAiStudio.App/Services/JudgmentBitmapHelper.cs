@@ -22,7 +22,8 @@ public static class JudgmentBitmapHelper
     /// <summary>
     /// 把相連模組結果畫回原圖。overlayIndex=0 表示全部疊圖，其餘為單一模組。
     /// </summary>
-    public static BitmapSource ComposeOverlay(BitmapSource source, JudgmentSample sample, int overlayIndex)
+    public static BitmapSource ComposeOverlay(BitmapSource source, JudgmentSample sample, int overlayIndex,
+        IReadOnlyList<JudgmentInstance>? instances = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(sample);
@@ -57,6 +58,18 @@ public static class JudgmentBitmapHelper
                     Math.Max(4, loc.Width), Math.Max(4, loc.Height), color);
             foreach (var ch in node.OcrChars)
                 DrawRect(pixels, width, height, stride, ch.X, ch.Y, ch.Width, ch.Height, color);
+        }
+
+        // 個體框：合格為藍、不合格為紅，線條比缺陷框粗。
+        if (instances is not null)
+        {
+            int thick = Math.Clamp(Math.Max(width, height) / 400, 2, 6);
+            foreach (var inst in instances)
+            {
+                var color = inst.IsOk ? Color.FromRgb(64, 160, 255) : Color.FromRgb(255, 50, 50);
+                for (int k = 1; k <= thick; k++)
+                    DrawRect(pixels, width, height, stride, inst.X - k, inst.Y - k, inst.Width + 2 * k - 1, inst.Height + 2 * k - 1, color);
+            }
         }
 
         var bmp = new WriteableBitmap(width, height, source.DpiX, source.DpiY, PixelFormats.Bgra32, null);

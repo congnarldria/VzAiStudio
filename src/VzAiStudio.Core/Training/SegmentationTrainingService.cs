@@ -49,7 +49,7 @@ public sealed class SegmentationTrainingService
 
     public static string WeightsPath(string projectRoot, string nodeId)
     {
-        var modern = Path.Combine(NodeDir(projectRoot, nodeId), StudioFormat.ModelWeightsFileName);
+        var modern = ExternalData.TrainingProvenanceStore.SegmentWeightsIn(NodeDir(projectRoot, nodeId));
         if (File.Exists(modern))
             return modern;
         var legacy = Path.Combine(NodeDir(projectRoot, nodeId), StudioFormat.LegacyModelWeightsFileName);
@@ -111,11 +111,35 @@ public sealed class SegmentationTrainingService
     public SegmentationInferConfig LoadThresholdsOrDefault(string projectRoot, string nodeId)
     {
         var path = ThresholdsPath(projectRoot, nodeId);
+        SegmentationInferConfig cfg;
         if (!File.Exists(path))
-            return new SegmentationInferConfig();
-        var cfg = JsonFileStore.Read<SegmentationInferConfig>(path, "閾值檔");
-        cfg.Clamp();
+            cfg = new SegmentationInferConfig();
+        else
+        {
+            cfg = JsonFileStore.Read<SegmentationInferConfig>(path, "閾值檔");
+            cfg.Clamp();
+        }
+        ApplyFlowLabelDecision(projectRoot, nodeId, cfg);
         return cfg;
+    }
+
+    /// <summary>流程節點若指定了分割判定方式，覆寫推理參數，讓工作站各入口與匯出一致。</summary>
+    private static void ApplyFlowLabelDecision(string projectRoot, string nodeId, SegmentationInferConfig cfg)
+    {
+        try
+        {
+            var flowPath = ProjectLayout.FlowPath(projectRoot);
+            if (!File.Exists(flowPath))
+                return;
+            var flow = JsonFileStore.Read<FlowDocument>(flowPath, "流程圖檔");
+            var node = FlowGraph.FindNode(flow, nodeId);
+            if (node?.LabelDecisionMode is { } mode)
+                cfg.LabelDecisionMode = mode;
+        }
+        catch
+        {
+            // 流程檔讀不到時沿用閾值檔，不讓推理中斷。
+        }
     }
 
     public void SaveThresholds(string projectRoot, string nodeId, SegmentationInferConfig config)
@@ -239,6 +263,7 @@ public sealed class SegmentationTrainingService
     /// <summary>P1-7：清除指定節點的記憶體與磁碟推理機率圖快取（還原歷史模型快照或切換版本時使用）。</summary>
     public void ClearNodePredictionCache(string projectRoot, string nodeId)
     {
+        Viewing.InstancePredictionStore.ClearNode(projectRoot, nodeId);
         var prefix = Path.GetFullPath(projectRoot) + "|" + nodeId + "|";
         lock (MemoryPredictionLock)
         {
@@ -286,8 +311,62 @@ public sealed class SegmentationTrainingService
         IReadOnlyList<SegmentationTrainSample> samples,
         Func<bool>? shouldStop = null,
         Action<int, int, double, double, double>? progress = null,
+        Action<NativeTrainProgress>? detailedProgress = null,
         IReadOnlyList<SegmentationTrainSample>? validationSamples = null,
         IReadOnlyList<SegmentationTrainSample>? replaySamplePool = null)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+        ArgumentNullException.ThrowIfNull(config);
+        config.Clamp();
+        RequireSegmentNode(project, nodeId);
+
+        // 先檢查授權：受限資料或受限預訓練權重只能在評估／實驗模式下訓練。
+        var dir = NodeDir(project.RootPath, nodeId);
+        ExternalData.ExternalSourceLookup lookup;
+        ExternalData.ExternalMixSettings mix;
+        try
+        {
+            lookup = new ExternalData.ExternalSourceLookup(project);
+            mix = config.ExternalMix ?? lookup.Registry.MixFor(nodeId);
+            var mixed = ExternalData.ExternalSampleMixer.Apply(lookup, mix, samples, validationSamples);
+            var pre = ExternalData.TrainingProvenanceStore.Collect(project, lookup, dir, config.TrainMode, config.PretrainedModelPath,
+                mixed.Train.Concat(mixed.Validation ?? []).Select(s => s.ImageId));
+            ExternalData.DataLicense.RequireEvaluationMode(pre.Sources, lookup.Registry.EvaluationMode, "訓練");
+        }
+        catch (StudioException ex) { return new NativeCallResult { Success = false, Message = ex.Message }; }
+
+        // 訓練期間權重以原生端認得的名稱存放，結束後依來源紀錄決定檔名。
+        ExternalData.TrainingProvenanceStore.RenameSegmentWeights(dir, evaluationOnly: false);
+        var restored = config.PretrainedModelPath;
+        if (config.TrainMode != TrainMode.Resume && restored is not null && restored.Contains(ExternalData.TrainingProvenanceStore.EvaluationWeightsFileName) &&
+            string.Equals(Path.GetFullPath(restored.Trim()), Path.GetFullPath(Path.Combine(dir, ExternalData.TrainingProvenanceStore.EvaluationWeightsFileName)), StringComparison.OrdinalIgnoreCase))
+            config.PretrainedModelPath = Path.Combine(dir, StudioFormat.ModelWeightsFileName);
+        try
+        {
+            return TrainCore(project, nodeId, config, samples, shouldStop, progress, detailedProgress, validationSamples, replaySamplePool, lookup, mix);
+        }
+        finally
+        {
+            config.PretrainedModelPath = restored;
+            bool restricted;
+            try { restricted = ExternalData.TrainingProvenanceStore.TryLoad(dir)?.EvaluationOnly == true; }
+            catch (StudioException) { restricted = true; }
+            ExternalData.TrainingProvenanceStore.RenameSegmentWeights(dir, restricted);
+        }
+    }
+
+    private NativeCallResult TrainCore(
+        OpenProjectState project,
+        string nodeId,
+        SegmentationTrainConfig config,
+        IReadOnlyList<SegmentationTrainSample> samples,
+        Func<bool>? shouldStop,
+        Action<int, int, double, double, double>? progress,
+        Action<NativeTrainProgress>? detailedProgress,
+        IReadOnlyList<SegmentationTrainSample>? validationSamples,
+        IReadOnlyList<SegmentationTrainSample>? replaySamplePool,
+        ExternalData.ExternalSourceLookup lookup,
+        ExternalData.ExternalMixSettings mixSettings)
     {
         ArgumentNullException.ThrowIfNull(project);
         ArgumentNullException.ThrowIfNull(config);
@@ -314,6 +393,12 @@ public sealed class SegmentationTrainingService
             return new NativeCallResult { Success = false, Message = device.Message };
         if (samples.Count == 0)
             return new NativeCallResult { Success = false, Message = "沒有訓練樣本。" };
+        if (YoloArchitectureHelper.IsYoloSeg(config.Architecture) && config.TrainMode != TrainMode.Resume)
+        {
+            var yolo = YoloWeightCatalog.Probe(config.Architecture);
+            if (!yolo.Ready)
+                return new NativeCallResult { Success = false, Message = yolo.Message };
+        }
 
         EnsureNodeDir(project.RootPath, nodeId);
         var nodeDir = NodeDir(project.RootPath, nodeId);
@@ -352,6 +437,17 @@ public sealed class SegmentationTrainingService
         }
 
         // P1-7：以實際參與訓練的樣本（合併回放後、CopyPaste 前）計算確定性資料指紋。
+        // 記錄並套用公開樣本混入設定；沒有公開資料時樣本不變。
+        int mixedMaxCls = lookup.Any && !mixSettings.IsDefault
+            ? effectiveSamples.Concat(validationSamples ?? []).Select(s => s.Label.Length == 0 ? 0 : (int)s.Label.Max()).DefaultIfEmpty(0).Max() : 0;
+        var mixedSamples = ExternalData.ExternalSampleMixer.Apply(lookup, mixSettings, effectiveSamples, validationSamples);
+        effectiveSamples = mixedSamples.Train;
+        validationSamples = mixedSamples.Validation;
+        var provenance = ExternalData.TrainingProvenanceStore.Collect(project, lookup, nodeDir, config.TrainMode, config.PretrainedModelPath,
+            effectiveSamples.Concat(validationSamples ?? []).Select(s => s.ImageId), mixedSamples.Summary, nodeId);
+        try { ExternalData.DataLicense.RequireEvaluationMode(provenance.Sources, lookup.Registry.EvaluationMode, "訓練"); }
+        catch (StudioException ex) { return new NativeCallResult { Success = false, Message = ex.Message }; }
+
         var datasetFingerprint = DatasetFingerprintEngine.Compute(effectiveSamples, validationSamples);
 
         var work = Path.Combine(ProjectLayout.TempDir(project.RootPath), "train-" + nodeId);
@@ -360,9 +456,11 @@ public sealed class SegmentationTrainingService
         // P0-3：類別數必須依切片前的完整標注計算，避免前景只落在被節流掉的切片時類別數錯誤。
         int maxTrainCls = effectiveSamples.SelectMany(s => s.Label).DefaultIfEmpty((ushort)0).Max();
         int maxValCls = validationSamples is { Count: > 0 } ? validationSamples.SelectMany(s => s.Label).DefaultIfEmpty((ushort)0).Max() : 0;
-        int numClasses = Math.Max(2, Math.Max(maxTrainCls, maxValCls) + 1);
+        int numClasses = Math.Max(2, Math.Max(Math.Max(maxTrainCls, maxValCls), mixedMaxCls) + 1);
         var first = effectiveSamples[0];
-        var size = PrecisionLevelRecommender.ResolveInputSize(config, first.Width, first.Height);
+        var size = YoloArchitectureHelper.IsYoloSeg(config.Architecture)
+            ? (Width: 640, Height: 640)
+            : PrecisionLevelRecommender.ResolveInputSize(config, first.Width, first.Height);
 
         // P0-3：切片設定寫入專案設定檔，重新開啟專案時可還原訓練參數頁的切片選項。
         var tiling = config.GetTileSettings();
@@ -377,6 +475,8 @@ public sealed class SegmentationTrainingService
         // P1-1：損失設定寫入節點專案設定檔，重新開啟專案時可還原訓練參數頁的損失選項。
         var lossSettings = config.GetLossSettings();
         SegmentationLossSettings.SaveProjectSettings(nodeDir, lossSettings);
+        LogLossAndClassWeights(config, lossSettings, effectiveSamples, validationSamples);
+        NativeProgressLog.PrepareClassNames(lossSettings.ClassNames);
 
         // P0-4：先在原圖上做瑕疵貼紙增強（只用訓練集，絕不碰驗證集）。
         IReadOnlyList<SegmentationTrainSample> trainOriginal = effectiveSamples;
@@ -410,9 +510,33 @@ public sealed class SegmentationTrainingService
             }
         }
 
+        if (YoloArchitectureHelper.IsYoloSeg(config.Architecture))
+            size = (Width: 640, Height: 640);
+
         PretrainedWeightsResolution? pretrainedRes = null;
         if (config.TrainMode != TrainMode.Resume && !string.IsNullOrWhiteSpace(config.PretrainedModelPath))
         {
+            var diff = ExternalData.PretrainedModelPublisher.CheckCompatibility(config.PretrainedModelPath, new ModelMetaDocument
+            {
+                Architecture = config.Architecture.ToString(),
+                Backbone = SegmentationBackboneHelper.ToWireName(config.Backbone),
+                WidthMultiplier = config.Backbone == SegmentationBackbone.RepVggNarrow && Math.Abs(config.WidthMultiplier - 1.0) < 1e-6 ? 0.5 : config.WidthMultiplier,
+                ChannelMode = config.ChannelMode == ChannelMode.Grayscale ? "Gray" : "Color",
+                NumClasses = numClasses
+            });
+            if (diff.Count > 0)
+                return new NativeCallResult { Success = false, Message = "預訓練模型與目前設定的網路結構不同，無法微調：\n" + string.Join("\n", diff) };
+            var partialHint = ExternalData.PretrainedModelPublisher.DescribePartialLoad(config.PretrainedModelPath, new ModelMetaDocument
+            {
+                Architecture = config.Architecture.ToString(),
+                ChannelMode = config.ChannelMode == ChannelMode.Grayscale ? "Gray" : "Color",
+                NumClasses = numClasses
+            });
+            if (!string.IsNullOrWhiteSpace(partialHint))
+            {
+                provenance.PartialLoadNote = partialHint;
+                Services.StudioLogService.Default.Info("分割微調：" + partialHint);
+            }
             pretrainedRes = PretrainedWeightsLoader.Resolve(config.PretrainedModelPath, tempDirectory: work);
             if (!pretrainedRes.Success)
                 return new NativeCallResult { Success = false, Message = pretrainedRes.Message };
@@ -421,12 +545,21 @@ public sealed class SegmentationTrainingService
         var sampleJson = WriteSamples(work, trainForNative, valForNative);
         var weightsOut = WeightsWritePath(project.RootPath, nodeId);
         var optimOut = Path.Combine(nodeDir, StudioFormat.ModelOptimizerFileName);
-        var configJson = BuildTrainJson(config, nodeId, numClasses, size.Width, size.Height, weightsOut, optimOut, device, pretrainedRes?.ExtractedWeightsPath);
+        var sourceStruct = PartialWeightLoad.TryRead(config.PretrainedModelPath) ?? PartialWeightLoad.TryRead(pretrainedRes?.ExtractedWeightsPath);
+        var configJson = BuildTrainJson(config, nodeId, numClasses, size.Width, size.Height, weightsOut, optimOut, device, pretrainedRes?.ExtractedWeightsPath, sourceStruct);
 
         NativeCallResult result;
         try
         {
-            result = _native.Train(configJson, sampleJson, nodeDir, shouldStop, progress);
+            var scope = new ExternalData.TrainingProvenanceStore.Scope(nodeDir, provenance, ExternalData.TrainingProvenanceStore.PreviousRestricted(project, nodeDir));
+            bool savedCkpt = false;
+            try
+            {
+                result = NativeProgressLog.RunTrain(project, nodeId, "分割訓練", device, shouldStop,
+                    () => _native.Train(configJson, sampleJson, nodeDir, shouldStop, progress, detailedProgress));
+                savedCkpt = result.Success && NativeSegmentationBridge.DidSaveCheckpoint(result.Json);
+            }
+            finally { scope.Complete(savedCkpt); }
         }
         finally
         {
@@ -436,6 +569,13 @@ public sealed class SegmentationTrainingService
             return result;
         if (!NativeSegmentationBridge.DidSaveCheckpoint(result.Json))
             return result;
+        result = PartialWeightLoad.AttachToResult(result, "分割");
+        var nativePartial = PartialWeightLoad.DescribeFromNativeJson(result.Json);
+        if (!string.IsNullOrWhiteSpace(nativePartial))
+        {
+            provenance.PartialLoadNote = nativePartial;
+            ExternalData.TrainingProvenanceStore.Save(nodeDir, provenance);
+        }
 
         var curves = new TrainingCurveDocument { NodeId = nodeId };
         double totalMs = 0, epochAvg = 0, epochMax = 0;
@@ -494,8 +634,11 @@ public sealed class SegmentationTrainingService
             return new NativeCallResult { Success = false, Message = "訓練沒有產生真實曲線，已拒絕寫入假結果。" };
 
         SaveCurves(project.RootPath, curves);
+        var savedWeightsName = provenance.EvaluationOnly ? ExternalData.TrainingProvenanceStore.EvaluationWeightsFileName : StudioFormat.ModelWeightsFileName;
         var meta = new ModelMetaDocument
         {
+            TrainingData = provenance,
+            WeightsFile = savedWeightsName,
             NodeId = nodeId,
             Architecture = config.Architecture.ToString(),
             Backbone = SegmentationBackboneHelper.ToWireName(config.Backbone),
@@ -529,10 +672,19 @@ public sealed class SegmentationTrainingService
             TverskyBeta = lossSettings.TverskyBeta,
             UsePixelOhem = lossSettings.UsePixelOhem,
             OhemTopKRatio = lossSettings.OhemTopKRatio,
+            ClassWeightMode = lossSettings.ClassWeightMode,
+            ClassWeights = ResolveLoggedClassWeights(lossSettings, trainForNative, numClasses),
+            FocalAlphas = lossSettings.FocalAlphas,
+            FocalGamma = lossSettings.FocalGamma,
+            ClassWeightCap = lossSettings.ClassWeightCap,
+            DiceMix = lossSettings.DiceMix,
             LearningRate = config.LearningRate,
             LrScheduleMode = LrScheduleHelper.ToWireName(config.LrScheduleMode),
             WarmupEpochs = config.WarmupEpochs,
-            MinLrRatio = config.MinLrRatio
+            MinLrRatio = config.MinLrRatio,
+            PretrainedModelPath = config.PretrainedModelPath,
+            FineTuneLrScale = config.FineTuneLrScale,
+            PartialLoadNote = provenance.PartialLoadNote
         };
         var snapshotCreatedAt = DateTimeOffset.Now;
         var versionId = ModelVersionComparisonEngine.AllocateVersionId(project.RootPath, nodeId, snapshotCreatedAt);
@@ -550,7 +702,7 @@ public sealed class SegmentationTrainingService
             DeviceMode = DeviceModeName(config.DeviceMode),
             Architecture = config.Architecture.ToString(),
             Backbone = SegmentationBackboneHelper.ToWireName(config.Backbone),
-            WeightsFile = StudioFormat.ModelWeightsFileName,
+            WeightsFile = savedWeightsName,
             OptimizerFile = StudioFormat.ModelOptimizerFileName,
             EmaWeightsFile = StudioFormat.ModelEmaWeightsFileName,
             BestWeightsFile = StudioFormat.ModelBestWeightsFileName,
@@ -564,6 +716,10 @@ public sealed class SegmentationTrainingService
             TverskyBeta = lossSettings.TverskyBeta,
             UsePixelOhem = lossSettings.UsePixelOhem,
             OhemTopKRatio = lossSettings.OhemTopKRatio,
+            ClassWeightMode = lossSettings.ClassWeightMode,
+            ClassWeights = ResolveLoggedClassWeights(lossSettings, trainForNative, numClasses),
+            FocalGamma = lossSettings.FocalGamma,
+            DiceMix = lossSettings.DiceMix,
             LearningRate = config.LearningRate,
             LrScheduleMode = LrScheduleHelper.ToWireName(config.LrScheduleMode),
             WarmupEpochs = config.WarmupEpochs,
@@ -648,7 +804,7 @@ public sealed class SegmentationTrainingService
                 Seed = seedUsed
             }
         });
-        return result;
+        return ExternalData.TrainingProvenanceStore.Annotate(result, provenance);
     }
 
     public NativeCallResult InferImage(
@@ -662,6 +818,17 @@ public sealed class SegmentationTrainingService
         SegmentationInferConfig infer,
         SegmentationTrainConfig? trainHint = null,
         bool writeProbCache = true)
+    {
+        var call = InferImageCore(project, nodeId, imageId, image, width, height, channels, infer, trainHint, writeProbCache);
+        // 整張圖重新推理後，先前的個體推理紀錄就過期了。
+        if (call.Success)
+            Viewing.InstancePredictionStore.Clear(project.RootPath, nodeId, imageId);
+        return call;
+    }
+
+    private NativeCallResult InferImageCore(
+        OpenProjectState project, string nodeId, string imageId, byte[] image, int width, int height, int channels,
+        SegmentationInferConfig infer, SegmentationTrainConfig? trainHint, bool writeProbCache)
     {
         // writeProbCache 預設 true：維持 UI 互動式拉閾值條所需的 predictions 磁碟快取。
         // 產線／工廠／SDK 可傳 false：不寫入磁碟機率圖，結果改放記憶體，可由 TryLoadPrediction／RecalcFromCache 讀回。
@@ -757,6 +924,9 @@ public sealed class SegmentationTrainingService
     {
         var map = TryLoadPrediction(projectRoot, nodeId, imageId)
                   ?? throw new StudioException("沒有推理快取，無法只改閾值重算。請先執行推理。");
+        // 下游分割在每個個體的裁切圖內各自後處理。
+        if (Viewing.InstancePredictionStore.TryApply(this, projectRoot, nodeId, imageId, infer) is { } perInstance)
+            return perInstance;
         // P0-1：啟用背景灰階差時才讀原圖灰階；讀不到就略過該條件，不崩潰。
         byte[]? gray = infer.MinBackgroundGrayDiff > 0
             ? SegmentationPostProcessor.TryLoadGray(projectRoot, imageId, map.Width, map.Height)
@@ -789,7 +959,7 @@ public sealed class SegmentationTrainingService
     }
 
     public bool CanResume(string projectRoot, string nodeId) =>
-        ResumeCheckpointStore.CanResume(NodeDir(projectRoot, nodeId), StudioFormat.ModelWeightsFileName, StudioFormat.ModelOptimizerFileName);
+        ResumeCheckpointStore.CanResume(NodeDir(projectRoot, nodeId), Path.GetFileName(ExternalData.TrainingProvenanceStore.SegmentWeightsIn(NodeDir(projectRoot, nodeId))), StudioFormat.ModelOptimizerFileName);
 
     public ResumeMetaDocument? TryLoadResumeMeta(string projectRoot, string nodeId)
     {
@@ -856,7 +1026,7 @@ public sealed class SegmentationTrainingService
         var vlmPred = Path.Combine(dir, StudioFormat.PredictionsFolderName);
         if (Directory.Exists(vlmPred) && Directory.GetFiles(vlmPred, "*" + StudioFormat.VlmPredictionSuffix).Length > 0)
             return false;
-        return File.Exists(Path.Combine(dir, StudioFormat.ModelWeightsFileName)) ||
+        return File.Exists(ExternalData.TrainingProvenanceStore.SegmentWeightsIn(dir)) ||
                File.Exists(Path.Combine(dir, StudioFormat.LegacyModelWeightsFileName)) ||
                File.Exists(Path.Combine(dir, StudioFormat.ModelMetaFileName)) ||
                File.Exists(Path.Combine(dir, StudioFormat.SplitFileName)) ||
@@ -1187,7 +1357,7 @@ public sealed class SegmentationTrainingService
         _ => "auto"
     };
 
-    private static string BuildTrainJson(SegmentationTrainConfig config, string nodeId, int numClasses, int w, int h, string weightsOut, string optimOut, ComputeDeviceDecision device, string? pretrainedWeightsPath = null)
+    private static string BuildTrainJson(SegmentationTrainConfig config, string nodeId, int numClasses, int w, int h, string weightsOut, string optimOut, ComputeDeviceDecision device, string? pretrainedWeightsPath = null, PartialWeightLoad.SourceStructure? source = null)
     {
         var g = config.Geometry;
         var p = config.Preprocess;
@@ -1197,6 +1367,9 @@ public sealed class SegmentationTrainingService
         double effectiveLr = usePretrained ? config.GetEffectiveLearningRate() : config.LearningRate;
         string weightsInPath = usePretrained ? pretrainedWeightsPath! : weightsOut;
         var lossJson = config.GetLossSettings();
+        string pretrainedChannel = source?.ChannelMode ?? "";
+        int pretrainedClasses = source?.NumClasses ?? 0;
+        string pretrainedArch = source?.Architecture ?? "";
         return $$"""
             {
               "architecture": "{{config.Architecture}}",
@@ -1226,12 +1399,24 @@ public sealed class SegmentationTrainingService
               "tverskyBeta": {{lossJson.TverskyBeta.ToString(System.Globalization.CultureInfo.InvariantCulture)}},
               "usePixelOhem": {{(lossJson.UsePixelOhem ? "true" : "false")}},
               "ohemTopKRatio": {{lossJson.OhemTopKRatio.ToString(System.Globalization.CultureInfo.InvariantCulture)}},
+              "classWeightMode": "{{lossJson.ClassWeightMode}}",
+              "classWeights": {{FormatJsonNumberArray(ResolveManualOrDefaultWeights(lossJson, numClasses))}},
+              "focalAlphas": {{FormatJsonNumberArray(ResolveFocalAlphasForNative(lossJson, numClasses))}},
+              "focalGamma": {{lossJson.FocalGamma.ToString("R", System.Globalization.CultureInfo.InvariantCulture)}},
+              "classWeightCap": {{lossJson.ClassWeightCap.ToString("R", System.Globalization.CultureInfo.InvariantCulture)}},
+              "diceMix": {{lossJson.DiceMix.ToString("R", System.Globalization.CultureInfo.InvariantCulture)}},
               "preferCuda": {{(device.UseCuda ? "true" : "false")}},
-              "deviceMode": "{{DeviceModeName(config.DeviceMode)}}",
+              "deviceMode": "{{DeviceModeName(device.Resolved)}}",
               "cpuThreads": {{device.CpuThreads}},
               "weightsIn": "{{Escape(weightsInPath)}}",
               "weightsOut": "{{Escape(weightsOut)}}",
               "optimizerOut": "{{Escape(optimOut)}}",
+              "yoloWeights": "{{Escape(YoloArchitectureHelper.IsYoloSeg(config.Architecture) ? (YoloWeightCatalog.Probe(config.Architecture).TorchScriptPath ?? "") : "")}}",
+              "mosaic": true,
+              "partialLoad": {{(usePretrained ? "true" : "false")}},
+              "pretrainedChannelMode": "{{Escape(pretrainedChannel)}}",
+              "pretrainedNumClasses": {{pretrainedClasses}},
+              "pretrainedArchitecture": "{{Escape(pretrainedArch)}}",
               "geometry": {
                 "flipVertical": {{(g.FlipVertical ? "true" : "false")}},
                 "flipHorizontal": {{(g.FlipHorizontal ? "true" : "false")}},
@@ -1264,7 +1449,7 @@ public sealed class SegmentationTrainingService
         _ => ""
     };
 
-    private static string BuildInferJson(
+    internal static string BuildInferJson(
         ModelMetaDocument meta,
         string weights,
         SegmentationInferConfig infer,
@@ -1273,7 +1458,9 @@ public sealed class SegmentationTrainingService
     {
         int batch = infer.InferMode == InferMode.FastStart ? 1 : Math.Max(infer.BatchSize, 4);
         bool fp16 = ComputeDeviceSelector.ShouldUseFp16(device.Resolved, infer.UseFp16);
-        string backbone = SegmentationBackboneHelper.NormalizeWireName(meta.Backbone);
+        string backbone = YoloArchitectureHelper.IsYoloFamily(meta.Architecture)
+            ? meta.Architecture
+            : SegmentationBackboneHelper.NormalizeWireName(meta.Backbone);
         double wm = meta.WidthMultiplier > 0
             ? meta.WidthMultiplier
             : (backbone == "repvgg_narrow" ? 0.5 : 1.0);
@@ -1300,7 +1487,7 @@ public sealed class SegmentationTrainingService
               "minDefectArea": {{Math.Max(1, infer.MinDefectArea)}},
               "stableTransform": {{(infer.StableTransform || infer.InferMode == InferMode.UltraFastHighPrecision ? "true" : "false")}},
               "preferCuda": {{(device.UseCuda ? "true" : "false")}},
-              "deviceMode": "{{DeviceModeName(infer.DeviceMode)}}",
+              "deviceMode": "{{DeviceModeName(device.Resolved)}}",
               "cpuThreads": {{device.CpuThreads}}
             }
             """;
@@ -1327,6 +1514,96 @@ public sealed class SegmentationTrainingService
     }
 
     private static string Escape(string s) => s.Replace("\\", "\\\\").Replace("\"", "\\\"");
+
+    /// <summary>把訓練實際會用的損失與類別權重寫進 studio.log，方便對照重鏽是否被加重。</summary>
+    private static void LogLossAndClassWeights(
+        SegmentationTrainConfig config,
+        SegmentationLossSettings loss,
+        IReadOnlyList<SegmentationTrainSample> samples,
+        IReadOnlyList<SegmentationTrainSample>? validationSamples)
+    {
+        int maxCls = samples.SelectMany(s => s.Label).DefaultIfEmpty((ushort)0).Max();
+        if (validationSamples is { Count: > 0 })
+            maxCls = Math.Max(maxCls, validationSamples.SelectMany(s => s.Label).DefaultIfEmpty((ushort)0).Max());
+        int numClasses = Math.Max(2, maxCls + 1);
+        var counts = SegmentationClassWeightCalculator.CountPixels(samples, numClasses);
+        var ratios = SegmentationClassWeightCalculator.PixelRatios(counts);
+        var weights = SegmentationClassWeightCalculator.Compute(loss.WeightMode, counts, loss.ClassWeights, loss.ClassWeightCap);
+        var names = loss.ClassNames;
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        StudioLogService.Default.Info(
+            "分割訓練損失設定：模式=" + SegmentationLossSettings.DisplayName(loss.Mode) +
+            "（" + loss.LossMode + "），類別權重模式=" + SegmentationClassWeightModeHelper.DisplayName(loss.WeightMode) +
+            "，Focal gamma=" + loss.FocalGamma.ToString("0.###", inv) +
+            "，Dice 比例=" + loss.DiceMix.ToString("0.###", inv) +
+            "，權重上限=" + loss.ClassWeightCap.ToString("0.###", inv) + "。");
+        StudioLogService.Default.Info("分割訓練實際類別權重：" + SegmentationClassWeightCalculator.FormatWeights(weights, names) + "。");
+        var ratioParts = new List<string>();
+        for (int i = 0; i < ratios.Length; i++)
+        {
+            string name = names is { Count: > 0 } && i < names.Count && !string.IsNullOrWhiteSpace(names[i])
+                ? names[i]
+                : (i == 0 ? "背景" : "類別" + i.ToString(inv));
+            ratioParts.Add(name + "=" + (ratios[i] * 100.0).ToString("0.##", inv) + "%");
+        }
+        StudioLogService.Default.Info("分割訓練像素佔比：" + string.Join("，", ratioParts) + "。");
+        if (loss.WeightMode == SegmentationClassWeightMode.MedianFrequency)
+            StudioLogService.Default.Info(SegmentationClassWeightModeHelper.MedianFrequencyFormula);
+        else if (loss.WeightMode == SegmentationClassWeightMode.InverseSqrt)
+            StudioLogService.Default.Info(SegmentationClassWeightModeHelper.InverseSqrtFormula);
+        else if (loss.WeightMode == SegmentationClassWeightMode.Legacy)
+            StudioLogService.Default.Info(SegmentationClassWeightModeHelper.LegacyFormula);
+        _ = config;
+    }
+
+    private static List<double> ResolveLoggedClassWeights(SegmentationLossSettings loss, IReadOnlyList<SegmentationTrainSample> samples, int numClasses)
+    {
+        var counts = SegmentationClassWeightCalculator.CountPixels(samples, numClasses);
+        return SegmentationClassWeightCalculator.Compute(loss.WeightMode, counts, loss.ClassWeights, loss.ClassWeightCap).ToList();
+    }
+
+    private static double[] ResolveManualOrDefaultWeights(SegmentationLossSettings loss, int numClasses) =>
+        SegmentationClassWeightCalculator.NormalizeManual(loss.ClassWeights, numClasses);
+
+    /// <summary>
+    /// 空的 Focal alpha 必須寫成 []，讓原生沿用該次訓練解析出的類別權重。
+    /// 若改寫成全 1，舊工程的 Focal 加權會被蓋掉，行為就不再與舊版相同。
+    /// </summary>
+    private static double[] ResolveFocalAlphasForNative(SegmentationLossSettings loss, int numClasses)
+    {
+        if (loss.FocalAlphas is { Count: > 0 })
+            return SegmentationClassWeightCalculator.NormalizeManual(loss.FocalAlphas, numClasses);
+        return [];
+    }
+
+    internal static string FormatJsonNumberArray(IReadOnlyList<double> values)
+    {
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        var sb = new StringBuilder();
+        sb.Append('[');
+        for (int i = 0; i < values.Count; i++)
+        {
+            if (i > 0)
+                sb.Append(',');
+            sb.Append(values[i].ToString("R", inv));
+        }
+        sb.Append(']');
+        return sb.ToString();
+    }
+
+    /// <summary>測試用：組出與正式訓練相同的原生組態 JSON。</summary>
+    internal static string BuildTrainJsonForTests(SegmentationTrainConfig config, int numClasses, int w, int h)
+    {
+        config.Clamp();
+        var device = new ComputeDeviceDecision
+        {
+            Success = true,
+            Requested = ComputeDeviceMode.Cpu,
+            Resolved = ComputeDeviceMode.Cpu,
+            CpuThreads = 1
+        };
+        return BuildTrainJson(config, "test", numClasses, w, h, "w.pt", "o.pt", device);
+    }
 
     private static void RequireSegmentNode(OpenProjectState project, string nodeId)
     {

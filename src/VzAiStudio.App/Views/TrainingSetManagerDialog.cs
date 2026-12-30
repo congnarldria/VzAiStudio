@@ -1,4 +1,4 @@
-﻿using System.Windows;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using VzAiStudio.Core.Diagnostics;
@@ -83,7 +83,7 @@ public sealed class TrainingSetManagerDialog : Window
         var train = new HashSet<string>(split.TrainImageIds, StringComparer.OrdinalIgnoreCase);
         _rows.Clear();
         _list.Items.Clear();
-        foreach (var image in _project.Catalog.Images.OrderBy(i => i.DisplayIndex))
+        foreach (var image in VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(_project, _nodeId).OrderBy(i => i.DisplayIndex))
         {
             var row = new Row { ImageId = image.Id, FileName = image.FileName };
             row.Box.IsChecked = train.Contains(image.Id);
@@ -105,9 +105,9 @@ public sealed class TrainingSetManagerDialog : Window
         if (!string.IsNullOrWhiteSpace(split.Error))
             _summary.Text = split.Error;
         else if (!split.Exists)
-            _summary.Text = $"尚未建立資料劃分。圖庫共 {_project.Catalog.Images.Count} 張。";
+            _summary.Text = $"尚未建立資料劃分。圖庫共 {VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(_project, _nodeId).Count} 張。";
         else
-            _summary.Text = $"訓練集 {split.TrainImageIds.Count} 張、測試集 {split.TestImageIds.Count} 張，訓練比例設定 {split.TrainRatio:P1}。圖庫共 {_project.Catalog.Images.Count} 張。";
+            _summary.Text = $"訓練集 {split.TrainImageIds.Count} 張、測試集 {split.TestImageIds.Count} 張，訓練比例設定 {split.TrainRatio:P1}。圖庫共 {VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(_project, _nodeId).Count} 張。";
         if (split.Exists && split.TrainRatio > 0)
             _ratio.Text = Math.Round(split.TrainRatio * 100).ToString("0");
     }
@@ -122,7 +122,7 @@ public sealed class TrainingSetManagerDialog : Window
 
         try
         {
-            var ids = _project.Catalog.Images.OrderBy(i => i.DisplayIndex).Select(i => i.Id).ToList();
+            var ids = VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(_project, _nodeId).OrderBy(i => i.DisplayIndex).Select(i => i.Id).ToList();
             var message = StudioContextSummaryService.ApplyTrainRatio(_project.RootPath, _nodeId, ids, percent / 100.0);
             StudioLogService.Default.Info($"管理訓練集：節點 {_nodeId}（{_nodeName}）{message}");
             Reload();
