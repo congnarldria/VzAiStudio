@@ -40,6 +40,8 @@ public sealed partial class SegmentationEditorState
     public byte[]? SmartPreviewMask => _smartPreview;
     public bool CanUndo => _undo.CanUndo;
     public bool CanRedo => _undo.CanRedo;
+    /// <summary>筆刷或橡皮擦已按下、尚未結束這一筆。</summary>
+    public bool HasOpenStroke => _strokeBefore is not null;
 
     public void ReplaceCanvas(MaskCanvas canvas, MaskClip clip)
     {
@@ -69,6 +71,15 @@ public sealed partial class SegmentationEditorState
         _undo.Push(_strokeBefore, Canvas);
         _strokeBefore = null;
         AnnotationEdited?.Invoke();
+    }
+
+    /// <summary>取消尚未結束的這一筆，把畫布還原到按下之前，不留下半筆。</summary>
+    public void CancelStroke()
+    {
+        if (_strokeBefore is null)
+            return;
+        Canvas.CopyFrom(_strokeBefore);
+        _strokeBefore = null;
     }
 
     public void PaintStamp(int x, int y)

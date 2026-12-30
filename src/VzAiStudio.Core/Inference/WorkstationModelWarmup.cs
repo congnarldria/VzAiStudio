@@ -2,6 +2,7 @@ using System.Diagnostics;
 using VzAiStudio.Core.Flow;
 using VzAiStudio.Core.Models;
 using VzAiStudio.Core.Services;
+using VzAiStudio.Core.Templates;
 using VzAiStudio.Core.Training;
 using VzAiStudio.Runtime;
 
@@ -25,8 +26,15 @@ public static class WorkstationModelWarmup
                 return new VzWarmupResult { Skipped = true, Message = "此工程已預熱過。" };
         }
 
-        var options = new VzWarmupOptions();
         var result = new VzWarmupResult();
+        var options = ProjectWarmupStore.LoadOptions(project.RootPath);
+        if (!options.Enabled)
+        {
+            result.Skipped = true;
+            result.Message = "此工程已關閉預熱。";
+            session.Logs.Info(result.Message);
+            return result;
+        }
         var total = Stopwatch.StartNew();
         try
         {

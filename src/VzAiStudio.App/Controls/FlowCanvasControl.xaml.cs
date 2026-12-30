@@ -66,6 +66,7 @@ public partial class FlowCanvasControl : UserControl
     public event Action? RequestUndo;
     public event Action? RequestRedo;
     public event Action? RequestAutoLayout;
+    public event Action? RequestOpenTemplates;
     public event Action? DocumentEdited;
     public event Action<string>? StatusHint;
 
@@ -591,7 +592,15 @@ public partial class FlowCanvasControl : UserControl
             return;
         var node = HitNode(e.GetPosition(FlowCanvas));
         if (node is null)
+        {
+            var canvasMenu = new ContextMenu();
+            canvasMenu.Items.Add(CreateMenu("流程模板", () => RequestOpenTemplates?.Invoke()));
+            canvasMenu.Items.Add(CreateMenu("新增節點", () => RequestAddNode?.Invoke()));
+            canvasMenu.Items.Add(CreateMenu("自動排版", () => RequestAutoLayout?.Invoke()));
+            canvasMenu.IsOpen = true;
+            e.Handled = true;
             return;
+        }
 
         _editor.SelectedNodeId = node.Id;
         NodeSelected?.Invoke(node.Id);
@@ -786,6 +795,7 @@ public partial class FlowCanvasControl : UserControl
 
     private void OnAddNodeClick(object sender, RoutedEventArgs e) => RequestAddNode?.Invoke();
     private void OnAutoLayoutClick(object sender, RoutedEventArgs e) => RequestAutoLayout?.Invoke();
+    private void OnTemplatesClick(object sender, RoutedEventArgs e) => RequestOpenTemplates?.Invoke();
     private void OnFitClick(object sender, RoutedEventArgs e) => FitToContent();
     private void OnUndoClick(object sender, RoutedEventArgs e) => RequestUndo?.Invoke();
     private void OnRedoClick(object sender, RoutedEventArgs e) => RequestRedo?.Invoke();

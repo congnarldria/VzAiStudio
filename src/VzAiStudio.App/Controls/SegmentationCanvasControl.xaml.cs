@@ -51,6 +51,42 @@ public partial class SegmentationCanvasControl : System.Windows.Controls.UserCon
 
     /// <summary>正在拖曳畫筆或平移時為 true，此時圖庫上下鍵不應切換影像。</summary>
     public bool IsStrokeInProgress => _drawing || _panning;
+
+    /// <summary>
+    /// 切換工作區或套用模板前，先結束或取消尚未放開的這一筆。
+    /// 筆刷／橡皮擦會正常結束；未完成的折線、手繪與預覽會取消，不留下半筆。
+    /// </summary>
+    public void FinishOrCancelInProgressStroke()
+    {
+        if (_panning)
+        {
+            _panning = false;
+            ReleaseMouseCapture();
+        }
+
+        if (!_drawing && _editor?.HasOpenStroke != true && _polyPoints.Count == 0 && _freehand.Count == 0)
+            return;
+
+        if (_editor is not null &&
+            Tool is SegmentationCanvasTool.CircleBrush or SegmentationCanvasTool.SquareBrush or SegmentationCanvasTool.Eraser)
+        {
+            if (_editor.HasOpenStroke)
+                _editor.EndStroke();
+            DocumentEdited?.Invoke();
+        }
+        else if (_editor?.HasOpenStroke == true)
+        {
+            _editor.CancelStroke();
+        }
+
+        _polyPoints.Clear();
+        _freehand.Clear();
+        _edgeSnapBoxPreview = null;
+        _samBoxPreview = null;
+        _drawing = false;
+        ReleaseMouseCapture();
+        RefreshOverlay();
+    }
     private MaskPoint _lastPixel;
     private MaskPoint _startPixel;
     private MaskPoint _hoverPixel;

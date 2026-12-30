@@ -102,6 +102,8 @@ public sealed class StudioSession
         _preferences = new StudioPreferencesService(userSettingsDirectory);
         _logs = new StudioLogService(userSettingsDirectory);
         UserSettingsDirectory = userSettingsDirectory;
+        Templates = new Templates.FlowTemplateStore(userSettingsDirectory);
+        FlowTemplates = new Templates.FlowTemplateService(this, Templates);
         _hardware.Load(null);
         var pref = _preferences.LoadPreferences();
         if (pref.AllowUnrecordedWeightsForReleaseExport)
@@ -160,6 +162,8 @@ public sealed class StudioSession
     public HardwareSettingsService Hardware => _hardware;
     public StudioPreferencesService Preferences => _preferences;
     public StudioLogService Logs => _logs;
+    public Templates.FlowTemplateStore Templates { get; }
+    public Templates.FlowTemplateService FlowTemplates { get; }
 
     public WorkspaceDocument CreateWorkspace(string workspaceRoot, string displayName)
     {
@@ -210,7 +214,7 @@ public sealed class StudioSession
         return _workspaces.ListProjects(WorkspaceRoot!, Workspace);
     }
 
-    public OpenProjectState CreateProject(string displayName, string? notes = null)
+    public OpenProjectState CreateProject(string displayName, string? notes = null, string? templateId = null)
     {
         OpenProjectState project;
         if (WorkspaceRoot is not null && Workspace is not null)
@@ -222,7 +226,18 @@ public sealed class StudioSession
             throw new StudioException("請先載入或建立工作區，再新建專案。");
         }
 
-        return OpenProject(project.RootPath);
+        var opened = OpenProject(project.RootPath);
+        if (!string.IsNullOrWhiteSpace(templateId))
+        {
+            var template = Templates.Load(templateId);
+            var applied = FlowTemplates.Apply(opened, template, backupExisting: false);
+            if (!applied.Success)
+                throw new StudioException(applied.Message);
+            opened.Flow = _flows.LoadOrCreate(opened.RootPath);
+            _logs.Info("新建工程並套用模板：" + template.Name + "（" + opened.Document.Name + "）");
+        }
+
+        return opened;
     }
 
     public OpenProjectState OpenProject(string projectRoot)
