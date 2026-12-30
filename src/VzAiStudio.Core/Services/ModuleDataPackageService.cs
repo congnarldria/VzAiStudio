@@ -97,7 +97,7 @@ public sealed class ModuleDataPackageService
 
             if (options.IncludeImages)
             {
-                var src = Path.Combine(project.RootPath, image.RelativePath.Replace('/', Path.DirectorySeparatorChar));
+                var src = ProjectService.ResolveImagePath(project.RootPath, image);
                 if (File.Exists(src))
                 {
                     var destDir = Path.Combine(work, "images");
@@ -149,7 +149,7 @@ public sealed class ModuleDataPackageService
         if (options.AndTagIds.Count > 3)
             throw new StudioException("資料包匯入最多只能設定 3 個「且」Tag 條件。");
 
-        var root = PreparePackageRoot(packagePath);
+        var root = PreparePackageRoot(packagePath, project.RootPath);
         var manifestPath = Path.Combine(root, "manifest.json");
         if (!File.Exists(manifestPath))
             throw new StudioException("資料包缺少 manifest.json。");
@@ -225,13 +225,15 @@ public sealed class ModuleDataPackageService
         return required.All(tag => imageTags.Any(id => string.Equals(id, tag, StringComparison.OrdinalIgnoreCase)));
     }
 
-    private static string PreparePackageRoot(string packagePath)
+    private static string PreparePackageRoot(string packagePath, string projectRoot)
     {
         if (Directory.Exists(packagePath))
             return packagePath;
         if (File.Exists(packagePath) && packagePath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
         {
-            var dest = Path.Combine(Path.GetTempPath(), "VzAiStudioPackIn", Guid.NewGuid().ToString("N"));
+            // zip 解開後的檔案就是後續讀圖位址，必須留在專案內，不可放到會被清掉的系統暫存。
+            var dest = Path.Combine(projectRoot, "imported-packages", Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dest);
             ZipFile.ExtractToDirectory(packagePath, dest);
             return dest;
         }

@@ -55,8 +55,9 @@ public sealed class OcrTrainingService
         NativeCallResult result;
         try
         {
+            using var pack = TrainBufferPack.PinOcr(samples);
             result = NativeProgressLog.RunTrain(project, nodeId, "OCR 訓練", device, shouldStop,
-                () => _native.TrainOcr(BuildTrainJson(config!, samples, dir, device, pretrained.UsedPretrained), WriteSamples(work, samples), dir, shouldStop, progress));
+                () => _native.TrainOcr(BuildTrainJson(config!, samples, dir, device, pretrained.UsedPretrained), pack.Json, dir, shouldStop, progress));
         }
         finally
         {
@@ -206,30 +207,6 @@ public sealed class OcrTrainingService
         Directory.CreateDirectory(dir);
         File.Copy(sourcePath, Path.Combine(dir, StudioFormat.OcrWeightsFileName), overwrite: true);
         return new NativeCallResult { Success = true, Message = "已掛載外部 OCR 權重。" };
-    }
-
-    private static string WriteSamples(string work, IReadOnlyList<OcrTrainSample> samples)
-    {
-        var sb = new StringBuilder("{\"samples\":[");
-        for (int i = 0; i < samples.Count; i++)
-        {
-            var s = samples[i];
-            var imagePath = Path.Combine(work, i + ".rgb");
-            File.WriteAllBytes(imagePath, s.Image);
-            if (i > 0) sb.Append(',');
-            sb.Append($"{{\"width\":{s.Width},\"height\":{s.Height},\"channels\":{s.Channels},\"imagePath\":\"{imagePath.Replace("\\", "\\\\")}\",\"chars\":[");
-            for (int b = 0; b < s.Boxes.Count; b++)
-            {
-                var box = s.Boxes[b];
-                if (b > 0) sb.Append(',');
-                sb.Append($"{{\"classId\":{box.ClassId},\"x\":{box.X.ToString(System.Globalization.CultureInfo.InvariantCulture)},\"y\":{box.Y.ToString(System.Globalization.CultureInfo.InvariantCulture)},\"w\":{box.Width.ToString(System.Globalization.CultureInfo.InvariantCulture)},\"h\":{box.Height.ToString(System.Globalization.CultureInfo.InvariantCulture)}}}");
-            }
-
-            sb.Append("]}");
-        }
-
-        sb.Append("]}");
-        return sb.ToString();
     }
 
     /// <summary>讀取 OCR 節點的訓練驗證切分。</summary>

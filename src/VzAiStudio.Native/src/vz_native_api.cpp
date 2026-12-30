@@ -1,5 +1,6 @@
 #include "vz_native_api.h"
 #include "vz_json.h"
+#include "vz_pixel_load.h"
 #include "vz_seg_engine.h"
 #include "vz_cpu_share.h"
 
@@ -614,6 +615,29 @@ int vz_cpu_share_this_thread_threads(void) {
 
 void vz_cpu_share_set_this_thread_threads(int n) {
     vz::cpu_share_set_this_thread_threads(n);
+}
+
+int vz_clone_from_blob(
+    const void* ptr,
+    int width,
+    int height,
+    int stride,
+    int channels,
+    unsigned char* out,
+    int out_len) {
+    std::string error;
+    std::vector<uint8_t> dest;
+    if (!vz::clone_u8_from_blob(static_cast<const uint8_t*>(ptr), width, height, stride, channels, dest, error)) {
+        g_last_error = error.empty() ? "無法從像素緩衝複製。" : error;
+        return 1;
+    }
+    if (!out || out_len < static_cast<int>(dest.size())) {
+        g_last_error = "輸出緩衝長度不足。";
+        return 1;
+    }
+    std::memcpy(out, dest.data(), dest.size());
+    g_last_error.clear();
+    return 0;
 }
 
 int vz_get_cpu_threads(int* out_intra_op, int* out_inter_op) {

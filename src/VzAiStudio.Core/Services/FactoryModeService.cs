@@ -90,7 +90,7 @@ public sealed class FactoryModeService
                 string.Equals(i.Id, imageId, StringComparison.OrdinalIgnoreCase));
             if (src is null)
                 continue;
-            var full = Path.Combine(project.RootPath, src.RelativePath.Replace('/', Path.DirectorySeparatorChar));
+            var full = ProjectService.ResolveImagePath(project.RootPath, src);
             if (!File.Exists(full))
                 continue;
             var record = CopyIntoFactory(project.RootPath, catalog, full, src.FileName, src.Id);

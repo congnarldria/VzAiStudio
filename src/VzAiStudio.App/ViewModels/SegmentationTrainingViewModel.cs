@@ -842,6 +842,18 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
                 return;
             }
 
+            if (!GrayColorTrainUi.ConfirmIfNeeded(
+                    System.Windows.Application.Current?.MainWindow,
+                    _train.ChannelMode == ChannelMode.Grayscale,
+                    samples.Concat(valSamples).Select(s => s.Channels),
+                    _session.Logs))
+            {
+                outcome = "已取消";
+                finalStatus = "已取消訓練。";
+                StatusText = finalStatus;
+                return;
+            }
+
             StatusText = valSamples.Count > 0
                 ? $"正在訓練 準備中（訓練 {samples.Count} 張／驗證 {valSamples.Count} 張）…"
                 : $"正在訓練 準備中（訓練 {samples.Count} 張，無驗證集）…";

@@ -271,6 +271,8 @@ public sealed class VersionService
                 RelativePath = Path.Combine(StudioFormat.ImagesFolderName, image.FileName).Replace('\\', '/'),
                 ContentHash = image.ContentHash,
                 OriginalSourcePath = image.OriginalSourcePath,
+                SourceAddress = destPath,
+                SourceKind = "LocalPath",
                 FileSizeBytes = image.FileSizeBytes,
                 ImportedUtc = image.ImportedUtc == default ? _clock.UtcNow : image.ImportedUtc,
                 IsMissing = false,

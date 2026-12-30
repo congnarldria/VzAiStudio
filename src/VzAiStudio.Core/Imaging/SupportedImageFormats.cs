@@ -21,4 +21,20 @@ public static class SupportedImageFormats
         var ext = Path.GetExtension(path);
         return Extensions.Any(e => e.Equals(ext, StringComparison.OrdinalIgnoreCase));
     }
+
+    /// <summary>本機路徑、UNC 或 https 位址是否為支援的影像副檔名。</summary>
+    public static bool IsSupportedAddress(string address)
+    {
+        if (string.IsNullOrWhiteSpace(address))
+            return false;
+        if (address.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+            address.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!Uri.TryCreate(address.Trim(), UriKind.Absolute, out var uri))
+                return false;
+            return IsSupportedFile(uri.AbsolutePath);
+        }
+
+        return IsSupportedFile(address);
+    }
 }

@@ -3,6 +3,7 @@ using System.Windows.Input;
 using VzAiStudio.App.Services;
 using VzAiStudio.Core.AutoLabeling;
 using VzAiStudio.Core.Segmentation;
+using VzAiStudio.Core.Services;
 
 namespace VzAiStudio.App.ViewModels;
 
@@ -67,7 +68,7 @@ public sealed partial class SegmentationViewModel
                 if (score <= 0.0)
                 {
                     var imgRec = project.Catalog.Images.FirstOrDefault(x => string.Equals(x.Id, item.ImageId, StringComparison.OrdinalIgnoreCase));
-                    var imgPath = imgRec is not null ? Path.Combine(project.RootPath, imgRec.RelativePath) : null;
+                    var imgPath = imgRec is not null ? ProjectService.ResolveImagePath(project.RootPath, imgRec) : null;
                     if (!string.IsNullOrWhiteSpace(imgPath) && File.Exists(imgPath))
                     {
                         try
@@ -153,11 +154,11 @@ public sealed partial class SegmentationViewModel
                     continue;
                 }
 
-                var imgPath = Path.Combine(project.RootPath, imgRec.RelativePath);
+                var imgPath = ProjectService.ResolveImagePath(project.RootPath, imgRec);
                 if (!File.Exists(imgPath))
                 {
                     failCount++;
-                    firstError ??= $"影像檔案不存在：{imgRec.RelativePath}";
+                    firstError ??= $"影像檔案不存在：{imgRec.FileName}";
                     continue;
                 }
 

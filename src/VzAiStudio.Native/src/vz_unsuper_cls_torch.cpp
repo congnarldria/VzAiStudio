@@ -1,4 +1,5 @@
 #include "vz_json.h"
+#include "vz_pixel_load.h"
 #include "vz_patchcore.h"
 #include "vz_efficientad.h"
 #include "vz_seg_engine.h"
@@ -169,14 +170,10 @@ bool load_sample(const Json& js, Sample& s, std::string& error) {
         error = "非監督分類樣本寬高或通道數無效。";
         return false;
     }
-    std::vector<uint8_t> raw;
-    auto image_path = js.get_string("imagePath");
-    int pixels = s.width * s.height;
-    if (!read_file_bytes(image_path, raw) || static_cast<int>(raw.size()) < pixels * s.channels) {
-        error = "無法讀取非監督分類樣本影像：" + image_path;
+    if (!vz::load_u8_image(js, "imagePtr", "imageStride", "imagePath", s.width, s.height, s.channels, s.image, error)) {
+        error = "無法讀取非監督分類樣本影像：" + js.get_string("imagePath");
         return false;
     }
-    s.image.assign(raw.begin(), raw.begin() + pixels * s.channels);
     return true;
 }
 

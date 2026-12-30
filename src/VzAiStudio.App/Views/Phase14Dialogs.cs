@@ -723,6 +723,27 @@ public sealed class PreferencesDialog : Window
         panel.Children.Add(memoryCache);
         panel.Children.Add(Phase14Ui.Label("影像記憶體上限（MB，0＝自動，使用可用 RAM 的 50%）"));
         panel.Children.Add(memoryLimit);
+        var imgPref = session.ImageSources.Load();
+        var gpuUint8 = new CheckBox
+        {
+            Content = "GPU 訓練時把整批 uint8 原始資料放在顯存（預設關閉）",
+            IsChecked = imgPref.KeepUint8DatasetOnGpu,
+            Foreground = Phase14Ui.Text,
+            Margin = new Thickness(0, 8, 0, 6)
+        };
+        var cacheCap = new TextBox { Text = Math.Max(1, imgPref.CloudCacheCapacityBytes / (1024 * 1024)).ToString(), Margin = new Thickness(0, 0, 0, 6) };
+        var cacheHint = Phase14Ui.Label("雲端影像會快取到本機，並標示為非正本。容量單位為 MiB。");
+        cacheHint.TextWrapping = TextWrapping.Wrap;
+        cacheHint.Foreground = Phase14Ui.Muted;
+        panel.Children.Add(gpuUint8);
+        panel.Children.Add(Phase14Ui.Label("雲端影像快取容量（MiB）"));
+        panel.Children.Add(cacheCap);
+        panel.Children.Add(cacheHint);
+        panel.Children.Add(Phase14Ui.Btn("清除雲端影像快取", (_, _) =>
+        {
+            int n = VzAiStudio.Core.Imaging.Sources.ImagePathResolver.Factory.Cache.Clear();
+            Phase14Ui.Info(this, "雲端影像快取", "已清除 " + n + " 個快取檔。這些檔案不是正本。");
+        }));
         panel.Children.Add(Phase14Ui.Btn("儲存", (_, _) =>
         {
             pref.ThemeName = theme.Text;
@@ -755,6 +776,12 @@ public sealed class PreferencesDialog : Window
             pref.Clamp();
             session.Preferences.SavePreferences(pref);
             VzAiStudio.App.ScreenKeyboard.OnScreenKeyboardService.Current?.ReloadSettings();
+            imgPref.KeepUint8DatasetOnGpu = gpuUint8.IsChecked == true;
+            if (long.TryParse(cacheCap.Text, out var mib) && mib > 0)
+                imgPref.CloudCacheCapacityBytes = mib * 1024L * 1024L;
+            session.ImageSources.Save(imgPref);
+            VzAiStudio.Core.Training.TrainRuntimeOptions.KeepUint8DatasetOnGpu = imgPref.KeepUint8DatasetOnGpu;
+            VzAiStudio.Core.Imaging.Sources.ImagePathResolver.Factory.Cache.CapacityBytes = imgPref.CloudCacheCapacityBytes;
             VzAiStudio.Core.Training.NativeProgressLog.DetailedBatchProgressOverride = pref.LogDetailedBatchProgress;
             var hw = session.Hardware.Load(session.WorkspaceRoot);
             hw.Train.DeviceMode = pref.DefaultDeviceMode;

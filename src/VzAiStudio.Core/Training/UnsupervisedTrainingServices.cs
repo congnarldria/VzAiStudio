@@ -191,8 +191,9 @@ public sealed class UnsupervisedSegTrainingService
                 : patch is null ? BuildTrainJson(config, dir, device, pretrained.UsedPretrained)
                 : PatchCoreSupport.BuildTrainJson(patch, used, Path.Combine(dir, StudioFormat.UnsuperSegWeightsFileName), device.CpuThreads);
             var trainTitle = ead is not null ? "EfficientAD 訓練" : patch is null ? "非監督分割訓練" : "PatchCore 建模";
+            using var pack = TrainBufferPack.PinUnsupervised(used);
             var result = NativeProgressLog.RunTrain(project, nodeId, trainTitle, device, shouldStop,
-                () => _native.TrainUnsuperSeg(trainJson, WriteSamples(work, used), dir, shouldStop, progress));
+                () => _native.TrainUnsuperSeg(trainJson, pack.Json, dir, shouldStop, progress));
             if (!result.Success || !NativeSegmentationBridge.DidSaveCheckpoint(result.Json)) return result;
             BestCheckpointStore.RetainAfterTrain(dir, StudioFormat.UnsuperSegWeightsFileName);
             Persist(project.RootPath, nodeId, config, result, device);
@@ -380,23 +381,6 @@ public sealed class UnsupervisedSegTrainingService
     public static string ScoreCachePath(string projectRoot, string nodeId, string imageId) =>
         Path.Combine(NodeDir(projectRoot, nodeId), StudioFormat.PredictionsFolderName, SegmentationService.ValidateId(imageId, "影像識別碼") + StudioFormat.UnsuperSegPredictionSuffix);
 
-    private static string WriteSamples(string work, IReadOnlyList<UnsupervisedTrainSample> samples)
-    {
-        var sb = new StringBuilder();
-        sb.Append("{\"samples\":[");
-        for (int i = 0; i < samples.Count; i++)
-        {
-            var s = samples[i];
-            var id = string.IsNullOrWhiteSpace(s.ImageId) ? i.ToString() : SegmentationService.ValidateId(s.ImageId, "影像識別碼");
-            var imagePath = Path.Combine(work, id + ".rgb");
-            File.WriteAllBytes(imagePath, s.Image);
-            if (i > 0) sb.Append(',');
-            sb.Append($"{{\"width\":{s.Width},\"height\":{s.Height},\"channels\":{s.Channels},\"imagePath\":\"{Escape(imagePath)}\"" + (s.Stride > 0 ? $",\"stride\":{s.Stride}" : "") + "}");
-        }
-
-        sb.Append("]}");
-        return sb.ToString();
-    }
 
     private static string BuildTrainJson(UnsupervisedSegTrainConfig config, string dir, ComputeDeviceDecision device, bool usedPretrained = false)
     {
@@ -590,8 +574,9 @@ public sealed class UnsupervisedClsTrainingService
         else if (patch is not null)
             json = PatchCoreSupport.BuildTrainJson(patch, used, Path.Combine(dir, StudioFormat.UnsuperClsWeightsFileName), device.CpuThreads);
         var trainTitle = ead is not null ? "EfficientAD 訓練" : patch is null ? "非監督分類訓練" : "PatchCore 建模";
+        using var pack = TrainBufferPack.PinUnsupervised(used);
         var result = NativeProgressLog.RunTrain(project, nodeId, trainTitle, device, shouldStop,
-            () => _native.TrainUnsuperCls(json, WriteSamples(work, used), dir, shouldStop, progress));
+            () => _native.TrainUnsuperCls(json, pack.Json, dir, shouldStop, progress));
         if (!result.Success || !NativeSegmentationBridge.DidSaveCheckpoint(result.Json)) return result;
         BestCheckpointStore.RetainAfterTrain(dir, StudioFormat.UnsuperClsWeightsFileName);
         Persist(project.RootPath, nodeId, config, result, device);
@@ -754,22 +739,5 @@ public sealed class UnsupervisedClsTrainingService
         });
     }
 
-    private static string WriteSamples(string work, IReadOnlyList<UnsupervisedTrainSample> samples)
-    {
-        var sb = new StringBuilder();
-        sb.Append("{\"samples\":[");
-        for (int i = 0; i < samples.Count; i++)
-        {
-            var s = samples[i];
-            var id = string.IsNullOrWhiteSpace(s.ImageId) ? i.ToString() : SegmentationService.ValidateId(s.ImageId, "影像識別碼");
-            var imagePath = Path.Combine(work, id + ".rgb");
-            File.WriteAllBytes(imagePath, s.Image);
-            if (i > 0) sb.Append(',');
-            sb.Append($"{{\"width\":{s.Width},\"height\":{s.Height},\"channels\":{s.Channels},\"imagePath\":\"{UnsupervisedSegTrainingService.Escape(imagePath)}\"" + (s.Stride > 0 ? $",\"stride\":{s.Stride}" : "") + "}");
-        }
-
-        sb.Append("]}");
-        return sb.ToString();
-    }
 }
 

@@ -120,7 +120,7 @@ public sealed class ExternalDataTests : IDisposable
         var map = new Dictionary<string, string> { ["part"] = "零件", ["scratch"] = "刮傷" };
         var r = ExternalDatasetImporter.Import(_tmp.Session, _p, Node, ds, new ExternalImportOptions { Source = Src(), ClassMap = map, ConvertToGrayscale = true, MaxImages = 2 });
         Assert.Equal(2, r.ImageIds.Count);
-        foreach (var i in _p.Catalog.Images) Assert.True(StudioImageCodec.DecodeFile(Path.Combine(_p.RootPath, i.RelativePath)).IsGrayscale);
+        foreach (var i in _p.Catalog.Images) Assert.True(StudioImageCodec.DecodeFile(ProjectService.ResolveImagePath(_p.RootPath, i)).IsGrayscale);
         var m = _tmp.Session.Segmentations.LoadCanvas(_p.RootPath, Node, r.ImageIds[0], "full", 40, 20).Defect;
         Assert.Equal(r.ClassIds["刮傷"], m[10 * 40 + 15]);
         Assert.Equal(r.ClassIds["零件"], m[0]);

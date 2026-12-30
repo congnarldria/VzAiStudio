@@ -9,20 +9,31 @@ public partial class ConfirmDialog : Window
 {
     private readonly string? _requiredName;
 
-    public ConfirmDialog(string title, string message, string? requiredName = null)
+    public ConfirmDialog(string title, string message, string? requiredName = null, bool defaultCancel = false)
     {
         InitializeComponent();
         Title = title;
         TitleText.Text = title;
         MessageText.Text = message;
         _requiredName = requiredName;
+        DefaultCancel = defaultCancel;
 
         if (!string.IsNullOrWhiteSpace(requiredName))
         {
             ConfirmNamePanel.Visibility = Visibility.Visible;
             ConfirmHintText.Text = $"請輸入「{requiredName}」以確認此操作：";
         }
+
+        if (defaultCancel)
+        {
+            OkButton.IsDefault = false;
+            CancelButton.IsDefault = true;
+        }
     }
+
+    public bool DefaultCancel { get; }
+
+    public System.Windows.Controls.Button CancelButtonControl => CancelButton;
 
     public string TypedName => ConfirmNameBox.Text.Trim();
 

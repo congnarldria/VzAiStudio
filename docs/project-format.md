@@ -57,8 +57,8 @@ ProjectA/
   tags.json                    Tag 定義（圖像 Tag／視圖 Tag）
   flow.vzflow.json             流程圖（第 4 階段）
   images/
-    catalog.json               影像清單
-    *.png / *.jpg / ...
+    catalog.json               影像清單（只存位址：本機／UNC／https／掛載磁碟；不複製正本）
+    （舊專案仍可能留有影像複本，開啟時可繼續讀取）
   labels/
     {nodeId}/                  分割標注（第 6 階段）
       palette.vzseg.json       標籤調色盤、繪製顏色、各圖狀態
@@ -296,7 +296,7 @@ ProjectA/
 
 ### `images/catalog.json`
 
-每筆影像保留第 2 階段欄位：`id`、`fileName`、`relativePath`、`contentHash`（SHA-256）、`originalSourcePath`、`fileSizeBytes`、`importedUtc`、`isMissing`。
+每筆影像保留第 2 階段欄位：`id`、`fileName`、`relativePath`、`contentHash`（SHA-256）、`originalSourcePath`、`fileSizeBytes`、`importedUtc`、`isMissing`。新匯入另寫 `sourceAddress` 與 `sourceKind`（LocalPath／Unc／Https／MountedDrive），專案只保存位址、不複製正本。公開資料轉灰階或改檔名時，衍生檔放在 `derived/images/`，原始資料集不被改寫。zip 資料包解開後放在 `imported-packages/`，避免系統暫存被清掉後缺檔。
 
 第 3 階段新增可選欄位（讀取舊清單時給安全預設值，不得遺失既有資料）：
 
@@ -657,7 +657,7 @@ Device modes: `Auto` (use the GPU when CUDA is available, otherwise fall back to
 
 #### `images/catalog.json`
 
-Each image keeps the Phase 2 fields: `id`, `fileName`, `relativePath`, `contentHash` (SHA-256), `originalSourcePath`, `fileSizeBytes`, `importedUtc`, `isMissing`.
+Each image keeps the Phase 2 fields: `id`, `fileName`, `relativePath`, `contentHash` (SHA-256), `originalSourcePath`, `fileSizeBytes`, `importedUtc`, `isMissing`. New imports also write `sourceAddress` and `sourceKind` (LocalPath / Unc / Https / MountedDrive). The project stores addresses only and does not copy originals. Grayscale conversion or renamed public-dataset files go to `derived/images/`; the original dataset is not rewritten. Zip packages are extracted into `imported-packages/` so image addresses stay valid after system temp cleanup.
 
 Phase 3 added optional fields. When an older catalog is read, safe defaults are applied and existing data must not be lost:
 

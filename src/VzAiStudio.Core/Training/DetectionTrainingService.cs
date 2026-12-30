@@ -160,6 +160,10 @@ public sealed class DetectionTrainingService
             return new NativeCallResult { Success = false, Message = device.Message };
         if (samples.Count == 0)
             return new NativeCallResult { Success = false, Message = "沒有檢測訓練樣本。" };
+        var grayReject = TrainRuntimeOptions.RejectIfGrayNeedsConfirm(
+            config.ChannelMode == ChannelMode.Grayscale, samples.Select(s => s.Channels));
+        if (grayReject is not null)
+            return grayReject;
         if (YoloArchitectureHelper.IsYoloDetect(config.Architecture) && config.TrainMode != TrainMode.Resume)
         {
             var yolo = YoloWeightCatalog.Probe(config.Architecture);
@@ -184,7 +188,8 @@ public sealed class DetectionTrainingService
             return new NativeCallResult { Success = false, Message = pretrained.Message };
         try
         {
-            var sampleJson = WriteSamples(work, samples);
+            using var pack = TrainBufferPack.PinDetection(samples);
+            var sampleJson = pack.Json;
             var first = samples[0];
             var size = YoloArchitectureHelper.IsYoloDetect(config!.Architecture)
                 ? (w: 640, h: 640)
@@ -529,59 +534,6 @@ public sealed class DetectionTrainingService
         return (w, h);
     }
 
-    private static string WriteSamples(string work, IReadOnlyList<DetectionTrainSample> samples)
-    {
-        var sb = new StringBuilder();
-        sb.Append("{\"samples\":[");
-        for (int i = 0; i < samples.Count; i++)
-        {
-            var s = samples[i];
-            var id = string.IsNullOrWhiteSpace(s.ImageId) ? i.ToString() : SegmentationService.ValidateId(s.ImageId, "影像識別碼");
-            var imagePath = Path.Combine(work, id + ".rgb");
-            var ignorePath = Path.Combine(work, id + ".ign");
-            File.WriteAllBytes(imagePath, s.Image);
-            // 空 Ignore 視為無不學習區，寫入與影像同尺寸的零遮罩。
-            int pixels = Math.Max(0, s.Width * s.Height);
-            File.WriteAllBytes(ignorePath, NormalizeMask(s.Ignore, pixels));
-            if (i > 0) sb.Append(',');
-            sb.Append('{');
-            sb.Append("\"width\":").Append(s.Width).Append(',');
-            sb.Append("\"height\":").Append(s.Height).Append(',');
-            sb.Append("\"channels\":").Append(s.Channels).Append(',');
-            sb.Append("\"imagePath\":\"").Append(Escape(imagePath)).Append("\",");
-            sb.Append("\"ignorePath\":\"").Append(Escape(ignorePath)).Append("\",");
-            sb.Append("\"boxes\":[");
-            for (int b = 0; b < s.Boxes.Count; b++)
-            {
-                var box = s.Boxes[b];
-                if (b > 0) sb.Append(',');
-                sb.Append("{\"classId\":").Append(box.ClassId)
-                    .Append(",\"x\":").Append(box.X.ToString(System.Globalization.CultureInfo.InvariantCulture))
-                    .Append(",\"y\":").Append(box.Y.ToString(System.Globalization.CultureInfo.InvariantCulture))
-                    .Append(",\"w\":").Append(box.Width.ToString(System.Globalization.CultureInfo.InvariantCulture))
-                    .Append(",\"h\":").Append(box.Height.ToString(System.Globalization.CultureInfo.InvariantCulture))
-                    .Append('}');
-            }
-
-            sb.Append("]}");
-        }
-
-        sb.Append("]}");
-        return sb.ToString();
-    }
-
-    /// <summary>遮罩長度不足時補零，確保原生端能讀到完整像素。</summary>
-    private static byte[] NormalizeMask(byte[]? mask, int pixels)
-    {
-        if (pixels <= 0)
-            return [];
-        if (mask is { Length: var n } && n >= pixels)
-            return mask;
-        var filled = new byte[pixels];
-        if (mask is { Length: > 0 })
-            Buffer.BlockCopy(mask, 0, filled, 0, Math.Min(mask.Length, pixels));
-        return filled;
-    }
 
     private static string BuildTrainJson(DetectionTrainConfig config, int numClasses, int w, int h, string dir, ComputeDeviceDecision device, bool usedPretrained = false)
     {

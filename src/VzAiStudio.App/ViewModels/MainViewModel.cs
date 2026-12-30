@@ -61,6 +61,7 @@ public sealed partial class MainViewModel : ViewModelBase
     public event Action<string, string>? RequestShowError;
     public event Action? RequestOpenSingleImageDialog;
     public event Action? RequestImportMultipleImagesDialog;
+    public event Action? RequestImportAddressDialog;
     public event Action? RequestImportFolderDialog;
     public event Action? RequestOpenAboutDialog;
     public event Action? RequestOpenShortcutsDialog;
@@ -92,6 +93,7 @@ public sealed partial class MainViewModel : ViewModelBase
     public ICommand OpenSingleImageCommand { get; }
     public ICommand ImportMultipleImagesCommand { get; }
     public ICommand ImportFolderCommand { get; }
+    public ICommand ImportAddressCommand { get; }
     public ICommand CloseCurrentImageCommand { get; }
     public ICommand ClearGalleryCommand { get; }
     public ICommand PreviousImageCommand { get; }
@@ -146,6 +148,20 @@ public sealed partial class MainViewModel : ViewModelBase
     {
         var settingsDir = VzAiStudio.Runtime.StudioAppPaths.UserHome();
         _session = new StudioSession(settingsDir);
+        VzAiStudio.Core.Imaging.Sources.ImageDecodeRuntime.FileDecoder = path =>
+        {
+            var bmp = _imageLoader.LoadFullImage(path);
+            var rgb = RgbImageBufferConverter.FromBitmap(bmp);
+            if (rgb.IsGrayscale)
+            {
+                var gray = rgb.ToGrayscaleBytes();
+                return new VzAiStudio.Core.Imaging.Sources.PinnedPixelLease(
+                    gray, rgb.Width, rgb.Height, rgb.Width, 1, VzAiStudio.Core.Imaging.Sources.ImagePixelFormat.Gray8);
+            }
+
+            return new VzAiStudio.Core.Imaging.Sources.PinnedPixelLease(
+                rgb.Rgb, rgb.Width, rgb.Height, rgb.Width * 3, 3, VzAiStudio.Core.Imaging.Sources.ImagePixelFormat.Rgb24);
+        };
         InitializeDefaultProjectDirectory();
         _aiGatewayServer = new VzAiStudio.Core.AutoLabeling.AiLabelGatewayServer(_aiGatewayHardwareGuard);
         InitializeAiGateway();
@@ -153,6 +169,7 @@ public sealed partial class MainViewModel : ViewModelBase
         OpenSingleImageCommand = new RelayCommand(() => RequestOpenSingleImageDialog?.Invoke());
         ImportMultipleImagesCommand = new RelayCommand(() => RequestImportMultipleImagesDialog?.Invoke());
         ImportFolderCommand = new RelayCommand(() => RequestImportFolderDialog?.Invoke());
+        ImportAddressCommand = new RelayCommand(() => RequestImportAddressDialog?.Invoke());
         CloseCurrentImageCommand = new RelayCommand(CloseCurrentImage, () => SelectedImage is not null);
         ClearGalleryCommand = new RelayCommand(ClearGallery, () => GalleryImages.Count > 0 && !HasOpenProject);
         PreviousImageCommand = new RelayCommand(SelectPreviousImage, CanSelectPreviousImage);
@@ -465,7 +482,7 @@ public sealed partial class MainViewModel : ViewModelBase
     }
 
     /// <summary>
-    /// 匯入影像。若已開啟專案，會複製進專案 images/；否則維持第 1 階段直接瀏覽。
+    /// 匯入影像。若已開啟專案，只記錄來源位址、不複製進 images/；否則維持第 1 階段直接瀏覽。
     /// </summary>
     public void AddImages(IEnumerable<string> paths, bool selectFirstNew = true)
     {

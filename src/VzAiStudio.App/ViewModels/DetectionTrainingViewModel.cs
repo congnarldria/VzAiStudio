@@ -433,6 +433,18 @@ public sealed class DetectionTrainingViewModel : ViewModelBase
                 return;
             }
 
+            if (!VzAiStudio.App.Services.GrayColorTrainUi.ConfirmIfNeeded(
+                    System.Windows.Application.Current?.MainWindow,
+                    _train.ChannelMode == ChannelMode.Grayscale,
+                    samples.Select(s => s.Channels),
+                    _session.Logs))
+            {
+                outcome = "已取消";
+                finalStatus = "已取消訓練。";
+                StatusText = finalStatus;
+                return;
+            }
+
             CurvePoints.Clear();
             hub.Report($"正在訓練 準備中（訓練樣本 {samples.Count} 個）…", 0, 0, "", force: true);
             var result = await Task.Run(() => _session.DetectionTraining.Train(

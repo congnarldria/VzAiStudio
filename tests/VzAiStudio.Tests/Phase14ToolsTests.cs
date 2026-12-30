@@ -322,7 +322,7 @@ public sealed class Phase14ToolsTests
         tmp.CreateWorkspaceFolder();
         var project = tmp.Session.CreateProject("清理專案");
         tmp.Session.ImportImages([tmp.WriteDummyImage("keep.png")]);
-        var imagePath = Path.Combine(project.RootPath, "images", "keep.png");
+        var imagePath = tmp.Session.ActiveProject!.Catalog.Images[0].SourceAddress!;
         var cache = Path.Combine(project.RootPath, StudioFormat.CacheFolderName, "thumb-cache.bin");
         Directory.CreateDirectory(Path.GetDirectoryName(cache)!);
         File.WriteAllBytes(cache, new byte[32]);

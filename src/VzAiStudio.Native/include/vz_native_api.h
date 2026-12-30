@@ -353,6 +353,17 @@ VZ_NATIVE_API int vz_seg_model_cache_count(void);
 /// 測試用：只設定目前執行緒的 OpenMP 執行緒數。
 VZ_NATIVE_API void vz_cpu_share_set_this_thread_threads(int n);
 
+/// 以 torch::from_blob 讀取 uint8 像素緩衝再 clone 到 out。CPU 路徑必須可用。
+/// 回傳 0 表示成功。out_len 必須至少為 width×height×channels。
+VZ_NATIVE_API int vz_clone_from_blob(
+    const void* ptr,
+    int width,
+    int height,
+    int stride,
+    int channels,
+    unsigned char* out,
+    int out_len);
+
 #ifdef __cplusplus
 }
 #endif

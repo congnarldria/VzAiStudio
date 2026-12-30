@@ -18,7 +18,8 @@ public sealed class ImageImportAndCleanupTests
 
         var result = tmp.Session.ImportImages(new[] { source });
         Assert.Equal(1, result.ImportedCount);
-        Assert.True(File.Exists(Path.Combine(project.RootPath, "images", "part.png")));
+        Assert.False(File.Exists(Path.Combine(project.RootPath, "images", "part.png")));
+        Assert.Equal(source, tmp.Session.ActiveProject!.Catalog.Images[0].SourceAddress);
         Assert.Equal(source, tmp.Session.ActiveProject!.Catalog.Images[0].OriginalSourcePath);
         Assert.False(string.IsNullOrWhiteSpace(tmp.Session.ActiveProject.Catalog.Images[0].ContentHash));
     }
@@ -74,7 +75,8 @@ public sealed class ImageImportAndCleanupTests
         File.WriteAllBytes(replaceSource, "fifth"u8.ToArray());
         var replaced = tmp.Session.ImportImages(new[] { replaceSource }, ImportConflictPolicy.Replace);
         Assert.Equal(1, replaced.ReplacedCount);
-        Assert.Equal("fifth", File.ReadAllText(Path.Combine(tmp.Session.ActiveProject.RootPath, "images", "same.png")));
+        Assert.Equal(replaceSource, tmp.Session.ActiveProject.Catalog.Images.Single(i => i.FileName == "same.png").SourceAddress);
+        Assert.Equal("fifth", File.ReadAllText(replaceSource));
     }
 
     [Fact]
@@ -138,7 +140,7 @@ public sealed class ImageImportAndCleanupTests
         File.WriteAllBytes(cacheFile, new byte[128]);
         File.WriteAllBytes(tempFile, new byte[64]);
 
-        var imagePath = Path.Combine(project.RootPath, "images", "keep.png");
+        var imagePath = tmp.Session.ActiveProject!.Catalog.Images[0].SourceAddress!;
         var versionDir = Directory.GetDirectories(Path.Combine(project.RootPath, "versions"))
             .First(d => !Path.GetFileName(d).Equals("blobs", StringComparison.OrdinalIgnoreCase));
 

@@ -148,6 +148,10 @@ public sealed class ClassificationTrainingService
             return new NativeCallResult { Success = false, Message = device.Message };
         if (samples.Count == 0)
             return new NativeCallResult { Success = false, Message = "沒有分類訓練樣本。" };
+        var grayReject = TrainRuntimeOptions.RejectIfGrayNeedsConfirm(
+            config.ChannelMode == ChannelMode.Grayscale, samples.Select(s => s.Channels));
+        if (grayReject is not null)
+            return grayReject;
 
         EnsureNodeDir(project.RootPath, nodeId);
         var dir = NodeDir(project.RootPath, nodeId);
@@ -166,7 +170,8 @@ public sealed class ClassificationTrainingService
             return new NativeCallResult { Success = false, Message = pretrained.Message };
         try
         {
-            var sampleJson = WriteSamples(work, samples);
+            using var pack = TrainBufferPack.PinClassification(samples);
+            var sampleJson = pack.Json;
             int numClasses = Math.Max(2, labels.Palette.Classes.Count);
             var source = PartialWeightLoad.TryRead(config.PretrainedModelPath);
             if (pretrained.UsedPretrained)
@@ -416,37 +421,6 @@ public sealed class ClassificationTrainingService
         var fp = $"{meta.architecture}|{meta.channelMode}|{meta.inputWidth}x{meta.inputHeight}|{finished}|{trainedUtc:O}";
         DatasetSplitService.ClearRecommendationsIfModelChanged(split, fp);
         SaveSplit(projectRoot, split);
-    }
-
-    private static string WriteSamples(string work, IReadOnlyList<ClassificationTrainSample> samples)
-    {
-        var sb = new StringBuilder();
-        sb.Append("{\"samples\":[");
-        for (int i = 0; i < samples.Count; i++)
-        {
-            var s = samples[i];
-            var id = string.IsNullOrWhiteSpace(s.ImageId) ? i.ToString() : SegmentationService.ValidateId(s.ImageId, "影像識別碼");
-            var imagePath = Path.Combine(work, id + ".rgb");
-            File.WriteAllBytes(imagePath, s.Image);
-            if (i > 0) sb.Append(',');
-            sb.Append('{');
-            sb.Append("\"width\":").Append(s.Width).Append(',');
-            sb.Append("\"height\":").Append(s.Height).Append(',');
-            sb.Append("\"channels\":").Append(s.Channels).Append(',');
-            sb.Append("\"classId\":").Append(s.ClassId).Append(',');
-            sb.Append("\"imagePath\":\"").Append(Escape(imagePath)).Append('"');
-            if (s.ReferenceImage is { Length: > 0 })
-            {
-                var refPath = Path.Combine(work, id + ".ref.rgb");
-                File.WriteAllBytes(refPath, s.ReferenceImage);
-                sb.Append(",\"referencePath\":\"").Append(Escape(refPath)).Append('"');
-            }
-
-            sb.Append('}');
-        }
-
-        sb.Append("]}");
-        return sb.ToString();
     }
 
     private static string BuildTrainJson(ClassificationTrainConfig config, int numClasses, string dir, ComputeDeviceDecision device, bool usedPretrained = false, PartialWeightLoad.SourceStructure? source = null)

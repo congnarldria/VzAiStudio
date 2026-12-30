@@ -295,7 +295,7 @@ public sealed class ProductionDriftMonitorTests
             Assert.True(imp1.AddedToTrainSplit);
             Assert.Equal(catalogBefore + 1, project.Catalog.Images.Count);
             var importedImage = project.Catalog.Images.Single(i => i.Id == imp1.ProjectImageId);
-            string importedFull = Path.Combine(project.RootPath, importedImage.RelativePath.Replace('/', Path.DirectorySeparatorChar));
+            string importedFull = ProjectService.ResolveImagePath(project.RootPath, importedImage);
             Assert.True(File.Exists(importedFull));
             Assert.Equal(File.ReadAllBytes(fpPath), File.ReadAllBytes(importedFull));
             Assert.Contains("產線回流：誤報（實際 OK）", importedImage.Notes);

@@ -1,6 +1,7 @@
 #include "vz_yolo_torch.h"
 
 #include "vz_json.h"
+#include "vz_pixel_load.h"
 #include "vz_torch_runtime.h"
 #include "vz_utf8_path.h"
 
@@ -346,16 +347,10 @@ bool load_detect_sample(const Json& js, YoloSample& s, std::string& error) {
         return false;
     }
     const int pixels = s.width * s.height;
-    if (!read_image_bytes(js.get_string("imagePath"), pixels, s.channels, s.image, error)) return false;
-    s.ignore.assign(pixels, 0);
-    auto ign = js.get_string("ignorePath");
-    if (!ign.empty()) {
-        std::vector<uint8_t> raw;
-        if (!read_file_bytes(ign, raw) || static_cast<int>(raw.size()) < pixels) {
-            error = "無法讀取 YOLO 不學習遮罩。";
-            return false;
-        }
-        s.ignore.assign(raw.begin(), raw.begin() + pixels);
+    if (!vz::load_u8_image(js, "imagePtr", "imageStride", "imagePath", s.width, s.height, s.channels, s.image, error)) return false;
+    if (!vz::load_u8_mask(js, "ignorePtr", "ignoreStride", "ignorePath", s.width, s.height, s.ignore, error, true)) {
+        error = "無法讀取 YOLO 不學習遮罩。";
+        return false;
     }
     if (js.has("boxes") && js.get("boxes").type == Json::Type::Array) {
         for (const auto& b : js.get("boxes").a) {
@@ -426,25 +421,15 @@ bool load_seg_sample(const Json& js, YoloSample& s, std::string& error) {
         return false;
     }
     const int pixels = s.width * s.height;
-    if (!read_image_bytes(js.get_string("imagePath"), pixels, s.channels, s.image, error)) return false;
-    s.ignore.assign(pixels, 0);
-    auto ign = js.get_string("ignorePath");
-    if (!ign.empty()) {
-        std::vector<uint8_t> raw;
-        if (read_file_bytes(ign, raw) && static_cast<int>(raw.size()) >= pixels) {
-            s.ignore.assign(raw.begin(), raw.begin() + pixels);
-        }
+    if (!vz::load_u8_image(js, "imagePtr", "imageStride", "imagePath", s.width, s.height, s.channels, s.image, error)) return false;
+    if (!vz::load_u8_mask(js, "ignorePtr", "ignoreStride", "ignorePath", s.width, s.height, s.ignore, error, true)) {
+        error = "無法讀取 YOLO 不學習遮罩。";
+        return false;
     }
-    auto label_path = js.get_string("labelPath");
-    std::vector<uint16_t> label(pixels, 0);
-    if (!label_path.empty()) {
-        std::vector<uint8_t> raw;
-        if (!read_file_bytes(label_path, raw) || raw.size() < static_cast<size_t>(pixels) * 2) {
-            error = "無法讀取 YOLO 分割標注遮罩：" + label_path;
-            return false;
-        }
-        for (int i = 0; i < pixels; ++i)
-            label[i] = static_cast<uint16_t>(raw[i * 2] | (raw[i * 2 + 1] << 8));
+    std::vector<uint16_t> label;
+    if (!vz::load_u16_label(js, s.width, s.height, label, error, true)) {
+        error = "無法讀取 YOLO 分割標注遮罩：" + js.get_string("labelPath");
+        return false;
     }
     extract_instances_from_label(s, label);
     return true;

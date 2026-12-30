@@ -542,7 +542,28 @@ public sealed class SegmentationTrainingService
                 return new NativeCallResult { Success = false, Message = pretrainedRes.Message };
         }
 
-        var sampleJson = WriteSamples(work, trainForNative, valForNative);
+        int targetChannels = config.ChannelMode == ChannelMode.Grayscale ? 1 : 3;
+        var grayReject = TrainRuntimeOptions.RejectIfGrayNeedsConfirm(
+            config.ChannelMode == ChannelMode.Grayscale,
+            trainForNative.Concat(valForNative ?? []).Select(s => s.Channels));
+        if (grayReject is not null)
+            return grayReject;
+        trainForNative = ConvertSegmentationChannels(trainForNative, targetChannels);
+        if (valForNative is { Count: > 0 })
+            valForNative = ConvertSegmentationChannels(valForNative, targetChannels);
+
+        TrainBufferPack pack;
+        try
+        {
+            pack = TrainBufferPack.PinSegmentation(trainForNative, valForNative);
+        }
+        catch (OutOfMemoryException ex)
+        {
+            TrainRuntimeOptions.LogSequentialFallback(ex.Message);
+            pack = TrainBufferPack.PinSegmentation(trainForNative, valForNative);
+        }
+
+        var sampleJson = pack.Json;
         var weightsOut = WeightsWritePath(project.RootPath, nodeId);
         var optimOut = Path.Combine(nodeDir, StudioFormat.ModelOptimizerFileName);
         var sourceStruct = PartialWeightLoad.TryRead(config.PretrainedModelPath) ?? PartialWeightLoad.TryRead(pretrainedRes?.ExtractedWeightsPath);
@@ -563,6 +584,7 @@ public sealed class SegmentationTrainingService
         }
         finally
         {
+            pack.Dispose();
             PretrainedWeightsLoader.CleanupIfTemporary(pretrainedRes);
         }
         if (!result.Success)
@@ -1271,85 +1293,30 @@ public sealed class SegmentationTrainingService
         return (true, new NativeCallResult { Success = true, Message = $"切片推論完成（{tiles.Count} 塊）。" }, stitched);
     }
 
-    private static string WriteSamples(
-        string work,
+    private static List<SegmentationTrainSample> ConvertSegmentationChannels(
         IReadOnlyList<SegmentationTrainSample> samples,
-        IReadOnlyList<SegmentationTrainSample>? validationSamples = null,
-        IReadOnlyList<SegmentationTrainSample>? replaySamplePool = null)
+        int targetChannels)
     {
-        var sb = new StringBuilder();
-        sb.Append("{\"samples\":[");
-        AppendSampleArray(sb, work, samples, prefix: "");
-        sb.Append(']');
-        if (validationSamples is { Count: > 0 })
+        var list = new List<SegmentationTrainSample>(samples.Count);
+        foreach (var s in samples)
         {
-            sb.Append(",\"validationSamples\":[");
-            AppendSampleArray(sb, work, validationSamples, prefix: "val-");
-            sb.Append(']');
-        }
-        sb.Append('}');
-        return sb.ToString();
-    }
-
-    private static void AppendSampleArray(
-        StringBuilder sb,
-        string work,
-        IReadOnlyList<SegmentationTrainSample> samples,
-        string prefix)
-    {
-        for (int i = 0; i < samples.Count; i++)
-        {
-            var s = samples[i];
-            var baseId = string.IsNullOrWhiteSpace(s.ImageId) ? i.ToString() : SegmentationService.ValidateId(s.ImageId, "影像識別碼");
-            var id = prefix + baseId;
-            var imagePath = Path.Combine(work, id + ".rgb");
-            var labelPath = Path.Combine(work, id + ".lbl");
-            var focusPath = Path.Combine(work, id + ".foc");
-            var ignorePath = Path.Combine(work, id + ".ign");
-            File.WriteAllBytes(imagePath, s.Image);
-            var labelBytes = new byte[s.Label.Length * 2];
-            for (int p = 0; p < s.Label.Length; p++)
+            var copy = new SegmentationTrainSample
             {
-                labelBytes[p * 2] = (byte)(s.Label[p] & 0xFF);
-                labelBytes[p * 2 + 1] = (byte)(s.Label[p] >> 8);
-            }
-
-            File.WriteAllBytes(labelPath, labelBytes);
-            // 空 Focus／Ignore 視為全圖可學、無忽略區，寫入與影像同尺寸的零遮罩，避免原生端因檔案過短失敗。
-            int pixels = Math.Max(0, s.Width * s.Height);
-            File.WriteAllBytes(focusPath, NormalizeMask(s.Focus, pixels));
-            File.WriteAllBytes(ignorePath, NormalizeMask(s.Ignore, pixels));
-            if (i > 0) sb.Append(',');
-            sb.Append('{');
-            sb.Append("\"width\":").Append(s.Width).Append(',');
-            sb.Append("\"height\":").Append(s.Height).Append(',');
-            sb.Append("\"channels\":").Append(s.Channels).Append(',');
-            sb.Append("\"imagePath\":\"").Append(Escape(imagePath)).Append("\",");
-            sb.Append("\"labelPath\":\"").Append(Escape(labelPath)).Append("\",");
-            sb.Append("\"focusPath\":\"").Append(Escape(focusPath)).Append("\",");
-            sb.Append("\"ignorePath\":\"").Append(Escape(ignorePath)).Append('"');
-            if (s.ReferenceImage is { Length: > 0 })
-            {
-                var refPath = Path.Combine(work, id + ".ref.rgb");
-                File.WriteAllBytes(refPath, s.ReferenceImage);
-                sb.Append(",\"referencePath\":\"").Append(Escape(refPath)).Append('"');
-            }
-
-            sb.Append('}');
+                ImageId = s.ImageId,
+                Width = s.Width,
+                Height = s.Height,
+                Channels = s.Channels,
+                Image = s.Image,
+                Label = s.Label,
+                Focus = s.Focus,
+                Ignore = s.Ignore,
+                ReferenceImage = s.ReferenceImage
+            };
+            TrainChannelPrepare.Apply(copy, targetChannels);
+            list.Add(copy);
         }
-    }
 
-    /// <summary>遮罩長度不足時補零，確保原生端能讀到完整像素。</summary>
-    private static byte[] NormalizeMask(byte[]? mask, int pixels)
-    {
-        if (pixels <= 0)
-            return [];
-        if (mask is { Length: var n } && n >= pixels)
-            return mask;
-        var filled = new byte[pixels];
-        if (mask is { Length: > 0 })
-            Buffer.BlockCopy(mask, 0, filled, 0, Math.Min(mask.Length, pixels));
-        return filled;
+        return list;
     }
 
     private static string DeviceModeName(ComputeDeviceMode mode) => mode switch
@@ -1410,6 +1377,7 @@ public sealed class SegmentationTrainingService
               "preferCuda": {{(device.UseCuda ? "true" : "false")}},
               "deviceMode": "{{DeviceModeName(device.Resolved)}}",
               "cpuThreads": {{device.CpuThreads}},
+              "keepUint8DatasetOnGpu": {{TrainRuntimeOptions.GpuFlagJson()}},
               "weightsIn": "{{Escape(weightsInPath)}}",
               "weightsOut": "{{Escape(weightsOut)}}",
               "optimizerOut": "{{Escape(optimOut)}}",

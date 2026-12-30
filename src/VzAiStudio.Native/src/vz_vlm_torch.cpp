@@ -1,4 +1,5 @@
 #include "vz_json.h"
+#include "vz_pixel_load.h"
 #include "vz_seg_engine.h"
 #include "vz_torch_runtime.h"
 
@@ -282,22 +283,14 @@ bool load_sample(const Json& js, Sample& s, std::string& error) {
         error = "VLM 微調樣本寬高或通道數無效。";
         return false;
     }
-    std::vector<uint8_t> raw;
-    auto image_path = js.get_string("imagePath");
     int pixels = s.width * s.height;
-    if (!read_file_bytes(image_path, raw) || static_cast<int>(raw.size()) < pixels * s.channels) {
-        error = "無法讀取 VLM 微調樣本影像：" + image_path;
+    if (!vz::load_u8_image(js, "imagePtr", "imageStride", "imagePath", s.width, s.height, s.channels, s.image, error)) {
+        error = "無法讀取 VLM 微調樣本影像：" + js.get_string("imagePath");
         return false;
     }
-    s.image.assign(raw.begin(), raw.begin() + pixels * s.channels);
-    s.ignore.assign(pixels, 0);
-    auto ign = js.get_string("ignorePath");
-    if (!ign.empty()) {
-        if (!read_file_bytes(ign, raw) || static_cast<int>(raw.size()) < pixels) {
-            error = "無法讀取 VLM 不學習遮罩。";
-            return false;
-        }
-        s.ignore.assign(raw.begin(), raw.begin() + pixels);
+    if (!vz::load_u8_mask(js, "ignorePtr", "ignoreStride", "ignorePath", s.width, s.height, s.ignore, error, true)) {
+        error = "無法讀取 VLM 不學習遮罩。";
+        return false;
     }
     if (js.has("boxes") && js.get("boxes").type == Json::Type::Array) {
         for (const auto& b : js.get("boxes").a) {
