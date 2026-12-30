@@ -1,3 +1,8 @@
+using System.Threading;
+using System.Windows;
+using System.Windows.Controls;
+using VzAiStudio.App.Views;
+using VzAiStudio.Core.Flow;
 using VzAiStudio.Core.Models;
 using VzAiStudio.Core.Segmentation;
 using VzAiStudio.Core.Services;
@@ -111,6 +116,107 @@ public sealed class SegmentationToolbarSplitterTests
         // 其他節點工作區不是同一個共用版面，不應被這次改動波及。
         var detection = File.ReadAllText(FindRepoFile(Path.Combine("src", "VzAiStudio.App", "Views", "DetectionWindow.xaml")));
         Assert.DoesNotContain("ToolbarSplitter", detection);
+    }
+
+    [Fact]
+    public void WorkspaceView_LayoutsWithoutClipping_AtTargetResolutionsAndScaling()
+    {
+        using var tmp = new TempWorkspace();
+        tmp.CreateWorkspaceFolder();
+        var project = tmp.Session.CreateProject("分隔線版面");
+        var flow = new FlowEditorState(project.Flow);
+        var input = FlowGraph.FindInputNode(flow.Document)!.Id;
+        var seg = flow.AddNode("segment", input);
+        Assert.True(seg.Success, seg.Message);
+        project.Flow = FlowGraph.Clone(flow.Document);
+        tmp.Session.SaveActiveProjectFlow();
+
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                EnsureApplicationResources();
+                var view = new SegmentationWorkspaceView(tmp.Session, seg.NodeId!);
+
+                // 對應 1920×1080／1600×900，以及 100%／120% 縮放後的邏輯尺寸。
+                // 後半組再扣掉選單、流程列與狀態列，模擬工作區實際可用高度。
+                foreach (var size in new[]
+                         {
+                             new Size(1920, 1080),
+                             new Size(1600, 900),
+                             new Size(1600, 900),
+                             new Size(1334, 750),
+                             new Size(1920, 720),
+                             new Size(1600, 540),
+                             new Size(1334, 400)
+                         })
+                {
+                    Layout(view, size);
+                    AssertVisibleInside(view, "ToolbarSplitter");
+                    AssertVisibleInside(view, "TitleBarScroll");
+                    AssertVisibleInside(view, "PropertyBarScroll");
+                    AssertVisibleInside(view, "ShowDefectLayerCheck");
+                    AssertVisibleInside(view, "OpenTrainingButton");
+                    AssertVisibleInside(view, "Canvas");
+
+                    var canvas = (FrameworkElement)view.FindName("Canvas")!;
+                    Assert.True(canvas.ActualHeight >= 180, $"畫布高度不足：{size.Width}×{size.Height} → {canvas.ActualHeight}");
+                    Assert.True(canvas.ActualWidth >= 200, $"畫布寬度不足：{size.Width}×{size.Height} → {canvas.ActualWidth}");
+                }
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+            finally
+            {
+                System.Windows.Threading.Dispatcher.CurrentDispatcher.InvokeShutdown();
+            }
+        });
+
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+
+        if (failure is not null)
+            throw new Xunit.Sdk.XunitException("目標解析度版面檢查失敗：" + failure);
+    }
+
+    private static void Layout(FrameworkElement element, Size size)
+    {
+        element.ApplyTemplate();
+        element.Measure(size);
+        element.Arrange(new Rect(size));
+        element.UpdateLayout();
+    }
+
+    private static void AssertVisibleInside(FrameworkElement root, string name)
+    {
+        var child = root.FindName(name) as FrameworkElement;
+        Assert.NotNull(child);
+        Assert.True(child!.ActualWidth > 1, name + " 寬度為 0");
+        Assert.True(child.ActualHeight > 1, name + " 高度為 0");
+        var origin = child.TranslatePoint(new Point(0, 0), root);
+        Assert.True(origin.X >= -1, name + " 左側超出工作區");
+        Assert.True(origin.Y >= -1, name + " 上方超出工作區");
+        Assert.True(origin.X + child.ActualWidth <= root.ActualWidth + 1.5, name + " 右側超出工作區");
+        Assert.True(origin.Y + child.ActualHeight <= root.ActualHeight + 1.5, name + " 下方超出工作區");
+    }
+
+    private static void EnsureApplicationResources()
+    {
+        if (Application.Current is null)
+            _ = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+
+        if (!Application.Current!.Resources.MergedDictionaries.Any(d =>
+                d.Source is not null && d.Source.OriginalString.Contains("DarkTheme.xaml", StringComparison.OrdinalIgnoreCase)))
+        {
+            Application.Current.Resources.MergedDictionaries.Add(new ResourceDictionary
+            {
+                Source = new Uri("pack://application:,,,/VzAiStudio.App;component/Themes/DarkTheme.xaml", UriKind.Absolute)
+            });
+        }
     }
 
     private static string FindRepoFile(string relative)
