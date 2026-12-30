@@ -51,6 +51,7 @@ public sealed class NativeSegmentationBridge
                 probe.DllLoaded = true;
                 probe.HasLibTorch = false;
                 probe.Message = ReadLastError() ?? "探測原生裝置失敗。";
+                FillLoadedNative(probe);
                 return probe;
             }
 
@@ -70,6 +71,7 @@ public sealed class NativeSegmentationBridge
             probe.SupportsEfficientAd = root.TryGetProperty("supportsEfficientAd", out var sea) && sea.GetBoolean();
             probe.ResolvedDevice = root.TryGetProperty("resolvedDevice", out var rd) ? rd.GetString() ?? "" : "";
             probe.NvCudaPresent = IsNvCudaPresent();
+            FillLoadedNative(probe);
             if (!probe.HasLibTorch && string.IsNullOrWhiteSpace(probe.Message))
                 probe.Message = "已載入 VzAiStudio.Native，但未連結 LibTorch，無法訓練或推理。";
             if (probe.HasLibTorch && !probe.CudaAvailable)
@@ -89,6 +91,7 @@ public sealed class NativeSegmentationBridge
             probe.NvCudaPresent = IsNvCudaPresent();
             probe.Message = DescribeLoadFailure(ex);
             probe.LoadFailureKind = ClassifyLoadFailure();
+            FillLoadedNative(probe);
             return probe;
         }
         catch (Exception ex)
@@ -98,6 +101,7 @@ public sealed class NativeSegmentationBridge
             probe.NvCudaPresent = IsNvCudaPresent();
             probe.LoadFailureKind = ClassifyLoadFailure();
             probe.Message = "載入原生引擎失敗：" + ex.Message + "。" + DescribeLoadFailure(ex);
+            FillLoadedNative(probe);
             return probe;
         }
     }
@@ -721,6 +725,74 @@ public sealed class NativeSegmentationBridge
         out IntPtr outJson);
 
     private delegate int SelfTestFn(string workDir, out IntPtr outJson);
+
+    /// <summary>讀取目前行程已載入的 VzAiStudio.Native 路徑與檔案大小，供測試診斷。</summary>
+    public static void FillLoadedNative(NativeDeviceProbe probe)
+    {
+        string? path = TryGetLoadedNativePath();
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            foreach (var candidate in CandidateNativePaths())
+            {
+                if (!File.Exists(candidate)) continue;
+                path = candidate;
+                break;
+            }
+        }
+        probe.NativePath = path ?? "";
+        try
+        {
+            probe.NativeBytes = !string.IsNullOrWhiteSpace(path) && File.Exists(path) ? new FileInfo(path).Length : 0;
+        }
+        catch
+        {
+            probe.NativeBytes = 0;
+        }
+    }
+
+    public static string DescribeLoadedNative()
+    {
+        var probe = new NativeDeviceProbe();
+        FillLoadedNative(probe);
+        string size = probe.NativeBytes > 0 ? probe.NativeBytes.ToString() : "未知";
+        return string.IsNullOrWhiteSpace(probe.NativePath)
+            ? "尚未找到已載入的 VzAiStudio.Native。"
+            : $"原生 DLL：{probe.NativePath}，大小 {size} bytes";
+    }
+
+    private static string? TryGetLoadedNativePath()
+    {
+        try
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                IntPtr handle = GetModuleHandleW("VzAiStudio.Native.dll");
+                if (handle == IntPtr.Zero)
+                    return null;
+                var buf = new char[1024];
+                uint n = GetModuleFileNameW(handle, buf, (uint)buf.Length);
+                if (n == 0) return null;
+                return new string(buf, 0, (int)n);
+            }
+
+            foreach (var asmPath in CandidateNativePaths())
+            {
+                if (File.Exists(asmPath))
+                    return asmPath;
+            }
+        }
+        catch
+        {
+            // 診斷失敗不影響探測。
+        }
+        return null;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr GetModuleHandleW(string lpModuleName);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint GetModuleFileNameW(IntPtr hModule, char[] lpFilename, uint nSize);
 
     public static IEnumerable<string> CandidateNativePaths()
     {

@@ -3,6 +3,7 @@ using VzAiStudio.Core.Flow;
 using VzAiStudio.Core.Models;
 using VzAiStudio.Core.Training;
 using VzAiStudio.ClassWeight.Tests;
+using Xunit.Abstractions;
 
 namespace VzAiStudio.ClassWeight.Tests;
 
@@ -11,10 +12,14 @@ namespace VzAiStudio.ClassWeight.Tests;
 /// </summary>
 public sealed class SegmentationClassWeightTests
 {
-    static SegmentationClassWeightTests()
+    private readonly ITestOutputHelper _log;
+
+    public SegmentationClassWeightTests(ITestOutputHelper log)
     {
+        _log = log;
         var dir = AppContext.BaseDirectory;
         NativeSegmentationBridge.PreferredNativeDirectory = dir;
+        VzAiStudio.Runtime.VzNativeBridge.PreferredNativeDirectory = dir;
     }
 
     [Fact]
@@ -185,7 +190,9 @@ public sealed class SegmentationClassWeightTests
     {
         using var tmp = new TempWorkspace();
         var svc = new SegmentationTrainingService();
-        if (!svc.Native.Probe().HasLibTorch) return;
+        var probe = VzAiStudio.Tests.NativeRuntimeDiag.ProbeAndPin();
+        VzAiStudio.Tests.NativeRuntimeDiag.Write(WriteDiag, probe);
+        Assert.True(probe.HasLibTorch, "短訓練需要含 LibTorch 的原生引擎。" + probe.Message);
         var (project, nodeId) = CreateProject(tmp);
 
         var samples = MakeTwoClassImbalanceSet();
@@ -202,6 +209,7 @@ public sealed class SegmentationClassWeightTests
         plain.LossMode = SegmentationLossMode.FocalDice;
         var r0 = svc.Train(project, nodeId, plain, samples);
         Assert.True(r0.Success, r0.Message);
+        VzAiStudio.Tests.NativeRuntimeDiag.WriteTrainCurves(WriteDiag, "未加權訓練曲線", r0.Json);
         Assert.Contains("\"resolvedDevice\":\"cpu\"", r0.Json);
         var plainMetrics = MeasureClassMetrics(svc, project, nodeId, samples, 2);
         double iouPlain = plainMetrics.IoU;
@@ -210,11 +218,12 @@ public sealed class SegmentationClassWeightTests
         var (project2, node2) = CreateProject(tmp2, "weighted");
         var r1 = svc.Train(project2, node2, weighted, samples);
         Assert.True(r1.Success, r1.Message);
+        VzAiStudio.Tests.NativeRuntimeDiag.WriteTrainCurves(WriteDiag, "加權訓練曲線", r1.Json);
         Assert.Contains("\"resolvedDevice\":\"cpu\"", r1.Json);
         var weightedMetrics = MeasureClassMetrics(svc, project2, node2, samples, 2);
         double iouWeighted = weightedMetrics.IoU;
 
-        Console.WriteLine($"短訓練重鏽 IoU：未加權 {iouPlain:0.######}，加權 {iouWeighted:0.######}；Recall 未加權 {plainMetrics.Recall:0.######}，加權 {weightedMetrics.Recall:0.######}");
+        WriteDiag($"短訓練重鏽 IoU：未加權 {iouPlain:0.######}，加權 {iouWeighted:0.######}；Recall 未加權 {plainMetrics.Recall:0.######}，加權 {weightedMetrics.Recall:0.######}");
         // 類別權重的意義是少數類比較容易被找回來。IoU 與 Recall 任一明顯變好即可，避免不同 CPU／執行緒造成的微小抖動誤判失敗。
         bool iouBetter = iouWeighted > iouPlain + 1e-4;
         bool recallBetter = weightedMetrics.Recall > plainMetrics.Recall + 1e-4;
@@ -245,6 +254,12 @@ public sealed class SegmentationClassWeightTests
         UseEma = false,
         KeepBestValidationCheckpoint = false
     };
+
+    private void WriteDiag(string line)
+    {
+        _log.WriteLine(line);
+        Console.WriteLine(line);
+    }
 
     private static (OpenProjectState Project, string NodeId) CreateProject(TempWorkspace tmp, string name = "classweight")
     {
@@ -325,6 +340,7 @@ public sealed class SegmentationClassWeightTests
             {
                 DeviceMode = ComputeDeviceMode.Cpu,
                 PreferCuda = false,
+                CpuThreads = 1,
                 PixelThreshold = 0.5
             }, writeProbCache: false);
             Assert.True(res.Success, res.Message);

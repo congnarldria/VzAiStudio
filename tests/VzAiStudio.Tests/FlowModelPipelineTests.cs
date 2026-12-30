@@ -142,6 +142,23 @@ public sealed partial class FlowModelPipelineTests : IDisposable
     }
 
     [Fact]
+    public void Run_動態裁切最小面積會從個體清單拿掉過小區塊()
+    {
+        TwoStage(4);
+        var doc = _tmp.Session.ViewConverters.PeekOrDefault(_project.RootPath, "vc2");
+        doc.DynamicCrop.MinComponentArea = 200;
+        _tmp.Session.ViewConverters.Save(_project.RootPath, doc);
+        var img = Scene();
+        Paint(img, 2, 70, 8, 8, 120); // 面積 64，低於動態裁切最小面積 200
+        using var s = Open(new PixelBackend());
+        var r = s.Run(Img(img), new VzRunOptions { ReturnMasks = true });
+        Assert.Equal(2, r.Instances.Count);
+        Assert.DoesNotContain(r.Instances, inst => inst.Area < 200);
+        Assert.All(r.Instances, inst => Assert.True(inst.CropRect.Width > 0 && inst.CropRect.Height > 0));
+        Assert.Equal(2, r.StageTimings.Single(t => t.StageId == "seg2").ViewCount);
+    }
+
+    [Fact]
     public void Run_同尺寸裁切合併批次且支援帶補位的列()
     {
         TwoStage(0);

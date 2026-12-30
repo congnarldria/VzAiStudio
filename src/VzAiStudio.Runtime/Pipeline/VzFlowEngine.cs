@@ -1,4 +1,6 @@
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using VzAiStudio.Runtime.Shared.Anomaly;
@@ -454,6 +456,7 @@ namespace VzAiStudio.Runtime.Pipeline
                         output.Views.Add(new View { T = VzCropPlanner.Make(v.T, f.CenterX, f.CenterY, f.Width, f.Height, f.AngleDeg).Transform, Instance = v.Instance });
                 return;
             }
+            var kept = new HashSet<VzInstanceResult>();
             for (int i = 0; i < input.Count; i++)
             {
                 var found = up!.Found[i];
@@ -462,14 +465,66 @@ namespace VzAiStudio.Runtime.Pipeline
                     var inst = found[plan.ComponentIndex].Instance;
                     if (inst != null)
                     {
+                        kept.Add(inst);
                         inst.CropRect = plan.Transform.MapRect(0, 0, plan.Width, plan.Height, ctx.Image.Width, ctx.Image.Height);
                         inst.AngleDeg = plan.Transform.AngleDeg;
                     }
                     output.Views.Add(new View { T = plan.Transform, Instance = inst?.Index ?? input[i].Instance });
                 }
             }
+            // 工作站個體清單只含通過動態裁切最小面積的區塊。SDK 先前在 seg1 就把全部連通元件列入 Instances，
+            // 面積低於 MinComponentArea 的雜點會讓 SDK 比工作站多一個體。
+            DropUncroppedInstances(st, kept, ctx, output);
             if (_config.NgWhenNoInstance != false && input.Count > 0 && output.Views.Count == 0)
                 ctx.Reasons.Add($"「{st.Spec.Name}」沒有可裁切的個體。");
+        }
+
+        /// <summary>拿掉未通過本次動態裁切的上游個體，並重編索引，讓工作站與 SDK 的個體清單一致。</summary>
+        private static void DropUncroppedInstances(Stage cropStage, HashSet<VzInstanceResult> kept, Ctx ctx, StageOut output)
+        {
+            string srcId = cropStage.Flow.InputStageId ?? "";
+            if (ctx.R.Instances.Count == 0 || string.IsNullOrEmpty(srcId))
+                return;
+
+            var next = new List<VzInstanceResult>();
+            var remap = new Dictionary<int, int>();
+            foreach (var inst in ctx.R.Instances)
+            {
+                bool drop = string.Equals(inst.StageId, srcId, System.StringComparison.OrdinalIgnoreCase) && !kept.Contains(inst);
+                if (drop)
+                    continue;
+                remap[inst.Index] = next.Count;
+                inst.Index = next.Count;
+                next.Add(inst);
+            }
+            if (next.Count == ctx.R.Instances.Count)
+                return;
+
+            ctx.R.Instances.Clear();
+            ctx.R.Instances.AddRange(next);
+            foreach (var inst in ctx.R.Instances)
+            {
+                if (inst.ParentIndex >= 0)
+                    inst.ParentIndex = remap.TryGetValue(inst.ParentIndex, out int parent) ? parent : -1;
+            }
+            foreach (var stageOut in ctx.Out.Values)
+            {
+                foreach (var view in stageOut.Views)
+                {
+                    if (view.Instance >= 0)
+                        view.Instance = remap.TryGetValue(view.Instance, out int mapped) ? mapped : -1;
+                }
+                foreach (var found in stageOut.Found)
+                {
+                    foreach (var item in found)
+                    {
+                        if (item.Instance != null && !kept.Contains(item.Instance) &&
+                            string.Equals(item.Instance.StageId, srcId, System.StringComparison.OrdinalIgnoreCase))
+                            item.Instance = null;
+                    }
+                }
+            }
+            // output 在 RunCrop 之前已放進 ctx.Out，上面的迴圈已經重編過，這裡不可再編一次。
         }
     }
 }

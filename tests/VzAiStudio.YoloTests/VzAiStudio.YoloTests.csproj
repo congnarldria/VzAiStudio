@@ -27,4 +27,6 @@
     <Compile Include="..\Shared\StudioTestIsolation.cs" Link="StudioTestIsolation.cs" />
   </ItemGroup>
 
+  <Import Project="..\Shared\CopyNewestNativeDll.targets" />
+
 </Project>
