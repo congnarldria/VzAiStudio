@@ -56,7 +56,7 @@ public sealed class LabelmeExportDialog : Window
 }
 
 /// <summary>
-/// 舊版外部標注目錄匯入對話框：選擇含 source 與 label 同層資料夾的根目錄、目標模組（預設輸入節點後第一個模組）、
+/// 舊版 aqlabel 目錄匯入對話框：選擇含 source 與 label 同層資料夾的根目錄、目標模組（預設輸入節點後第一個模組）、
 /// 是否經前置視圖轉換器套用預設視圖，執行後顯示成功／略過摘要。
 /// </summary>
 public sealed class AqlabelImportDialog : Window

@@ -260,7 +260,7 @@ public sealed class SecondaryDevWindow : Window
     private static string Escape(string path) => path.Replace("\"", "\"\"");
 }
 
-/// <summary>舊版外部標注誠實說明：VzAiStudio 不讀取其他商用軟體的專有格式。</summary>
+/// <summary>舊版 aqlabel 誠實說明：VzAiStudio 不讀取阿丘格式。</summary>
 public sealed class AqLabelHonestyDialog : Window
 {
     public AqLabelHonestyDialog()

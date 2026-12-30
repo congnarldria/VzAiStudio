@@ -42,6 +42,16 @@ public sealed class StudioPreferencesDocument
     public double AnnotationFillOpacity { get; set; } = Segmentation.AnnotationOverlayComposer.DefaultFillOpacity;
 
     /// <summary>
+    /// 文字／數字欄取得焦點時是否自動彈出螢幕鍵盤。舊設定檔沒有此欄時預設開啟。
+    /// </summary>
+    public bool OnScreenKeyboardAutoShow { get; set; } = true;
+
+    /// <summary>
+    /// 螢幕鍵盤預設輸入模式：「中文」或「英文」。舊設定檔沒有此欄時預設中文（注音）。
+    /// </summary>
+    public string OnScreenKeyboardDefaultLanguage { get; set; } = Keyboard.OnScreenKeyboardLanguages.Chinese;
+
+    /// <summary>
     /// 上次使用的分割標注筆刷大小（px）。預設為「中 25 px」；舊檔存 0 時改用預設值。
     /// 舊的四檔值（15、30、60）會原樣保留，畫面上顯示為「自訂 N px」。
     /// </summary>
@@ -83,6 +93,7 @@ public sealed class StudioPreferencesDocument
         CpuThreadMode = string.Equals(CpuThreadMode, "fixed", StringComparison.OrdinalIgnoreCase) ? "fixed" : "auto";
         CpuThreads = CpuThreads < 0 ? 0 : Math.Min(CpuThreads, 256);
         AnnotationFillOpacity = Segmentation.AnnotationOverlayComposer.ClampOpacity(AnnotationFillOpacity);
+        OnScreenKeyboardDefaultLanguage = Keyboard.OnScreenKeyboardLanguages.Normalize(OnScreenKeyboardDefaultLanguage);
         SegmentationBrushSize = Segmentation.BrushSizePresets.ResolveRemembered(SegmentationBrushSize);
         AllowUnrecordedWeightsNote ??= "";
         if (!AllowUnrecordedWeightsForReleaseExport)

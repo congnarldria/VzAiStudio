@@ -1,11 +1,5 @@
 # VzAiStudio.Native
 
-[繁體中文](#繁體中文) | [English](#english)
-
----
-
-## 繁體中文
-
 第 7／8／9／10／13 階段唯一原生 DLL：`VzAiStudio.Native.dll`（Linux 建置產物為 `VzAiStudio.Native.so`）。`vz_get_api_version()` 在第 13 階段為 `5`，第 7、8、9、10 階段所有 API 完全相容。
 
 對外只暴露 C ABI（`include/vz_native_api.h`）：
@@ -30,7 +24,7 @@
 - `vz_train_unsuper_cls`／`vz_infer_unsuper_cls`／`vz_run_unsuper_cls_self_test`
 - `vz_train_vlm_adapter`／`vz_infer_vlm_adapter`／`vz_run_vlm_adapter_self_test`（本機輕量視覺提示微調模型，**不是**大型 Qwen／VLM 權重）
 
-### 建置原則
+## 建置原則
 
 - Windows 上 MSVC 可能經由 `windows.h` 帶入 `near`／`far`／`min`／`max`／`ERROR`／`small` 巨集。區域變數不要用這些名稱；本專案已定義 `NOMINMAX`，`min`／`max` 請繼續用 `std::min`／`std::max`。
 - 純 C++17，**不要編譯任何 `.cu` 檔**。本機 `nvcc` 可能是 11.2，LibTorch 可能是 `cu126`；只要連結預先建好的 `torch_cuda` 即可使用 RTX 2080 Ti。
@@ -46,14 +40,14 @@
 - 幾何匹配實作在 `src/vz_geom_match.cpp`，Linux stub 與 Windows 都會編進去，不依賴 LibTorch。
 - **不要**把 LibTorch 檔案或任何 `.dll` 放進 git。
 
-### Linux（無 LibTorch）
+## Linux（無 LibTorch）
 
 ```bash
 cmake -S src/VzAiStudio.Native -B /tmp/vz-native-build -DVZ_WITH_LIBTORCH=OFF
 cmake --build /tmp/vz-native-build
 ```
 
-### Windows（DESKTOP-VBD690S，LibTorch 在專案外）
+## Windows（DESKTOP-VBD690S，LibTorch 在專案外）
 
 ```bat
 cmake -S src/VzAiStudio.Native -B build/native -G "Visual Studio 18 2026" -A x64 -DVZ_LIBTORCH_DIR=D:/third_party/libtorch
@@ -80,79 +74,4 @@ vz_run_vlm_adapter_self_test("{\"workDir\":\"D:/tmp/vz-vlm\",\"device\":\"cpu\"}
 vz_run_vlm_adapter_self_test("{\"workDir\":\"D:/tmp/vz-vlm\",\"device\":\"cuda\"}")
 ```
 
-請勿在此目錄放入其他商用軟體的執行檔、DLL 或模型。
-
----
-
-## English
-
-This is the only native DLL for Phases 7 / 8 / 9 / 10 / 13: `VzAiStudio.Native.dll` (the Linux build artifact is `VzAiStudio.Native.so`). `vz_get_api_version()` is `5` in Phase 13, and every API from Phases 7, 8, 9, and 10 remains fully compatible.
-
-The public surface is a C ABI only (`include/vz_native_api.h`):
-
-- `vz_get_api_version`
-- `vz_get_last_error`
-- `vz_free_string`
-- `vz_probe_device`
-- `vz_train_segmentation`
-- `vz_infer_segmentation`
-- `vz_run_self_test`
-- `vz_train_detection` / `vz_infer_detection` / `vz_run_detection_self_test`
-- `vz_train_classification` / `vz_infer_classification` / `vz_run_classification_self_test`
-- `vz_geom_match_find` (traditional edge-pyramid geometric matching; **runs without LibTorch**)
-- `vz_train_location` / `vz_infer_location` / `vz_run_location_self_test`
-- `vz_train_ocr` / `vz_infer_ocr` / `vz_run_ocr_self_test`
-- `vz_train_unsuper_seg` / `vz_infer_unsuper_seg` / `vz_run_unsuper_seg_self_test`
-- `vz_train_unsuper_cls` / `vz_infer_unsuper_cls` / `vz_run_unsuper_cls_self_test`
-- `vz_train_vlm_adapter` / `vz_infer_vlm_adapter` / `vz_run_vlm_adapter_self_test` (a local lightweight visual-prompt fine-tune model, **not** large Qwen / VLM weights)
-
-### Build rules
-
-- Pure C++17. **Do not compile any `.cu` files.** Local `nvcc` may be 11.2 and LibTorch may be `cu126`; linking the prebuilt `torch_cuda` is enough to use an RTX 2080 Ti.
-- Locate LibTorch with `VZ_LIBTORCH_DIR` or `CMAKE_PREFIX_PATH`. On Windows, if `find_package(Torch)` fails because the CUDA 12.6 Toolkit is missing, the build imports these paths directly:
-  - `include/`
-  - `include/torch/csrc/api/include/`
-  - `lib/torch.lib`, `torch_cpu.lib`, `torch_cuda.lib`, `c10.lib`, `c10_cuda.lib`
-- If LibTorch is missing, a stub can still be built. `vz_probe_device` honestly reports `hasLibTorch=false`, training and inference fail, and no fake curves are produced.
-- **CPU / no-GPU is first-class:** training and inference must be able to finish on the CPU in `float32`. The device can be `auto` / `cuda` / `cpu`. `auto` shows “未偵測到可用 CUDA 顯卡，自動改用 CPU 執行” when CUDA is unavailable. `cuda` fails honestly when no GPU is present. CPU disables FP16, and `cpuThreads` can set `at::set_num_threads`.
-- CMake detects whether `libtorch/lib` contains `torch_cuda.lib` / `c10_cuda.lib` (or the matching Linux `.so` files) and defines `VZ_LIBTORCH_HAS_CUDA`. A CPU-only package such as `libtorch-win-shared-with-deps-2.9.1+cpu.zip` builds the same `VzAiStudio.Native.dll` without CMake changes.
-- CUDA builds delay-load `torch_cuda.dll` / `c10_cuda.dll` under MSVC. Machines without an NVIDIA driver should still deploy CPU-only LibTorch. C# distinguishes a missing `nvcuda.dll` from a native DLL load failure.
-- Weights are stored as `model.vzseg.pt` (CPU tensors). Loading maps them to the target `torch::Device` with `map_location`, so a GPU-trained model can run inference on a CPU-only machine. Phase 8 detection / classification use `model.vzdet.pt` / `model.vzcls.pt`, with resume files `optim.vzdet.pt` / `optim.vzcls.pt`. Phase 9 location / OCR use `model.vzloc.pt` / `model.vzocr.pt`, with resume files `optim.vzloc.pt` / `optim.vzocr.pt` and `resume-meta.json`. Phase 10 unsupervised segmentation / classification use `model.vzuseg.pt` / `model.vzucls.pt`, with resume files `optim.vzuseg.pt` / `optim.vzucls.pt`. Phase 13 local VLM fine-tuning uses `model.vzvlm.pt`, with resume files `optim.vzvlm.pt` and `resume-meta.json`; inheriting the previous model uses `inheritWeightsPath`. Saving calls only `model->to(torch::kCPU)`, and floating-point conversion goes only through `convert_floating_dtype`, so `BatchNorm2d::num_batches_tracked` is not corrupted.
-- Geometric matching lives in `src/vz_geom_match.cpp`. Both the Linux stub and the Windows build include it, and it does not depend on LibTorch.
-- **Do not** put LibTorch files or any `.dll` into git.
-
-### Linux (without LibTorch)
-
-```bash
-cmake -S src/VzAiStudio.Native -B /tmp/vz-native-build -DVZ_WITH_LIBTORCH=OFF
-cmake --build /tmp/vz-native-build
-```
-
-### Windows (DESKTOP-VBD690S, LibTorch outside the project)
-
-```bat
-cmake -S src/VzAiStudio.Native -B build/native -G "Visual Studio 18 2026" -A x64 -DVZ_LIBTORCH_DIR=D:/third_party/libtorch
-cmake --build build/native --config Release
-```
-
-If the generator name differs, use the CMake generator that matches the local Visual Studio 18 install. At runtime, add `D:\third_party\libtorch\lib` to PATH, or set `VZ_LIBTORCH_DIR=D:\third_party\libtorch`.
-
-`DESKTOP-VBD690S` has already extracted the official `libtorch-win-shared-with-deps-2.9.1+cu126.zip` to `D:\third_party\libtorch`. On a machine without a GPU, place the CPU-only package at the same path or set `VZ_LIBTORCH_DIR` separately.
-
-Self-tests can target a device:
-
-```text
-vz_run_self_test("{\"workDir\":\"D:/tmp/vz-self\",\"device\":\"cpu\"}")
-vz_run_self_test("{\"workDir\":\"D:/tmp/vz-self\",\"device\":\"cuda\"}")
-vz_run_self_test("{\"workDir\":\"D:/tmp/vz-self\",\"device\":\"auto\"}")
-vz_run_detection_self_test("{\"workDir\":\"D:/tmp/vz-det\",\"device\":\"cpu\"}")
-vz_run_classification_self_test("{\"workDir\":\"D:/tmp/vz-cls\",\"device\":\"cuda\"}")
-vz_run_location_self_test("{\"workDir\":\"D:/tmp/vz-loc\",\"device\":\"cpu\"}")
-vz_run_ocr_self_test("{\"workDir\":\"D:/tmp/vz-ocr\",\"device\":\"cuda\"}")
-vz_run_unsuper_seg_self_test("{\"workDir\":\"D:/tmp/vz-useg\",\"device\":\"cpu\"}")
-vz_run_unsuper_cls_self_test("{\"workDir\":\"D:/tmp/vz-ucls\",\"device\":\"cuda\"}")
-vz_run_vlm_adapter_self_test("{\"workDir\":\"D:/tmp/vz-vlm\",\"device\":\"cpu\"}")
-vz_run_vlm_adapter_self_test("{\"workDir\":\"D:/tmp/vz-vlm\",\"device\":\"cuda\"}")
-```
-
-Do not place executables, DLLs, or models from other commercial software in this directory.
+請勿在此目錄放入阿丘 AIDI 的執行檔、DLL 或模型。

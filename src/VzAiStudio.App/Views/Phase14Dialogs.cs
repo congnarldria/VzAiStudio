@@ -624,7 +624,7 @@ public sealed class PreferencesDialog : Window
     {
         Title = "偏好設定";
         Width = 560;
-        Height = 760;
+        Height = 820;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = Phase14Ui.Bg;
         var pref = session.Preferences.LoadPreferences();
@@ -640,6 +640,18 @@ public sealed class PreferencesDialog : Window
         var log = new ComboBox { Margin = new Thickness(0, 0, 0, 6) };
         foreach (var level in new[] { "除錯", "資訊", "警告", "錯誤" }) log.Items.Add(level);
         log.SelectedItem = pref.LogLevel;
+        var keyboardAuto = new CheckBox
+        {
+            Content = "螢幕鍵盤自動彈出",
+            IsChecked = pref.OnScreenKeyboardAutoShow,
+            Foreground = Phase14Ui.Text,
+            Margin = new Thickness(0, 0, 0, 6),
+            ToolTip = "開啟後，文字或數字輸入欄取得焦點時立刻跳出螢幕鍵盤；關閉則不再自動彈出。"
+        };
+        var keyboardLang = new ComboBox { Margin = new Thickness(0, 0, 0, 6) };
+        keyboardLang.Items.Add("中文");
+        keyboardLang.Items.Add("英文");
+        keyboardLang.SelectedItem = pref.OnScreenKeyboardDefaultLanguage == "英文" ? "英文" : "中文";
         var allowUnrecorded = new CheckBox
         {
             Content = "允許未記錄授權的外部權重用於正式匯出（預設關閉）",
@@ -675,6 +687,10 @@ public sealed class PreferencesDialog : Window
         panel.Children.Add(project);
         panel.Children.Add(Phase14Ui.Label("日誌層級"));
         panel.Children.Add(log);
+        panel.Children.Add(Phase14Ui.Label("螢幕鍵盤"));
+        panel.Children.Add(keyboardAuto);
+        panel.Children.Add(Phase14Ui.Label("螢幕鍵盤預設語言（中文使用微軟注音）"));
+        panel.Children.Add(keyboardLang);
         var cpuMode = new ComboBox { Margin = new Thickness(0, 0, 0, 6) };
         cpuMode.Items.Add("自動（核心÷模型數）");
         cpuMode.Items.Add("固定 N");
@@ -700,6 +716,8 @@ public sealed class PreferencesDialog : Window
             pref.DefaultWorkspaceFolder = workspace.Text;
             pref.DefaultProjectFolder = project.Text;
             pref.LogLevel = log.SelectedItem as string ?? "資訊";
+            pref.OnScreenKeyboardAutoShow = keyboardAuto.IsChecked == true;
+            pref.OnScreenKeyboardDefaultLanguage = keyboardLang.SelectedItem as string ?? "中文";
             pref.CpuThreadMode = cpuMode.SelectedIndex == 1 ? "fixed" : "auto";
             pref.CpuThreads = int.TryParse(cpuThreads.Text, out var cn) ? cn : 0;
             if (pref.CpuThreadMode == "fixed" && pref.CpuThreads > 0)
@@ -718,6 +736,7 @@ public sealed class PreferencesDialog : Window
             pref.XAnyLabelingExecutablePath = xanyPath.Text.Trim();
             pref.IsatExecutablePath = isatPath.Text.Trim();
             session.Preferences.SavePreferences(pref);
+            VzAiStudio.App.ScreenKeyboard.OnScreenKeyboardService.Current?.ReloadSettings();
             VzAiStudio.Core.Training.NativeProgressLog.DetailedBatchProgressOverride = pref.LogDetailedBatchProgress;
             var hw = session.Hardware.Load(session.WorkspaceRoot);
             hw.Train.DeviceMode = pref.DefaultDeviceMode;
@@ -726,7 +745,7 @@ public sealed class PreferencesDialog : Window
             Phase14Ui.Info(this, "偏好設定", "已儲存偏好設定。");
             Close();
         }));
-        Content = panel;
+        Content = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     }
 }
 
