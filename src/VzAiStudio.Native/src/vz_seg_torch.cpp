@@ -1,4 +1,5 @@
 #include "vz_json.h"
+#include "vz_pixel_load.h"
 #include "vz_seg_engine.h"
 #include "vz_utf8_path.h"
 #include "vz_conv_bn_fusion.h"
@@ -73,6 +74,7 @@ struct Sample {
     std::vector<uint8_t> ignore;
     std::vector<uint8_t> ref_image;
     bool has_ref = false;
+    torch::Tensor gpu_image;
 };
 
 struct TrainConfig {
@@ -90,6 +92,7 @@ struct TrainConfig {
     bool prefer_cuda = true;
     std::string device_mode = "auto";
     int cpu_threads = 0;
+    bool keep_uint8_on_gpu = false;
     bool resume = false;
     int seed = 0;
     std::string weights_in;
@@ -362,49 +365,24 @@ bool load_sample(const Json& js, Sample& s, std::string& error) {
         return false;
     }
     const int pixels = s.width * s.height;
-    std::vector<uint8_t> raw;
-    auto image_path = js.get_string("imagePath");
-    if (!read_file(image_path, raw) || static_cast<int>(raw.size()) < pixels * s.channels) {
-        error = "無法讀取樣本影像：" + image_path;
+    if (!vz::load_u8_image(js, "imagePtr", "imageStride", "imagePath", s.width, s.height, s.channels, s.image, error))
         return false;
-    }
-    s.image.assign(raw.begin(), raw.begin() + pixels * s.channels);
-
-    auto label_path = js.get_string("labelPath");
-    if (!label_path.empty()) {
-        if (!read_file(label_path, raw) || raw.size() < static_cast<size_t>(pixels) * 2) {
-            error = "無法讀取標注遮罩：" + label_path;
-            return false;
-        }
-        s.label.resize(pixels);
-        for (int i = 0; i < pixels; ++i)
-            s.label[i] = static_cast<uint16_t>(raw[i * 2] | (raw[i * 2 + 1] << 8));
-    } else {
-        s.label.assign(pixels, 0);
-    }
-
-    auto load_mask = [&](const std::string& key, std::vector<uint8_t>& dest) {
-        dest.assign(pixels, 0);
-        auto p = js.get_string(key);
-        if (p.empty())
-            return true;
-        if (!read_file(p, raw) || static_cast<int>(raw.size()) < pixels)
-            return false;
-        dest.assign(raw.begin(), raw.begin() + pixels);
-        return true;
-    };
-    if (!load_mask("focusPath", s.focus) || !load_mask("ignorePath", s.ignore)) {
-        error = "無法讀取重點學習或不學習遮罩。";
+    if (!vz::load_u16_label(js, s.width, s.height, s.label, error, true))
+        return false;
+    if (!vz::load_u8_mask(js, "focusPtr", "focusStride", "focusPath", s.width, s.height, s.focus, error, true) ||
+        !vz::load_u8_mask(js, "ignorePtr", "ignoreStride", "ignorePath", s.width, s.height, s.ignore, error, true)) {
+        if (error.empty())
+            error = "無法讀取重點學習或不學習遮罩。";
         return false;
     }
 
+    uintptr_t ref_ptr = 0;
     auto ref_path = js.get_string("referencePath");
-    if (!ref_path.empty()) {
-        if (!read_file(ref_path, raw) || static_cast<int>(raw.size()) < pixels * s.channels) {
+    if (vz::parse_ptr_field(js, "referencePtr", ref_ptr) || !ref_path.empty()) {
+        if (!vz::load_u8_image(js, "referencePtr", "referenceStride", "referencePath", s.width, s.height, s.channels, s.ref_image, error)) {
             error = "無法讀取對比模型參考圖：" + ref_path;
             return false;
         }
-        s.ref_image.assign(raw.begin(), raw.begin() + pixels * s.channels);
         s.has_ref = true;
     }
     return true;
@@ -494,6 +472,7 @@ TrainConfig parse_train(const Json& js) {
     c.prefer_cuda = js.get_bool("preferCuda", true);
     c.device_mode = js.get_string("deviceMode", c.prefer_cuda ? "auto" : "cpu");
     c.cpu_threads = js.get_int("cpuThreads", 0);
+    c.keep_uint8_on_gpu = js.get_bool("keepUint8DatasetOnGpu", false);
     c.resume = js.get_bool("resume", false) || c.train_mode == "Resume";
     c.seed = js.get_int("seed", 0);
     // P2-3：可選基礎學習率；未指定、非有限值或非正數時沿用預設 1e-3，確保舊呼叫行為不變。
@@ -1532,8 +1511,13 @@ void apply_preprocess(Sample& s, const TrainConfig& cfg, std::mt19937& rng) {
 }
 
 torch::Tensor sample_to_input(const Sample& s, const std::string& arch, int dw, int dh) {
+    std::vector<uint8_t> host = s.image;
+    if (s.gpu_image.defined()) {
+        auto cpu = s.gpu_image.to(torch::kCPU).contiguous();
+        host.assign(cpu.data_ptr<uint8_t>(), cpu.data_ptr<uint8_t>() + cpu.numel());
+    }
     std::vector<uint8_t> resized;
-    resize_nn_u8(s.image, s.width, s.height, s.channels, resized, dw, dh);
+    resize_nn_u8(host, s.width, s.height, s.channels, resized, dw, dh);
     std::vector<uint8_t> packed = resized;
     int ch = s.channels;
     if (arch == "Contrast") {
@@ -2176,6 +2160,29 @@ EngineResult train_segmentation(
             return result;
         }
         auto device = choice.device;
+        if (cfg.keep_uint8_on_gpu) {
+            if (!device.is_cuda()) {
+                // 選項開啟但目前不是 CUDA，資料維持主記憶體。
+            } else {
+                try {
+                    for (auto& s : samples) {
+                        s.gpu_image = torch::from_blob(s.image.data(), {s.height, s.width, s.channels}, torch::kUInt8)
+                                          .clone()
+                                          .to(device);
+                    }
+                    for (auto& s : val_samples) {
+                        s.gpu_image = torch::from_blob(s.image.data(), {s.height, s.width, s.channels}, torch::kUInt8)
+                                          .clone()
+                                          .to(device);
+                    }
+                } catch (const std::exception&) {
+                    for (auto& s : samples)
+                        s.gpu_image = torch::Tensor();
+                    for (auto& s : val_samples)
+                        s.gpu_image = torch::Tensor();
+                }
+            }
+        }
         // 先決定本次訓練的亂數種子，並在建構模型（權重初始化）之前固定 LibTorch 亂數產生器，
         // 確保相同 Seed 的權重初始化可重現；此種子同時沿用給下方資料增強／洗牌的 std::mt19937。
         unsigned seed = cfg.seed != 0 ? static_cast<unsigned>(cfg.seed) : std::random_device{}();

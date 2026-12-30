@@ -159,6 +159,7 @@ public partial class MainWindow : Window
         _vm.RequestOpenSingleImageDialog += OnOpenSingleImage;
         _vm.RequestImportMultipleImagesDialog += OnImportMultipleImages;
         _vm.RequestImportFolderDialog += OnImportFolder;
+        _vm.RequestImportAddressDialog += OnImportAddress;
         _vm.RequestCreateWorkspace += OnCreateWorkspace;
         _vm.RequestLoadWorkspace += OnLoadWorkspace;
         _vm.RequestOpenProjectFolder += OnOpenProjectFolder;
@@ -1090,6 +1091,19 @@ public partial class MainWindow : Window
         };
         if (dlg.ShowDialog(this) == true && !string.IsNullOrWhiteSpace(dlg.FolderName))
             _vm.AddImages(new[] { dlg.FolderName }, selectFirstNew: true);
+    }
+
+    private void OnImportAddress()
+    {
+        var input = new TextInputDialog(
+            "匯入影像位址",
+            "請輸入本機路徑、UNC（\\\\主機\\分享\\檔名）或 https 網址。專案只保存位址，不會複製正本。",
+            "")
+        {
+            Owner = this
+        };
+        if (input.ShowDialog() == true && !string.IsNullOrWhiteSpace(input.Value))
+            _vm.AddImages(new[] { input.Value.Trim() }, selectFirstNew: true);
     }
 
     private void OnCreateWorkspace()

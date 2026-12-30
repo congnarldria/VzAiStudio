@@ -35,6 +35,7 @@ public sealed class CatalogCompatibilityTests
             }
             """;
         File.WriteAllText(Path.Combine(project.RootPath, "images", "catalog.json"), phase2Json);
+        File.Copy(original.OriginalSourcePath!, Path.Combine(project.RootPath, "images", "keep.png"), overwrite: true);
         File.Delete(Path.Combine(project.RootPath, StudioFormat.TagCatalogFileName));
 
         tmp.Session.CloseCurrentProject();

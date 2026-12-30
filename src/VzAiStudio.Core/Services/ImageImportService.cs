@@ -1,14 +1,16 @@
+using System.Security.Cryptography;
 using VzAiStudio.Core.Abstractions;
 using VzAiStudio.Core.Exceptions;
 using VzAiStudio.Core.Format;
 using VzAiStudio.Core.Imaging;
+using VzAiStudio.Core.Imaging.Sources;
 using VzAiStudio.Core.IO;
 using VzAiStudio.Core.Models;
 
 namespace VzAiStudio.Core.Services;
 
 /// <summary>
-/// 將外部影像複製進專案 images/，並處理重複內容、同名衝突與非法檔名。
+/// 將影像位址記入專案清單。只保存本機路徑、UNC、https 或掛載磁碟位址，不複製進 images/。
 /// </summary>
 public sealed class ImageImportService
 {
@@ -38,30 +40,32 @@ public sealed class ImageImportService
 
         var existingSources = new HashSet<string>(
             project.Catalog.Images
-                .Where(i => !string.IsNullOrWhiteSpace(i.OriginalSourcePath))
-                .Select(i => SafeFullPath(i.OriginalSourcePath!)),
-            PathGuard.PathComparer);
+                .Select(ImagePathResolver.FirstAddress)
+                .Where(a => !string.IsNullOrWhiteSpace(a))
+                .Select(a => NormalizeAddress(a!)),
+            StringComparer.OrdinalIgnoreCase);
 
         foreach (var source in expanded)
         {
-            if (!File.Exists(source))
+            if (!ImageAddressParser.TryParse(source, out var parsed, out var parseError))
             {
                 result.MissingSourceCount++;
-                result.Messages.Add($"找不到來源檔案：{source}");
+                result.Messages.Add(parseError);
                 continue;
             }
 
-            if (!SupportedImageFormats.IsSupportedFile(source))
+            if (!SupportedImageFormats.IsSupportedAddress(parsed.Value) &&
+                !SupportedImageFormats.IsSupportedFile(parsed.FileName))
             {
                 result.SkippedUnsupportedCount++;
-                result.Messages.Add($"略過不支援的檔案：{Path.GetFileName(source)}");
+                result.Messages.Add($"略過不支援的檔案：{parsed.FileName}");
                 continue;
             }
 
             string sanitizedName;
             try
             {
-                sanitizedName = NameRules.SanitizeFileName(Path.GetFileName(source));
+                sanitizedName = NameRules.SanitizeFileName(parsed.FileName);
             }
             catch (StudioException ex)
             {
@@ -70,18 +74,56 @@ public sealed class ImageImportService
                 continue;
             }
 
-            var fullSource = PathGuard.NormalizeRoot(source, "來源影像");
-            if (existingSources.Contains(fullSource))
+            var addressKey = NormalizeAddress(parsed.Value);
+            if (existingSources.Contains(addressKey))
             {
                 result.SkippedDuplicateCount++;
-                result.Messages.Add($"已匯入過相同來源，略過：{Path.GetFileName(source)}");
+                result.Messages.Add($"已匯入過相同來源，略過：{parsed.FileName}");
                 continue;
             }
 
             string hash;
+            long fileSize;
+            int width = 0, height = 0;
             try
             {
-                hash = FileHash.ComputeSha256(fullSource);
+                if (parsed.Kind == ImageAddressKind.Https)
+                {
+                    using var lease = ImagePathResolver.Factory.Create(parsed.Value).OpenPixels();
+                    if (ImagePathResolver.Factory.Cache.TryGet(parsed.Value, out var cachePath) && File.Exists(cachePath))
+                    {
+                        hash = FileHash.ComputeSha256(cachePath);
+                        fileSize = new FileInfo(cachePath).Length;
+                        ImageDimensionReader.TryRead(cachePath, out width, out height);
+                    }
+                    else
+                    {
+                        hash = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(parsed.Value))).ToLowerInvariant();
+                        fileSize = 0;
+                        width = lease.Width;
+                        height = lease.Height;
+                    }
+                }
+                else
+                {
+                    if (!File.Exists(parsed.Value))
+                    {
+                        result.MissingSourceCount++;
+                        result.Messages.Add($"找不到來源檔案：{parsed.Value}");
+                        continue;
+                    }
+
+                    hash = FileHash.ComputeSha256(parsed.Value);
+                    fileSize = new FileInfo(parsed.Value).Length;
+                    ImageDimensionReader.TryRead(parsed.Value, out width, out height);
+                }
+            }
+            catch (ImageSourceException ex)
+            {
+                result.MissingSourceCount++;
+                result.Messages.Add(ex.Message);
+                StudioLogService.Default.Warn(ex.Message);
+                continue;
             }
             catch (StudioException ex)
             {
@@ -89,11 +131,17 @@ public sealed class ImageImportService
                 result.Messages.Add(ex.Message);
                 continue;
             }
+            catch (Exception ex)
+            {
+                result.MissingSourceCount++;
+                result.Messages.Add("⚠ 無法讀取影像來源：" + parsed.Value + "。" + ex.Message);
+                continue;
+            }
 
             if (existingHashes.TryGetValue(hash, out var sameContent))
             {
                 result.SkippedDuplicateCount++;
-                result.Messages.Add($"內容與專案內「{sameContent.FileName}」相同，略過：{Path.GetFileName(source)}");
+                result.Messages.Add($"內容與專案內「{sameContent.FileName}」相同，略過：{parsed.FileName}");
                 continue;
             }
 
@@ -120,26 +168,23 @@ public sealed class ImageImportService
                 }
             }
 
-            var destPath = PathGuard.ResolveInside(ProjectLayout.ImagesDir(project.RootPath), targetName, "匯入目標檔名");
-            AtomicFileWriter.CopyFileAtomic(fullSource, destPath);
-
-            var fileSize = new FileInfo(destPath).Length;
-            ImageDimensionReader.TryRead(destPath, out int width, out int height);
             if (replacing)
             {
                 var existing = project.Catalog.Images.First(i => PathGuard.PathComparer.Equals(i.FileName, targetName));
                 existing.ContentHash = hash;
-                existing.OriginalSourcePath = fullSource;
+                existing.OriginalSourcePath = parsed.Value;
+                existing.SourceAddress = parsed.Value;
+                existing.SourceKind = parsed.Kind.ToString();
                 existing.FileSizeBytes = fileSize;
                 existing.ImportedUtc = _clock.UtcNow;
                 existing.IsMissing = false;
                 existing.Width = width;
                 existing.Height = height;
                 existingHashes[hash] = existing;
-                existingSources.Add(fullSource);
+                existingSources.Add(addressKey);
                 result.ReplacedCount++;
                 result.ImportedImages.Add(existing);
-                result.Messages.Add($"已覆蓋同名影像：{targetName}");
+                result.Messages.Add($"已改指向同名影像位址：{targetName}");
             }
             else
             {
@@ -149,7 +194,9 @@ public sealed class ImageImportService
                     FileName = targetName,
                     RelativePath = Path.Combine(StudioFormat.ImagesFolderName, targetName).Replace('\\', '/'),
                     ContentHash = hash,
-                    OriginalSourcePath = fullSource,
+                    OriginalSourcePath = parsed.Value,
+                    SourceAddress = parsed.Value,
+                    SourceKind = parsed.Kind.ToString(),
                     FileSizeBytes = fileSize,
                     ImportedUtc = _clock.UtcNow,
                     IsMissing = false,
@@ -161,7 +208,7 @@ public sealed class ImageImportService
                 project.Catalog.Images.Add(record);
                 existingNames.Add(targetName);
                 existingHashes[hash] = record;
-                existingSources.Add(fullSource);
+                existingSources.Add(addressKey);
                 result.ImportedCount++;
                 result.ImportedImages.Add(record);
             }
@@ -210,6 +257,12 @@ public sealed class ImageImportService
             if (string.IsNullOrWhiteSpace(path))
                 continue;
 
+            if (ImageAddressParser.TryParse(path, out var parsed, out _) && parsed.Kind == ImageAddressKind.Https)
+            {
+                expanded.Add(parsed.Value);
+                continue;
+            }
+
             if (Directory.Exists(path))
             {
                 try
@@ -232,15 +285,10 @@ public sealed class ImageImportService
         return expanded;
     }
 
-    private static string SafeFullPath(string path)
+    private static string NormalizeAddress(string address)
     {
-        try
-        {
-            return Path.GetFullPath(path);
-        }
-        catch
-        {
-            return path;
-        }
+        if (ImageAddressParser.TryParse(address, out var parsed, out _))
+            return parsed.Value;
+        return address.Trim();
     }
 }

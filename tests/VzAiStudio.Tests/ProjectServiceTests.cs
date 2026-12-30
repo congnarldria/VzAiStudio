@@ -85,7 +85,7 @@ public sealed class ProjectServiceTests
         tmp.Session.ImportImages(new[] { image });
 
         var imported = tmp.Session.ActiveProject!.Catalog.Images.Single();
-        File.Delete(Path.Combine(project.RootPath, imported.RelativePath));
+        File.Delete(imported.SourceAddress ?? imported.OriginalSourcePath ?? image);
 
         var extra = Path.Combine(project.RootPath, StudioFormat.ImagesFolderName, "external.png");
         File.WriteAllBytes(extra, "external"u8.ToArray());

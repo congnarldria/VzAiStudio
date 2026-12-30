@@ -106,6 +106,12 @@ public sealed class NativeSegmentationBridge
         }
     }
 
+    public int CloneFromBlob(IntPtr ptr, int width, int height, int stride, int channels, byte[] output)
+    {
+        EnsureResolver();
+        return Native.vz_clone_from_blob(ptr, width, height, stride, channels, output, output.Length);
+    }
+
     public NativeCallResult EnsureReadyForCompute()
     {
         var probe = Probe();
@@ -1038,6 +1044,16 @@ public sealed class NativeSegmentationBridge
     {
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         public delegate void vz_progress_cb(int epoch, int total, double loss, double recall, double precision, IntPtr json, IntPtr user);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int vz_clone_from_blob(
+            IntPtr ptr,
+            int width,
+            int height,
+            int stride,
+            int channels,
+            byte[] output,
+            int outLen);
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int vz_get_api_version();

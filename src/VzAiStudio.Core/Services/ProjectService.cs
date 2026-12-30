@@ -247,7 +247,9 @@ public sealed class ProjectService
         foreach (var image in catalog.Images)
         {
             var fullPath = ResolveImagePath(project.RootPath, image);
-            bool exists = File.Exists(fullPath);
+            bool exists = Imaging.Sources.ImagePathResolver.Exists(project.RootPath, image) &&
+                          (File.Exists(fullPath) ||
+                           string.Equals(image.SourceKind, "Https", StringComparison.OrdinalIgnoreCase));
             if (!exists && !image.IsMissing)
             {
                 image.IsMissing = true;
@@ -257,8 +259,11 @@ public sealed class ProjectService
             else if (exists && image.IsMissing)
             {
                 image.IsMissing = false;
-                image.FileSizeBytes = new FileInfo(fullPath).Length;
-                image.ContentHash = FileHash.ComputeSha256(fullPath);
+                if (File.Exists(fullPath))
+                {
+                    image.FileSizeBytes = new FileInfo(fullPath).Length;
+                    image.ContentHash = FileHash.ComputeSha256(fullPath);
+                }
                 result.RestoredCount++;
                 result.Messages.Add($"已恢復：{image.FileName}");
             }
@@ -362,13 +367,8 @@ public sealed class ProjectService
         return dest;
     }
 
-    public static string ResolveImagePath(string projectRoot, ProjectImageRecord image)
-    {
-        var relative = string.IsNullOrWhiteSpace(image.RelativePath)
-            ? Path.Combine(StudioFormat.ImagesFolderName, image.FileName)
-            : image.RelativePath;
-        return PathGuard.ResolveInside(projectRoot, relative, "影像相對路徑");
-    }
+    public static string ResolveImagePath(string projectRoot, ProjectImageRecord image) =>
+        Imaging.Sources.ImagePathResolver.ResolveReadablePath(projectRoot, image);
 
     internal void RefreshCatalogAgainstDisk(string projectRoot, ImageCatalogDocument catalog, bool persist)
     {

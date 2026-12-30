@@ -154,6 +154,7 @@
             <MenuItem Header="影像(_I)">
                 <MenuItem Header="匯入影像（多張）..." InputGestureText="Ctrl+Shift+O" Command="{Binding ImportMultipleImagesCommand}" />
                 <MenuItem Header="匯入資料夾..." Command="{Binding ImportFolderCommand}" />
+                <MenuItem Header="匯入影像位址（UNC／https）..." Command="{Binding ImportAddressCommand}" />
                 <Separator />
                 <MenuItem Header="上一張影像" InputGestureText="PageUp" Command="{Binding PreviousImageCommand}" />
                 <MenuItem Header="下一張影像" InputGestureText="PageDown" Command="{Binding NextImageCommand}" />

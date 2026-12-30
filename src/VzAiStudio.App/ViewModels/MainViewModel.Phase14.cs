@@ -301,7 +301,7 @@ public sealed partial class MainViewModel
         try
         {
             var project = capturedProject ?? _session.ActiveProject!;
-            var path = System.IO.Path.Combine(project.RootPath, image.RelativePath.Replace('/', System.IO.Path.DirectorySeparatorChar));
+            var path = VzAiStudio.Core.Services.ProjectService.ResolveImagePath(project.RootPath, image);
             if (!System.IO.File.Exists(path))
                 return false;
             // 交由 Core 一鍵推理流程：先把影像檔解碼成 RGB 緩衝區、依上游已套用「視圖轉換」裁切，

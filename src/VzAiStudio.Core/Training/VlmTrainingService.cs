@@ -216,7 +216,8 @@ public sealed class VlmTrainingService
 
         var work = Path.Combine(ProjectLayout.TempDir(project.RootPath), "train-vlm-" + nodeId);
         Directory.CreateDirectory(work);
-        var sampleJson = WriteSamples(work, samples);
+        using var pack = TrainBufferPack.PinVlm(samples);
+        var sampleJson = pack.Json;
         int numClasses = Math.Max(1, palette.Classes.Count);
         var json = BuildTrainJson(config!, palette, numClasses, dir, device);
         var result = NativeProgressLog.RunTrain(project, nodeId, "VLM 本機微調訓練", device, shouldStop,
@@ -492,46 +493,6 @@ public sealed class VlmTrainingService
             box.ClampTo(width, height);
             result.Boxes.Add(box);
         }
-    }
-
-    private static string WriteSamples(string work, IReadOnlyList<VlmTrainSample> samples)
-    {
-        var sb = new StringBuilder();
-        sb.Append("{\"samples\":[");
-        for (int i = 0; i < samples.Count; i++)
-        {
-            var s = samples[i];
-            var id = string.IsNullOrWhiteSpace(s.ImageId) ? i.ToString() : SegmentationService.ValidateId(s.ImageId, "影像識別碼");
-            var imagePath = Path.Combine(work, id + ".rgb");
-            var ignorePath = Path.Combine(work, id + ".ign");
-            File.WriteAllBytes(imagePath, s.Image);
-            File.WriteAllBytes(ignorePath, s.Ignore.Length == 0 ? new byte[s.Width * s.Height] : s.Ignore);
-            if (i > 0) sb.Append(',');
-            sb.Append('{');
-            sb.Append("\"width\":").Append(s.Width).Append(',');
-            sb.Append("\"height\":").Append(s.Height).Append(',');
-            sb.Append("\"channels\":").Append(s.Channels).Append(',');
-            sb.Append("\"imagePath\":\"").Append(Escape(imagePath)).Append("\",");
-            sb.Append("\"ignorePath\":\"").Append(Escape(ignorePath)).Append("\",");
-            sb.Append("\"boxes\":[");
-            for (int b = 0; b < s.Boxes.Count; b++)
-            {
-                var box = s.Boxes[b];
-                if (b > 0) sb.Append(',');
-                sb.Append("{\"classId\":").Append(box.ClassId)
-                    .Append(",\"className\":\"").Append(Escape(box.ClassName)).Append('"')
-                    .Append(",\"x\":").Append(box.X.ToString(System.Globalization.CultureInfo.InvariantCulture))
-                    .Append(",\"y\":").Append(box.Y.ToString(System.Globalization.CultureInfo.InvariantCulture))
-                    .Append(",\"w\":").Append(box.Width.ToString(System.Globalization.CultureInfo.InvariantCulture))
-                    .Append(",\"h\":").Append(box.Height.ToString(System.Globalization.CultureInfo.InvariantCulture))
-                    .Append('}');
-            }
-
-            sb.Append("]}");
-        }
-
-        sb.Append("]}");
-        return sb.ToString();
     }
 
     private static string BuildTrainJson(VlmTrainConfig config, VlmPalette palette, int numClasses, string dir, ComputeDeviceDecision device)

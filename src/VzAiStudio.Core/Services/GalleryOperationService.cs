@@ -51,15 +51,29 @@ public sealed class GalleryOperationService
             try
             {
                 var path = ProjectService.ResolveImagePath(project.RootPath, image);
-                PathGuard.EnsureInside(imagesDir, path, "專案影像");
-                if (File.Exists(path))
+                var derivedDir = Path.Combine(project.RootPath, "derived");
+                var importedPackagesDir = Path.Combine(project.RootPath, "imported-packages");
+                bool insideProjectCopy =
+                    PathGuard.IsInside(imagesDir, path) ||
+                    PathGuard.IsInside(derivedDir, path) ||
+                    PathGuard.IsInside(importedPackagesDir, path);
+                if (!insideProjectCopy)
                 {
-                    File.Delete(path);
-                    result.DeletedCopyCount++;
-                }
-                else
-                {
+                    // 位址層專案沒有 images/ 複本；絕不刪除外部原始來源。
                     result.MissingCopyCount++;
+                }
+
+                if (insideProjectCopy)
+                {
+                    if (File.Exists(path))
+                    {
+                        File.Delete(path);
+                        result.DeletedCopyCount++;
+                    }
+                    else
+                    {
+                        result.MissingCopyCount++;
+                    }
                 }
             }
             catch (Exception ex)

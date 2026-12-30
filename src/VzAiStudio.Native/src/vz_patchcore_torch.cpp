@@ -4,6 +4,7 @@
 // 骨幹網路結構對應 torchvision ResNet（BSD-3-Clause），Conv 與 BatchNorm 已折疊。
 
 #include "vz_patchcore.h"
+#include "vz_pixel_load.h"
 #include "vz_torch_runtime.h"
 
 #include <torch/torch.h>
@@ -460,14 +461,14 @@ std::vector<unsigned char> read_sample(const Json& item, int& w, int& h, int& ch
     h = item.get_int("height");
     ch = item.get_int("channels", 3);
     if (w <= 0 || h <= 0 || w > 65536 || h > 65536 || (ch != 1 && ch != 3)) throw std::runtime_error("PatchCore 訓練樣本尺寸或通道數無效。");
-    stride = item.get_int("stride", 0);
+    stride = item.get_int("imageStride", item.get_int("stride", 0));
     if (stride == 0) stride = w * ch;
     if (stride < w * ch) throw std::runtime_error("PatchCore 訓練樣本 stride 小於每列有效位元組數。");
-    std::string path = item.get_string("imagePath");
     std::vector<uint8_t> bytes;
-    if (!read_file_bytes(path, bytes)) throw std::runtime_error("找不到 PatchCore 訓練影像檔：" + path);
-    size_t need_bytes = static_cast<size_t>(stride) * (h - 1) + static_cast<size_t>(w) * ch;
-    if (bytes.size() < need_bytes) throw std::runtime_error("PatchCore 訓練影像長度與寬高不符：" + path);
+    std::string error;
+    if (!vz::load_u8_image(item, "imagePtr", "imageStride", "imagePath", w, h, ch, bytes, error))
+        throw std::runtime_error(error.empty() ? ("找不到 PatchCore 訓練影像檔：" + item.get_string("imagePath")) : error);
+    stride = w * ch;
     return bytes;
 }
 

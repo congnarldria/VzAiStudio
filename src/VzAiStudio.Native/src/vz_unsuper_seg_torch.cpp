@@ -1,4 +1,5 @@
 #include "vz_json.h"
+#include "vz_pixel_load.h"
 #include "vz_patchcore.h"
 #include "vz_efficientad.h"
 #include "vz_seg_engine.h"
@@ -743,16 +744,12 @@ bool load_sample(const Json& item, Sample& out, std::string& err) {
     out.width = item.get_int("width");
     out.height = item.get_int("height");
     out.channels = item.get_int("channels", 3);
-    std::string img_path = item.get_string("imagePath");
     if (out.width <= 0 || out.height <= 0 || (out.channels != 1 && out.channels != 3)) {
         err = "非監督分割訓練樣本尺寸無效。";
         return false;
     }
-    std::ifstream in(utf8_to_path(img_path), std::ios::binary);
-    if (!in) { err = "找不到非監督分割訓練影像檔：" + img_path; return false; }
-    out.image.assign(std::istreambuf_iterator<char>(in), {});
-    if (static_cast<int>(out.image.size()) != out.width * out.height * out.channels) {
-        err = "非監督分割影像長度與寬高不符。";
+    if (!vz::load_u8_image(item, "imagePtr", "imageStride", "imagePath", out.width, out.height, out.channels, out.image, err)) {
+        err = "找不到非監督分割訓練影像檔：" + item.get_string("imagePath");
         return false;
     }
     return true;

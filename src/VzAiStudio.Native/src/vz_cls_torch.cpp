@@ -1,4 +1,5 @@
 #include "vz_json.h"
+#include "vz_pixel_load.h"
 #include "vz_seg_engine.h"
 #include "vz_torch_runtime.h"
 #include "vz_conv_bn_fusion.h"
@@ -456,21 +457,18 @@ bool load_sample(const Json& js, Sample& s, std::string& error) {
         error = "分類樣本寬高或通道數無效。";
         return false;
     }
-    std::vector<uint8_t> raw;
-    auto image_path = js.get_string("imagePath");
     int pixels = s.width * s.height;
-    if (!read_file_bytes(image_path, raw) || static_cast<int>(raw.size()) < pixels * s.channels) {
-        error = "無法讀取分類樣本影像：" + image_path;
+    if (!vz::load_u8_image(js, "imagePtr", "imageStride", "imagePath", s.width, s.height, s.channels, s.image, error)) {
+        error = "無法讀取分類樣本影像：" + js.get_string("imagePath");
         return false;
     }
-    s.image.assign(raw.begin(), raw.begin() + pixels * s.channels);
+    uintptr_t ref_ptr = 0;
     auto ref = js.get_string("referencePath");
-    if (!ref.empty()) {
-        if (!read_file_bytes(ref, raw) || static_cast<int>(raw.size()) < pixels * s.channels) {
+    if (vz::parse_ptr_field(js, "referencePtr", ref_ptr) || !ref.empty()) {
+        if (!vz::load_u8_image(js, "referencePtr", "referenceStride", "referencePath", s.width, s.height, s.channels, s.ref_image, error)) {
             error = "無法讀取分類參考圖。";
             return false;
         }
-        s.ref_image.assign(raw.begin(), raw.begin() + pixels * s.channels);
         s.has_ref = true;
     }
     return true;

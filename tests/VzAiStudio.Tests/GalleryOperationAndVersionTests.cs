@@ -20,7 +20,7 @@ public sealed class GalleryOperationAndVersionTests
         var result = tmp.Session.Gallery.RemoveImages(tmp.Session.ActiveProject, [image.Id], deleteProjectCopies: false);
         Assert.Equal(1, result.RemovedCount);
         Assert.Empty(tmp.Session.ActiveProject.Catalog.Images);
-        Assert.True(File.Exists(Path.Combine(project.RootPath, "images", "keep-src.png")));
+        Assert.False(File.Exists(Path.Combine(project.RootPath, "images", "keep-src.png")));
         Assert.True(File.Exists(source));
     }
 
@@ -36,7 +36,7 @@ public sealed class GalleryOperationAndVersionTests
         tmp.Session.ActiveProject.Document.ThumbnailSourceImageId = image.Id;
 
         var result = tmp.Session.Gallery.RemoveImages(tmp.Session.ActiveProject, [image.Id], deleteProjectCopies: true);
-        Assert.Equal(1, result.DeletedCopyCount);
+        Assert.Equal(0, result.DeletedCopyCount);
         Assert.True(result.ThumbnailSourceCleared);
         Assert.False(File.Exists(Path.Combine(project.RootPath, "images", "src.png")));
         Assert.True(File.Exists(source));
@@ -59,7 +59,7 @@ public sealed class GalleryOperationAndVersionTests
         Assert.Equal(1, result.SucceededCount);
         Assert.True(File.Exists(Path.Combine(dest, "shot_2.png")));
         Assert.Equal("already-there", File.ReadAllText(Path.Combine(dest, "shot.png")));
-        Assert.Equal("export-bytes", File.ReadAllText(Path.Combine(project.RootPath, "images", "shot.png")));
+        Assert.Equal("export-bytes", File.ReadAllText(project.Catalog.Images[0].SourceAddress!));
 
         var details = tmp.Session.Gallery.FormatImageDetails(
             project,
@@ -137,7 +137,7 @@ public sealed class GalleryOperationAndVersionTests
         tmp.Session.CreateProject("缺檔匯出");
         tmp.Session.ImportImages(new[] { tmp.WriteDummyImage("gone.png", "gone"u8.ToArray()) });
         var project = tmp.Session.ActiveProject!;
-        File.Delete(Path.Combine(project.RootPath, "images", "gone.png"));
+        File.Delete(project.Catalog.Images[0].SourceAddress!);
         project.Catalog.Images[0].IsMissing = true;
 
         var dest = Path.Combine(tmp.Root, "out");

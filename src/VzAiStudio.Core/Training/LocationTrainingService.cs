@@ -56,7 +56,8 @@ public sealed class LocationTrainingService
             return new NativeCallResult { Success = false, Message = pretrained.Message };
         try
         {
-            var samplesJson = WriteSamples(work, samples);
+            using var pack = TrainBufferPack.PinLocation(samples);
+            var samplesJson = pack.Json;
             int maxSide = config.AutoMaxSide ? 256 : config.MaxSide;
             var json = BuildTrainJson(config!, samples, maxSide, dir, device, pretrained.UsedPretrained);
             var result = NativeProgressLog.RunTrain(project, nodeId, "定位訓練", device, shouldStop,
@@ -290,32 +291,6 @@ public sealed class LocationTrainingService
             OptimizerFile = StudioFormat.LocationOptimizerFileName,
             Curves = curves
         });
-    }
-
-    private static string WriteSamples(string work, IReadOnlyList<LocationTrainSample> samples)
-    {
-        var sb = new StringBuilder("{\"samples\":[");
-        for (int i = 0; i < samples.Count; i++)
-        {
-            var s = samples[i];
-            var imagePath = Path.Combine(work, i + ".rgb");
-            var ignorePath = Path.Combine(work, i + ".ign");
-            File.WriteAllBytes(imagePath, s.Image);
-            File.WriteAllBytes(ignorePath, s.Ignore.Length == 0 ? new byte[s.Width * s.Height] : s.Ignore);
-            if (i > 0) sb.Append(',');
-            sb.Append($"{{\"width\":{s.Width},\"height\":{s.Height},\"channels\":{s.Channels},\"imagePath\":\"{imagePath.Replace("\\", "\\\\")}\",\"ignorePath\":\"{ignorePath.Replace("\\", "\\\\")}\",\"keypoints\":[");
-            for (int p = 0; p < s.Points.Count; p++)
-            {
-                var pt = s.Points[p];
-                if (p > 0) sb.Append(',');
-                sb.Append($"{{\"classId\":{pt.ClassId},\"x\":{pt.X.ToString(System.Globalization.CultureInfo.InvariantCulture)},\"y\":{pt.Y.ToString(System.Globalization.CultureInfo.InvariantCulture)},\"angle\":{pt.AngleDeg.ToString(System.Globalization.CultureInfo.InvariantCulture)},\"w\":{pt.Width.ToString(System.Globalization.CultureInfo.InvariantCulture)},\"h\":{pt.Height.ToString(System.Globalization.CultureInfo.InvariantCulture)}}}");
-            }
-
-            sb.Append("]}");
-        }
-
-        sb.Append("]}");
-        return sb.ToString();
     }
 
     private static string BuildTrainJson(LocationTrainConfig config, IReadOnlyList<LocationTrainSample> samples, int maxSide, string dir, ComputeDeviceDecision device, bool usedPretrained = false)

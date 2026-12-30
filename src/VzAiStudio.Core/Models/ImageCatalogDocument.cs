@@ -20,6 +20,13 @@ public sealed class ProjectImageRecord
     public string RelativePath { get; set; } = "";
     public string ContentHash { get; set; } = "";
     public string? OriginalSourcePath { get; set; }
+
+    /// <summary>專案保存的影像位址：本機路徑、UNC、https 或掛載磁碟。不另存複本。</summary>
+    public string? SourceAddress { get; set; }
+
+    /// <summary>位址種類：LocalPath／Unc／Https／MountedDrive。</summary>
+    public string? SourceKind { get; set; }
+
     public long FileSizeBytes { get; set; }
     public DateTimeOffset ImportedUtc { get; set; }
     public bool IsMissing { get; set; }

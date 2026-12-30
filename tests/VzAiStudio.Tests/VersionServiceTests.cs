@@ -52,7 +52,7 @@ public sealed class VersionServiceTests
 
         // 回退當下：工作記憶與磁碟工作複本都還不能被偷偷覆蓋。
         Assert.Equal(2, tmp.Session.ActiveProject.Catalog.Images.Count);
-        Assert.True(File.Exists(Path.Combine(project.RootPath, "images", "later.png")));
+        Assert.Contains(tmp.Session.ActiveProject.Catalog.Images, i => i.FileName == "later.png");
         Assert.True(File.Exists(Path.Combine(project.RootPath, StudioFormat.PendingRollbackFileName)));
 
         var peeked = tmp.Session.Projects.Peek(project.RootPath);
@@ -104,7 +104,7 @@ public sealed class VersionServiceTests
 
         tmp.Session.DeleteActiveProjectVersion(version.Id, "已改名");
         Assert.Empty(tmp.Session.ListActiveProjectVersions());
-        Assert.True(File.Exists(Path.Combine(project.RootPath, "images", "keep.png")));
+        Assert.True(File.Exists(tmp.Session.ActiveProject!.Catalog.Images[0].SourceAddress!));
         Assert.True(File.Exists(Path.Combine(project.RootPath, StudioFormat.ProjectDescriptorFileName)));
     }
 
@@ -115,7 +115,7 @@ public sealed class VersionServiceTests
         tmp.CreateWorkspaceFolder();
         var project = tmp.Session.CreateProject("缺檔版本");
         tmp.Session.ImportImages(new[] { tmp.WriteDummyImage("gone.png", "gone"u8.ToArray()) });
-        File.Delete(Path.Combine(project.RootPath, "images", "gone.png"));
+        File.Delete(tmp.Session.ActiveProject!.Catalog.Images[0].SourceAddress!);
 
         var ex = Assert.Throws<StudioException>(() => tmp.Session.SaveActiveProjectVersion("不該成功"));
         Assert.Contains("缺檔", ex.Message);

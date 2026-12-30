@@ -192,10 +192,15 @@ public static class ExternalDatasetImporter
                     var src = img.Path;
                     if (gray || stageName != fileName)
                     {
+                        // 轉灰階或改檔名會產生衍生檔。不可改原始資料集，也不可在匯入後刪掉專案仍要讀的位址。
                         staged = Path.Combine(temp, gray ? Path.ChangeExtension(stageName, ".png") : stageName);
                         if (gray) AtomicFileWriter.WriteAllBytes(staged, GrayPngCodec.Encode(w, h, decoded!.Buffer.ToGrayscaleBytes()));
                         else File.Copy(img.Path, staged, true);
-                        src = staged;
+                        var derivedDir = Path.Combine(root, "derived", "images");
+                        Directory.CreateDirectory(derivedDir);
+                        var persisted = Path.Combine(derivedDir, Guid.NewGuid().ToString("N") + Path.GetExtension(staged));
+                        File.Copy(staged, persisted, true);
+                        src = persisted;
                     }
                     var hash = FileHash.ComputeSha256(src);
                     if (existingHashes.TryGetValue(hash, out var dup))

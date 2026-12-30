@@ -102,6 +102,16 @@ public sealed class StudioSession
         _preferences = new StudioPreferencesService(userSettingsDirectory);
         _logs = new StudioLogService(userSettingsDirectory);
         UserSettingsDirectory = userSettingsDirectory;
+        var imageSettings = new Imaging.Sources.ImageSourceSettingsService(userSettingsDirectory);
+        var imageDoc = imageSettings.Load();
+        var cache = new Imaging.Sources.CloudImageDiskCache(imageSettings.CacheDirectory, imageDoc.CloudCacheCapacityBytes);
+        Imaging.Sources.ImagePathResolver.Configure(new Imaging.Sources.ImageSourceFactory(
+            cache,
+            new Imaging.Sources.HttpImageDownloader(
+                timeout: TimeSpan.FromSeconds(imageDoc.HttpTimeoutSeconds),
+                retryCount: imageDoc.HttpRetryCount)));
+        VzAiStudio.Core.Training.TrainRuntimeOptions.KeepUint8DatasetOnGpu = imageDoc.KeepUint8DatasetOnGpu;
+        ImageSources = imageSettings;
         _hardware.Load(null);
         var pref = _preferences.LoadPreferences();
         if (pref.AllowUnrecordedWeightsForReleaseExport)
@@ -111,6 +121,8 @@ public sealed class StudioSession
     }
 
     public string UserSettingsDirectory { get; }
+
+    public Imaging.Sources.ImageSourceSettingsService ImageSources { get; }
 
     public string? WorkspaceRoot { get; private set; }
     public WorkspaceDocument? Workspace { get; private set; }
