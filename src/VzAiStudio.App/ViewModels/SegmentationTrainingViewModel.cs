@@ -259,6 +259,18 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
         private set { _speedEstimateText = value; OnPropertyChanged(); }
     }
 
+    /// <summary>最近一次「預估速度」實測得到的單張耗時（毫秒）；尚未實測時為 0。</summary>
+    public double LastMeasuredInferMs { get; private set; }
+
+    /// <summary>此訓練狀態對應的分割節點識別碼。</summary>
+    public string NodeId => _nodeId;
+
+    /// <summary>目前是否有訓練、推論或其他耗時作業在跑。</summary>
+    public bool IsBusy => _busy;
+
+    /// <summary>忙碌狀態或速度實測結果變更時，通知流程列刷新圖示。</summary>
+    public event Action? JobProgressChanged;
+
     public ICommand EstimateSpeedCommand { get; private set; } = null!;
 
     public ICommand StartTrainCommand { get; private set; } = null!;
@@ -745,6 +757,7 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
             return;
         var project = RequireProject();
         _busy = true;
+        JobProgressChanged?.Invoke();
         System.Windows.Input.CommandManager.InvalidateRequerySuggested();
         SpeedEstimateText = "正在背景執行原生前向速度實測（含 Conv+BN 融合），請稍候…";
         StatusText = "正在預估監督分割推理速度…";
@@ -759,6 +772,8 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
             var estimator = new InferenceSpeedEstimatorService();
             var res = await Task.Run(() => estimator.EstimateSegmentation(cfg, sampleW, sampleH, numClasses));
             SpeedEstimateText = res.SummaryText;
+            if (res.Success)
+                LastMeasuredInferMs = res.EstimatedFullImageMs > 0 ? res.EstimatedFullImageMs : res.MedianMs;
             StatusText = res.Success
                 ? $"推理速度預估完成：單次 {res.MedianMs:F2} ms" + (res.TilingEnabled ? $"（{res.TileCount} 片整圖約 {res.EstimatedFullImageMs:F1} ms）" : $"（約 {res.Fps:F1} FPS）")
                 : res.ErrorMessage;
@@ -771,6 +786,7 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
         finally
         {
             _busy = false;
+            JobProgressChanged?.Invoke();
             System.Windows.Input.CommandManager.InvalidateRequerySuggested();
         }
     }

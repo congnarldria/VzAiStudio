@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
+using VzAiStudio.App.Services;
 using VzAiStudio.Core.Flow;
 
 namespace VzAiStudio.App.Controls;
@@ -58,6 +59,9 @@ public partial class FlowCanvasControl : UserControl
     public event Action<string>? RequestDeletePair;
     public event Action<string>? RequestOpenShell;
     public event Action<string>? RequestOpenTraining;
+    public event Action<string>? RequestStartTrain;
+    public event Action<string>? RequestStartInfer;
+    public event Action<string>? RequestStopJob;
     public event Action<string>? RequestNodeProperties;
     public event Action<string>? RequestManageTrainingSet;
     public event Action<string>? RequestExportExternalLabeling;
@@ -68,6 +72,9 @@ public partial class FlowCanvasControl : UserControl
     public event Action? RequestAutoLayout;
     public event Action? DocumentEdited;
     public event Action<string>? StatusHint;
+
+    /// <summary>向主視窗查詢節點框上的訓練／推論圖示狀態。沒有設定時不畫圖示。</summary>
+    public Func<FlowNodeRecord, FlowNodeJobVisual?>? QueryJobVisual { get; set; }
 
     public bool IsCanvasFocused => IsKeyboardFocusWithin;
 
@@ -323,14 +330,48 @@ public partial class FlowCanvasControl : UserControl
         body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-        var title = new TextBlock
+        var visual = QueryJobVisual?.Invoke(node);
+        var titleRow = new DockPanel { LastChildFill = true };
+        if (visual?.ShowIcons == true)
+        {
+            var icons = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(4, 0, 0, 0),
+                Background = Brushes.Transparent,
+                Tag = "FlowJobIcons"
+            };
+            // 停用的按鈕不會收到滑鼠事件；圖示區自己吃掉點擊，避免變成選取節點或切換工作區。
+            icons.PreviewMouseLeftButtonDown += (_, e) => e.Handled = true;
+            icons.PreviewMouseLeftButtonUp += (_, e) => e.Handled = true;
+            DockPanel.SetDock(icons, Dock.Right);
+            icons.Children.Add(BuildJobIcon(
+                visual.TrainIsStop ? "IconFlowStop" : "IconFlowBrain",
+                visual.TrainEnabled,
+                visual.TrainToolTip,
+                visual.TrainIsStop
+                    ? () => RequestStopJob?.Invoke(node.Id)
+                    : () => RequestStartTrain?.Invoke(node.Id)));
+            icons.Children.Add(BuildJobIcon(
+                visual.InferIsStop ? "IconFlowStop" : "IconFlowPlay",
+                visual.InferEnabled,
+                visual.InferToolTip,
+                visual.InferIsStop
+                    ? () => RequestStopJob?.Invoke(node.Id)
+                    : () => RequestStartInfer?.Invoke(node.Id)));
+            titleRow.Children.Add(icons);
+        }
+
+        titleRow.Children.Add(new TextBlock
         {
             Text = node.DisplayName,
             FontWeight = FontWeights.SemiBold,
             FontSize = 12.5,
             Foreground = (Brush)FindResource("TextPrimaryBrush"),
-            TextTrimming = TextTrimming.CharacterEllipsis
-        };
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center
+        });
         var typeLine = new TextBlock
         {
             Text = descriptor is null ? node.TypeId
@@ -341,22 +382,98 @@ public partial class FlowCanvasControl : UserControl
             Margin = new Thickness(0, 2, 0, 0),
             TextTrimming = TextTrimming.CharacterEllipsis
         };
-        var status = new TextBlock
+        FrameworkElement status;
+        if (visual is { IsTraining: true } or { IsInferring: true })
         {
-            Text = node.Enabled
-                ? (descriptor?.ShellStatusText ?? "外殼就緒")
-                : "已停用（Bypass）",
-            FontSize = 10,
-            Foreground = (Brush)FindResource("TextMutedBrush"),
-            Margin = new Thickness(0, 3, 0, 0),
-            TextTrimming = TextTrimming.CharacterEllipsis
-        };
+            var progress = new StackPanel { Margin = new Thickness(0, 2, 0, 0) };
+            progress.Children.Add(new ProgressBar
+            {
+                Height = 3,
+                Minimum = 0,
+                Maximum = 100,
+                Value = visual.ProgressPercent,
+                Foreground = (Brush)FindResource("AccentBlueBrush"),
+                Background = (Brush)FindResource("BgDeepBrush")
+            });
+            progress.Children.Add(new TextBlock
+            {
+                Text = $"{visual.ProgressPercent:0}%  {visual.RemainingText}",
+                FontSize = 10,
+                Foreground = (Brush)FindResource("TextSecondaryBrush"),
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+            status = progress;
+        }
+        else
+        {
+            string idleText;
+            if (!node.Enabled)
+                idleText = "已停用（Bypass）";
+            else if (visual?.ShowIcons == true)
+                idleText = $"訓 {visual.TrainEstimateText} · 推 {visual.InferEstimateText}";
+            else
+                idleText = descriptor?.ShellStatusText ?? "外殼就緒";
+            status = new TextBlock
+            {
+                Text = idleText,
+                FontSize = 10,
+                Foreground = (Brush)FindResource("TextMutedBrush"),
+                Margin = new Thickness(0, 3, 0, 0),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                ToolTip = visual?.ShowIcons == true
+                    ? $"訓練預估：{visual.TrainEstimateText}；推論預估：{visual.InferEstimateText}"
+                    : null
+            };
+        }
         Grid.SetRow(typeLine, 1);
         Grid.SetRow(status, 2);
-        body.Children.Add(title);
+        body.Children.Add(titleRow);
         body.Children.Add(typeLine);
         body.Children.Add(status);
         return body;
+    }
+
+    /// <summary>節點框上的小圖示。點擊只執行訓練或推論，不冒泡成選取節點。</summary>
+    private Button BuildJobIcon(string geometryKey, bool enabled, string toolTip, Action action)
+    {
+        var path = new Path
+        {
+            Data = (Geometry)FindResource(geometryKey),
+            Stretch = Stretch.Uniform,
+            Width = 13,
+            Height = 13,
+            Stroke = (Brush)FindResource(enabled ? "TextPrimaryBrush" : "TextMutedBrush"),
+            StrokeThickness = 1.3,
+            Fill = geometryKey is "IconFlowPlay" or "IconFlowStop"
+                ? (Brush)FindResource(enabled ? "TextPrimaryBrush" : "TextMutedBrush")
+                : Brushes.Transparent,
+            IsHitTestVisible = false
+        };
+        var button = new Button
+        {
+            Content = path,
+            Width = 20,
+            Height = 20,
+            Margin = new Thickness(1, 0, 0, 0),
+            Padding = new Thickness(1),
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+            Cursor = enabled ? Cursors.Hand : Cursors.Arrow,
+            IsEnabled = enabled,
+            ToolTip = toolTip,
+            Focusable = false
+        };
+        ToolTipService.SetShowOnDisabled(button, true);
+        ToolTipService.SetInitialShowDelay(button, 150);
+        // 先吃掉按下，避免畫布把它當成「點節點切換工作區」或開始拖曳；放開時才執行一次。
+        button.PreviewMouseLeftButtonDown += (_, e) => e.Handled = true;
+        button.PreviewMouseLeftButtonUp += (_, e) =>
+        {
+            e.Handled = true;
+            if (enabled)
+                action();
+        };
+        return button;
     }
 
     private Ellipse CreatePort(string nodeId, bool isOutput)
@@ -406,6 +523,10 @@ public partial class FlowCanvasControl : UserControl
     {
         Focus();
         if (_editor is null)
+            return;
+
+        if (e.OriginalSource is DependencyObject source &&
+            (FindAncestor<Button>(source) is not null || IsInsideJobIcons(source)))
             return;
 
         var pos = e.GetPosition(FlowCanvas);
@@ -641,6 +762,29 @@ public partial class FlowCanvasControl : UserControl
             menu.Items.Add(CreateMenu("匯出到外部標註工具（X-AnyLabeling／ISAT）", () => RequestExportExternalLabeling?.Invoke(node.Id)));
             menu.Items.Add(CreateMenu("從外部標註工具匯入", () => RequestImportExternalLabeling?.Invoke(node.Id)));
         }
+        if (FlowNodeJobReadiness.ShowsJobIcons(node.TypeId))
+        {
+            var job = QueryJobVisual?.Invoke(node);
+            menu.Items.Add(new Separator());
+            if (job is { IsTraining: true } or { IsInferring: true })
+            {
+                menu.Items.Add(CreateMenu("停止", () => RequestStopJob?.Invoke(node.Id)));
+            }
+            else
+            {
+                var train = CreateMenu("開始訓練", () => RequestStartTrain?.Invoke(node.Id));
+                train.IsEnabled = job?.TrainEnabled == true;
+                train.ToolTip = job?.TrainToolTip;
+                var infer = CreateMenu("執行推論", () => RequestStartInfer?.Invoke(node.Id));
+                infer.IsEnabled = job?.InferEnabled == true;
+                infer.ToolTip = job?.InferToolTip;
+                menu.Items.Add(train);
+                menu.Items.Add(infer);
+                var stop = CreateMenu("停止", () => RequestStopJob?.Invoke(node.Id));
+                stop.IsEnabled = false;
+                menu.Items.Add(stop);
+            }
+        }
         if (FlowNodeRoles.Supports(node.TypeId))
         {
             var roles = new MenuItem { Header = "節點角色" };
@@ -688,6 +832,30 @@ public partial class FlowCanvasControl : UserControl
         var item = new MenuItem { Header = header };
         item.Click += (_, _) => action();
         return item;
+    }
+
+    private static T? FindAncestor<T>(DependencyObject? current) where T : DependencyObject
+    {
+        while (current is not null)
+        {
+            if (current is T match)
+                return match;
+            current = VisualTreeHelper.GetParent(current);
+        }
+
+        return null;
+    }
+
+    private static bool IsInsideJobIcons(DependencyObject? current)
+    {
+        while (current is not null)
+        {
+            if (current is FrameworkElement fe && Equals(fe.Tag, "FlowJobIcons"))
+                return true;
+            current = VisualTreeHelper.GetParent(current);
+        }
+
+        return false;
     }
 
     private FlowNodeRecord? HitNode(Point pos)

@@ -31,6 +31,9 @@ public partial class SegmentationWorkspaceView : UserControl
     public SegmentationViewModel ViewModel => _vm;
     public SegmentationTrainingViewModel TrainingViewModel => EnsureTrainingViewModel();
 
+    /// <summary>訓練狀態第一次建立時通知主視窗，讓流程列圖示接到同一份。</summary>
+    public event Action<SegmentationTrainingViewModel>? TrainingViewModelReady;
+
     public SegmentationWorkspaceView(StudioSession session, string nodeId)
     {
         InitializeComponent();
@@ -523,6 +526,31 @@ public partial class SegmentationWorkspaceView : UserControl
     }
 
 
+    /// <summary>沿用流程列已經建立的訓練狀態，讓節點圖示與右側「開始訓練／全資料夾推論」走同一份指令。</summary>
+    public void UseTrainingViewModel(SegmentationTrainingViewModel vm)
+    {
+        ArgumentNullException.ThrowIfNull(vm);
+        _trainingVm = vm;
+        TrainingParamsTab.DataContext = vm;
+        InferenceParamsTab.DataContext = vm;
+        TrainingStepHeader.DataContext = vm;
+        vm.RequestOpenExternalData -= OnTrainingOpenExternalData;
+        vm.RequestOpenExternalData += OnTrainingOpenExternalData;
+        vm.RequestNotice -= OnTrainingNotice;
+        vm.RequestNotice += OnTrainingNotice;
+        vm.RequestRefreshCurves -= DrawEmbeddedCurves;
+        vm.RequestRefreshCurves += DrawEmbeddedCurves;
+        TrainingViewModelReady?.Invoke(vm);
+    }
+
+    private void OnTrainingNotice(string title, string message)
+    {
+        new NoticeDialog(title, message, isError: false) { Owner = OwnerWindow() }.ShowDialog();
+        RefreshCanvas();
+    }
+
+    private void OnTrainingOpenExternalData() => RequestOpenExternalData?.Invoke();
+
     private SegmentationTrainingViewModel EnsureTrainingViewModel()
     {
         if (_trainingVm is not null)
@@ -533,12 +561,9 @@ public partial class SegmentationWorkspaceView : UserControl
         // 「訓練」「推理」大按鈕與模型訓練助手面板也綁定同一個訓練 ViewModel。
         TrainingStepHeader.DataContext = _trainingVm;
         _trainingVm.RequestOpenExternalData += () => RequestOpenExternalData?.Invoke();
-        _trainingVm.RequestNotice += (title, message) =>
-        {
-            new NoticeDialog(title, message, isError: false) { Owner = OwnerWindow() }.ShowDialog();
-            RefreshCanvas();
-        };
+        _trainingVm.RequestNotice += OnTrainingNotice;
         _trainingVm.RequestRefreshCurves += DrawEmbeddedCurves;
+        TrainingViewModelReady?.Invoke(_trainingVm);
         return _trainingVm;
     }
 

@@ -6,6 +6,7 @@ using System.Windows.Input;
 using Microsoft.Win32;
 using VzAiStudio.App.Services;
 using VzAiStudio.App.ViewModels;
+using VzAiStudio.Core.Flow;
 using VzAiStudio.Core.Models;
 
 namespace VzAiStudio.App.Views;
@@ -94,6 +95,7 @@ public partial class MainWindow : Window
     private const string HandoverPlanPath = @"D:\VzAiStudio\BOT交接計劃.md";
 
     private readonly MainViewModel _vm;
+    private readonly FlowNodeJobController _flowJobs = new();
     private bool _liveLogPanelAppliedVisible;
 
     public MainWindow()
@@ -332,6 +334,17 @@ public partial class MainWindow : Window
         FlowCanvas.RequestDeletePair += OnDeleteFlowPair;
         FlowCanvas.RequestOpenShell += OnOpenNodeShell;
         FlowCanvas.RequestOpenTraining += OnOpenSegmentationTraining;
+        FlowCanvas.RequestStartTrain += OnFlowNodeStartTrain;
+        FlowCanvas.RequestStartInfer += OnFlowNodeStartInfer;
+        FlowCanvas.RequestStopJob += OnFlowNodeStopJob;
+        FlowCanvas.QueryJobVisual += QueryFlowJobVisual;
+        _flowJobs.Changed += () => Dispatcher.BeginInvoke(RefreshFlowJobChrome);
+        // 節點進度與剩餘時間跟 stage5 共用進度中樞同步，不另做一套計時。
+        LongOperationHub.Shared.PropertyChanged += (_, _) => Dispatcher.BeginInvoke(RefreshFlowJobChrome);
+        _flowJobs.RequestNotice += (title, message) =>
+        {
+            new NoticeDialog(title, message, isError: false) { Owner = this }.ShowDialog();
+        };
         FlowCanvas.RequestNodeProperties += OnShowFlowNodeProperties;
         FlowCanvas.RequestManageTrainingSet += OnManageFlowNodeTrainingSet;
         FlowCanvas.RequestExportExternalLabeling += id => OpenExternalLabelingWorkspace(id, importMode: false);
@@ -398,7 +411,76 @@ public partial class MainWindow : Window
 
     private void RefreshFlowCanvas()
     {
+        _flowJobs.Bind(_vm.Session);
         FlowCanvas.Bind(_vm.FlowEditor, _vm.FlowHintText);
+    }
+
+    private void RefreshFlowJobChrome()
+    {
+        _flowJobs.Bind(_vm.Session);
+        FlowCanvas.Rebuild();
+    }
+
+    private FlowNodeJobVisual? QueryFlowJobVisual(FlowNodeRecord node)
+    {
+        _flowJobs.Bind(_vm.Session);
+        return _flowJobs.Query(node);
+    }
+
+    private void OnFlowNodeStartTrain(string nodeId)
+    {
+        var node = _vm.FindFlowNode(nodeId);
+        if (node is null)
+            return;
+        if (!string.Equals(node.TypeId, "segment", StringComparison.OrdinalIgnoreCase))
+        {
+            new NoticeDialog("開始訓練", "此模組的流程列訓練捷徑尚未接上既有指令。請從訓練視窗操作。", isError: false) { Owner = this }.ShowDialog();
+            return;
+        }
+
+        try
+        {
+            _flowJobs.Bind(_vm.Session);
+            AttachEmbeddedTrainingVm(nodeId);
+            _flowJobs.StartTrain(nodeId);
+        }
+        catch (Exception ex)
+        {
+            new NoticeDialog("開始訓練", ex.Message, isError: true) { Owner = this }.ShowDialog();
+        }
+    }
+
+    private void OnFlowNodeStartInfer(string nodeId)
+    {
+        var node = _vm.FindFlowNode(nodeId);
+        if (node is null)
+            return;
+        if (!string.Equals(node.TypeId, "segment", StringComparison.OrdinalIgnoreCase))
+        {
+            new NoticeDialog("執行推論", "此模組的流程列推論捷徑尚未接上既有指令。請從訓練視窗操作。", isError: false) { Owner = this }.ShowDialog();
+            return;
+        }
+
+        try
+        {
+            _flowJobs.Bind(_vm.Session);
+            AttachEmbeddedTrainingVm(nodeId);
+            _flowJobs.StartInfer(nodeId);
+        }
+        catch (Exception ex)
+        {
+            new NoticeDialog("執行推論", ex.Message, isError: true) { Owner = this }.ShowDialog();
+        }
+    }
+
+    private void OnFlowNodeStopJob(string nodeId) => _flowJobs.Stop(nodeId);
+
+    /// <summary>若目前內嵌的就是這個分割節點，圖示與右側按鈕共用同一份訓練狀態。</summary>
+    private void AttachEmbeddedTrainingVm(string nodeId)
+    {
+        if (_embeddedSegmentation is null || !string.Equals(_embeddedNodeId, nodeId, StringComparison.OrdinalIgnoreCase))
+            return;
+        _flowJobs.AttachSegmentationViewModel(_embeddedSegmentation.TrainingViewModel);
     }
 
     private void OnAddFlowNode()
@@ -1806,6 +1888,10 @@ public partial class MainWindow : Window
         CloseEmbeddedWorkspace();
 
         var view = new SegmentationWorkspaceView(_vm.Session, nodeId);
+        _flowJobs.Bind(_vm.Session);
+        view.TrainingViewModelReady += vm => _flowJobs.AttachSegmentationViewModel(vm);
+        if (_flowJobs.TryGetSegmentationViewModel(nodeId, out var existingTrain))
+            view.UseTrainingViewModel(existingTrain);
         view.RequestClose += CloseEmbeddedWorkspace;
         view.RequestOpenExternalData += () => OpenExternalData(nodeId);
         QueueLicenseBanner();
