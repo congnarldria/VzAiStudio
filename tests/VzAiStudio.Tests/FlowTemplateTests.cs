@@ -1,5 +1,6 @@
 using System.Text.Json;
 using VzAiStudio.Core.Flow;
+using VzAiStudio.Core.Imaging.Sources;
 using VzAiStudio.Core.IO;
 using VzAiStudio.Core.Models;
 using VzAiStudio.Core.Services;
@@ -127,8 +128,10 @@ public sealed class FlowTemplateTests
 
         var reopened = env.Session.Projects.Open(env.Project.RootPath);
         Assert.Single(reopened.Catalog.Images);
-        var relative = reopened.Catalog.Images[0].RelativePath.Replace('/', Path.DirectorySeparatorChar);
-        Assert.True(File.Exists(Path.Combine(env.Project.RootPath, relative)));
+        var kept = reopened.Catalog.Images[0];
+        Assert.Equal(imagePath, kept.SourceAddress);
+        Assert.True(File.Exists(imagePath), "來源影像不可被刪除。");
+        Assert.True(File.Exists(ImagePathResolver.ResolveReadablePath(reopened.RootPath, kept)), "套用模板後影像位址仍應可讀。");
         Assert.True(File.Exists(labelFile), "既有標註檔不可被刪除。");
         Assert.True(Directory.Exists(Path.Combine(env.Project.RootPath, "images")));
     }
