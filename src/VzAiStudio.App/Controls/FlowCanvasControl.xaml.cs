@@ -21,14 +21,7 @@ public partial class FlowCanvasControl : UserControl
 
     private FlowEditorState? _editor;
     private double _zoom = 1.0;
-    private string? _dragNodeId;
-    private string? _dragPairModuleId;
-    private Point _dragStart;
-    private double _dragOriginX;
-    private double _dragOriginY;
-    private double _dragPairModuleOriginX;
-    private double _dragPairModuleOriginY;
-    private bool _dragging;
+    private readonly FlowCardInteraction _cardInteraction = new();
     private string? _connectFromId;
     private Line? _previewLine;
     private bool _connectMode;
@@ -40,13 +33,14 @@ public partial class FlowCanvasControl : UserControl
         PreviewKeyDown += OnPreviewKeyDown;
     }
 
+    /// <summary>節點選取變更，本身不切換工作區。</summary>
     public event Action<string>? NodeSelected;
     public event Action<string, FlowNodeRole?>? RequestSetRole;
     /// <summary>分割節點右鍵設定判定方式。參數為節點識別碼與模式（null 表示沿用推理參數）。</summary>
     public event Action<string, VzAiStudio.Core.Training.SegmentationLabelDecisionMode?>? RequestSetLabelDecisionMode;
     /// <summary>由主視窗填入「此節點使用的影像」選單。</summary>
     public event Action<string, MenuItem>? FillImageScopeMenu;
-    /// <summary>使用者以左鍵點選節點（不含右鍵選單）。</summary>
+    /// <summary>使用者雙擊節點，要求切換至流程列下方的內嵌工作區（不含右鍵選單）。</summary>
     public event Action<string>? NodeLeftClicked;
     public event Action? RequestAddNode;
     public event Action<string>? RequestAddChild;
@@ -103,6 +97,12 @@ public partial class FlowCanvasControl : UserControl
 
     public void Bind(FlowEditorState editor, string hint)
     {
+        if (!ReferenceEquals(_editor, editor) && _cardInteraction.IsDragPending)
+        {
+            _cardInteraction.Reset();
+            if (FlowCanvas.IsMouseCaptured)
+                FlowCanvas.ReleaseMouseCapture();
+        }
         _editor = editor;
         HintText.Text = hint;
         Rebuild();
@@ -263,8 +263,8 @@ public partial class FlowCanvasControl : UserControl
             Opacity = node.Enabled ? 1.0 : 0.55,
             Tag = node.Id,
             ToolTip = BuildTooltip(node, descriptor) + (isLeft
-                ? "\n（成對物件左半：單擊切到視圖轉換器，拖曳整組同步移動）"
-                : "\n（成對物件右半：單擊切到配對模組工作區，拖曳整組同步移動）")
+                ? "\n（成對物件左半：雙擊開啟視圖轉換器，拖曳整組同步移動）"
+                : "\n（成對物件右半：雙擊開啟配對模組工作區，拖曳整組同步移動）")
         };
 
         var root = new DockPanel();
@@ -481,7 +481,7 @@ public partial class FlowCanvasControl : UserControl
         };
         ToolTipService.SetShowOnDisabled(button, true);
         ToolTipService.SetInitialShowDelay(button, 150);
-        // 先吃掉按下，避免畫布把它當成「點節點切換工作區」或開始拖曳；放開時才執行一次。
+        // 先吃掉按下，避免畫布把它當成選取或拖曳節點；放開時才執行一次。
         button.PreviewMouseLeftButtonDown += (_, e) => e.Handled = true;
         button.PreviewMouseLeftButtonUp += (_, e) =>
         {
@@ -541,76 +541,85 @@ public partial class FlowCanvasControl : UserControl
         if (_editor is null)
             return;
 
-        if (e.OriginalSource is DependencyObject source &&
-            (FindAncestor<Button>(source) is not null || IsInsideJobIcons(source)))
+        if (e.OriginalSource is DependencyObject source && IsCardAction(source))
             return;
+        if (HandleCardPress(e.GetPosition(FlowCanvas), e.ClickCount))
+            e.Handled = true;
+    }
 
-        var pos = e.GetPosition(FlowCanvas);
-        var node = HitNode(pos);
-        if (node is null)
-        {
-            _editor.SelectedNodeId = null;
-            NodeSelected?.Invoke("");
-            Rebuild();
-            return;
-        }
+    internal static bool IsCardAction(DependencyObject source) =>
+        FindAncestor<System.Windows.Controls.Primitives.ButtonBase>(source) is not null || IsInsideJobIcons(source);
 
-        if (_connectMode)
+    /// <summary>處理畫布座標上的左鍵按下；與實際滑鼠座標分離，供 WPF 控制項測試使用。</summary>
+    internal bool HandleCardPress(Point pos, int clickCount, bool isAction = false)
+    {
+        if (_editor is null || isAction)
+            return false;
+
+        if (_connectMode && FlowCardInteraction.HitNode(_editor.Document, pos.X, pos.Y) is { } connectNode)
         {
             if (_connectFromId is null)
             {
-                _connectFromId = node.Id;
-                StatusHint?.Invoke($"連接模式：已選起點「{node.DisplayName}」，請再點目標節點。");
+                _connectFromId = connectNode.Id;
+                StatusHint?.Invoke($"連接模式：已選起點「{connectNode.DisplayName}」，請再點目標節點。");
             }
             else
             {
                 var fromId = _connectFromId;
                 _connectFromId = null;
-                RequestConnect?.Invoke(fromId, node.Id);
+                RequestConnect?.Invoke(fromId, connectNode.Id);
             }
-
-            e.Handled = true;
-            return;
+            return true;
         }
 
-        _editor.SelectedNodeId = node.Id;
-        NodeSelected?.Invoke(node.Id);
-        NodeLeftClicked?.Invoke(node.Id);
-        if (e.ClickCount >= 2)
+        var wasPending = _cardInteraction.IsDragPending;
+        var action = _cardInteraction.Press(_editor, pos.X, pos.Y, clickCount, isAction);
+        if (action == FlowCardPressAction.Ignored)
+            return false;
+
+        if (action == FlowCardPressAction.Deselected)
         {
-            RequestOpenShell?.Invoke(node.Id);
-            e.Handled = true;
-            return;
+            ReleaseCardCapture(wasPending);
+            NodeSelected?.Invoke("");
+            Rebuild();
+            return false;
         }
 
-        var pair = FlowPairing.FindPairForNode(_editor.Document, node.Id);
-        if (pair is not null)
+        var nodeId = _cardInteraction.LastNodeId!;
+        if (action == FlowCardPressAction.OpenWorkspace || !_cardInteraction.IsDragPending)
         {
-            _dragNodeId = pair.ViewConverter.Id;
-            _dragOriginX = pair.ViewConverter.X;
-            _dragOriginY = pair.ViewConverter.Y;
-            _dragPairModuleId = pair.Module.Id;
-            _dragPairModuleOriginX = pair.Module.X;
-            _dragPairModuleOriginY = pair.Module.Y;
-        }
-        else
-        {
-            _dragNodeId = node.Id;
-            _dragOriginX = node.X;
-            _dragOriginY = node.Y;
-            _dragPairModuleId = null;
+            // 開工作區前先清除拖曳並釋放滑鼠，避免之後的移動讓卡片跳動。
+            _cardInteraction.Reset();
+            if (FlowCanvas.IsMouseCaptured)
+                FlowCanvas.ReleaseMouseCapture();
+
+            NodeSelected?.Invoke(nodeId);
+            if (action == FlowCardPressAction.OpenWorkspace)
+                NodeLeftClicked?.Invoke(nodeId);
+            Rebuild();
+            return true;
         }
 
-        _dragStart = pos;
-        _dragging = false;
-        FlowCanvas.CaptureMouse();
+        NodeSelected?.Invoke(nodeId);
+        if (_cardInteraction.IsDragPending)
+            FlowCanvas.CaptureMouse();
         Rebuild();
-        e.Handled = true;
+        return true;
+    }
+
+    private void ReleaseCardCapture(bool wasPending)
+    {
+        if (wasPending && FlowCanvas.IsMouseCaptured)
+            FlowCanvas.ReleaseMouseCapture();
     }
 
     private void OnCanvasMouseMove(object sender, MouseEventArgs e)
     {
-        var pos = e.GetPosition(FlowCanvas);
+        HandleCanvasMove(e.GetPosition(FlowCanvas), e.LeftButton == MouseButtonState.Pressed);
+    }
+
+    internal void HandleCanvasMove(Point pos, bool leftButtonPressed)
+    {
         if (_previewLine is not null)
         {
             _previewLine.X2 = pos.X;
@@ -618,40 +627,14 @@ public partial class FlowCanvasControl : UserControl
             return;
         }
 
-        if (_dragNodeId is null || _editor is null || e.LeftButton != MouseButtonState.Pressed)
-            return;
-
-        var dx = pos.X - _dragStart.X;
-        var dy = pos.Y - _dragStart.Y;
-        if (!_dragging && Math.Abs(dx) < 3 && Math.Abs(dy) < 3)
-            return;
-
-        _dragging = true;
-        // 不再把座標硬夾在 8 以上：輸入節點常位於 x=8，舊寫法會讓它完全無法往左（往上也只能移動 16）。
-        // 允許負座標，節點可移入畫布置中時左側的空白區；座標只存在 flow.vzflow.json，載入、連線、Undo/Redo 皆支援負值。
-        double nextX = _dragOriginX + dx;
-        double nextY = _dragOriginY + dy;
-        if (_dragPairModuleId is not null)
-        {
-            _editor.MoveNodes(
-                new[]
-                {
-                    (_dragNodeId, nextX, nextY),
-                    (_dragPairModuleId, nextX + FlowLayoutMetrics.NodeWidth, nextY)
-                },
-                recordHistory: false);
-        }
-        else
-        {
-            _editor.MoveNode(_dragNodeId, nextX, nextY, recordHistory: false);
-        }
-
-        Rebuild();
+        if (_editor is not null && _cardInteraction.Move(_editor, pos.X, pos.Y, leftButtonPressed))
+            Rebuild();
     }
 
-    private void OnCanvasMouseUp(object sender, MouseButtonEventArgs e)
+    private void OnCanvasMouseUp(object sender, MouseButtonEventArgs e) => HandleCanvasRelease(e.GetPosition(FlowCanvas));
+
+    internal void HandleCanvasRelease(Point pos)
     {
-        var pos = e.GetPosition(FlowCanvas);
         if (_connectFromId is not null)
         {
             var target = HitNode(pos) ?? HitInputPort(pos);
@@ -671,52 +654,11 @@ public partial class FlowCanvasControl : UserControl
             return;
         }
 
-        if (_dragNodeId is not null && _editor is not null)
+        var released = _cardInteraction.Release(_editor);
+        if (released.Handled)
         {
-            if (_dragging)
-            {
-                if (_dragPairModuleId is not null)
-                {
-                    var vc = FlowGraph.FindNode(_editor.Document, _dragNodeId);
-                    var mod = FlowGraph.FindNode(_editor.Document, _dragPairModuleId);
-                    if (vc is not null && mod is not null)
-                    {
-                        // 拖曳過程不寫歷史，結束時先還原起點再用 MoveNodes 寫入單筆 Undo 快照。
-                        var vx = vc.X;
-                        var vy = vc.Y;
-                        vc.X = _dragOriginX;
-                        vc.Y = _dragOriginY;
-                        mod.X = _dragPairModuleOriginX;
-                        mod.Y = _dragPairModuleOriginY;
-                        _editor.MoveNodes(
-                            new[]
-                            {
-                                (_dragNodeId, vx, vy),
-                                (_dragPairModuleId, vx + FlowLayoutMetrics.NodeWidth, vy)
-                            },
-                            recordHistory: true);
-                        DocumentEdited?.Invoke();
-                    }
-                }
-                else
-                {
-                    var node = FlowGraph.FindNode(_editor.Document, _dragNodeId);
-                    if (node is not null)
-                    {
-                        // 拖曳過程不寫歷史，結束時再記錄一次，避免 Undo 被座標碎片塞滿。
-                        var x = node.X;
-                        var y = node.Y;
-                        node.X = _dragOriginX;
-                        node.Y = _dragOriginY;
-                        _editor.MoveNode(_dragNodeId, x, y, recordHistory: true);
-                        DocumentEdited?.Invoke();
-                    }
-                }
-            }
-
-            _dragNodeId = null;
-            _dragPairModuleId = null;
-            _dragging = false;
+            if (released.Edited)
+                DocumentEdited?.Invoke();
             FlowCanvas.ReleaseMouseCapture();
             Rebuild();
         }
@@ -996,36 +938,8 @@ public partial class FlowCanvasControl : UserControl
         return false;
     }
 
-    private FlowNodeRecord? HitNode(Point pos)
-    {
-        if (_editor is null)
-            return null;
-
-        // 獨立節點繪製在配對節點之上，依繪製順序由上而下命中。
-        var standalones = FlowPairing.GetStandaloneNodes(_editor.Document);
-        for (int i = standalones.Count - 1; i >= 0; i--)
-        {
-            var n = standalones[i];
-            if (pos.X >= n.X && pos.X <= n.X + FlowLayoutMetrics.NodeWidth &&
-                pos.Y >= n.Y && pos.Y <= n.Y + FlowLayoutMetrics.NodeHeight)
-                return n;
-        }
-
-        var pairs = FlowPairing.GetPairs(_editor.Document);
-        for (int i = pairs.Count - 1; i >= 0; i--)
-        {
-            var pair = pairs[i];
-            if (pos.X >= pair.X && pos.X <= pair.X + pair.Width &&
-                pos.Y >= pair.Y && pos.Y <= pair.Y + pair.Height)
-            {
-                return pos.X < pair.X + FlowLayoutMetrics.NodeWidth
-                    ? pair.ViewConverter
-                    : pair.Module;
-            }
-        }
-
-        return null;
-    }
+    private FlowNodeRecord? HitNode(Point pos) =>
+        _editor is null ? null : FlowCardInteraction.HitNode(_editor.Document, pos.X, pos.Y);
 
     private FlowNodeRecord? HitInputPort(Point pos)
     {
@@ -1135,7 +1049,7 @@ public partial class FlowCanvasControl : UserControl
     private static string BuildTooltip(FlowNodeRecord node, ToolDescriptor? descriptor)
     {
         if (descriptor is null)
-            return node.DisplayName;
-        return $"{node.DisplayName}\n類型：{descriptor.DisplayName}\n版本：{descriptor.VersionSourceDisplayName}\n{descriptor.Description}\n{descriptor.ShellStatusText}";
+            return node.DisplayName + "\n" + FlowCardInteraction.Hint;
+        return $"{node.DisplayName}\n類型：{descriptor.DisplayName}\n版本：{descriptor.VersionSourceDisplayName}\n{descriptor.Description}\n{descriptor.ShellStatusText}\n{FlowCardInteraction.Hint}";
     }
 }

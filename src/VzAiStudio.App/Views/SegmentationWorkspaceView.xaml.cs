@@ -43,7 +43,7 @@ public partial class SegmentationWorkspaceView : UserControl
         _session = session;
         _nodeId = nodeId;
         _vm = new SegmentationViewModel(session, nodeId, sharedImages);
-        // 延遲建立訓練／推理 ViewModel：切到「訓練參數」或「推理參數」分頁時才載入，避免單擊分割節點時卡住。
+        // 延遲建立訓練／推理 ViewModel：切到「訓練參數」或「推理參數」分頁時才載入，避免雙擊開啟分割節點時卡住。
         DataContext = _vm;
         LoadToolbarHeightFromPreferences();
         ApplyToolbarHeight();

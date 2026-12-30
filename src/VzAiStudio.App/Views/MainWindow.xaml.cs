@@ -317,7 +317,7 @@ public partial class MainWindow : Window
 
     private void WireFlowCanvas()
     {
-        FlowCanvas.NodeSelected += OnFlowNodeSelected;
+        FlowCanvas.NodeSelected += OnFlowCanvasNodeSelected;
         FlowCanvas.NodeLeftClicked += OnFlowNodeLeftClicked;
         FlowCanvas.FillImageScopeMenu += FillImageScopeMenu;
         VzAiStudio.App.Services.LongOperationHub.Shared.OperationFinished += QueueLicenseBanner;
@@ -1702,9 +1702,17 @@ public partial class MainWindow : Window
 
     // ==================== 內嵌分割標注工作區 ====================
 
-    /// <summary>同一節點正顯示訓練畫面時，再以左鍵點該節點就回到標注畫面。</summary>
+    /// <summary>流程畫布選取節點時只更新選取與摘要，保留目前的內嵌工作區。</summary>
+    private void OnFlowCanvasNodeSelected(string nodeId) => _vm.SelectFlowNode(nodeId);
+
+    /// <summary>雙擊流程節點切換內嵌工作區；同一節點正顯示訓練畫面時回到標注畫面。</summary>
     private void OnFlowNodeLeftClicked(string nodeId)
     {
+        var wasCurrentNode = string.Equals(_embeddedNodeId, nodeId, StringComparison.OrdinalIgnoreCase);
+        OnFlowNodeSelected(nodeId);
+        if (!wasCurrentNode)
+            return;
+
         if (!string.Equals(_embeddedNodeId, nodeId, StringComparison.OrdinalIgnoreCase))
             return;
         if (_embeddedSegmentation is not null)
@@ -1728,7 +1736,7 @@ public partial class MainWindow : Window
     /// <summary>目前是否正在主視窗內顯示分割標注工作區。</summary>
     public bool IsSegmentationWorkspaceEmbedded => _embeddedSegmentation is not null && SegmentationWorkspaceHost.Visibility == Visibility.Visible;
 
-    /// <summary>單擊流程節點直接切換流程列下方的內嵌工作區（不再彈出獨立視窗、也不需要返回主流程鍵）。</summary>
+    /// <summary>雙擊流程節點或由流程操作導覽時，切換流程列下方的內嵌工作區（不再彈出獨立視窗、也不需要返回主流程鍵）。</summary>
     private void OnFlowNodeSelected(string nodeId)
     {
         _vm.SelectFlowNode(nodeId);
@@ -1778,7 +1786,7 @@ public partial class MainWindow : Window
         }
 
         // 其他流程大項目（檢測、分類、定位、裝配檢查、OCR、VLM、非監督／EL、傳統視覺工具、幾何匹配）
-        // 也在單擊節點時直接內嵌顯示於流程列下方，不再彈出獨立視窗。
+        // 也在雙擊節點時直接內嵌顯示於流程列下方，不再彈出獨立視窗。
         if (_embeddedModule is not null && string.Equals(_embeddedNodeId, node.Id, StringComparison.OrdinalIgnoreCase))
             return;
         if (IsEmbeddableModuleType(node.TypeId))

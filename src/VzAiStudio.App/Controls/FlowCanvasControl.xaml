@@ -21,7 +21,7 @@
                               Unchecked="OnConnectModeChanged" />
                 <Button Content="復原" Style="{StaticResource FlowToolbarButtonStyle}" Click="OnUndoClick" ToolTip="Ctrl+Z（焦點在流程畫布時）" />
                 <Button Content="重做" Style="{StaticResource FlowToolbarButtonStyle}" Click="OnRedoClick" ToolTip="Ctrl+Y（焦點在流程畫布時）" />
-                <Button Content="開啟節點工作區" Style="{StaticResource FlowToolbarButtonStyle}" Click="OnOpenShellClick" ToolTip="雙擊視圖轉換器或分割節點亦可開啟" />
+                <Button Content="開啟節點工作區" Style="{StaticResource FlowToolbarButtonStyle}" Click="OnOpenShellClick" ToolTip="開啟目前選取節點的工作區；單擊選取／拖曳，雙擊切換模組工作區" />
                 <Button Content="流程模板" Style="{StaticResource FlowToolbarButtonStyle}" Click="OnTemplatesClick" ToolTip="列出、套用、儲存與管理流程模板" AutomationProperties.AutomationId="FlowTemplatesButton" />
             </StackPanel>
             <TextBlock x:Name="HintText"
@@ -29,7 +29,7 @@
                        Foreground="{StaticResource TextMutedBrush}"
                        FontSize="11"
                        VerticalAlignment="Center"
-                       Text="流程畫布" />
+                       Text="流程畫布" ToolTip="流程卡：單擊選取／拖曳，雙擊切換模組工作區" />
         </DockPanel>
 
         <ScrollViewer x:Name="CanvasScroll"

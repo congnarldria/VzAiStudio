@@ -409,7 +409,7 @@
                     </DockPanel>
                 </Border>
 
-                <!-- 2b. 算法畫布：輸入、視圖轉換、工具節點與綜合判定。雙擊視圖轉換器可開啟編輯。 -->
+                <!-- 2b. 算法畫布：輸入、視圖轉換、工具節點與綜合判定。單擊選取／拖曳，雙擊切換模組工作區。 -->
                 <Border x:Name="FlowCanvasHostBorder"
                         Background="{StaticResource BgDeepBrush}"
                         BorderBrush="{StaticResource BorderSubtleBrush}"
