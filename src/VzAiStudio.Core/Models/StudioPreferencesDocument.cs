@@ -52,6 +52,12 @@ public sealed class StudioPreferencesDocument
     public string OnScreenKeyboardDefaultLanguage { get; set; } = Keyboard.OnScreenKeyboardLanguages.Chinese;
 
     /// <summary>
+    /// 分割標注工作區上方工具區高度（像素）。
+    /// 0 或舊版設定檔沒有這個欄位時，開啟工作區會使用預設高度。
+    /// </summary>
+    public double SegmentationToolbarHeight { get; set; }
+
+    /// <summary>
     /// 上次使用的分割標注筆刷大小（px）。預設為「中 25 px」；舊檔存 0 時改用預設值。
     /// 舊的四檔值（15、30、60）會原樣保留，畫面上顯示為「自訂 N px」。
     /// </summary>
@@ -106,6 +112,7 @@ public sealed class StudioPreferencesDocument
         CpuThreads = CpuThreads < 0 ? 0 : Math.Min(CpuThreads, 256);
         AnnotationFillOpacity = Segmentation.AnnotationOverlayComposer.ClampOpacity(AnnotationFillOpacity);
         OnScreenKeyboardDefaultLanguage = Keyboard.OnScreenKeyboardLanguages.Normalize(OnScreenKeyboardDefaultLanguage);
+        SegmentationToolbarHeight = Segmentation.SegmentationToolbarLayout.ClampStored(SegmentationToolbarHeight);
         SegmentationBrushSize = Segmentation.BrushSizePresets.ResolveRemembered(SegmentationBrushSize);
         AllowUnrecordedWeightsNote ??= "";
         if (!AllowUnrecordedWeightsForReleaseExport)

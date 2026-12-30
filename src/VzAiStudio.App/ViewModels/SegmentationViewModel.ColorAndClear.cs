@@ -44,12 +44,17 @@ public sealed partial class SegmentationViewModel
     {
         if (!_loadTracker.IsLoaded || CurrentBitmap is null)
         {
-            StatusText = "畫布尚未載入，沒有可清空的標注。";
+            StatusText = "⚠ 畫布尚未載入，沒有可清空的標注。";
             return;
         }
         if (_loadTracker.PersistTarget is null)
         {
-            RequestNotice?.Invoke("清空目前影像標注", "目前為保護舊遮罩的檢視狀態，不能清空。");
+            RequestNotice?.Invoke("清空目前影像標注", "⚠ 目前為保護舊遮罩的檢視狀態，不能清空。");
+            return;
+        }
+        if (RequestConfirm?.Invoke("清空目前影像標注", "⚠ 確定要清除目前影像、目前視圖、目前圖層的標注嗎？可用 Ctrl+Z 復原。") != true)
+        {
+            StatusText = "已取消清空，標注沒有變更。";
             return;
         }
         StatusText = _editor.ClearCurrentLayer().Message;

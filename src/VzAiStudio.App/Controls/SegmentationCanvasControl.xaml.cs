@@ -141,6 +141,7 @@ public partial class SegmentationCanvasControl : System.Windows.Controls.UserCon
         MouseDown += OnMouseDown;
         MouseMove += OnMouseMove;
         MouseUp += OnMouseUp;
+        MouseRightButtonUp += OnMouseRightButtonUp;
         MouseLeave += (_, _) =>
         {
             _isPointerInImage = false;
@@ -213,6 +214,19 @@ public partial class SegmentationCanvasControl : System.Windows.Controls.UserCon
         var zx = ActualWidth / _image.PixelWidth;
         var zy = ActualHeight / _image.PixelHeight;
         _zoom = Math.Clamp(Math.Min(zx, zy) * 0.96, 0.05, MaxZoom);
+        _offsetX = (ActualWidth - _image.PixelWidth * _zoom) / 2.0;
+        _offsetY = (ActualHeight - _image.PixelHeight * _zoom) / 2.0;
+        UpdateBitmapScalingMode();
+        ZoomChanged?.Invoke(_zoom);
+        InvalidateVisual();
+    }
+
+    /// <summary>以 100% 原始像素比例置中顯示。</summary>
+    public void ZoomActualSize()
+    {
+        if (_image is null || ActualWidth <= 1 || ActualHeight <= 1)
+            return;
+        _zoom = 1.0;
         _offsetX = (ActualWidth - _image.PixelWidth * _zoom) / 2.0;
         _offsetY = (ActualHeight - _image.PixelHeight * _zoom) / 2.0;
         UpdateBitmapScalingMode();
@@ -559,6 +573,10 @@ public partial class SegmentationCanvasControl : System.Windows.Controls.UserCon
     private void OnMouseDown(object sender, MouseButtonEventArgs e)
     {
         Focus();
+        // SAM 的右鍵仍是負樣本；其他工具的右鍵留給畫布選單，不開始平移或繪製。
+        if (e.ChangedButton == MouseButton.Right && Tool != SegmentationCanvasTool.Sam)
+            return;
+
         var pixel = ToPixel(e.GetPosition(this));
         _hoverPixel = pixel;
         if (e.ChangedButton == MouseButton.Middle || Keyboard.IsKeyDown(Key.Space) || Tool == SegmentationCanvasTool.Pan)
@@ -773,6 +791,17 @@ public partial class SegmentationCanvasControl : System.Windows.Controls.UserCon
                 InvalidateVisual();
                 break;
         }
+    }
+
+    /// <summary>非 SAM 工具時，右鍵放開通知宿主開啟畫布選單。</summary>
+    public event Action? ContextMenuRequested;
+
+    private void OnMouseRightButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (Tool == SegmentationCanvasTool.Sam)
+            return;
+        ContextMenuRequested?.Invoke();
+        e.Handled = true;
     }
 
     private void OnMouseUp(object sender, MouseButtonEventArgs e)

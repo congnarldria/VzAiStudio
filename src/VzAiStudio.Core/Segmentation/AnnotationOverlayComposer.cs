@@ -34,8 +34,8 @@ public static class AnnotationOverlayComposer
     /// <summary>不學習區顏色（灰）。</summary>
     public static readonly (byte R, byte G, byte B) IgnoreColor = (130, 120, 120);
 
-    /// <summary>舊版測試推論結果的固定疊加色，保留給呼叫端相容；現在推論結果使用調色盤中的類別顏色。</summary>
-    public static readonly (byte R, byte G, byte B) PredictionColor = (0, 229, 255);
+    /// <summary>測試推論結果的預設顯示色（紅色）。斜紋與虛線仍沿用 stage5，用來和人工標注區分。</summary>
+    public static readonly (byte R, byte G, byte B) PredictionColor = (0xE7, 0x4C, 0x3C);
 
     /// <summary>預設缺陷綠 #2ECC71 的 RGB。</summary>
     public static readonly (byte R, byte G, byte B) DefaultDefectRgb = (0x2E, 0xCC, 0x71);
@@ -155,7 +155,6 @@ public static class AnnotationOverlayComposer
         foreach (var c in palette.Classes)
             colorById[c.Id] = (ParseColor(c.Color, DefaultDefectRgb).R, ParseColor(c.Color, DefaultDefectRgb).G, ParseColor(c.Color, DefaultDefectRgb).B, c.Visible);
 
-        var fallbackPrediction = ResolveClassColor(palette, -1);
         var preview = smartPreview is null ? DefaultDefectRgb : ResolvePreviewColor(palette, previewClassId);
 
         for (int y = 0; y < height; y++)
@@ -192,9 +191,9 @@ public static class AnnotationOverlayComposer
 
                 if (showPrediction && predictionMask is not null && i < predictionMask.Length && predictionMask[i] != 0)
                 {
-                    // 遮罩值為類別 ID，顏色跟著調色盤；以斜紋與虛線和同色的人工標注區分。
+                    // 推論結果預設顯示紅色，並保留斜紋與虛線，避免和綠色缺陷標註混在一起。
                     bool boundary = IsBinaryBoundary(predictionMask, width, height, x, y);
-                    var pc = colorById.TryGetValue(predictionMask[i], out var mapped) ? (mapped.R, mapped.G, mapped.B) : fallbackPrediction;
+                    var pc = PredictionColor;
                     if (boundary)
                     {
                         if (IsPredictionDash(x, y))

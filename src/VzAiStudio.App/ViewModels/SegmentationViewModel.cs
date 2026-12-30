@@ -137,6 +137,7 @@ public sealed partial class SegmentationViewModel : ViewModelBase
 
     public event Action? RequestRefresh;
     public event Action? RequestFit;
+    public event Action? RequestZoom100;
     public event Action<SegmentationCanvasToolKind>? RequestTool;
 
     /// <summary>目前選取的標注工具。進入分割標注時預設為「平移／檢視」，避免誤點畫出筆刷點。</summary>
@@ -266,6 +267,9 @@ public sealed partial class SegmentationViewModel : ViewModelBase
     public ICommand ApplyEdgeSnapCommand { get; private set; } = null!;
     public ICommand CancelEdgeSnapCommand { get; private set; } = null!;
     public ICommand FitCommand { get; private set; } = null!;
+    public ICommand Zoom100Command { get; private set; } = null!;
+    public ICommand PreviousImageCommand { get; private set; } = null!;
+    public ICommand NextImageCommand { get; private set; } = null!;
     public ICommand AddLabelCommand { get; private set; } = null!;
     public ICommand RenameLabelCommand { get; private set; } = null!;
     public ICommand RecolorLabelCommand { get; private set; } = null!;
@@ -463,7 +467,7 @@ public sealed partial class SegmentationViewModel : ViewModelBase
         BrushSize = result.Size;
         BrushSizeHint = result.Hint;
         if (result.Hint.Length > 0)
-            StatusText = result.Hint;
+            StatusText = result.Hint.StartsWith("⚠", StringComparison.Ordinal) ? result.Hint : "⚠ " + result.Hint;
         return result;
     }
 
@@ -840,6 +844,9 @@ public sealed partial class SegmentationViewModel : ViewModelBase
         ApplyEdgeSnapCommand = new RelayCommand(() => ApplyEdgeSnap());
         CancelEdgeSnapCommand = new RelayCommand(() => CancelEdgeSnap());
         FitCommand = new RelayCommand(() => RequestFit?.Invoke());
+        Zoom100Command = new RelayCommand(() => RequestZoom100?.Invoke());
+        PreviousImageCommand = new RelayCommand(() => SelectAdjacentImage(-1));
+        NextImageCommand = new RelayCommand(() => SelectAdjacentImage(1));
         ToggleImageInfoCommand = new RelayCommand(() => IsImageInfoVisible = !IsImageInfoVisible);
         AddLabelCommand = new RelayCommand(AddLabel);
         RenameLabelCommand = new RelayCommand(RenameLabel);
@@ -1463,15 +1470,27 @@ public sealed partial class SegmentationViewModel : ViewModelBase
         }
     }
 
-    private void MoveNext()
+    private void MoveNext() => SelectAdjacentImage(1);
+
+    private void SelectAdjacentImage(int delta)
     {
         if (SelectedImage is null || Images.Count == 0)
             return;
         int idx = Images.IndexOf(SelectedImage);
-        if (idx >= 0 && idx + 1 < Images.Count)
-            SelectedImage = Images[idx + 1];
-        else
-            StatusText = "已是清單最後一張。";
+        int next = idx + delta;
+        if (idx < 0 || next < 0)
+        {
+            StatusText = "⚠ 已是清單第一張。";
+            return;
+        }
+
+        if (next >= Images.Count)
+        {
+            StatusText = "⚠ 已是清單最後一張。";
+            return;
+        }
+
+        SelectedImage = Images[next];
     }
 
     private void SaveTestResult()

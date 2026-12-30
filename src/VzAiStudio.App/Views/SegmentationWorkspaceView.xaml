@@ -154,28 +154,56 @@
         </Style>
     </UserControl.Resources>
     <DockPanel>
+        <!-- ==================== 底部狀態列 ==================== -->
+        <Border DockPanel.Dock="Bottom"
+                Background="{StaticResource BgPanelBrush}"
+                BorderBrush="{StaticResource BorderSubtleBrush}"
+                BorderThickness="0,1,0,0"
+                Padding="10,4">
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Right" Text="{Binding AutoSaveStatusText}" FontSize="11.5" Margin="12,0,0,0" Foreground="{StaticResource TextSecondaryBrush}">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding AutoSaveFailed}" Value="True">
+                                    <Setter Property="Foreground" Value="#E5484D" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+                <TextBlock Text="{Binding StatusText}" ToolTip="{Binding StatusText}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11.5" TextTrimming="CharacterEllipsis" />
+            </DockPanel>
+        </Border>
+
+        <!-- 上方工具區可調高度：標題列與屬性列；下緣分隔線可上下拖曳。圖層顯示列維持在畫布上方。 -->
+        <Grid x:Name="WorkspaceLayoutGrid" SizeChanged="OnWorkspaceLayoutSizeChanged">
+            <Grid.RowDefinitions>
+                <RowDefinition x:Name="ToolbarRow" Height="80" MinHeight="42" />
+                <RowDefinition Height="6" />
+                <RowDefinition Height="*" MinHeight="200" />
+            </Grid.RowDefinitions>
+
+            <Border Grid.Row="0" Background="{StaticResource BgPanelBrush}">
+                <ScrollViewer x:Name="ToolbarScrollViewer"
+                              VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled"
+                              Focusable="False">
+                    <StackPanel x:Name="ToolbarContentPanel">
         <!-- ==================== 頂部單行標題與動作列（42px） ==================== -->
-        <Border DockPanel.Dock="Top" MinHeight="42"
+        <Border MinHeight="42"
                 Background="{StaticResource BgPanelBrush}"
                 BorderBrush="{StaticResource BorderSubtleBrush}"
                 BorderThickness="0,0,0,1"
-                Padding="8,4"
-                ClipToBounds="True">
-            <WrapPanel>
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
-                    <TextBlock Text="{Binding NodeTitle}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,14,0" MaxWidth="280" TextTrimming="CharacterEllipsis" ToolTip="{Binding NodeTitle}" />
-                    <Border Background="{StaticResource BgDeepBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="15" Padding="2">
-                        <StackPanel Orientation="Horizontal">
-                            <Button x:Name="LayerDefectButton" Content="缺陷" Style="{StaticResource SegModePillStyle}" Command="{Binding LayerDefectCommand}"
-                                    ToolTip="缺陷標注 — 切換到缺陷圖層，繪製工具會把缺陷區域寫入目前選取的類別" />
-                            <Button x:Name="LayerFocusButton" Content="重點學習" Style="{StaticResource SegModePillStyle}" Command="{Binding LayerFocusCommand}"
-                                    ToolTip="重點學習區 — 切換到重點學習圖層，標出訓練時要特別學習的區域" />
-                            <Button x:Name="LayerIgnoreButton" Content="不學習" Style="{StaticResource SegModePillStyle}" Command="{Binding LayerIgnoreCommand}"
-                                    ToolTip="不學習區 — 切換到不學習圖層，標出訓練時要忽略的區域" />
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                Padding="8,0">
+            <!-- 標題列在 1600×900／120% 縮放時仍完整顯示；空間不足才橫向捲動，避免按鈕互相重疊。 -->
+            <ScrollViewer x:Name="TitleBarScroll"
+                          HorizontalScrollBarVisibility="Auto"
+                          VerticalScrollBarVisibility="Disabled"
+                          Focusable="False"
+                          SizeChanged="OnToolbarBarScrollSizeChanged">
+            <DockPanel x:Name="TitleBarDock" MinWidth="1180">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button x:Name="UndoIconButton" Style="{StaticResource SegTopIconButtonStyle}" Command="{Binding UndoCommand}"
                             ToolTip="復原 — 復原上一步標注編輯（Ctrl+Z）">
                         <Grid Width="18" Height="18">
@@ -278,42 +306,38 @@
                         </Grid>
                     </Button>
                 </StackPanel>
-            </WrapPanel>
-        </Border>
 
-        <!-- ==================== 底部狀態列 ==================== -->
-        <Border DockPanel.Dock="Bottom"
-                Background="{StaticResource BgPanelBrush}"
-                BorderBrush="{StaticResource BorderSubtleBrush}"
-                BorderThickness="0,1,0,0"
-                Padding="10,4">
-            <DockPanel>
-                <TextBlock DockPanel.Dock="Right" Text="{Binding AutoSaveStatusText}" FontSize="11.5" Margin="12,0,0,0" Foreground="{StaticResource TextSecondaryBrush}">
-                    <TextBlock.Style>
-                        <Style TargetType="TextBlock">
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding AutoSaveFailed}" Value="True">
-                                    <Setter Property="Foreground" Value="#E5484D" />
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </TextBlock.Style>
-                </TextBlock>
-                <TextBlock Text="{Binding StatusText}" ToolTip="{Binding StatusText}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11.5" TextTrimming="CharacterEllipsis" />
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding NodeTitle}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,14,0" />
+                    <Border Background="{StaticResource BgDeepBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="15" Padding="2">
+                        <StackPanel Orientation="Horizontal">
+                            <Button x:Name="LayerDefectButton" Content="缺陷" Style="{StaticResource SegModePillStyle}" Command="{Binding LayerDefectCommand}"
+                                    ToolTip="缺陷標注 — 切換到缺陷圖層，繪製工具會把缺陷區域寫入目前選取的類別" />
+                            <Button x:Name="LayerFocusButton" Content="重點學習" Style="{StaticResource SegModePillStyle}" Command="{Binding LayerFocusCommand}"
+                                    ToolTip="重點學習區 — 切換到重點學習圖層，標出訓練時要特別學習的區域" />
+                            <Button x:Name="LayerIgnoreButton" Content="不學習" Style="{StaticResource SegModePillStyle}" Command="{Binding LayerIgnoreCommand}"
+                                    ToolTip="不學習區 — 切換到不學習圖層，標出訓練時要忽略的區域" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
             </DockPanel>
+            </ScrollViewer>
         </Border>
 
-        <!-- 屬性列：寬度不足時透明度控制項換到下一行，避免 1600×900 於 120% 縮放時被裁切。 -->
-        <DockPanel>
-                    <Border DockPanel.Dock="Top" MinHeight="38"
+        <!-- 單行動態屬性列：橫跨整個工作區寬度。1600×900 與 120% 縮放時若空間不足，改橫向捲動，避免控制項被裁切或重疊。 -->
+                    <Border MinHeight="38"
                             Background="{StaticResource BgElevatedBrush}"
                             BorderBrush="{StaticResource BorderSubtleBrush}"
                             BorderThickness="0,0,0,1"
-                            Padding="8,2">
-                        <DockPanel LastChildFill="True">
-                            <!-- 標注透明度：各工具共用。空間足夠時靠右，不足時整組換行。 -->
-                            <WrapPanel>
-                            <StackPanel x:Name="OpacityGroup" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,12,2">
+                            Padding="8,0">
+                        <ScrollViewer x:Name="PropertyBarScroll"
+                                      HorizontalScrollBarVisibility="Auto"
+                                      VerticalScrollBarVisibility="Disabled"
+                                      Focusable="False"
+                                      SizeChanged="OnToolbarBarScrollSizeChanged">
+                        <DockPanel x:Name="PropertyBarDock" MinWidth="1280">
+                            <!-- 標注透明度：各工具共用，固定在屬性列右側 -->
+                            <StackPanel x:Name="OpacityGroup" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                                 <Border Width="1" Background="{StaticResource BorderSubtleBrush}" Margin="6,8" />
                                 <TextBlock Text="標注透明度" VerticalAlignment="Center" Margin="0,0,6,0" ToolTip="調整標注筆與遮罩疊加的填色不透明度。0% 為透明（純外框），只保留彩色輪廓邊線，方便看清底圖紋理。" />
                                 <Slider Width="80" Minimum="0" Maximum="1" TickFrequency="0.05" IsSnapToTickEnabled="False" Value="{Binding OverlayOpacity}" VerticalAlignment="Center" Margin="0,0,4,0" ToolTip="標注填色不透明度 0%～100%" />
@@ -402,10 +426,47 @@
                                     <TextBlock x:Name="PropHintText" Text="" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
                                 </StackPanel>
                             </Grid>
-                            </WrapPanel>
                         </DockPanel>
+                        </ScrollViewer>
                     </Border>
-        <Grid>
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+
+            <!-- 工具區與下方工作區之間的水平分隔線：上下拖曳調整高度，雙擊恢復預設。 -->
+            <GridSplitter x:Name="ToolbarSplitter"
+                          Grid.Row="1"
+                          Height="6"
+                          HorizontalAlignment="Stretch"
+                          VerticalAlignment="Stretch"
+                          ResizeDirection="Rows"
+                          ResizeBehavior="PreviousAndNext"
+                          ShowsPreview="False"
+                          Cursor="SizeNS"
+                          Background="Transparent"
+                          ToolTip="上下拖曳調整工具區高度；雙擊恢復預設高度"
+                          DragCompleted="OnToolbarSplitterDragCompleted"
+                          MouseDoubleClick="OnToolbarSplitterDoubleClick">
+                <GridSplitter.Template>
+                    <ControlTemplate TargetType="GridSplitter">
+                        <Border Background="Transparent" Cursor="SizeNS">
+                            <Grid>
+                                <Border Height="1"
+                                        VerticalAlignment="Center"
+                                        Background="{StaticResource BorderSubtleBrush}" />
+                                <Border Width="36"
+                                        Height="3"
+                                        CornerRadius="1.5"
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Center"
+                                        Background="{StaticResource BorderStrongBrush}" />
+                            </Grid>
+                        </Border>
+                    </ControlTemplate>
+                </GridSplitter.Template>
+            </GridSplitter>
+
+        <Grid Grid.Row="2">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="230" MinWidth="180" />
                 <ColumnDefinition Width="4" />
@@ -1386,6 +1447,6 @@
                 </StackPanel>
             </Grid>
         </Grid>
-        </DockPanel>
+        </Grid>
     </DockPanel>
 </UserControl>

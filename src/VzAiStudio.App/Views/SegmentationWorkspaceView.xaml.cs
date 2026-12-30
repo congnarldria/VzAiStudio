@@ -3,6 +3,7 @@ using System.Windows.Media;
 using System.Windows.Shapes;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using VzAiStudio.App.Controls;
 using VzAiStudio.App.ViewModels;
@@ -23,6 +24,9 @@ public partial class SegmentationWorkspaceView : UserControl
     private readonly string _nodeId;
     private bool _morphPanelOpen;
     private bool _initialized;
+    private bool _applyingToolbarHeight;
+    private bool _toolbarHeightReady;
+    private double _storedToolbarHeight;
 
     /// <summary>使用者按下「← 返回主流程」時觸發，由宿主（主視窗或薄外殼視窗）決定如何關閉。</summary>
     public event Action? RequestClose;
@@ -41,9 +45,14 @@ public partial class SegmentationWorkspaceView : UserControl
         _vm = new SegmentationViewModel(session, nodeId, sharedImages);
         // 延遲建立訓練／推理 ViewModel：切到「訓練參數」或「推理參數」分頁時才載入，避免單擊分割節點時卡住。
         DataContext = _vm;
+        LoadToolbarHeightFromPreferences();
+        ApplyToolbarHeight();
+        Unloaded += (_, _) => PersistToolbarHeight();
         _vm.RequestRefresh += RefreshCanvas;
         InitBrushSizeCombo();
         _vm.RequestFit += () => Canvas.FitToWindow();
+        _vm.RequestZoom100 += () => Canvas.ZoomActualSize();
+        Canvas.ContextMenuRequested += ShowCanvasContextMenu;
         _vm.RequestClose += () => RequestClose?.Invoke();
         _vm.RequestConfirm += (title, message) =>
         {
@@ -167,6 +176,9 @@ public partial class SegmentationWorkspaceView : UserControl
                 return;
             }
             _initialized = true;
+            // 版面完成後再套一次高度，避免首次配置時可用高度仍是 0。
+            ApplyToolbarHeight();
+            _toolbarHeightReady = WorkspaceLayoutGrid.ActualHeight > 1;
             // 事件都接好之後才載入第一張圖，確保需要詢問時會跳出三選一對話框。
             _vm.LoadInitialImage();
             _vm.RefreshSamAvailability();
@@ -377,6 +389,53 @@ public partial class SegmentationWorkspaceView : UserControl
             SegmentationCanvasTool.TwoPointCircle => "兩點畫圓 — 先點圓心，再點圓周上一點，Esc 取消。",
             _ => string.Empty
         };
+    }
+
+    /// <summary>畫布右鍵選單：只放目前工作區真的能執行的操作。SAM 工具的右鍵仍用於負樣本。</summary>
+    private void ShowCanvasContextMenu()
+    {
+        var menu = new ContextMenu { PlacementTarget = Canvas };
+        var brushMenu = new MenuItem { Header = "筆刷大小" };
+        foreach (var preset in BrushSizePresets.All)
+        {
+            int size = preset.Size;
+            brushMenu.Items.Add(MakeMenuItem($"{preset.Name} {size} px", () => _vm.BrushSize = size));
+        }
+
+        brushMenu.Items.Add(MakeMenuItem("自訂…", () =>
+        {
+            BrushSizePresetCombo.Focus();
+            _vm.StatusText = "請在筆刷大小下拉選單輸入 1～512 的整數。";
+        }));
+        menu.Items.Add(brushMenu);
+        menu.Items.Add(MakeMenuItem(
+            _vm.CurrentToolKind == SegmentationCanvasToolKind.Eraser ? "切換到筆刷" : "切換到橡皮擦",
+            () =>
+            {
+                var next = _vm.CurrentToolKind == SegmentationCanvasToolKind.Eraser
+                    ? SegmentationCanvasToolKind.CircleBrush
+                    : SegmentationCanvasToolKind.Eraser;
+                _vm.ToolCommand.Execute(next.ToString());
+            }));
+        menu.Items.Add(new Separator());
+        menu.Items.Add(MakeMenuItem("復原", () => _vm.UndoCommand.Execute(null), _vm.Editor.CanUndo));
+        menu.Items.Add(MakeMenuItem("重做", () => _vm.RedoCommand.Execute(null), _vm.Editor.CanRedo));
+        menu.Items.Add(MakeMenuItem("清除目前遮罩", () => _vm.ClearCurrentCommand.Execute(null)));
+        menu.Items.Add(new Separator());
+        menu.Items.Add(MakeMenuItem("縮放至適合", () => _vm.FitCommand.Execute(null)));
+        menu.Items.Add(MakeMenuItem("100%", () => _vm.Zoom100Command.Execute(null)));
+        menu.Items.Add(new Separator());
+        menu.Items.Add(MakeMenuItem("上一張", () => _vm.PreviousImageCommand.Execute(null), _vm.Images.Count > 0));
+        menu.Items.Add(MakeMenuItem("下一張", () => _vm.NextImageCommand.Execute(null), _vm.Images.Count > 0));
+        menu.Items.Add(MakeMenuItem("保存", () => _vm.SaveCommand.Execute(null)));
+        menu.IsOpen = true;
+    }
+
+    private static MenuItem MakeMenuItem(string header, Action action, bool enabled = true)
+    {
+        var item = new MenuItem { Header = header, IsEnabled = enabled };
+        item.Click += (_, _) => action();
+        return item;
     }
 
     private void OnLabelDoubleClick(object sender, MouseButtonEventArgs e)
@@ -613,6 +672,135 @@ public partial class SegmentationWorkspaceView : UserControl
         return false;
     }
 
+    /// <summary>從使用者偏好設定讀取上次調好的工具區高度；讀不到就用預設高度。</summary>
+    private void LoadToolbarHeightFromPreferences()
+    {
+        try
+        {
+            _storedToolbarHeight = _session.Preferences.LoadPreferences().SegmentationToolbarHeight;
+        }
+        catch
+        {
+            _storedToolbarHeight = 0;
+        }
+    }
+
+    /// <summary>依目前工作區高度套用工具區高度，並夾在最小／最大範圍內。</summary>
+    private void ApplyToolbarHeight()
+    {
+        double available = WorkspaceLayoutGrid.ActualHeight;
+        double height = SegmentationToolbarLayout.ResolveHeight(_storedToolbarHeight, available);
+        _applyingToolbarHeight = true;
+        try
+        {
+            ToolbarRow.MaxHeight = SegmentationToolbarLayout.ResolveMaxHeight(available);
+            ToolbarRow.Height = new GridLength(height);
+        }
+        finally
+        {
+            _applyingToolbarHeight = false;
+        }
+    }
+
+    /// <summary>把目前工具區高度寫入 preferences.json，不碰 recent-projects.json。</summary>
+    private void PersistToolbarHeight(double? explicitHeight = null)
+    {
+        if (_applyingToolbarHeight)
+            return;
+
+        double available = WorkspaceLayoutGrid.ActualHeight;
+        double height = explicitHeight
+            ?? (ToolbarRow.Height.IsAbsolute
+                ? ToolbarRow.Height.Value
+                : (ToolbarRow.ActualHeight > 1
+                    ? ToolbarRow.ActualHeight
+                    : SegmentationToolbarLayout.ResolveHeight(_storedToolbarHeight, available)));
+        height = SegmentationToolbarLayout.ResolveHeight(height, available);
+
+        // 接近預設高度時記成 0，下次仍走預設值。
+        _storedToolbarHeight = Math.Abs(height - SegmentationToolbarLayout.DefaultHeight) < 0.5
+            ? 0
+            : SegmentationToolbarLayout.ClampStored(height);
+
+        try
+        {
+            var pref = _session.Preferences.LoadPreferences();
+            pref.SegmentationToolbarHeight = _storedToolbarHeight;
+            _session.Preferences.SavePreferences(pref);
+        }
+        catch
+        {
+            // 偏好設定寫入失敗不影響標注操作，下次開啟時回到預設高度即可。
+        }
+    }
+
+    /// <summary>
+    /// 標題列與屬性列在可用寬度足夠時拉滿，讓右側按鈕維持靠右；
+    /// 寬度不足時維持最小寬度並改橫向捲動，避免控制項被裁切或重疊。
+    /// </summary>
+    private void OnToolbarBarScrollSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (sender is not ScrollViewer scroll || scroll.Content is not FrameworkElement content)
+            return;
+        double width = Math.Max(content.MinWidth, scroll.ViewportWidth);
+        if (double.IsNaN(width) || width <= 0)
+            return;
+        if (Math.Abs(content.Width - width) > 0.5)
+            content.Width = width;
+    }
+
+    /// <summary>工作區尺寸改變時，重新夾住工具區高度，避免畫布被擠到沒有。</summary>
+    private void OnWorkspaceLayoutSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (!e.HeightChanged)
+            return;
+
+        if (!_toolbarHeightReady)
+        {
+            // 第一次量到實際高度時，才把偏好設定中的高度套上去。
+            ApplyToolbarHeight();
+            _toolbarHeightReady = WorkspaceLayoutGrid.ActualHeight > 1;
+        }
+        else
+        {
+            // 之後只夾住目前高度，避免拖曳中的高度被舊的儲存值蓋回去。
+            double available = WorkspaceLayoutGrid.ActualHeight;
+            double max = SegmentationToolbarLayout.ResolveMaxHeight(available);
+            double current = ToolbarRow.ActualHeight > 1 ? ToolbarRow.ActualHeight : ToolbarRow.Height.Value;
+            double clamped = Math.Clamp(current, SegmentationToolbarLayout.MinHeight, max);
+            _applyingToolbarHeight = true;
+            try
+            {
+                ToolbarRow.MaxHeight = max;
+                if (Math.Abs(clamped - current) > 0.5)
+                    ToolbarRow.Height = new GridLength(clamped);
+            }
+            finally
+            {
+                _applyingToolbarHeight = false;
+            }
+        }
+
+        // 畫布尺寸變了，立刻重繪，讓縮放／平移／筆刷座標跟著新的 ActualWidth／ActualHeight。
+        Canvas.InvalidateVisual();
+    }
+
+    /// <summary>拖曳結束後記住目前高度。</summary>
+    private void OnToolbarSplitterDragCompleted(object sender, DragCompletedEventArgs e)
+    {
+        PersistToolbarHeight();
+        Canvas.InvalidateVisual();
+    }
+
+    /// <summary>雙擊分隔線：恢復預設高度並寫回偏好設定。</summary>
+    private void OnToolbarSplitterDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        _storedToolbarHeight = 0;
+        ApplyToolbarHeight();
+        PersistToolbarHeight(0);
+        Canvas.InvalidateVisual();
+        e.Handled = true;
+    }
 
     /// <summary>改用流程列已建立的同一份訓練狀態，避免節點圖示與內嵌工作區各走一套。</summary>
     public void UseTrainingViewModel(SegmentationTrainingViewModel vm)
