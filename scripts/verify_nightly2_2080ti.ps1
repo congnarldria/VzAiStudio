@@ -1,4 +1,5 @@
 ﻿# stage5-nightly2 在 RTX 2080 Ti 依序跑 CUDA、測試與 SAM worker 複驗。
+# stage5-nightly3 請改跑 scripts/verify_nightly3_2080ti.ps1；本腳本仍可用。
 # 可在任意路徑的 git worktree 執行。不要在腳本裡 git checkout。
 # 用法（在倉庫任意工作目錄）：
 #   powershell -ExecutionPolicy Bypass -File .\scripts\verify_nightly2_2080ti.ps1

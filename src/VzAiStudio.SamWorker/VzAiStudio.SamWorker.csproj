@@ -8,7 +8,6 @@
     <AssemblyName>VzAiStudio.SamWorker</AssemblyName>
     <Product>VzAiStudio</Product>
     <Description>VzAiStudio SAM 獨立 worker：只載入 ONNX Runtime 與 sam-cuda 的 CUDA 12.8，不載入 LibTorch。</Description>
-    <Version>0.15.0</Version>
   </PropertyGroup>
 
   <ItemGroup>

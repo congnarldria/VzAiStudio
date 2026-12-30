@@ -28,6 +28,8 @@
                     <StackPanel>
                         <TextBlock x:Name="ProviderCapabilityText" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource AccentBlueBrush}" />
                         <TextBlock x:Name="ProviderPurposeText" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,4,0,0" />
+                        <TextBlock x:Name="CloudKeyStatusText" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource StatusNgBrush}" TextWrapping="Wrap" Margin="0,8,0,0" Visibility="Collapsed" />
+                        <Button x:Name="OpenCloudSettingsButton" Content="開啟設定頁" Style="{StaticResource SubtleButtonStyle}" Padding="10,4" Margin="0,8,0,0" HorizontalAlignment="Left" Click="OnOpenCloudSettingsClick" Visibility="Collapsed" />
                     </StackPanel>
                 </Border>
 

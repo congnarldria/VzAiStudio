@@ -12,7 +12,7 @@ VzAiStudio 本身以 AGPL-3.0 授權。下列第三方元件**沒有**以原始�
 | ZXing.Net 0.16.10 | Apache-2.0 | 相容（單向相容於 GPLv3／AGPLv3） | NuGet 讀碼函式庫 |
 | Newtonsoft.Json 13.0.3 | MIT | 相容 | NuGet，供 `VzAiStudio.Runtime` 使用 |
 | Microsoft.CodeAnalysis.CSharp 4.14.0（Roslyn） | MIT | 相容 | NuGet，綜合判定／工具 C# 腳本 |
-| Microsoft.ML.OnnxRuntime.Gpu 1.32.0（CUDA 12.8 組建；含 Managed 與 System.Numerics.Tensors 9.0.0） | MIT | 相容 | NuGet，SAM 智能標注的 ONNX 推論 |
+| Microsoft.ML.OnnxRuntime.Gpu 1.32.0（CUDA 12.8 組建；含 Managed 與 System.Numerics.Tensors 9.0.0） | MIT | 相容 | NuGet，SAM 互動標註的 ONNX 推論 |
 | Anomalib（僅參考演算法） | Apache-2.0 | 相容 | PatchCore 的 C++ 自行實作 |
 | torchvision（ResNet 結構；權重不在倉庫） | BSD-3-Clause | 相容 | PatchCore 骨幹 |
 | Ultralytics YOLO11 程式碼與官方權重（不在倉庫） | AGPL-3.0 | 相容（本倉庫亦為 AGPL-3.0） | 使用者自行下載後以一次性腳本轉成 TorchScript；產品執行時不呼叫 Python／ultralytics |
@@ -139,7 +139,7 @@ VzAiStudio 著作權人依 AGPLv3 第 7 條提供的連結例外，只處理 AGP
 ## 9. 明確未納入的項目
 
 - 未 vendored OpenCV、nlohmann/json、stb、CUDA 原始碼或任何 `.cu`。原生 JSON 為自寫的 `vz_json`。
-- 倉庫內未包含預先訓練的 ImageNet／偵測骨幹權重。一般訓練從本程式自己的網路結構開始，或由使用者指定本機 `.pt`／`.vzmodel`；PatchCore 讀取使用者另外放在本機的 torchvision 預訓練骨幹（見第 10 節）。
+- 倉庫內未包含預先訓練的 ImageNet／偵測骨幹權重。一般訓練從本程式自己的網路結構開始，或由使用者指定本機 `.pt`／`.vzmodel`；PatchCore 讀取使用者另外放在本機的 torchvision 預訓練骨幹（見第 11 節）。
 - 未包含 MVTec Anomaly Detection（CC BY-NC-SA 4.0，非商業）或其他公開瑕疵資料集。
 - 讀取 Labelme、LabelImg、舊版外部標注格式僅為格式互通的自行實作，未複製那些工具的原始碼。
 
@@ -222,7 +222,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## 13. SAM／MobileSAM 權重（不在本倉庫）
 
-本倉庫**不含**任何 `.onnx`／`.pt` 權重。使用者若要使用 SAM 智能標注，須自行下載授權允許商用的權重。建議來源：
+本倉庫**不含**任何 `.onnx`／`.pt` 權重。使用者若要使用 SAM 互動標註，須自行下載授權允許商用的權重。建議來源：
 
 | 項目 | 來源 URL | 授權 |
 |---|---|---|

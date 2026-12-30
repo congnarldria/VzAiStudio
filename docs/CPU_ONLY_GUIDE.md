@@ -16,7 +16,7 @@ VzAiStudio 把 **CPU 當成一等公民**。任何機器即使沒有 NVIDIA 顯�
 
 YOLO11 偵測與實例分割同樣可在 CPU 以 FP32 訓練與推論。權重須由使用者自行放到 `%LOCALAPPDATA%\VzAiStudio\models\yolo\`，見 [`YOLO11.md`](YOLO11.md)。
 
-SAM 智能標注使用 ONNX Runtime GPU 套件，但仍以 CPU 執行提供者（FP32）為完整可用路徑。Auto／CUDA 只有在偵測到 `nvcuda.dll`、且找得到 CUDA 12.8 以上與 cuDNN 9 的執行期 DLL 時，才讓 encoder 走 CUDA；失敗會回退 CPU。沒有 `nvcuda.dll` 不得崩潰。LibTorch cu126 附帶的 CUDA 12.6 DLL 不能直接給 SAM 使用。SAM 的 CUDA 12.8 DLL 放在 `%LOCALAPPDATA%\VzAiStudio\runtime\sam-cuda` 或程式目錄的 `sam-cuda`，以完整路徑預載並用 `AddDllDirectory` 與 LibTorch 的 `lib` 隔開，不改系統 PATH。同一個行程只能有一套 cuDNN 9：若 LibTorch 已載入 9.10.2，SAM 會重用那一套，不會再載另一個 minor。權重須由使用者自行放到 `%LOCALAPPDATA%\VzAiStudio\models\sam\`，見 [`SAM_ANNOTATION.md`](SAM_ANNOTATION.md)。
+SAM 互動標註使用 ONNX Runtime GPU 套件，但仍以 CPU 執行提供者（FP32）為完整可用路徑。Auto／CUDA 只有在偵測到 `nvcuda.dll`、且找得到 CUDA 12.8 以上與 cuDNN 9 的執行期 DLL 時，才讓 encoder 走 CUDA；失敗會回退 CPU。沒有 `nvcuda.dll` 不得崩潰。LibTorch cu126 附帶的 CUDA 12.6 DLL 不能直接給 SAM 使用。SAM 的 CUDA 12.8 DLL 放在 `%LOCALAPPDATA%\VzAiStudio\runtime\sam-cuda` 或程式目錄的 `sam-cuda`，以完整路徑預載並用 `AddDllDirectory` 與 LibTorch 的 `lib` 隔開，不改系統 PATH。同一個行程只能有一套 cuDNN 9：若 LibTorch 已載入 9.10.2，SAM 會重用那一套，不會再載另一個 minor。權重須由使用者自行放到 `%LOCALAPPDATA%\VzAiStudio\models\sam\`，見 [`SAM_ANNOTATION.md`](SAM_ANNOTATION.md)。
 
 「設定 → 硬體選擇」可分別設定訓練與推理的裝置模式、最大 GPU 數量、多卡優先權與 CPU 執行緒數。  
 **最大 GPU 數量設為 0 時，一律強制走 CPU（FP32，停用 FP16）。**

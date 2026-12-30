@@ -67,11 +67,49 @@ public partial class SegmentationWorkspaceView : UserControl
         {
             var settings = VzAiStudio.Core.AutoLabeling.AiGatewaySettingsStore.Load();
             var dlg = new AiPreLabelDialog(_vm.Images.Count, settings.SelectedProviderId) { Owner = OwnerWindow() };
-            if (dlg.ShowDialog() != true)
+            var accepted = dlg.ShowDialog() == true;
+            if (dlg.OpenSettingsRequested)
+            {
+                OpenGatewaySettingsFromWorkspace();
+                return;
+            }
+
+            if (!accepted)
                 return;
 
             settings.SelectedProviderId = dlg.SelectedProviderId;
             VzAiStudio.Core.AutoLabeling.AiGatewaySettingsStore.Save(settings);
+
+            bool cloud = dlg.SelectedProviderId is VzAiStudio.Core.AutoLabeling.AutoLabelProviderCatalog.OpenRouterFreeId
+                or VzAiStudio.Core.AutoLabeling.AutoLabelProviderCatalog.OpenRouterPaidId;
+            if (cloud)
+            {
+                settings = VzAiStudio.Core.AutoLabeling.AiGatewaySettingsStore.Load();
+                if (!VzAiStudio.Core.AutoLabeling.CloudVisionKeyStore.HasKey())
+                {
+                    new NoticeDialog("AI 不規則預標", "尚未設定 API 金鑰。請到 AI 標註設定頁填入金鑰後再使用雲端預標。", isError: true) { Owner = OwnerWindow() }.ShowDialog();
+                    OpenGatewaySettingsFromWorkspace();
+                    return;
+                }
+
+                var project = _session.ActiveProject;
+                var endpoint = string.IsNullOrWhiteSpace(settings.CloudBaseUrl)
+                    ? VzAiStudio.Core.AutoLabeling.AiGatewaySettingsDocument.DefaultCloudBaseUrl
+                    : settings.CloudBaseUrl;
+                if (project is not null && VzAiStudio.Core.AutoLabeling.CloudPrelabelConsentStore.NeedsConsent(project.Document, endpoint))
+                {
+                    bool paid = dlg.SelectedProviderId == VzAiStudio.Core.AutoLabeling.AutoLabelProviderCatalog.OpenRouterPaidId;
+                    var ask = MessageBox.Show(
+                        OwnerWindow(),
+                        VzAiStudio.Core.AutoLabeling.CloudPrelabelConsentStore.BuildConsentMessage(endpoint, paid),
+                        "雲端預標同意",
+                        MessageBoxButton.YesNo,
+                        MessageBoxImage.Warning);
+                    if (ask != MessageBoxResult.Yes)
+                        return;
+                    VzAiStudio.Core.AutoLabeling.CloudPrelabelConsentStore.Grant(project, endpoint);
+                }
+            }
 
             var (ok, message) = await _vm.RunAiPreLabelBatchAsync(dlg.SelectionRequest, dlg.SelectedProviderId);
             if (!ok)
@@ -147,6 +185,18 @@ public partial class SegmentationWorkspaceView : UserControl
 
     private Window? OwnerWindow() => Window.GetWindow(this);
 
+    private void OpenGatewaySettingsFromWorkspace()
+    {
+        var owner = OwnerWindow();
+        if (owner?.DataContext is MainViewModel main)
+        {
+            new AiGatewaySettingsDialog(main) { Owner = owner }.ShowDialog();
+            return;
+        }
+
+        new NoticeDialog("AI 標註設定", "找不到主視窗，無法開啟設定頁。請從狀態列的「AI 標註」開啟。", isError: true) { Owner = owner }.ShowDialog();
+    }
+
     /// <summary>離開工作區前，把目前畫布的標注寫回（與切換圖像時的自動保存行為一致）。</summary>
     public void FlushPendingAnnotation() => _vm.FlushPendingAnnotation();
 
@@ -155,6 +205,9 @@ public partial class SegmentationWorkspaceView : UserControl
 
     /// <summary>畫布正在畫筆劃或平移時，主視窗不應以方向鍵切換圖庫。</summary>
     public bool IsCanvasStrokeInProgress => Canvas.IsStrokeInProgress;
+
+    /// <summary>切換模板或套用前，先結束或取消尚未放開的筆劃。</summary>
+    public void FinishOrCancelStroke() => Canvas.FinishOrCancelInProgressStroke();
 
     /// <summary>依專案影像識別碼切換標注畫布。切換前會先寫回目前標注。</summary>
     public bool TrySelectImageByProjectId(string imageId)

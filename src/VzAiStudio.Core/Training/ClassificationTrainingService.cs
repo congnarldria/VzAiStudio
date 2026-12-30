@@ -76,6 +76,26 @@ public sealed class ClassificationTrainingService
         JsonFileStore.Write(Path.Combine(NodeDir(projectRoot, nodeId), StudioFormat.ThresholdsFileName), config);
     }
 
+    /// <summary>讀取分類訓練參數。沒有檔案時回傳程式預設值。</summary>
+    public ClassificationTrainConfig LoadTrainOrDefault(string projectRoot, string nodeId)
+    {
+        var path = Path.Combine(NodeDir(projectRoot, nodeId), StudioFormat.TrainUiConfigFileName);
+        if (!File.Exists(path))
+            return new ClassificationTrainConfig();
+        var cfg = JsonFileStore.Read<ClassificationTrainConfig>(path, "分類訓練參數");
+        cfg.Clamp();
+        return cfg;
+    }
+
+    /// <summary>寫入分類訓練參數，供畫面與流程模板共用。</summary>
+    public void SaveTrain(string projectRoot, string nodeId, ClassificationTrainConfig config)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        config.Clamp();
+        EnsureNodeDir(projectRoot, nodeId);
+        JsonFileStore.Write(Path.Combine(NodeDir(projectRoot, nodeId), StudioFormat.TrainUiConfigFileName), config);
+    }
+
     /// <summary>寫入指定影像的分類推理快取（工廠模式合併多視圖結果時使用）。</summary>
     public void SavePrediction(string projectRoot, string nodeId, ClassificationPredictionCache cache)
     {

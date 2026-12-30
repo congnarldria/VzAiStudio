@@ -42,6 +42,7 @@ public static class StudioFormat
     public const string PendingRollbackFormatId = "vzrollback";
     public const string RecentProjectsFormatId = "vzrecent";
     public const string WorkspaceSettingsFormatId = "vzwsset";
+    public const string FlowTemplateFormatId = "vzflowtpl";
 
     public const string WorkspaceDescriptorFileName = "workspace.vzws.json";
     public const string WorkspaceSettingsFileName = "workspace-settings.json";
@@ -119,6 +120,10 @@ public static class StudioFormat
     public const string PendingRollbackFileName = "pending-rollback.json";
     public const string ThumbnailFileName = "thumbnail.png";
     public const string RecentProjectsFileName = "recent-projects.json";
+    public const string FlowTemplateFileSuffix = ".vzflowtpl.json";
+    public const string TrainUiConfigFileName = "train-ui-config.json";
+    public const string WarmupFileName = "warmup.json";
+    public const string TemplatesFolderName = "templates";
 
     public const string ImagesFolderName = "images";
     public const string LabelsFolderName = "labels";

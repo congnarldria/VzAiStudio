@@ -22,7 +22,7 @@ public sealed class DetectionTrainingViewModel : ViewModelBase
     private readonly ImageLoaderService _loader = new();
     private readonly DetectionAnnotationDocument _labels;
     private DatasetSplitDocument _split;
-    private readonly DetectionTrainConfig _train = new();
+    private DetectionTrainConfig _train = new();
     private DetectionInferConfig _infer = new();
     private EvaluationReport? _eval;
     private string _statusText = "就緒";
@@ -50,6 +50,7 @@ public sealed class DetectionTrainingViewModel : ViewModelBase
         _labels = session.Detections.LoadOrCreate(project, nodeId);
         _split = session.DetectionTraining.LoadSplitOrDefault(project.RootPath, nodeId);
         _infer = session.DetectionTraining.LoadThresholdsOrDefault(project.RootPath, nodeId);
+        _train = session.DetectionTraining.LoadTrainOrDefault(project.RootPath, nodeId);
         var node = FlowGraph.FindNode(project.Flow, nodeId);
         NodeTitle = (node?.DisplayName ?? "檢測") + " — 訓練／測試／評估";
         BindCommands();
@@ -409,6 +410,8 @@ public sealed class DetectionTrainingViewModel : ViewModelBase
         }
 
         _session.Logs.Info("開始訓練：檢測節點 " + _nodeId);
+        _session.DetectionTraining.SaveTrain(project.RootPath, _nodeId, _train);
+        _session.DetectionTraining.SaveThresholds(project.RootPath, _nodeId, _infer);
         _busy = true;
         _stopRequested = false;
         System.Windows.Input.CommandManager.InvalidateRequerySuggested();

@@ -116,6 +116,7 @@
                 <MenuItem Header="開啟綜合判定工作區" Command="{Binding OpenJudgmentWorkbenchCommand}" />
                 <MenuItem Header="執行目前影像綜合判定" Command="{Binding EvaluateJudgmentCommand}" />
                 <MenuItem Header="流程演算法工具清單" Command="{Binding OpenToolCatalogCommand}" />
+                <MenuItem Header="流程模板" Command="{Binding OpenFlowTemplatesCommand}" />
                 <Separator />
                 <MenuItem Header="分割" Command="{Binding AddToolFromMenuCommand}" CommandParameter="segment" />
                 <MenuItem Header="非監督分割" Command="{Binding AddToolFromMenuCommand}" CommandParameter="unsuper-segment" />
@@ -403,7 +404,7 @@
                 <Border Background="{StaticResource BgDeepBrush}"
                         BorderBrush="{StaticResource BorderSubtleBrush}"
                         BorderThickness="0,1,0,0"
-                        Height="228">
+                        Height="248">
                     <DockPanel>
                         <Border DockPanel.Dock="Bottom"
                                 Background="{StaticResource BgPanelBrush}"

@@ -93,19 +93,16 @@ public partial class MainWindow
 
     private void OnWelcomeUserGuide()
     {
-        var guide = FindDocsOrSamples(Path.Combine("docs", "CPU_ONLY_GUIDE.md"), isDirectory: false);
-        if (guide is not null)
-        {
-            OpenLocalPath(guide, "使用手冊（CPU_ONLY_GUIDE.md）");
-            return;
-        }
         var help = FindDocsOrSamples(Path.Combine("docs", "help", "index.html"), isDirectory: false);
         if (help is not null)
         {
-            OpenLocalPath(help, "使用手冊（本機說明頁）");
+            OpenLocalPath(help, "使用手冊");
             return;
         }
-        new NoticeDialog("使用手冊", "找不到 docs\\CPU_ONLY_GUIDE.md 或 docs\\help\\index.html。", isError: true) { Owner = this }.ShowDialog();
+
+        const string missing = "找不到內建說明頁 docs\\help\\index.html。請確認程式輸出目錄已包含該檔。";
+        StudioLogService.Default.Warn("使用手冊：" + missing);
+        new NoticeDialog("使用手冊", missing, isError: true) { Owner = this }.ShowDialog();
     }
 
     /// <summary>用檔案總管開啟預設專案目錄（執行檔旁 Projects）。</summary>
@@ -178,11 +175,11 @@ public partial class MainWindow
             return;
         }
 
-        var input = new TextInputDialog("新建專案", $"請輸入專案名稱（將建立在 {_vm.Session.WorkspaceRoot}）：", "", "備註（可空白）：", "") { Owner = this };
-        if (input.ShowDialog() != true)
+        var input = NewProjectDialog.Prompt(this, $"請輸入專案名稱（將建立在 {_vm.Session.WorkspaceRoot}）：", _vm.Session.Templates.List());
+        if (input is null)
             return;
 
-        var error = _vm.TryCreateProject(input.Value, input.SecondValue);
+        var error = _vm.TryCreateProject(input.Name, input.Notes, input.TemplateId);
         if (error is not null)
             new NoticeDialog("新建專案", error, isError: true) { Owner = this }.ShowDialog();
     }

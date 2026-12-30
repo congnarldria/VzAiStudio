@@ -16,7 +16,7 @@ public partial class App : Application
     {
         AttachDiagnostics();
         base.OnStartup(e);
-        StudioLogService.Default.Info("VzAiStudio 應用程式啟動。");
+        StudioLogService.Default.Info(VzAiStudio.Core.Services.StudioProductVersion.StartupLogMessage(typeof(App).Assembly));
         VzAiStudio.Runtime.VzCpuShare.PrepareBeforeNativeLoad();
         // 啟動時只設 CUBLAS 與搜尋路徑，不預載 LibTorch CUDA 12.6。SAM 獨立使用時才能改走 sam-cuda 的 12.8。
         VzAiStudio.Runtime.LibTorchCudaPin.PrepareSearchPathAndCublas();

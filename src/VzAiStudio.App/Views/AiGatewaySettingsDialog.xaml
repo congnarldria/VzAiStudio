@@ -58,7 +58,8 @@
 
                         <Border Height="1" Background="{StaticResource BorderSubtleBrush}" Margin="0,6,0,12" />
 
-                        <TextBlock Text="三、雲端與本機輔助端點（OpenRouter 為雲端首選）" FontWeight="SemiBold" FontSize="13" Margin="0,0,0,8" />
+                        <TextBlock Text="三、雲端預標（OpenAI 相容，預設 OpenRouter）" FontWeight="SemiBold" FontSize="13" Margin="0,0,0,8" />
+                        <TextBlock x:Name="CloudKeyStatusText" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,8" />
                         <Grid Margin="0,0,0,8">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="150" />
@@ -67,12 +68,30 @@
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
-                            <TextBlock Grid.Row="0" Grid.Column="0" Text="OpenRouter API Key：" VerticalAlignment="Center" Margin="0,0,6,6" />
-                            <TextBox Grid.Row="0" Grid.Column="1" x:Name="OpenRouterKeyBox" Margin="0,0,0,6" ToolTip="選填；使用 OpenRouter 付費模型或由主機代轉時填入" />
-                            <TextBlock Grid.Row="1" Grid.Column="0" Text="本機 Ollama 端點：" VerticalAlignment="Center" Margin="0,0,6,0" />
-                            <TextBox Grid.Row="1" Grid.Column="1" x:Name="OllamaEndpointBox" ToolTip="預設 http://127.0.0.1:11434（僅於分類／文字輔助且配置足夠時使用）" />
+                            <TextBlock Grid.Row="0" Grid.Column="0" Text="API 金鑰：" VerticalAlignment="Center" Margin="0,0,6,6" />
+                            <PasswordBox Grid.Row="0" Grid.Column="1" x:Name="OpenRouterKeyBox" Margin="0,0,0,6" ToolTip="以 Windows DPAPI 加密存在本機使用者目錄，不會寫入工程或設定 JSON" />
+                            <TextBlock Grid.Row="1" Grid.Column="0" Text="Base URL：" VerticalAlignment="Center" Margin="0,0,6,6" />
+                            <TextBox Grid.Row="1" Grid.Column="1" x:Name="CloudBaseUrlBox" Margin="0,0,0,6" ToolTip="預設 https://openrouter.ai/api/v1，也可填 xAI、OpenAI 或自架服務" />
+                            <TextBlock Grid.Row="2" Grid.Column="0" Text="免付費模型名稱：" VerticalAlignment="Center" Margin="0,0,6,6" />
+                            <TextBox Grid.Row="2" Grid.Column="1" x:Name="CloudFreeModelBox" Margin="0,0,0,6" ToolTip="請自行填寫實際模型名稱" />
+                            <TextBlock Grid.Row="3" Grid.Column="0" Text="付費模型名稱：" VerticalAlignment="Center" Margin="0,0,6,6" />
+                            <TextBox Grid.Row="3" Grid.Column="1" x:Name="CloudPaidModelBox" Margin="0,0,0,6" ToolTip="請自行填寫實際模型名稱" />
+                            <TextBlock Grid.Row="4" Grid.Column="0" Text="逾時（秒）：" VerticalAlignment="Center" Margin="0,0,6,6" />
+                            <TextBox Grid.Row="4" Grid.Column="1" x:Name="CloudTimeoutBox" Margin="0,0,0,6" />
+                            <TextBlock Grid.Row="5" Grid.Column="0" Text="本機 Ollama 端點：" VerticalAlignment="Center" Margin="0,0,6,0" />
+                            <TextBox Grid.Row="5" Grid.Column="1" x:Name="OllamaEndpointBox" ToolTip="預設 http://127.0.0.1:11434。本機 Ollama 分割預標尚未提供。" />
                         </Grid>
+                        <TextBlock x:Name="CloudModelHintText" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,6" />
+                        <CheckBox x:Name="ClearCloudKeyCheck" Content="清除已儲存的 API 金鑰" Margin="0,0,0,6" />
+                        <DockPanel Margin="0,0,0,8">
+                            <Button DockPanel.Dock="Right" Content="測試連線" Style="{StaticResource SubtleButtonStyle}" Padding="12,4" Margin="8,0,0,0" Click="OnTestCloudClick" />
+                            <TextBlock x:Name="CloudTestResultText" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                        </DockPanel>
 
                         <TextBlock Text="四、硬體防呆檢查紀錄（真機配置不足時會自動略過啟動並記錄於此）" FontWeight="SemiBold" FontSize="13" Margin="0,10,0,6" />
                         <TextBox x:Name="HardwareLogBox" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Height="110" FontFamily="Consolas" FontSize="11" />

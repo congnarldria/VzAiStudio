@@ -14,6 +14,7 @@ public sealed partial class MainViewModel
     private CancellationTokenSource? _flowSaveCts;
 
     public event Action? RequestRefreshFlowCanvas;
+    public event Action? RequestOpenFlowTemplates;
     public event Action? RequestAddFlowNodeDialog;
     public event Action<string>? RequestAddIntegrationDialog;
     public event Action<string>? RequestOpenNodeShell;
@@ -28,6 +29,7 @@ public sealed partial class MainViewModel
     public ICommand AddToolFromMenuCommand { get; private set; } = null!;
     public ICommand OpenSelectedNodeShellCommand { get; private set; } = null!;
     public ICommand OpenSegmentationTrainingCommand { get; private set; } = null!;
+    public ICommand OpenFlowTemplatesCommand { get; private set; } = null!;
 
     public FlowEditorState FlowEditor => _flowEditor;
 
@@ -57,6 +59,7 @@ public sealed partial class MainViewModel
         AddToolFromMenuCommand = new RelayCommand(AddToolFromMenu);
         OpenSelectedNodeShellCommand = new RelayCommand(OpenSelectedNodeShell, () => !string.IsNullOrWhiteSpace(_flowEditor.SelectedNodeId));
         OpenSegmentationTrainingCommand = new RelayCommand(OpenSegmentationTraining);
+        OpenFlowTemplatesCommand = new RelayCommand(() => RequestOpenFlowTemplates?.Invoke());
         ReloadFlowFromSession();
     }
 
