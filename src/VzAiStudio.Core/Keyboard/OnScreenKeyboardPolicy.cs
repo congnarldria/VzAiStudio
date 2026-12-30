@@ -108,7 +108,43 @@ public static class OnScreenKeyboardPolicy
     }
 
     /// <summary>
-    /// 計算鍵盤左上角，優先放在欄位下方，空間不夠再放上方，並夾在工作區內，避免遮住正在輸入的欄位。
+    /// 全鍵盤在指定工作區內的建議尺寸。寬度以大千第一列 11 鍵估算，高度含標題、提示與六列按鍵。
+    /// 呼叫端應先把鍵盤縮到這個範圍，再計算位置，避免 1600×900、120% 縮放時裁切。
+    /// </summary>
+    public static (double Width, double Height) EstimateKeyboardSize(
+        OnScreenKeyboardKind kind,
+        double workWidth,
+        double workHeight,
+        bool withHint)
+    {
+        var margin = 16;
+        var maxW = Math.Max(280, workWidth - margin);
+        var maxH = Math.Max(240, workHeight - margin);
+        if (kind == OnScreenKeyboardKind.Numeric)
+            return (Math.Min(340, maxW), Math.Min(withHint ? 420 : 380, maxH));
+
+        // 大千第一列 11 鍵約 658 DIP；含提示時高度約 450 DIP。
+        var width = Math.Min(660, maxW);
+        var height = withHint ? 450 : 400;
+        return (width, Math.Min(height, maxH));
+    }
+
+    /// <summary>把鍵盤尺寸夾進工作區，保留邊距，避免超出螢幕。</summary>
+    public static (double Width, double Height) FitKeyboardToWorkArea(
+        double keyboardWidth,
+        double keyboardHeight,
+        double workWidth,
+        double workHeight,
+        double margin = 8)
+    {
+        var width = Math.Min(Math.Max(1, keyboardWidth), Math.Max(1, workWidth - margin * 2));
+        var height = Math.Min(Math.Max(1, keyboardHeight), Math.Max(1, workHeight - margin * 2));
+        return (width, height);
+    }
+
+    /// <summary>
+    /// 計算鍵盤左上角：優先下方，其次上方，再其次右側／左側。
+    /// 最後才夾進工作區；只要還有空間，就不覆蓋輸入欄、也不超出螢幕。
     /// </summary>
     public static (double Left, double Top) PlaceNearField(
         double fieldLeft,
@@ -125,41 +161,69 @@ public static class OnScreenKeyboardPolicy
     {
         var workRight = workLeft + workWidth;
         var workBottom = workTop + workHeight;
-        var below = fieldTop + fieldHeight + gap;
-        var above = fieldTop - keyboardHeight - gap;
-
-        double top;
-        if (below + keyboardHeight <= workBottom)
-            top = below;
-        else if (above >= workTop)
-            top = above;
-        else
-            top = Math.Max(workTop, workBottom - keyboardHeight);
-
-        var left = fieldLeft;
-        if (left + keyboardWidth > workRight)
-            left = workRight - keyboardWidth;
-        if (left < workLeft)
-            left = workLeft;
-
-        // 若仍與欄位重疊，再嘗試推到欄位下方或上方。
+        var fieldRight = fieldLeft + fieldWidth;
         var fieldBottom = fieldTop + fieldHeight;
-        var overlaps = top < fieldBottom && top + keyboardHeight > fieldTop;
-        if (overlaps)
+
+        bool Fits(double left, double top) =>
+            left >= workLeft &&
+            top >= workTop &&
+            left + keyboardWidth <= workRight &&
+            top + keyboardHeight <= workBottom &&
+            !Overlaps(left, top, keyboardWidth, keyboardHeight, fieldLeft, fieldTop, fieldWidth, fieldHeight);
+
+        double ClampLeft(double left)
         {
-            if (below + keyboardHeight <= workBottom)
-                top = below;
-            else if (above >= workTop)
-                top = above;
+            if (left + keyboardWidth > workRight)
+                left = workRight - keyboardWidth;
+            if (left < workLeft)
+                left = workLeft;
+            return left;
         }
 
-        if (top < workTop)
-            top = workTop;
-        if (top + keyboardHeight > workBottom)
-            top = Math.Max(workTop, workBottom - keyboardHeight);
+        double ClampTop(double top)
+        {
+            if (top + keyboardHeight > workBottom)
+                top = workBottom - keyboardHeight;
+            if (top < workTop)
+                top = workTop;
+            return top;
+        }
 
-        _ = fieldWidth;
-        return (left, top);
+        var candidates = new (double Left, double Top)[]
+        {
+            (ClampLeft(fieldLeft), fieldBottom + gap),
+            (ClampLeft(fieldLeft), fieldTop - keyboardHeight - gap),
+            (ClampLeft(fieldRight + gap), ClampTop(fieldTop)),
+            (ClampLeft(fieldLeft - keyboardWidth - gap), ClampTop(fieldTop)),
+            (ClampLeft(fieldLeft), ClampTop(fieldBottom + gap)),
+            (ClampLeft(workRight - keyboardWidth), ClampTop(workBottom - keyboardHeight))
+        };
+
+        foreach (var candidate in candidates)
+        {
+            if (Fits(candidate.Left, candidate.Top))
+                return candidate;
+        }
+
+        // 工作區太小時仍保證不超出螢幕；此時可能接近欄位，但不會被裁掉。
+        return (ClampLeft(fieldLeft), ClampTop(fieldBottom + gap));
+    }
+
+    /// <summary>兩個矩形是否重疊，供擺放測試使用。</summary>
+    public static bool Overlaps(
+        double left,
+        double top,
+        double width,
+        double height,
+        double otherLeft,
+        double otherTop,
+        double otherWidth,
+        double otherHeight)
+    {
+        return left < otherLeft + otherWidth &&
+               left + width > otherLeft &&
+               top < otherTop + otherHeight &&
+               top + height > otherTop;
     }
 
     private static bool LooksLikeNumericHint(string? text)

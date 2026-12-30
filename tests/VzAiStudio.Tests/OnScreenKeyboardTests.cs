@@ -139,6 +139,44 @@ public sealed class OnScreenKeyboardTests
             workLeft: 0, workTop: 0, workWidth: 1280, workHeight: 800);
         Assert.Equal(100, left);
         Assert.True(top >= 80 + 24);
+        Assert.False(OnScreenKeyboardPolicy.Overlaps(left, top, 320, 360, 100, 80, 44, 24));
+    }
+
+    [Theory]
+    [InlineData(1920, 1080, 1.00)]
+    [InlineData(1920, 1080, 1.20)]
+    [InlineData(1600, 900, 1.00)]
+    [InlineData(1600, 900, 1.20)]
+    public void Keyboard_FitsAndDoesNotCoverField_OnTargetDisplays(int pixelWidth, int pixelHeight, double scale)
+    {
+        // WPF 以 DIP 計算；120% 縮放時邏輯解析度 = 實體像素 / 1.2。
+        var workWidth = pixelWidth / scale;
+        var workHeight = pixelHeight / scale - 40; // 預留工作列
+        var size = OnScreenKeyboardPolicy.EstimateKeyboardSize(
+            OnScreenKeyboardKind.Full, workWidth, workHeight, withHint: true);
+        var fitted = OnScreenKeyboardPolicy.FitKeyboardToWorkArea(size.Width, size.Height, workWidth, workHeight);
+        Assert.True(fitted.Width <= workWidth);
+        Assert.True(fitted.Height <= workHeight);
+
+        foreach (var field in new[]
+                 {
+                     (Left: 24.0, Top: 48.0),
+                     (Left: workWidth / 2, Top: workHeight / 2),
+                     (Left: workWidth - 80, Top: workHeight - 48)
+                 })
+        {
+            var (left, top) = OnScreenKeyboardPolicy.PlaceNearField(
+                field.Left, field.Top, 44, 24,
+                fitted.Width, fitted.Height,
+                0, 0, workWidth, workHeight);
+            Assert.True(left >= 0, $"left={left}");
+            Assert.True(top >= 0, $"top={top}");
+            Assert.True(left + fitted.Width <= workWidth + 0.5, $"right overflow {left + fitted.Width} > {workWidth}");
+            Assert.True(top + fitted.Height <= workHeight + 0.5, $"bottom overflow {top + fitted.Height} > {workHeight}");
+            Assert.False(
+                OnScreenKeyboardPolicy.Overlaps(left, top, fitted.Width, fitted.Height, field.Left, field.Top, 44, 24),
+                $"鍵盤覆蓋輸入欄：scale={scale} field=({field.Left},{field.Top}) kb=({left},{top},{fitted.Width},{fitted.Height})");
+        }
     }
 
     [Fact]

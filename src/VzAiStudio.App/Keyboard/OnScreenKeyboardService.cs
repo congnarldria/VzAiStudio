@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -283,20 +284,53 @@ public sealed class OnScreenKeyboardService
         var fieldLt = transform.Transform(topLeft);
         var fieldRb = transform.Transform(bottomRight);
 
-        var work = SystemParameters.WorkArea;
+        var work = GetTargetWorkAreaDip(transform);
+        _window.ConstrainToWorkArea(work.Width, work.Height);
+        _window.UpdateLayout();
+
+        var keyboardWidth = Math.Max(_window.ActualWidth, _window.DesiredSize.Width);
+        var keyboardHeight = Math.Max(_window.ActualHeight, _window.DesiredSize.Height);
+        var fitted = OnScreenKeyboardPolicy.FitKeyboardToWorkArea(
+            keyboardWidth, keyboardHeight, work.Width, work.Height);
         var placed = OnScreenKeyboardPolicy.PlaceNearField(
             fieldLt.X,
             fieldLt.Y,
             Math.Max(1, fieldRb.X - fieldLt.X),
             Math.Max(1, fieldRb.Y - fieldLt.Y),
-            Math.Max(_window.ActualWidth, _window.DesiredSize.Width),
-            Math.Max(_window.ActualHeight, _window.DesiredSize.Height),
+            fitted.Width,
+            fitted.Height,
             work.Left,
             work.Top,
             work.Width,
             work.Height);
         _window.Left = placed.Left;
         _window.Top = placed.Top;
+    }
+
+    /// <summary>取得輸入欄所在螢幕的工作區（DIP），涵蓋 100%／120% 縮放與多螢幕。</summary>
+    private Rect GetTargetWorkAreaDip(Matrix transformFromDevice)
+    {
+        try
+        {
+            var hwnd = GetTargetHwnd();
+            if (hwnd != IntPtr.Zero)
+            {
+                var monitor = MonitorFromWindow(hwnd, 2);
+                var info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+                if (monitor != IntPtr.Zero && GetMonitorInfo(monitor, ref info))
+                {
+                    var lt = transformFromDevice.Transform(new Point(info.rcWork.Left, info.rcWork.Top));
+                    var rb = transformFromDevice.Transform(new Point(info.rcWork.Right, info.rcWork.Bottom));
+                    return new Rect(lt, rb);
+                }
+            }
+        }
+        catch
+        {
+            // 取不到螢幕資訊時退回主螢幕工作區。
+        }
+
+        return SystemParameters.WorkArea;
     }
 
     private bool TryReadTarget(out NumericEditState state, out Action<NumericEditState> writer)
@@ -491,5 +525,29 @@ public sealed class OnScreenKeyboardService
         }
 
         return false;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto)]
+    private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
+    private struct MONITORINFO
+    {
+        public int cbSize;
+        public RECT rcMonitor;
+        public RECT rcWork;
+        public uint dwFlags;
     }
 }

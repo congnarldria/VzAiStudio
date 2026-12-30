@@ -56,6 +56,21 @@ public partial class OnScreenKeyboardWindow : Window
             Show();
     }
 
+    /// <summary>把鍵盤限制在目前工作區內，避免 1600×900 或 120% 縮放時被裁切。</summary>
+    public void ConstrainToWorkArea(double workWidth, double workHeight)
+    {
+        var fitted = OnScreenKeyboardPolicy.FitKeyboardToWorkArea(
+            Math.Max(DesiredSize.Width, ActualWidth),
+            Math.Max(DesiredSize.Height, ActualHeight),
+            workWidth,
+            workHeight);
+        MaxWidth = Math.Max(280, workWidth - 16);
+        MaxHeight = Math.Max(240, workHeight - 16);
+        HintText.MaxWidth = Math.Max(260, MaxWidth - 28);
+        _ = fitted;
+        UpdateLayout();
+    }
+
     public void SetHint(string? message)
     {
         if (string.IsNullOrWhiteSpace(message))
