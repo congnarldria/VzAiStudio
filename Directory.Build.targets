@@ -1,0 +1,60 @@
+<Project>
+  <!--
+    方案建置後，把原生 VzAiStudio.Native.dll 與 onnxruntime 原生 DLL 複製到各輸出目錄。
+    優先順序固定：
+      1. repo 內建置輸出 build\native-cuda、build\native-cpu、build\native
+      2. 只有 repo 內完全找不到時，才用 D:\third_party\vz-native-build
+      3. 舊的 vz-native-build 絕不可覆蓋 repo 內新建的 DLL
+  -->
+  <PropertyGroup>
+    <_VzRepoRoot>$(MSBuildThisFileDirectory)</_VzRepoRoot>
+    <_VzNativeConfig Condition="'$(Configuration)' == ''">Release</_VzNativeConfig>
+    <_VzNativeConfig Condition="'$(Configuration)' != ''">$(Configuration)</_VzNativeConfig>
+  </PropertyGroup>
+
+  <Target Name="CopyVzAiStudioNativeAndOnnxRuntime" AfterTargets="Build">
+    <PropertyGroup>
+      <_VzNativeDll></_VzNativeDll>
+      <_VzNativeSourceKind></_VzNativeSourceKind>
+      <_VzLegacyNativeDll></_VzLegacyNativeDll>
+    </PropertyGroup>
+
+    <PropertyGroup>
+      <_VzNativeDll Condition="'$(_VzNativeDll)' == '' and Exists('$(_VzRepoRoot)build\native-cuda\$(_VzNativeConfig)\VzAiStudio.Native.dll')">$(_VzRepoRoot)build\native-cuda\$(_VzNativeConfig)\VzAiStudio.Native.dll</_VzNativeDll>
+      <_VzNativeDll Condition="'$(_VzNativeDll)' == '' and Exists('$(_VzRepoRoot)build\native-cuda\Release\VzAiStudio.Native.dll')">$(_VzRepoRoot)build\native-cuda\Release\VzAiStudio.Native.dll</_VzNativeDll>
+      <_VzNativeDll Condition="'$(_VzNativeDll)' == '' and Exists('$(_VzRepoRoot)build\native-cpu\$(_VzNativeConfig)\VzAiStudio.Native.dll')">$(_VzRepoRoot)build\native-cpu\$(_VzNativeConfig)\VzAiStudio.Native.dll</_VzNativeDll>
+      <_VzNativeDll Condition="'$(_VzNativeDll)' == '' and Exists('$(_VzRepoRoot)build\native-cpu\Release\VzAiStudio.Native.dll')">$(_VzRepoRoot)build\native-cpu\Release\VzAiStudio.Native.dll</_VzNativeDll>
+      <_VzNativeDll Condition="'$(_VzNativeDll)' == '' and Exists('$(_VzRepoRoot)build\native\$(_VzNativeConfig)\VzAiStudio.Native.dll')">$(_VzRepoRoot)build\native\$(_VzNativeConfig)\VzAiStudio.Native.dll</_VzNativeDll>
+      <_VzNativeDll Condition="'$(_VzNativeDll)' == '' and Exists('$(_VzRepoRoot)build\native\Release\VzAiStudio.Native.dll')">$(_VzRepoRoot)build\native\Release\VzAiStudio.Native.dll</_VzNativeDll>
+    </PropertyGroup>
+    <PropertyGroup Condition="'$(_VzNativeDll)' != ''">
+      <_VzNativeSourceKind>repo</_VzNativeSourceKind>
+    </PropertyGroup>
+
+    <PropertyGroup>
+      <_VzLegacyNativeDll Condition="Exists('D:\third_party\vz-native-build\$(_VzNativeConfig)\VzAiStudio.Native.dll')">D:\third_party\vz-native-build\$(_VzNativeConfig)\VzAiStudio.Native.dll</_VzLegacyNativeDll>
+      <_VzLegacyNativeDll Condition="'$(_VzLegacyNativeDll)' == '' and Exists('D:\third_party\vz-native-build\Release\VzAiStudio.Native.dll')">D:\third_party\vz-native-build\Release\VzAiStudio.Native.dll</_VzLegacyNativeDll>
+    </PropertyGroup>
+    <PropertyGroup Condition="'$(_VzNativeDll)' == '' and '$(_VzLegacyNativeDll)' != ''">
+      <_VzNativeDll>$(_VzLegacyNativeDll)</_VzNativeDll>
+      <_VzNativeSourceKind>legacy-vz-native-build</_VzNativeSourceKind>
+    </PropertyGroup>
+
+    <Copy SourceFiles="$(_VzNativeDll)"
+          DestinationFolder="$(OutDir)"
+          SkipUnchangedFiles="true"
+          Condition="'$(_VzNativeDll)' != '' and '$(OutDir)' != '' and '$(_VzNativeSourceKind)' == 'repo'" />
+    <Copy SourceFiles="$(_VzNativeDll)"
+          DestinationFolder="$(OutDir)"
+          SkipUnchangedFiles="true"
+          Condition="'$(_VzNativeDll)' != '' and '$(OutDir)' != '' and '$(_VzNativeSourceKind)' == 'legacy-vz-native-build' and !Exists('$(OutDir)VzAiStudio.Native.dll')" />
+
+    <ItemGroup>
+      <_VzOrtNative Include="$(OutDir)runtimes\win-x64\native\onnxruntime*.dll" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_VzOrtNative)"
+          DestinationFolder="$(OutDir)"
+          SkipUnchangedFiles="true"
+          Condition="'@(_VzOrtNative)' != '' and '$(OutDir)' != ''" />
+  </Target>
+</Project>

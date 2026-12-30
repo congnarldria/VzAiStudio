@@ -34,8 +34,31 @@ public static class AnnotationOverlayComposer
     /// <summary>不學習區顏色（灰）。</summary>
     public static readonly (byte R, byte G, byte B) IgnoreColor = (130, 120, 120);
 
-    /// <summary>測試推論結果疊加色（青藍，與人工紅色缺陷遮罩明顯區分）。</summary>
-    public static readonly (byte R, byte G, byte B) PredictionColor = (0, 229, 255);
+    /// <summary>測試推論結果的預設顯示色（紅色）。斜紋與虛線仍沿用 stage5，用來和人工標注區分。</summary>
+    public static readonly (byte R, byte G, byte B) PredictionColor = (0xE7, 0x4C, 0x3C);
+
+    /// <summary>預設缺陷綠 #2ECC71 的 RGB。</summary>
+    public static readonly (byte R, byte G, byte B) DefaultDefectRgb = (0x2E, 0xCC, 0x71);
+
+    /// <summary>推論結果以斜紋填色，和同色的人工標注區分。</summary>
+    public static bool IsPredictionHatch(int x, int y) => ((x - y) & 7) < 3;
+
+    /// <summary>推論結果輪廓改為虛線，和同色的人工標注區分。</summary>
+    public static bool IsPredictionDash(int x, int y) => ((x + y) & 7) < 5;
+
+    /// <summary>取得類別顏色；找不到類別時用調色盤第一個類別的顏色。</summary>
+    public static (byte R, byte G, byte B) ResolveClassColor(LabelPalette palette, int classId)
+    {
+        ArgumentNullException.ThrowIfNull(palette);
+        var cls = palette.Classes.FirstOrDefault(c => c.Id == classId) ?? palette.Classes.FirstOrDefault();
+        return ParseColor(cls?.Color, DefaultDefectRgb);
+    }
+
+    private static (byte R, byte G, byte B) ResolvePreviewColor(LabelPalette palette, byte? classId)
+    {
+        byte id = classId ?? palette.LockedLabelId ?? (palette.UseDefaultLabel ? palette.DefaultLabelId : palette.SelectedLabelId);
+        return ResolveClassColor(palette, id);
+    }
 
     /// <summary>把不透明度限制在 0.0～1.0；NaN 或無限大時回到預設值。</summary>
     public static double ClampOpacity(double opacity)
@@ -91,7 +114,7 @@ public static class AnnotationOverlayComposer
             return IgnoreColor;
         byte id = LabelPaletteService.ResolvePaintId(palette);
         var cls = palette.Classes.FirstOrDefault(c => c.Id == id);
-        return ParseColor(cls?.Color, (0xE7, 0x4C, 0x3C));
+        return ParseColor(cls?.Color, DefaultDefectRgb);
     }
 
     /// <summary>
@@ -110,7 +133,8 @@ public static class AnnotationOverlayComposer
         double fillOpacity,
         byte[]? smartPreview,
         OverlayVisibilityOptions? visibility,
-        byte[]? predictionMask = null)
+        byte[]? predictionMask = null,
+        byte? previewClassId = null)
     {
         ArgumentNullException.ThrowIfNull(canvas);
         ArgumentNullException.ThrowIfNull(palette);
@@ -129,7 +153,9 @@ public static class AnnotationOverlayComposer
 
         var colorById = new Dictionary<byte, (byte R, byte G, byte B, bool Visible)>();
         foreach (var c in palette.Classes)
-            colorById[c.Id] = (ParseColor(c.Color, (0xE7, 0x4C, 0x3C)).R, ParseColor(c.Color, (0xE7, 0x4C, 0x3C)).G, ParseColor(c.Color, (0xE7, 0x4C, 0x3C)).B, c.Visible);
+            colorById[c.Id] = (ParseColor(c.Color, DefaultDefectRgb).R, ParseColor(c.Color, DefaultDefectRgb).G, ParseColor(c.Color, DefaultDefectRgb).B, c.Visible);
+
+        var preview = smartPreview is null ? DefaultDefectRgb : ResolvePreviewColor(palette, previewClassId);
 
         for (int y = 0; y < height; y++)
         {
@@ -165,13 +191,24 @@ public static class AnnotationOverlayComposer
 
                 if (showPrediction && predictionMask is not null && i < predictionMask.Length && predictionMask[i] != 0)
                 {
+                    // 推論結果預設顯示紅色，並保留斜紋與虛線，避免和綠色缺陷標註混在一起。
                     bool boundary = IsBinaryBoundary(predictionMask, width, height, x, y);
-                    Write(pixels, p, PredictionColor.R, PredictionColor.G, PredictionColor.B, boundary ? edge : predFill);
+                    var pc = PredictionColor;
+                    if (boundary)
+                    {
+                        if (IsPredictionDash(x, y))
+                            Write(pixels, p, pc.Item1, pc.Item2, pc.Item3, edge);
+                        else
+                            Write(pixels, p, 0, 0, 0, edge);
+                    }
+                    else
+                        Write(pixels, p, pc.Item1, pc.Item2, pc.Item3, IsPredictionHatch(x, y) ? predFill : (byte)(predFill / 3));
                 }
 
                 if (smartPreview is not null && i < smartPreview.Length && smartPreview[i] != 0)
                 {
-                    Write(pixels, p, 40, 180, 255, 140);
+                    // 預覽也使用即將寫入的類別顏色，以棋盤紋表示尚未套用。
+                    Write(pixels, p, preview.R, preview.G, preview.B, (((x >> 2) + (y >> 2)) & 1) == 0 ? (byte)170 : (byte)90);
                 }
             }
         }

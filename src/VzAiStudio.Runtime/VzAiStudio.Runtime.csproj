@@ -24,4 +24,11 @@
     <Reference Include="System.IO.Compression.FileSystem" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="VzAiStudio.Tests" />
+    <InternalsVisibleTo Include="VzAiStudio.Core" />
+  </ItemGroup>
+
+  <Import Project="SharedCore.targets" />
+
 </Project>

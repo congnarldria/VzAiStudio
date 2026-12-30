@@ -103,6 +103,10 @@ public sealed class StudioSession
         _logs = new StudioLogService(userSettingsDirectory);
         UserSettingsDirectory = userSettingsDirectory;
         _hardware.Load(null);
+        var pref = _preferences.LoadPreferences();
+        if (pref.AllowUnrecordedWeightsForReleaseExport)
+            _logs.Write("警告", "偏好設定已允許未記錄授權的外部權重用於正式匯出。" +
+                (pref.AllowUnrecordedWeightsEnabledUtc is { } t ? " 開啟時間：" + t.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") : ""));
         _logs.Write("資訊", "VzAiStudio 工作階段已啟動。");
     }
 
@@ -232,6 +236,10 @@ public sealed class StudioSession
         }
 
         var state = _projects.Open(full);
+        // 舊工程的分割預設紅色在開啟時遷移成綠色。
+        _segmentations.MigrateLegacyColors(state, _logs);
+        // 載入工程即預熱已訓練模型，避免第一張真實圖承擔冷啟動。
+        Inference.WorkstationModelWarmup.WarmupProject(this, state);
         _opened[state.RootPath] = state;
         SetActiveProject(state);
         RememberRecent(state);

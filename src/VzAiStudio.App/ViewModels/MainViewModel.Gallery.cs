@@ -179,6 +179,8 @@ public sealed partial class MainViewModel
         GalleryFilterSummary = result.FilterSummary;
         OnPropertyChanged(nameof(GalleryCount));
         OnPropertyChanged(nameof(GalleryTotalCount));
+        OnPropertyChanged(nameof(GalleryIndexText));
+        ReloadVisibleThumbnails();
         if (!keepSelection)
             SetSelectedGalleryImages(SelectedImage is null ? [] : [SelectedImage]);
         RelayCommand.RaiseCanExecuteChanged();

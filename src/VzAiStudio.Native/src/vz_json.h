@@ -32,4 +32,8 @@ struct Json {
 
 std::string json_escape(const std::string& s);
 
+/// 以 ostream 直接輸出 double 時，NaN／Infinity 會變成 nan、-nan(ind)、inf，不是合法 JSON。
+/// 把字串以外的這類數值換成 replacement；規則與 C# 的 VzJsonSafe.Sanitize 相同。
+std::string json_finite(const std::string& json, const char* replacement = "null");
+
 }  // namespace vz

@@ -14,7 +14,7 @@ using VzAiStudio.Core.Viewing;
 namespace VzAiStudio.App.ViewModels;
 
 /// <summary>檢測標注工作區。檔案讀寫交給 StudioSession。</summary>
-public sealed class DetectionViewModel : ViewModelBase
+public sealed partial class DetectionViewModel : ViewModelBase
 {
     private readonly StudioSession _session;
     private readonly string _nodeId;
@@ -54,6 +54,7 @@ public sealed class DetectionViewModel : ViewModelBase
         _standardHeight = _document.Palette.StandardBoxHeight;
         var node = FlowGraph.FindNode(project.Flow, nodeId);
         NodeTitle = (node?.DisplayName ?? "檢測") + " — 檢測標注工作區";
+        InitAutoSave();
         BindCommands();
         ReloadLabels();
         ReloadImages();
@@ -247,6 +248,7 @@ public sealed class DetectionViewModel : ViewModelBase
 
     public void NotifyCanvasEdited()
     {
+        AutoSave.CaptureIfChanged();
         RefreshBoxes();
         StatusText = $"目前框數：{_editor.Boxes.Count}";
     }
@@ -257,7 +259,7 @@ public sealed class DetectionViewModel : ViewModelBase
         var project = _session.ActiveProject;
         if (project is null)
             return;
-        foreach (var img in project.Catalog.Images)
+        foreach (var img in VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(project, _nodeId))
         {
             _document.Images.TryGetValue(img.Id, out var rec);
             Images.Add(new DetectionImageItem
@@ -288,6 +290,7 @@ public sealed class DetectionViewModel : ViewModelBase
 
     private void LoadImage(DetectionImageItem item)
     {
+        AutoSave.TryFlush();
         var project = _session.ActiveProject ?? throw new InvalidOperationException("請先開啟專案。");
         var record = project.Catalog.Images.First(i => i.Id == item.Id);
         var path = ProjectService.ResolveImagePath(project.RootPath, record);
@@ -315,6 +318,7 @@ public sealed class DetectionViewModel : ViewModelBase
 
     private void SwitchView(ModuleViewTarget target)
     {
+        AutoSave.TryFlush();
         var project = _session.ActiveProject ?? throw new InvalidOperationException("請先開啟專案。");
         if (_sourceBitmap is null || _sourceRgb is null || SelectedImage is null)
             return;
@@ -330,6 +334,7 @@ public sealed class DetectionViewModel : ViewModelBase
         var boxes = _session.Detections.LoadBoxes(project.RootPath, _nodeId, SelectedImage.Id, target.ViewId);
         var ignore = _session.Detections.LoadIgnore(project.RootPath, _nodeId, SelectedImage.Id, target.ViewId, w, h);
         _editor.Load(boxes, ignore);
+        AttachAutoSave(project.RootPath, SelectedImage.Id, target.ViewId);
         RefreshBoxes();
         StatusText = string.IsNullOrEmpty(_upstreamNote)
             ? $"已載入 {SelectedImage.FileName}｜{target.DisplayText}（{w}×{h}）"
@@ -340,12 +345,14 @@ public sealed class DetectionViewModel : ViewModelBase
 
     private void SaveCurrent(DetectionImageStatus? status)
     {
+        AutoSave.Flush();
         var project = _session.ActiveProject ?? throw new InvalidOperationException("請先開啟專案。");
         if (SelectedImage is null)
             return;
         _session.Detections.SaveView(
             project.RootPath, _document, SelectedImage.Id, CurrentViewId,
             _editor.Width, _editor.Height, _editor.Boxes, _editor.Ignore, status);
+        AutoSave.MarkCurrentAsSaved();
         ReloadImages();
         StatusText = status == DetectionImageStatus.Ok ? "已保存為 OK 圖。" : "已保存檢測標注。";
     }
@@ -452,11 +459,16 @@ public sealed class DetectionViewModel : ViewModelBase
     };
 }
 
-public sealed class DetectionImageItem
+public sealed class DetectionImageItem : ViewModelBase
 {
+    private DetectionImageStatus _status;
     public string Id { get; set; } = "";
     public string FileName { get; set; } = "";
-    public DetectionImageStatus Status { get; set; }
+    public DetectionImageStatus Status
+    {
+        get => _status;
+        set { if (SetProperty(ref _status, value)) OnPropertyChanged(nameof(DisplayText)); }
+    }
     public string DisplayText => $"{FileName}  [{Status}]";
 }
 

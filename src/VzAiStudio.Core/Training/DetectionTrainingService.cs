@@ -103,10 +103,34 @@ public sealed class DetectionTrainingService
         DetectionTrainConfig config,
         IReadOnlyList<DetectionTrainSample> samples,
         Func<bool>? shouldStop = null,
+        Action<int, int, double, double, double>? progress = null) =>
+        config is null ? TrainCore(project, nodeId, config!, samples!, shouldStop, progress) : ExternalData.TrainingProvenanceStore.Guard(project, () => NodeDir(project.RootPath, nodeId), config.TrainMode, config.PretrainedModelPath,
+            (samples ?? []).Select(s => s.ImageId), () => TrainCore(project, nodeId, config!, samples!, shouldStop, progress));
+
+    private NativeCallResult TrainCore(
+        OpenProjectState project,
+        string nodeId,
+        DetectionTrainConfig config,
+        IReadOnlyList<DetectionTrainSample> samples,
+        Func<bool>? shouldStop = null,
         Action<int, int, double, double, double>? progress = null)
     {
         config.Clamp();
         RequireNode(project, nodeId);
+        if (DetectionArchitectureHelper.IsDetrFamily(config.Architecture) &&
+            config.TrainMode != TrainMode.Resume)
+        {
+            bool incrementalHasWeights = config.TrainMode == TrainMode.Incremental &&
+                File.Exists(Path.Combine(NodeDir(project.RootPath, nodeId), StudioFormat.DetectionWeightsFileName));
+            if (!incrementalHasWeights)
+            {
+                int classGuess = ResolveDetrClassCount(project, nodeId, samples);
+                int channels = config.ChannelMode == ChannelMode.Grayscale ? 1 : 3;
+                var detr = DetrWeightCatalog.Probe(config.Architecture, classGuess, channels);
+                if (!detr.Ready)
+                    return new NativeCallResult { Success = false, Message = detr.Message };
+            }
+        }
         var ready = _native.EnsureReadyForCompute();
         if (!ready.Success)
             return ready;
@@ -116,6 +140,12 @@ public sealed class DetectionTrainingService
             return new NativeCallResult { Success = false, Message = device.Message };
         if (samples.Count == 0)
             return new NativeCallResult { Success = false, Message = "沒有檢測訓練樣本。" };
+        if (YoloArchitectureHelper.IsYoloDetect(config.Architecture) && config.TrainMode != TrainMode.Resume)
+        {
+            var yolo = YoloWeightCatalog.Probe(config.Architecture);
+            if (!yolo.Ready)
+                return new NativeCallResult { Success = false, Message = yolo.Message };
+        }
 
         EnsureNodeDir(project.RootPath, nodeId);
         var dir = NodeDir(project.RootPath, nodeId);
@@ -136,10 +166,19 @@ public sealed class DetectionTrainingService
         {
             var sampleJson = WriteSamples(work, samples);
             var first = samples[0];
-            var size = ResolveInput(config, first.Width, first.Height);
+            var size = YoloArchitectureHelper.IsYoloDetect(config!.Architecture)
+                ? (w: 640, h: 640)
+                : ResolveInput(config!, first.Width, first.Height);
             int numClasses = Math.Max(1, samples.SelectMany(s => s.Boxes).Select(b => (int)b.ClassId).DefaultIfEmpty(1).Max());
-            var json = BuildTrainJson(config, numClasses, size.w, size.h, dir, device, pretrained.UsedPretrained);
-            var result = _native.TrainDetection(json, sampleJson, dir, shouldStop, progress);
+            if (DetectionArchitectureHelper.IsDetrFamily(config!.Architecture))
+            {
+                // 官方 RT-DETR／D-FINE 以 640×640 描跡 TorchScript，訓練與推理都固定這個尺寸。
+                size = (640, 640);
+                numClasses = Math.Max(numClasses, ResolveDetrClassCount(project, nodeId, samples));
+            }
+            var json = BuildTrainJson(config!, numClasses, size.w, size.h, dir, device, pretrained.UsedPretrained);
+            var result = NativeProgressLog.RunTrain(project, nodeId, "檢測訓練", device, shouldStop,
+                () => _native.TrainDetection(json, sampleJson, dir, shouldStop, progress));
             if (!result.Success || !NativeSegmentationBridge.DidSaveCheckpoint(result.Json))
                 return result;
 
@@ -153,31 +192,10 @@ public sealed class DetectionTrainingService
         }
     }
 
-    public NativeCallResult InferImage(
-        OpenProjectState project,
-        string nodeId,
-        string imageId,
-        byte[] image,
-        int width,
-        int height,
-        int channels,
-        DetectionInferConfig infer,
-        DetectionTrainConfig? hint = null)
+    /// <summary>組出送給原生引擎的推理設定；工作站推理與流程匯出共用。</summary>
+    internal static string BuildInferConfigJson(string projectRoot, string nodeId, string weights, DetectionInferConfig infer, DetectionTrainConfig? hint, ComputeDeviceDecision device)
     {
-        RequireNode(project, nodeId);
-        infer.Clamp();
-        var weights = BestCheckpointStore.ResolveInferWeights(NodeDir(project.RootPath, nodeId), StudioFormat.DetectionWeightsFileName);
-        if (!File.Exists(weights))
-            return new NativeCallResult { Success = false, Message = "尚未訓練檢測模型，無法推理。" };
-        var ready = _native.EnsureReadyForCompute();
-        if (!ready.Success)
-            return ready;
-        var probe = _native.Probe();
-        var device = HardwareRuntime.ResolveInfer(infer.DeviceMode, probe.CudaAvailable, infer.UseFp16, infer.CpuThreads);
-        if (!device.Success)
-            return new NativeCallResult { Success = false, Message = device.Message };
-
-        var metaPath = Path.Combine(NodeDir(project.RootPath, nodeId), StudioFormat.ModelMetaFileName);
+        var metaPath = Path.Combine(NodeDir(projectRoot, nodeId), StudioFormat.ModelMetaFileName);
         int numClasses = 1, iw = 256, ih = 256;
         string arch = "Simple";
         string speedPreset = "balanced";
@@ -221,6 +239,34 @@ public sealed class DetectionTrainingService
               "scoreFloor": 0.05
             }
             """;
+        return cfg;
+    }
+
+    public NativeCallResult InferImage(
+        OpenProjectState project,
+        string nodeId,
+        string imageId,
+        byte[] image,
+        int width,
+        int height,
+        int channels,
+        DetectionInferConfig infer,
+        DetectionTrainConfig? hint = null)
+    {
+        RequireNode(project, nodeId);
+        infer.Clamp();
+        var weights = BestCheckpointStore.ResolveInferWeights(NodeDir(project.RootPath, nodeId), StudioFormat.DetectionWeightsFileName);
+        if (!File.Exists(weights))
+            return new NativeCallResult { Success = false, Message = "尚未訓練檢測模型，無法推理。" };
+        var ready = _native.EnsureReadyForCompute();
+        if (!ready.Success)
+            return ready;
+        var probe = _native.Probe();
+        var device = HardwareRuntime.ResolveInfer(infer.DeviceMode, probe.CudaAvailable, infer.UseFp16, infer.CpuThreads);
+        if (!device.Success)
+            return new NativeCallResult { Success = false, Message = device.Message };
+
+        var cfg = BuildInferConfigJson(project.RootPath, nodeId, weights, infer, hint, device);
         var call = _native.InferDetection(cfg, image, width, height, channels);
         if (!call.Success)
             return call;
@@ -418,6 +464,35 @@ public sealed class DetectionTrainingService
         return cache;
     }
 
+    private static string ResolveDetrTorchScript(DetectionTrainConfig config, int numClasses)
+    {
+        if (!DetectionArchitectureHelper.IsDetrFamily(config.Architecture))
+            return "";
+        int channels = config.ChannelMode == ChannelMode.Grayscale ? 1 : 3;
+        var status = DetrWeightCatalog.Probe(config.Architecture, numClasses, channels);
+        return status.TorchScriptPath ?? "";
+    }
+
+    /// <summary>DETR 轉檔保留 COCO 80 類；訓練開始時由 LibTorch 依調色盤與標註框重建分類頭。</summary>
+    private static int ResolveDetrClassCount(OpenProjectState project, string nodeId, IReadOnlyList<DetectionTrainSample>? samples)
+    {
+        int n = 1;
+        if (samples is not null)
+            n = Math.Max(n, samples.SelectMany(s => s.Boxes).Select(b => (int)b.ClassId).DefaultIfEmpty(1).Max());
+        try
+        {
+            var palette = new DetectionService().LoadOrCreate(project, nodeId).Palette;
+            n = Math.Max(n, palette.Classes.Count);
+            foreach (var c in palette.Classes)
+                n = Math.Max(n, c.Id);
+        }
+        catch
+        {
+            // 尚無調色盤時沿用標註框的最大類別編號。
+        }
+        return n;
+    }
+
     private static (int w, int h) ResolveInput(DetectionTrainConfig config, int imageW, int imageH)
     {
         if (config.CustomInputWidth is > 0 && config.CustomInputHeight is > 0)
@@ -514,6 +589,11 @@ public sealed class DetectionTrainingService
               "cpuThreads": {{device.CpuThreads}},
               "weightsOut": "{{Escape(Path.Combine(dir, StudioFormat.DetectionWeightsFileName))}}",
               "optimizerOut": "{{Escape(Path.Combine(dir, StudioFormat.DetectionOptimizerFileName))}}",
+              "yoloWeights": "{{Escape(YoloArchitectureHelper.IsYoloDetect(config.Architecture) ? (YoloWeightCatalog.Probe(config.Architecture).TorchScriptPath ?? "") : "")}}",
+              "mosaic": true,
+              "fineTuneScope": "{{(config.FineTuneHeadOnly ? "head" : "full")}}",
+              "learningRate": {{(DetectionArchitectureHelper.IsDetrFamily(config.Architecture) ? (config.FineTuneHeadOnly ? 0.0002 : 0.0001) : 0.001).ToString(System.Globalization.CultureInfo.InvariantCulture)}},
+              "detrWeights": "{{Escape(ResolveDetrTorchScript(config, numClasses))}}",
               "geometry": {
                 "flipVertical": {{(g.FlipVertical ? "true" : "false")}},
                 "flipHorizontal": {{(g.FlipHorizontal ? "true" : "false")}},

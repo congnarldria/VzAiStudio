@@ -9,8 +9,8 @@ public static class SegmentationToolbarLayout
     /// <summary>最小高度：至少完整保留標題列（42px），其餘內容改以垂直捲動使用。</summary>
     public const double MinHeight = 42;
 
-    /// <summary>預設高度：標題列 42 + 屬性列 38 + 圖層顯示列約 32。</summary>
-    public const double DefaultHeight = 112;
+    /// <summary>預設高度：標題列 42 + 屬性列 38。圖層顯示列留在畫布上方，不佔工具區。</summary>
+    public const double DefaultHeight = 80;
 
     /// <summary>寫入設定檔時的絕對上限，避免異常大的數值把畫布擠掉。</summary>
     public const double AbsoluteMaxHeight = 480;

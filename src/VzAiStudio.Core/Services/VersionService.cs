@@ -138,6 +138,7 @@ public sealed class VersionService
                 TagIds = image.TagIds?.ToList() ?? [],
                 JudgmentStatus = image.JudgmentStatus,
                 Notes = image.Notes ?? "",
+                ExternalSource = image.ExternalSource,
                 ImportedUtc = image.ImportedUtc
             });
         }
@@ -278,7 +279,8 @@ public sealed class VersionService
                 Height = image.Height,
                 TagIds = image.TagIds?.ToList() ?? [],
                 JudgmentStatus = image.JudgmentStatus,
-                Notes = image.Notes ?? ""
+                Notes = image.Notes ?? "",
+                ExternalSource = image.ExternalSource
             });
         }
 
@@ -469,7 +471,11 @@ public sealed class VersionService
     {
         var modelsDir = ProjectLayout.ModelsDir(projectRoot);
         if (Directory.Exists(modelsDir))
+        {
+            if (!VzAiStudio.Runtime.StudioAppPaths.CanRecursivelyDelete(modelsDir))
+                throw new StudioException("拒絕刪除使用者資料目錄中的 models：" + modelsDir);
             Directory.Delete(modelsDir, recursive: true);
+        }
         Directory.CreateDirectory(modelsDir);
 
         var snapshotDir = ProjectLayout.VersionModelsDir(projectRoot, versionId);

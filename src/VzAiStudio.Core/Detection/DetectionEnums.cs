@@ -35,7 +35,36 @@ public enum DetectionArchitecture
     Medium = 1,
 
     /// <summary>複雜：多尺度 FPN，強化小目標檢出。</summary>
-    Complex = 2
+    Complex = 2,
+
+    /// <summary>YOLO11n：官方 COCO 預訓練，LibTorch 載入 TorchScript 後微調。</summary>
+    Yolo11n = 3,
+
+    /// <summary>YOLO11s：官方 COCO 預訓練，LibTorch 載入 TorchScript 後微調。</summary>
+    Yolo11s = 4,
+
+    /// <summary>RT-DETR-R18：官方 COCO 預訓練，LibTorch 載入 TorchScript 後微調。</summary>
+    RtDetrR18 = 5,
+
+    /// <summary>D-FINE-N：官方 COCO 預訓練，LibTorch 載入 TorchScript 後微調。</summary>
+    DFineN = 6
+}
+
+/// <summary>檢測架構輔助：辨識 DETR 系與權重檔名。</summary>
+public static class DetectionArchitectureHelper
+{
+    public static bool IsDetrFamily(DetectionArchitecture architecture) =>
+        architecture is DetectionArchitecture.RtDetrR18 or DetectionArchitecture.DFineN;
+
+    public static bool IsDetrFamily(string? architecture)
+    {
+        if (string.IsNullOrWhiteSpace(architecture))
+            return false;
+        var a = architecture.Trim().Replace("-", "").Replace("_", "").ToLowerInvariant();
+        return a is "rtdetrr18" or "rtdetr" or "dfinen" or "dfine";
+    }
+
+    public static string WireName(DetectionArchitecture architecture) => architecture.ToString();
 }
 
 /// <summary>影像標注狀態。</summary>

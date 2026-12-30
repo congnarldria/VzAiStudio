@@ -1,3 +1,4 @@
+using VzAiStudio.Core.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -250,26 +251,21 @@ public sealed class AiGatewaySettingsDocument
 /// </summary>
 public static class AiGatewaySettingsStore
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
+    private static readonly JsonSerializerOptions JsonOptions = new JsonSerializerOptions
     {
         WriteIndented = true,
         PropertyNameCaseInsensitive = true
-    };
+    }.WithFiniteNumbers();
 
     public static string DefaultSettingsPath()
     {
-        var dir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "VzAiStudio");
+        var dir = VzAiStudio.Runtime.StudioAppPaths.UserHome();
         return Path.Combine(dir, "ai-gateway-settings.json");
     }
 
     public static string DefaultHardwareLogPath()
     {
-        var dir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "VzAiStudio",
-            "logs");
+        var dir = VzAiStudio.Runtime.StudioAppPaths.LogsDirectory();
         return Path.Combine(dir, "ai-gateway-hardware.log");
     }
 

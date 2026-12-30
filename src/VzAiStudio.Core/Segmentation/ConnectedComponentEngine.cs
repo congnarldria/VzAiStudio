@@ -31,7 +31,7 @@ public static class ConnectedComponentEngine
                 AnnotationLayerType.Defect,
                 classId,
                 label?.Name ?? $"類別{classId}",
-                label?.Color ?? "#E74C3C",
+                label?.Color ?? LabelPaletteService.DefaultDefectColor,
                 i => canvas.Defect[i] == classId,
                 result,
                 LabelClassAttributes.NormalizeClassAttribute(label?.Attribute));

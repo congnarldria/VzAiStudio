@@ -280,6 +280,53 @@ Json Json::parse(const std::string& text, std::string& error) {
     return v;
 }
 
+std::string json_finite(const std::string& json, const char* replacement) {
+    const auto letter = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); };
+    const auto lower = [](char c) { return (c >= 'A' && c <= 'Z') ? static_cast<char>(c + 32) : c; };
+    std::string out;
+    size_t copied = 0;
+    size_t i = 0;
+    while (i < json.size()) {
+        const char c = json[i];
+        if (c == '"') {
+            for (++i; i < json.size() && json[i] != '"'; ++i)
+                if (json[i] == '\\')
+                    ++i;
+            ++i;
+            continue;
+        }
+        if (c >= '0' && c <= '9') {
+            // 整段數字一次略過，避免把 1e5 的 e 當成文字。
+            while (i < json.size() && (letter(json[i]) || (json[i] >= '0' && json[i] <= '9') ||
+                                       json[i] == '.' || json[i] == '+' || json[i] == '-'))
+                ++i;
+            continue;
+        }
+        const size_t word = (c == '-' || c == '+') ? i + 1 : i;
+        std::string head;
+        for (size_t k = word; k < word + 3 && k < json.size(); ++k)
+            head += lower(json[k]);
+        if (head != "nan" && head != "inf") {
+            ++i;
+            if (letter(c))
+                while (i < json.size() && letter(json[i]))
+                    ++i;
+            continue;
+        }
+        size_t end = word;
+        while (end < json.size() && letter(json[end]))
+            ++end;
+        if (end < json.size() && json[end] == '(') {
+            const size_t close = json.find(')', end);
+            if (close != std::string::npos)
+                end = close + 1;
+        }
+        out.append(json, copied, i - copied).append(replacement);
+        copied = i = end;
+    }
+    return copied == 0 ? json : out.append(json, copied, std::string::npos);
+}
+
 std::string json_escape(const std::string& s) {
     std::string o;
     o.reserve(s.size() + 8);

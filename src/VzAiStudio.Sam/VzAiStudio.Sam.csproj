@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>VzAiStudio.Sam</RootNamespace>
+    <AssemblyName>VzAiStudio.Sam</AssemblyName>
+    <Product>VzAiStudio</Product>
+    <Description>VzAiStudio SAM 智能標注（ONNX Runtime 推論）</Description>
+    <Version>0.15.0</Version>
+  </PropertyGroup>
+
+  <!-- 獨立成受控組件，只有工作站參考；產線 SDK 與 Runtime 不會帶入 ONNX Runtime。 -->
+  <ItemGroup>
+    <ProjectReference Include="..\VzAiStudio.Core\VzAiStudio.Core.csproj" />
+    <ProjectReference Include="..\VzAiStudio.Runtime\VzAiStudio.Runtime.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!--
+      GPU 套件同時含 CPU 與 CUDA 執行提供者，不可再參考 CPU 版 Microsoft.ML.OnnxRuntime。
+      1.32 的 CUDA 12 組建來自 nuget.config 的 onnxruntime-cuda-12 feed（CUDA 12.8 + cuDNN 9）。
+      沒有 nvcuda.dll 或 CUDA／cuDNN DLL 時只走 CPU，不得在載入 onnxruntime.dll 時崩潰。
+    -->
+    <PackageReference Include="Microsoft.ML.OnnxRuntime.Gpu" Version="1.32.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="VzAiStudio.Tests" />
+    <InternalsVisibleTo Include="VzAiStudio.SamWorker" />
+  </ItemGroup>
+</Project>

@@ -26,8 +26,7 @@ public sealed class RoiTemplateLibraryService
     }
 
     public static string DefaultLibraryDirectory => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "VzAiStudio",
+        VzAiStudio.Runtime.StudioAppPaths.UserHome(),
         "roi-templates");
 
     public string LibraryDirectory => _libraryDirectory;

@@ -1,15 +1,12 @@
-<Window x:Class="VzAiStudio.App.Views.OcrTrainingWindow"
+<UserControl x:Class="VzAiStudio.App.Views.OcrTrainingWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="OCR 訓練與評估"
-        Width="980" Height="680"
-        WindowStartupLocation="CenterOwner"
         Background="{StaticResource BgDeepBrush}"
         Foreground="{StaticResource TextPrimaryBrush}">
     <DockPanel>
         <Border DockPanel.Dock="Top" Background="{StaticResource BgPanelBrush}" Padding="10,8">
             <DockPanel>
-                <Button DockPanel.Dock="Right" Content="關閉" Style="{StaticResource SubtleButtonStyle}" Command="{Binding CloseCommand}" />
+                <Button DockPanel.Dock="Right" Content="回到標注" ToolTip="回到這個節點的標注畫面（不會離開主視窗）" Style="{StaticResource SubtleButtonStyle}" Command="{Binding CloseCommand}" />
                 <StackPanel>
                     <TextBlock Text="{Binding NodeTitle}" FontSize="16" FontWeight="SemiBold" />
                     <TextBlock Text="{Binding DeviceText}" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" />
@@ -45,4 +42,4 @@
             <TextBlock Text="本程式沒有內建大型預訓練字元權重，也不連接雲端。重置按鈕會誠實說明，不會假裝已載入通用模型。" TextWrapping="Wrap" Foreground="{StaticResource TextMutedBrush}" />
         </StackPanel>
     </DockPanel>
-</Window>
+</UserControl>

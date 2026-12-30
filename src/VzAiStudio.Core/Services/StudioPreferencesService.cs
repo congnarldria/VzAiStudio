@@ -21,15 +21,23 @@ public sealed class StudioPreferencesService
     {
         var path = Path.Combine(_directory, PreferencesFileName);
         if (!File.Exists(path))
+        {
+            VzAiStudio.Core.ExternalData.LicenseExportPolicy.Apply(false, null, null);
             return new StudioPreferencesDocument();
+        }
         try
         {
             var doc = JsonFileStore.Read<StudioPreferencesDocument>(path, "偏好設定");
             doc.Clamp();
+            VzAiStudio.Core.ExternalData.LicenseExportPolicy.Apply(
+                doc.AllowUnrecordedWeightsForReleaseExport,
+                doc.AllowUnrecordedWeightsEnabledUtc,
+                doc.AllowUnrecordedWeightsNote);
             return doc;
         }
         catch
         {
+            VzAiStudio.Core.ExternalData.LicenseExportPolicy.ResetForTests();
             return new StudioPreferencesDocument();
         }
     }
@@ -39,6 +47,10 @@ public sealed class StudioPreferencesService
         ArgumentNullException.ThrowIfNull(document);
         document.Clamp();
         JsonFileStore.Write(Path.Combine(_directory, PreferencesFileName), document);
+        VzAiStudio.Core.ExternalData.LicenseExportPolicy.Apply(
+            document.AllowUnrecordedWeightsForReleaseExport,
+            document.AllowUnrecordedWeightsEnabledUtc,
+            document.AllowUnrecordedWeightsNote);
     }
 
     public WindowLayoutSettingsDocument LoadWindowLayout()

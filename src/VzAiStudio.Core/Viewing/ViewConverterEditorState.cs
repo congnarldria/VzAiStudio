@@ -756,6 +756,8 @@ public sealed class ViewConverterEditorState
         document.Filter ??= new ViewFilterSettings();
         document.Filter.KeepNgClassIds ??= [];
         document.AutoSplit ??= new AutoSplitSettings();
+        document.DynamicCrop ??= new ViewDynamicCropSettings();
+        document.DynamicCrop.Clamp();
         document.LastApplied ??= [];
         foreach (var image in document.Images.Values)
         {

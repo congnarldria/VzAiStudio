@@ -7,7 +7,7 @@ using VzAiStudio.Core.Services;
 namespace VzAiStudio.App.Views;
 
 /// <summary>第 8 階段檢測標注工作視窗。</summary>
-public partial class DetectionWindow : Window
+public partial class DetectionWindow : UserControl
 {
     private readonly DetectionViewModel _vm;
 
@@ -18,12 +18,11 @@ public partial class DetectionWindow : Window
         DataContext = _vm;
         _vm.RequestRefresh += RefreshCanvas;
         _vm.RequestFit += () => Canvas.FitToWindow();
-        _vm.RequestClose += Close;
-        _vm.RequestNotice += (title, message) => new NoticeDialog(title, message, isError: false) { Owner = this }.ShowDialog();
+        _vm.RequestClose += () => RequestCloseView?.Invoke();
+        _vm.RequestNotice += (title, message) => new NoticeDialog(title, message, isError: false) { Owner = OwnerWindow() }.ShowDialog();
         _vm.RequestOpenTraining += () =>
         {
-            var train = new DetectionTrainingWindow(session, nodeId) { Owner = this };
-            train.ShowDialog();
+            RequestOpenTrainingView?.Invoke();
         };
         _vm.RequestCollectSmart += () => _vm.SmartStrokes = Canvas.SmartStrokes;
         Canvas.DocumentEdited += () => _vm.NotifyCanvasEdited();

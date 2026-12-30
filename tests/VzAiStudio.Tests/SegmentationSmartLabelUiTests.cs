@@ -21,7 +21,8 @@ public sealed class SegmentationSmartLabelUiTests
         ["Eraser"] = "橡皮擦",
         ["Pan"] = "平移",
         ["EdgeSnapBox"] = "貼邊框選",
-        ["EdgeSnapPoint"] = "貼邊點選"
+        ["EdgeSnapPoint"] = "貼邊點選",
+        ["Sam"] = "SAM 智能標注"
     };
 
     [Fact]
@@ -36,7 +37,9 @@ public sealed class SegmentationSmartLabelUiTests
             string display = SegmentationToolDisplayNames.GetDisplayName(tool);
             Assert.Equal(expected, display);
             Assert.NotEqual(tool, display);
-            Assert.DoesNotContain(tool, display, StringComparison.OrdinalIgnoreCase);
+            // SAM 是模型正式縮寫，顯示名稱「SAM 智能標注」會含這三個字母；其餘工具不得洩漏英文列舉名。
+            if (!string.Equals(tool, "Sam", StringComparison.Ordinal))
+                Assert.DoesNotContain(tool, display, StringComparison.OrdinalIgnoreCase);
             Assert.True(display.Any(c => c >= 0x4E00 && c <= 0x9FFF), $"{tool} 的顯示名稱不是中文：{display}");
         }
     }

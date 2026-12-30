@@ -19,7 +19,7 @@ public sealed class SegmentationToolbarSplitterTests
     public void Layout_DefaultMinMax_AreReasonable()
     {
         Assert.Equal(42, SegmentationToolbarLayout.MinHeight);
-        Assert.Equal(112, SegmentationToolbarLayout.DefaultHeight);
+        Assert.Equal(80, SegmentationToolbarLayout.DefaultHeight);
         Assert.True(SegmentationToolbarLayout.DefaultHeight > SegmentationToolbarLayout.MinHeight);
         Assert.True(SegmentationToolbarLayout.AbsoluteMaxHeight > SegmentationToolbarLayout.DefaultHeight);
         Assert.Equal(200, SegmentationToolbarLayout.MinCanvasAreaHeight);
