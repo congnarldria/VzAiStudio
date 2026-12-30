@@ -41,6 +41,12 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
     private int _classBudget = 1;
     private bool _busy;
     private volatile bool _stopRequested;
+    private string _jobKind = "";
+    private int _jobTotalSteps;
+    private DateTime _jobStartedUtc;
+    private string _jobStepText = "";
+    private string _jobRemainingText = "";
+    private double _jobProgressPercent;
     private string _nameQuery = "";
     private int _scopeIndex;
     private int _levelIndex;
@@ -182,6 +188,30 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
         get => _speedEstimateText;
         private set { _speedEstimateText = value; OnPropertyChanged(); }
     }
+
+    /// <summary>最近一次「預估速度」實測得到的單張耗時（毫秒）；尚未實測時為 0。</summary>
+    public double LastMeasuredInferMs { get; private set; }
+
+    /// <summary>此訓練狀態對應的分割節點識別碼。</summary>
+    public string NodeId => _nodeId;
+
+    /// <summary>目前是否有訓練、推論或其他耗時作業在跑。</summary>
+    public bool IsBusy => _busy;
+
+    /// <summary>目前作業種類：train、infer，閒置時為空字串。</summary>
+    public string JobKind => _jobKind;
+
+    /// <summary>作業進度百分比，供流程列節點框與底部進度列共用。</summary>
+    public double JobProgressPercent => _jobProgressPercent;
+
+    /// <summary>目前步驟說明，例如「第 3/20 輪」。</summary>
+    public string JobStepText => _jobStepText;
+
+    /// <summary>剩餘時間文字，例如「剩 0:32」。</summary>
+    public string JobRemainingText => _jobRemainingText;
+
+    /// <summary>作業進度變更時通知主視窗刷新流程列與底部進度列。</summary>
+    public event Action? JobProgressChanged;
 
     public ICommand EstimateSpeedCommand { get; private set; } = null!;
 
@@ -544,7 +574,7 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
         ClearRecommendCommand = new RelayCommand(ClearRecommend);
         EstimateSpeedCommand = new RelayCommand(() => _ = EstimateSpeedAsync(), () => !_busy);
         StartTrainCommand = new RelayCommand(() => _ = StartTrainAsync(), () => !_busy);
-        StopTrainCommand = new RelayCommand(() => _stopRequested = true);
+        StopTrainCommand = new RelayCommand(() => _stopRequested = true, () => _busy);
         InferCommand = new RelayCommand(() => _ = InferAsync(), () => !_busy);
         RecalcCommand = new RelayCommand(RecalcThresholds);
         RefreshPostResultCommand = new RelayCommand(() => RefreshPostResult(save: true));
@@ -629,6 +659,7 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
             return;
         var project = RequireProject();
         _busy = true;
+        JobProgressChanged?.Invoke();
         System.Windows.Input.CommandManager.InvalidateRequerySuggested();
         SpeedEstimateText = "正在背景執行原生前向速度實測（含 Conv+BN 融合），請稍候…";
         StatusText = "正在預估監督分割推理速度…";
@@ -643,6 +674,11 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
             var estimator = new InferenceSpeedEstimatorService();
             var res = await Task.Run(() => estimator.EstimateSegmentation(cfg, sampleW, sampleH, numClasses));
             SpeedEstimateText = res.SummaryText;
+            if (res.Success)
+            {
+                LastMeasuredInferMs = res.EstimatedFullImageMs > 0 ? res.EstimatedFullImageMs : res.MedianMs;
+                JobProgressChanged?.Invoke();
+            }
             StatusText = res.Success
                 ? $"推理速度預估完成：單次 {res.MedianMs:F2} ms" + (res.TilingEnabled ? $"（{res.TileCount} 片整圖約 {res.EstimatedFullImageMs:F1} ms）" : $"（約 {res.Fps:F1} FPS）")
                 : res.ErrorMessage;
@@ -655,6 +691,7 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
         finally
         {
             _busy = false;
+            JobProgressChanged?.Invoke();
             System.Windows.Input.CommandManager.InvalidateRequerySuggested();
         }
     }
@@ -671,6 +708,7 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
 
         _busy = true;
         _stopRequested = false;
+        BeginJob("train", Math.Max(1, _train.Epochs), "正在準備訓練樣本…");
         StatusText = "正在準備訓練樣本…";
         try
         {
@@ -703,6 +741,7 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
                             PixelPrecision = precision
                         });
                         CurveSummary = $"即時曲線：第 {epoch}/{total} 輪  Loss={loss:0.####}";
+                        ReportJobProgress(epoch, total, $"第 {epoch}/{total} 輪");
                         RequestRefreshCurves?.Invoke();
                     });
                 },
@@ -725,7 +764,7 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
         }
         finally
         {
-            _busy = false;
+            EndJob();
         }
         _session.Logs.Info("結束訓練：分割節點 " + _nodeId + "，狀態：" + StatusText);
     }
@@ -735,6 +774,9 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
         _session.Logs.Info("開始推論：分割節點 " + _nodeId);
         var project = RequireProject();
         _busy = true;
+        _stopRequested = false;
+        int inferTotal = Math.Max(1, project.Catalog.Images.Count);
+        BeginJob("infer", inferTotal, "正在推理…");
         StatusText = "正在推理…";
         try
         {
@@ -743,8 +785,15 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
             var times = new List<double>();
             int fastNgCount = 0;
             bool fastMode = _infer.FastDecisionMode;
+            int inferDone = 0;
             foreach (var image in project.Catalog.Images)
             {
+                if (_stopRequested)
+                {
+                    StatusText = $"已停止推論，完成 {inferDone} 張。";
+                    return;
+                }
+
                 var path = ProjectService.ResolveImagePath(project.RootPath, image);
                 if (!File.Exists(path))
                     continue;
@@ -765,6 +814,8 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
                     times.Add(fast.ElapsedMs);
                     if (fast.Items.Any(it => it.IsNg))
                         fastNgCount++;
+                    inferDone++;
+                    ReportJobProgress(inferDone, inferTotal, $"推論 {inferDone}/{inferTotal} 張");
                 }
                 else
                 {
@@ -780,6 +831,8 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
                     var cached = _session.Training.TryLoadPrediction(project.RootPath, _nodeId, image.Id);
                     if (cached is not null)
                         times.Add(cached.ElapsedMs);
+                    inferDone++;
+                    ReportJobProgress(inferDone, inferTotal, $"推論 {inferDone}/{inferTotal} 張");
                 }
             }
 
@@ -797,9 +850,58 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
         }
         finally
         {
-            _busy = false;
+            EndJob();
         }
         _session.Logs.Info("結束推論：分割節點 " + _nodeId + "，狀態：" + StatusText);
+    }
+
+    /// <summary>開始一筆長時間作業，並立刻通知流程列與底部進度列。</summary>
+    private void BeginJob(string kind, int totalSteps, string stepText)
+    {
+        _jobKind = kind;
+        _jobTotalSteps = Math.Max(1, totalSteps);
+        _jobStartedUtc = DateTime.UtcNow;
+        _jobStepText = stepText;
+        _jobProgressPercent = 0;
+        _jobRemainingText = FlowNodeTimeEstimator.FormatRemaining(null);
+        NotifyJobProgress();
+        System.Windows.Input.CommandManager.InvalidateRequerySuggested();
+    }
+
+    /// <summary>依已完成步數與真實經過時間更新進度與剩餘時間。</summary>
+    private void ReportJobProgress(int completed, int total, string stepText)
+    {
+        _jobTotalSteps = Math.Max(1, total);
+        _jobStepText = stepText;
+        _jobProgressPercent = FlowNodeTimeEstimator.ProgressPercent(completed, _jobTotalSteps);
+        double elapsedMs = (DateTime.UtcNow - _jobStartedUtc).TotalMilliseconds;
+        _jobRemainingText = FlowNodeTimeEstimator.FormatRemaining(
+            FlowNodeTimeEstimator.RemainingMs(elapsedMs, completed, _jobTotalSteps));
+        StatusText = $"{stepText}  {_jobRemainingText}";
+        NotifyJobProgress();
+    }
+
+    /// <summary>結束長時間作業並恢復閒置狀態。</summary>
+    private void EndJob()
+    {
+        _busy = false;
+        _jobKind = "";
+        _jobTotalSteps = 0;
+        _jobProgressPercent = 0;
+        _jobStepText = "";
+        _jobRemainingText = "";
+        NotifyJobProgress();
+        System.Windows.Input.CommandManager.InvalidateRequerySuggested();
+    }
+
+    private void NotifyJobProgress()
+    {
+        OnPropertyChanged(nameof(IsBusy));
+        OnPropertyChanged(nameof(JobKind));
+        OnPropertyChanged(nameof(JobProgressPercent));
+        OnPropertyChanged(nameof(JobStepText));
+        OnPropertyChanged(nameof(JobRemainingText));
+        JobProgressChanged?.Invoke();
     }
 
     private void RecalcThresholds()

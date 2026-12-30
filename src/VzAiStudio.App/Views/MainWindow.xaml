@@ -53,7 +53,7 @@
             <!-- 3. 主工作區（中間畫布 + 右側圖庫與功能區） -->
             <RowDefinition Height="*" />
             <!-- 4. 底部狀態列 -->
-            <RowDefinition Height="26" />
+            <RowDefinition Height="Auto" MinHeight="26" />
         </Grid.RowDefinitions>
 
         <!-- ==================== 1. 選單列（對齊 MenuBar.md.txt 九大主選單） ==================== -->
@@ -842,6 +842,23 @@
                 BorderThickness="0,1,0,0"
                 Padding="10,0">
             <DockPanel VerticalAlignment="Center">
+                <!-- 長時間作業進度：與流程節點框同步，沒有作業時隱藏。 -->
+                <StackPanel x:Name="LongJobBar"
+                            DockPanel.Dock="Bottom"
+                            Margin="0,2,0,3"
+                            Visibility="Collapsed">
+                    <TextBlock x:Name="LongJobText"
+                               FontSize="11"
+                               Foreground="{StaticResource TextSecondaryBrush}"
+                               TextTrimming="CharacterEllipsis" />
+                    <ProgressBar x:Name="LongJobProgress"
+                                 Height="4"
+                                 Minimum="0"
+                                 Maximum="100"
+                                 Margin="0,2,0,0"
+                                 Foreground="{StaticResource AccentBlueBrush}"
+                                 Background="{StaticResource BgDeepBrush}" />
+                </StackPanel>
                 <!-- 右側：座標、像素值、縮放與圖庫數 -->
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal"

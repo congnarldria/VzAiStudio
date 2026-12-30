@@ -80,6 +80,10 @@
     <Geometry x:Key="IconFlowCustom">M5,5 L15,5 L15,15 L5,15 Z M8,8 L12,12 M12,8 L8,12</Geometry>
     <Geometry x:Key="IconFlowSmartLabel">M4,14 L8,4 L12,14 M14,6 L17,10 L14,14</Geometry>
     <Geometry x:Key="IconFlowAgent">M10,3 L12,8 L17,8 L13,11 L15,16 L10,13 L5,16 L7,11 L3,8 L8,8 Z</Geometry>
+    <!-- 流程列訓練／推論原創向量圖示：腦袋、播放、停止。不含任何外部軟體素材。 -->
+    <Geometry x:Key="IconFlowBrain">M7,4.5 C5,4.5 3.8,6.2 4.2,8 C3.2,8.6 3.2,10.4 4.4,11 C4.2,13 5.8,14.6 7.6,14.2 C8.2,15.4 10,15.6 10.8,14.4 C12.4,15.2 14.4,14 14.2,12.2 C15.6,11.6 15.6,9.6 14.2,9 C14.8,7.2 13.4,5.4 11.6,5.6 C10.8,4.2 8.6,3.8 7,4.5 Z M10,5.2 L10,14.2 M7.2,8.2 C8.2,8.8 8.4,10 7.6,10.8 M12.6,8.4 C11.6,9 11.4,10.2 12.2,11</Geometry>
+    <Geometry x:Key="IconFlowPlay">M6,4 L15,10 L6,16 Z</Geometry>
+    <Geometry x:Key="IconFlowStop">M5.5,5.5 L14.5,5.5 L14.5,14.5 L5.5,14.5 Z</Geometry>
 
     <Color x:Key="FlowCatStructureColor">#3B9EFF</Color>
     <Color x:Key="FlowCatCoreColor">#5B8DEF</Color>
