@@ -28,6 +28,13 @@ public partial class MainWindow : Window
     /// </summary>
     private bool ConfirmSaveBeforeLeave(string reason)
     {
+        if (!_vm.HasOpenProject)
+        {
+            if (reason == "關閉")
+                _leaveConfirmed = true;
+            return true;
+        }
+
         bool dirty = _embeddedSegmentation?.HasUnsavedChanges ?? false;
         var tracker = new VzAiStudio.Core.Services.UnsavedChangeTracker();
         if (dirty)
@@ -35,6 +42,11 @@ public partial class MainWindow : Window
         var moduleSave = EmbeddedModuleAutoSave;
         if (moduleSave is not null && EmbeddedModuleNodeAlive() && moduleSave.HasUnsavedChanges)
             tracker.MarkDirty("module", moduleSave.Description);
+
+        // 切換工程或回歡迎頁時，若沒有任何未儲存修改，直接放行不跳詢問視窗。
+        if (tracker.IsClean && reason != "關閉")
+            return true;
+
         var dialog = new SaveBeforeLeaveDialog(tracker.BuildCloseMessage(), tracker.IsClean) { Owner = this };
         dialog.ShowDialog();
         if (dialog.Choice == VzAiStudio.Core.Services.CloseSaveChoice.Cancel)
