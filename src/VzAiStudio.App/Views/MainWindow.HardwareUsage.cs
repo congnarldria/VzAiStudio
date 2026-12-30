@@ -32,8 +32,9 @@ public partial class MainWindow
             if (available <= 0)
                 return;
 
-            StatusBarOriginalRight.Measure(new Size(double.PositiveInfinity, MainStatusBar.ActualHeight));
-            StatusBarHardwareWide.Measure(new Size(double.PositiveInfinity, MainStatusBar.ActualHeight));
+            // 即使目前在頁籤模式、原區塊被收合，仍強制量測完整寬度，避免誤判空間足夠。
+            StatusBarOriginalRight.Measure(new Size(double.PositiveInfinity, Math.Max(26, MainStatusBar.ActualHeight)));
+            StatusBarHardwareWide.Measure(new Size(double.PositiveInfinity, Math.Max(26, MainStatusBar.ActualHeight)));
             double rightWidth = StatusBarOriginalRight.DesiredSize.Width;
             double hardwareWidth = Math.Max(StatusBarHardwareWide.DesiredSize.Width, MeasureHardwareTextWidth());
             double messageWidth = MeasureStatusMessageWidth();

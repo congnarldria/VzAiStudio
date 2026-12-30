@@ -842,6 +842,7 @@
                 BorderBrush="{StaticResource BorderSubtleBrush}"
                 BorderThickness="0,1,0,0"
                 Padding="10,0"
+                ClipToBounds="True"
                 SizeChanged="OnMainStatusBarSizeChanged">
             <DockPanel VerticalAlignment="Center">
                 <!-- 空間不夠時：狀態｜硬體使用狀態。預設停在狀態頁籤。 -->

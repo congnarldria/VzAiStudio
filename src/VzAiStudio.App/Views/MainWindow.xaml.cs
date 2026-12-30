@@ -287,6 +287,7 @@ public partial class MainWindow : Window
             }
         };
         Loaded += (_, _) => UpdateStatusBarHardwareLayout();
+        DpiChanged += (_, _) => Dispatcher.BeginInvoke(UpdateStatusBarHardwareLayout);
     }
 
     private void RefreshFlowCanvas()
