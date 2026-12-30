@@ -441,31 +441,15 @@ public partial class MainWindow : Window
         _flowJobs.Bind(_vm.Session);
         FlowCanvas.Bind(_vm.FlowEditor, _vm.FlowHintText);
         FlowCanvas.ProjectSettingsAvailable = _vm.HasOpenProject;
-        RefreshLongJobBar();
     }
 
     private void RefreshFlowJobChrome()
     {
         _flowJobs.Bind(_vm.Session);
         FlowCanvas.Rebuild();
-        RefreshLongJobBar();
         var caption = _flowJobs.ActiveJob()?.ProgressCaption;
         if (!string.IsNullOrWhiteSpace(caption))
             _vm.StatusMessage = caption;
-    }
-
-    private void RefreshLongJobBar()
-    {
-        var job = _flowJobs.ActiveJob();
-        if (job is null)
-        {
-            LongJobBar.Visibility = Visibility.Collapsed;
-            return;
-        }
-
-        LongJobBar.Visibility = Visibility.Visible;
-        LongJobText.Text = job.ProgressCaption;
-        LongJobProgress.Value = job.ProgressPercent;
     }
 
     private FlowNodeJobVisual? QueryFlowJobVisual(FlowNodeRecord node)
