@@ -31,12 +31,12 @@ public partial class SegmentationWorkspaceView : UserControl
     public SegmentationViewModel ViewModel => _vm;
     public SegmentationTrainingViewModel TrainingViewModel => EnsureTrainingViewModel();
 
-    public SegmentationWorkspaceView(StudioSession session, string nodeId)
+    public SegmentationWorkspaceView(StudioSession session, string nodeId, VzAiStudio.App.Services.FullImageCache? sharedImages = null)
     {
         InitializeComponent();
         _session = session;
         _nodeId = nodeId;
-        _vm = new SegmentationViewModel(session, nodeId);
+        _vm = new SegmentationViewModel(session, nodeId, sharedImages);
         // 延遲建立訓練／推理 ViewModel：切到「訓練參數」或「推理參數」分頁時才載入，避免單擊分割節點時卡住。
         DataContext = _vm;
         _vm.RequestRefresh += RefreshCanvas;
@@ -146,6 +146,42 @@ public partial class SegmentationWorkspaceView : UserControl
 
     /// <summary>離開工作區前，把目前畫布的標注寫回（與切換圖像時的自動保存行為一致）。</summary>
     public void FlushPendingAnnotation() => _vm.FlushPendingAnnotation();
+
+    /// <summary>關閉工作區時釋放目前畫面的影像租約。</summary>
+    public void ReleaseDisplayLease() => _vm.ReleaseDisplayLease();
+
+    private void OnImageListLoaded(object sender, RoutedEventArgs e) => UpdateImageListVisibleRange();
+
+    private void OnImageListScrollChanged(object sender, System.Windows.Controls.ScrollChangedEventArgs e) =>
+        UpdateImageListVisibleRange();
+
+    private void UpdateImageListVisibleRange()
+    {
+        if (ImageListBox.Items.Count == 0)
+        {
+            _vm.NotifyVisibleImageRange(0, -1);
+            return;
+        }
+
+        int first = int.MaxValue;
+        int last = -1;
+        for (int i = 0; i < ImageListBox.Items.Count; i++)
+        {
+            if (ImageListBox.ItemContainerGenerator.ContainerFromIndex(i) is System.Windows.Controls.ListBoxItem)
+            {
+                if (i < first) first = i;
+                if (i > last) last = i;
+            }
+        }
+
+        if (last < 0)
+        {
+            first = 0;
+            last = Math.Min(ImageListBox.Items.Count - 1, 11);
+        }
+
+        _vm.NotifyVisibleImageRange(first, last);
+    }
 
     /// <summary>結束 SAM worker 與行程內引擎。切換專案或關閉工作區時呼叫。</summary>
     public void ReleaseSam() => _vm.ReleaseSam();

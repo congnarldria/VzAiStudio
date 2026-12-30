@@ -978,6 +978,7 @@
 
         <!-- ==================== 6. 底部狀態列 ==================== -->
         <Border Grid.Row="5"
+                Height="Auto"
                 MinHeight="26"
                 Background="{StaticResource BgPanelBrush}"
                 BorderBrush="{StaticResource BorderSubtleBrush}"
@@ -985,7 +986,54 @@
                 Padding="10,0">
             <DockPanel>
                 <controls:LongOperationProgressPanel DockPanel.Dock="Top" x:Name="SharedLongOperationProgressPanel" />
+                <DockPanel DockPanel.Dock="Top"
+                           Margin="0,2,0,2"
+                           Visibility="{Binding IsImageMemoryLoadVisible, Converter={StaticResource BoolToVis}}">
+                    <Button DockPanel.Dock="Right"
+                            Content="停止"
+                            Command="{Binding StopImageMemoryLoadCommand}"
+                            Padding="8,1"
+                            Margin="8,0,0,0" />
+                    <ProgressBar DockPanel.Dock="Right"
+                                 Width="120"
+                                 Height="10"
+                                 Minimum="0"
+                                 Maximum="100"
+                                 Value="{Binding ImageMemoryLoadPercent}"
+                                 Margin="8,0,0,0"
+                                 VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding ImageMemoryLoadText}"
+                               FontSize="11.5"
+                               Foreground="{StaticResource TextSecondaryBrush}"
+                               TextTrimming="CharacterEllipsis"
+                               VerticalAlignment="Center" />
+                </DockPanel>
             <DockPanel VerticalAlignment="Center">
+                <!-- 混合格式警告：獨立區塊，不蓋住既有狀態文字。寬度不足時只留圖示，tooltip 仍完整。 -->
+                <Border x:Name="MixedFormatWarningBadge"
+                        DockPanel.Dock="Right"
+                        Margin="8,0,0,0"
+                        Padding="6,1"
+                        CornerRadius="3"
+                        Background="#33F5C542"
+                        BorderBrush="#FFF5C542"
+                        BorderThickness="1"
+                        VerticalAlignment="Center"
+                        Visibility="{Binding IsMixedFormatWarningVisible, Converter={StaticResource BoolToVis}}"
+                        ToolTip="{Binding MixedFormatWarningTooltip}">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="⚠"
+                                   FontSize="12"
+                                   Foreground="#FFF5C542"
+                                   VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding MixedFormatWarningText}"
+                                   FontSize="11.5"
+                                   Foreground="#FFF5C542"
+                                   Margin="4,0,0,0"
+                                   VerticalAlignment="Center"
+                                   Visibility="{Binding IsMixedFormatWarningTextVisible, Converter={StaticResource BoolToVis}}" />
+                    </StackPanel>
+                </Border>
                 <!-- 右側：座標、像素值、縮放與圖庫數 -->
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal"

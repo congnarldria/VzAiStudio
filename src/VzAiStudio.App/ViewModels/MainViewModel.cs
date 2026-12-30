@@ -207,6 +207,7 @@ public sealed partial class MainViewModel : ViewModelBase
         ReopenProjectCommand = new RelayCommand(ReopenProject, () => HasOpenProject);
         InitializeGalleryCommands();
         InitializeGalleryView();
+        InitializeResidentMemory();
         InitializeFlowCommands();
         InitializeJudgmentCommands();
         InitializePhase14();
@@ -981,6 +982,7 @@ public sealed partial class MainViewModel : ViewModelBase
         RunStudio(() =>
         {
             var list = paths.ToList();
+            WarnIfImportExceedsMemory(ExpandImportPaths(list));
             ImageImportResult result;
             if (list.Count == 1 && Directory.Exists(list[0]))
                 result = _session.ImportFolder(list[0]);
@@ -1029,6 +1031,8 @@ public sealed partial class MainViewModel : ViewModelBase
         if (expanded.Count == 0)
             return;
 
+        WarnIfImportExceedsMemory(expanded);
+
         int unsupportedCount = 0;
         ImageItem? firstTarget = null;
         int addedCount = 0;
@@ -1065,7 +1069,10 @@ public sealed partial class MainViewModel : ViewModelBase
             SelectedImage = firstTarget;
 
         if (addedCount > 0)
+        {
             StatusMessage = $"已匯入 {addedCount} 張影像，圖庫共 {_sourceImages.Count} 張。";
+            StartResidentImageLoad();
+        }
         else if (firstTarget is not null)
             StatusMessage = $"已切換至圖庫中現有影像：{firstTarget.FileName}";
 
@@ -1148,6 +1155,7 @@ public sealed partial class MainViewModel : ViewModelBase
         ReloadVisibleThumbnails();
         if (first is not null)
             SelectedImage = GalleryImages.FirstOrDefault() ?? first;
+        StartResidentImageLoad();
     }
 
     private void CloseCurrentImage()
@@ -1175,7 +1183,7 @@ public sealed partial class MainViewModel : ViewModelBase
         _selectedGalleryImages.Clear();
         _loadedPaths.Clear();
         _thumbnailService.ClearCache();
-        _fullImageCache.Clear();
+        ReleaseResidentImageMemory();
         GalleryCountText = "顯示 0 / 共 0";
         OnPropertyChanged(nameof(GalleryCount));
         OnPropertyChanged(nameof(GalleryTotalCount));

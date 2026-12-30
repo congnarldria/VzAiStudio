@@ -660,6 +660,18 @@ public sealed class PreferencesDialog : Window
         };
         var xanyPath = new TextBox { Text = pref.XAnyLabelingExecutablePath, Margin = new Thickness(0, 0, 0, 6) };
         var isatPath = new TextBox { Text = pref.IsatExecutablePath, Margin = new Thickness(0, 0, 0, 6) };
+        var memoryCache = new CheckBox
+        {
+            Content = "開專案與匯入後，把影像預先載入記憶體",
+            IsChecked = pref.ImageMemoryCacheEnabled,
+            Foreground = Phase14Ui.Text,
+            Margin = new Thickness(0, 8, 0, 6)
+        };
+        var memoryLimit = new TextBox
+        {
+            Text = pref.ImageMemoryCacheLimitMb.ToString(),
+            Margin = new Thickness(0, 0, 0, 6)
+        };
         var externalHint = Phase14Ui.Label("X-AnyLabeling 與 ISAT 為 GPL 外部程式，本軟體只以檔案交換，不會內嵌或散布它們。路徑空白時，匯出後只開啟交換資料夾。");
         externalHint.TextWrapping = TextWrapping.Wrap;
         externalHint.Foreground = Phase14Ui.Muted;
@@ -692,6 +704,9 @@ public sealed class PreferencesDialog : Window
         panel.Children.Add(Phase14Ui.Label("ISAT 執行檔路徑"));
         panel.Children.Add(isatPath);
         panel.Children.Add(externalHint);
+        panel.Children.Add(memoryCache);
+        panel.Children.Add(Phase14Ui.Label("影像記憶體上限（MB，0＝自動，使用可用 RAM 的 50%）"));
+        panel.Children.Add(memoryLimit);
         var imgPref = session.ImageSources.Load();
         var gpuUint8 = new CheckBox
         {
@@ -738,6 +753,9 @@ public sealed class PreferencesDialog : Window
             pref.LogDetailedBatchProgress = batchLog.IsChecked == true;
             pref.XAnyLabelingExecutablePath = xanyPath.Text.Trim();
             pref.IsatExecutablePath = isatPath.Text.Trim();
+            pref.ImageMemoryCacheEnabled = memoryCache.IsChecked == true;
+            pref.ImageMemoryCacheLimitMb = int.TryParse(memoryLimit.Text, out var memoryMb) ? memoryMb : 0;
+            pref.Clamp();
             session.Preferences.SavePreferences(pref);
             imgPref.KeepUint8DatasetOnGpu = gpuUint8.IsChecked == true;
             if (long.TryParse(cacheCap.Text, out var mib) && mib > 0)
@@ -753,7 +771,7 @@ public sealed class PreferencesDialog : Window
             Phase14Ui.Info(this, "偏好設定", "已儲存偏好設定。");
             Close();
         }));
-        Content = panel;
+        Content = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     }
 }
 

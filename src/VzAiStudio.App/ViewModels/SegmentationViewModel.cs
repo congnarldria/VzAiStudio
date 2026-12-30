@@ -77,6 +77,7 @@ public sealed partial class SegmentationViewModel : ViewModelBase
     private readonly SegmentationCanvasLoadTracker _loadTracker = new();
     private ViewItem? _loadedViewGeometry;
     private bool _suppressViewSwitch;
+    private bool _suppressListReload;
     private string _upstreamNote = "";
 
     // ── 分割工作區看圖／圖層顯示與即時資訊狀態 ──
@@ -100,10 +101,11 @@ public sealed partial class SegmentationViewModel : ViewModelBase
     private byte[]? _currentPredictionMask;
     private IReadOnlyList<PredictedRegion> _currentPredictionRegions = Array.Empty<PredictedRegion>();
 
-    public SegmentationViewModel(StudioSession session, string nodeId)
+    public SegmentationViewModel(StudioSession session, string nodeId, VzAiStudio.App.Services.FullImageCache? sharedImages = null)
     {
         _session = session;
         _nodeId = nodeId;
+        _fullImageCache = sharedImages ?? new VzAiStudio.App.Services.FullImageCache();
         var project = session.ActiveProject ?? throw new InvalidOperationException("請先開啟專案。");
         _document = session.Segmentations.LoadOrCreate(project, nodeId);
         _editor = new SegmentationEditorState(_document, new MaskCanvas(1, 1));
@@ -123,6 +125,7 @@ public sealed partial class SegmentationViewModel : ViewModelBase
         NodeTitle = (node?.DisplayName ?? "分割") + " — 分割標注工作區";
 
         BindCommands();
+        InitializeImageList();
         ReloadLabels();
         ReloadImageList();
         // 不在建構式載入第一張圖：此時視窗還沒接上 RequestMaskChoice，
@@ -283,13 +286,13 @@ public sealed partial class SegmentationViewModel : ViewModelBase
     public string SearchText
     {
         get => _searchText;
-        set { if (SetProperty(ref _searchText, value)) ReloadImageList(keepSelection: true); }
+        set { if (!_suppressListReload && SetProperty(ref _searchText, value)) ReloadImageList(keepSelection: true); }
     }
 
     public string SelectedImageTagId
     {
         get => _selectedImageTagId;
-        set { if (SetProperty(ref _selectedImageTagId, value)) ReloadImageList(keepSelection: true); }
+        set { if (!_suppressListReload && SetProperty(ref _selectedImageTagId, value)) ReloadImageList(keepSelection: true); }
     }
 
     public SegmentationImageItem? SelectedImage
@@ -894,7 +897,9 @@ public sealed partial class SegmentationViewModel : ViewModelBase
         var project = _session.ActiveProject;
         if (project is null) return;
         var keepId = keepSelection ? SelectedImage?.ImageId : null;
+        var keepTag = SelectedImageTagId;
         _isLocateTarget = FlowNodeRoles.IsLocateTarget(project, _nodeId);
+        _suppressListReload = true;
         Images.Clear();
         ImageTags.Clear();
         ImageTags.Add(new TagChoiceLite { Id = "", Name = "（全部 Tag）" });
@@ -915,18 +920,26 @@ public sealed partial class SegmentationViewModel : ViewModelBase
             {
                 ImageId = image.Id,
                 FileName = image.FileName,
+                FilePath = ProjectService.ResolveImagePath(project.RootPath, image),
                 StatusText = FormatStatus(record),
-                DisplayText = $"{image.DisplayIndex:000}  {image.FileName}  [{FormatStatus(record)}]"
+                DisplayText = $"{image.DisplayIndex:000}  {image.FileName}  [{FormatStatus(record)}]",
+                DisplayIndexText = image.DisplayIndex.ToString("000"),
+                AnnotationBadgeText = FormatStatus(record)
             });
         }
 
+        ReloadVisibleThumbnails();
+
+        if (!string.IsNullOrEmpty(keepTag))
+            SelectedImageTagId = keepTag;
         if (keepId is not null)
             SelectedImage = Images.FirstOrDefault(i => i.ImageId == keepId) ?? Images.FirstOrDefault();
+        _suppressListReload = false;
     }
 
     private void LoadImage(SegmentationImageItem item)
     {
-        // 先把上一張（畫布實際所屬）的遮罩存回原影像／視圖，再切換。
+        // 只有標注有改才寫檔，避免換圖時把未修改的遮罩再寫一次。
         PersistCurrentCanvas();
         _loadTracker.BeginLoad();
         var project = _session.ActiveProject!;
@@ -936,11 +949,13 @@ public sealed partial class SegmentationViewModel : ViewModelBase
         CurrentImageFileName = string.IsNullOrWhiteSpace(record.FileName) ? Path.GetFileName(path) : record.FileName;
         try
         {
-            CurrentBitmap = _loader.LoadFullImage(path);
+            CurrentBitmap = AcquireDisplayBitmap(path);
+            _dirtySave.MarkClean();
         }
         catch (Exception ex)
         {
             CurrentBitmap = null;
+            ReleaseDisplayLease();
             StatusText = "無法載入影像：" + ex.Message;
             return;
         }
@@ -1307,6 +1322,7 @@ public sealed partial class SegmentationViewModel : ViewModelBase
         var root = project.RootPath;
         var geometry = _loadedViewGeometry;
         var key = _nodeId + "/" + imageId + "/" + viewId;
+        _dirtySave.MarkDirty();
         UnsavedChanges.MarkDirty("segmentation:" + _nodeId, "分割標注");
         AutoSaveStatusText = "標注已變更，稍後自動儲存…";
         AutoSaveFailed = false;
@@ -1341,7 +1357,14 @@ public sealed partial class SegmentationViewModel : ViewModelBase
         }
     }
 
-    private void PersistCurrentCanvas()
+    private void PersistCurrentCanvas(bool waitForDisk = true)
+    {
+        PersistCurrentCanvasCore();
+        if (waitForDisk)
+            WaitForAutoSave();
+    }
+
+    private void PersistCurrentCanvasCore()
     {
         // 畫布尚未真正載入（例如剛建構時的 1×1 佔位畫布）時，禁止寫回磁碟。
         var target = _loadTracker.PersistTarget;
@@ -1363,9 +1386,11 @@ public sealed partial class SegmentationViewModel : ViewModelBase
                 }
             }
 
-            // 先讓先前排程的背景自動儲存寫完，避免較舊的快照在這次寫入之後才落地而覆蓋新內容。
+            if (!_dirtySave.ShouldSave())
+                return;
             WaitForAutoSave();
             _session.Segmentations.SaveCanvas(project.RootPath, _document, persistImageId, persistViewId, _editor.Canvas);
+            _dirtySave.RecordSuccessfulWrite();
             UnsavedChanges.MarkClean("segmentation:" + _nodeId);
             _session.Logs.Info("分割標注存檔（離開或切換時自動保存）：節點 " + _nodeId + "，影像 " + persistImageId + "，視圖 " + persistViewId);
             if (_loadedViewGeometry is not null)
@@ -1878,12 +1903,30 @@ public enum SegmentationCanvasToolKind
     Sam
 }
 
-public sealed class SegmentationImageItem
+public sealed class SegmentationImageItem : ViewModelBase
 {
+    private BitmapSource? _thumbnail;
+    private bool _isThumbnailLoading;
+
     public string ImageId { get; set; } = "";
     public string FileName { get; set; } = "";
+    public string FilePath { get; set; } = "";
     public string StatusText { get; set; } = "";
     public string DisplayText { get; set; } = "";
+    public string DisplayIndexText { get; set; } = "";
+    public string AnnotationBadgeText { get; set; } = "";
+
+    public BitmapSource? Thumbnail
+    {
+        get => _thumbnail;
+        set => SetProperty(ref _thumbnail, value);
+    }
+
+    public bool IsThumbnailLoading
+    {
+        get => _isThumbnailLoading;
+        set => SetProperty(ref _isThumbnailLoading, value);
+    }
 }
 
 public sealed class SegmentationViewChoice
