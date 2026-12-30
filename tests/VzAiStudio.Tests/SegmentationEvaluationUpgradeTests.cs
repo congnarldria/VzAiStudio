@@ -259,6 +259,9 @@ public sealed class SegmentationEvaluationUpgradeTests
         Assert.Equal(1, r.ImageLevel.TrueNegative);
         Assert.Equal(0.5, r.ImageLevel.OverkillRate, 6);
         Assert.Equal(0, r.ImageLevel.MissRate, 6);
+        Assert.False(r.ImageLevel.RecallAvailable);
+        Assert.False(r.PixelLevel.RecallAvailable);
+        Assert.Contains("無法計算", PixelMetricCalculator.FormatPercent(r.PixelLevel.RecallAvailable, r.PixelLevel.Recall, r.PixelLevel.RecallUnavailableReason));
         Assert.Equal(19, r.PrCurve.Points.Count);
         Assert.All(r.PrCurve.Points, p =>
         {

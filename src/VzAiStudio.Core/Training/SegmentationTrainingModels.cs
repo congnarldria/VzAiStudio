@@ -591,6 +591,22 @@ public sealed class TrainingCurvePoint
     public double? ValDice { get; set; }
     /// <summary>該輪實際套用的學習率（舊曲線無此欄位時為 null）。</summary>
     public double? LearningRate { get; set; }
+    /// <summary>召回率是否可計算。舊曲線沒有此欄位時視為可計算。</summary>
+    public bool PixelRecallAvailable { get; set; } = true;
+    /// <summary>精確率是否可計算。舊曲線沒有此欄位時視為可計算。</summary>
+    public bool PixelPrecisionAvailable { get; set; } = true;
+    /// <summary>召回率無法計算時的原因。</summary>
+    public string PixelRecallUnavailableReason { get; set; } = "";
+    /// <summary>精確率無法計算時的原因。</summary>
+    public string PixelPrecisionUnavailableReason { get; set; } = "";
+    /// <summary>驗證集像素召回率（無驗證集時為 null）。</summary>
+    public double? ValPixelRecall { get; set; }
+    /// <summary>驗證集像素精確率（無驗證集時為 null）。</summary>
+    public double? ValPixelPrecision { get; set; }
+    /// <summary>驗證集召回率是否可計算。</summary>
+    public bool? ValPixelRecallAvailable { get; set; }
+    /// <summary>驗證集精確率是否可計算。</summary>
+    public bool? ValPixelPrecisionAvailable { get; set; }
 }
 
 /// <summary>訓練曲線文件。</summary>
@@ -759,6 +775,14 @@ public sealed class EvaluationMoreRow
     public int RecalledCount { get; set; }
     public double RegionPrecision { get; set; }
     public double RegionRecall { get; set; }
+    public bool PixelRecallAvailable { get; set; } = true;
+    public bool PixelPrecisionAvailable { get; set; } = true;
+    public string PixelRecallUnavailableReason { get; set; } = "";
+    public string PixelPrecisionUnavailableReason { get; set; } = "";
+    public bool RegionPrecisionAvailable { get; set; } = true;
+    public bool RegionRecallAvailable { get; set; } = true;
+    public string RegionPrecisionUnavailableReason { get; set; } = "";
+    public string RegionRecallUnavailableReason { get; set; } = "";
 }
 
 /// <summary>類別概覽。</summary>
@@ -770,6 +794,14 @@ public sealed class ClassOverviewRow
     public int OverCount { get; set; }
     public double Precision { get; set; }
     public double Recall { get; set; }
+    public bool PrecisionAvailable { get; set; } = true;
+    public bool RecallAvailable { get; set; } = true;
+    public string PrecisionUnavailableReason { get; set; } = "";
+    public string RecallUnavailableReason { get; set; } = "";
+    /// <summary>類別概覽顯示用：可計算時為百分比，否則為無法計算原因。</summary>
+    public string PrecisionText => PixelMetricCalculator.FormatPercent(PrecisionAvailable, Precision, PrecisionUnavailableReason);
+    /// <summary>類別概覽顯示用：可計算時為百分比，否則為無法計算原因。</summary>
+    public string RecallText => PixelMetricCalculator.FormatPercent(RecallAvailable, Recall, RecallUnavailableReason);
 }
 
 /// <summary>綜合指標。</summary>
@@ -779,6 +811,16 @@ public sealed class AggregateMetrics
     public double TrainRecall { get; set; }
     public double TestPrecision { get; set; }
     public double TestRecall { get; set; }
+    public bool TrainPrecisionAvailable { get; set; } = true;
+    public bool TrainRecallAvailable { get; set; } = true;
+    public bool TestPrecisionAvailable { get; set; } = true;
+    public bool TestRecallAvailable { get; set; } = true;
+    public string TrainPrecisionUnavailableReason { get; set; } = "";
+    public string TrainRecallUnavailableReason { get; set; } = "";
+    public string TestPrecisionUnavailableReason { get; set; } = "";
+    public string TestRecallUnavailableReason { get; set; } = "";
+    /// <summary>訓練後診斷：模型是否幾乎沒有預測出前景。</summary>
+    public string ForegroundWarning { get; set; } = "";
     public int ImageCorrect { get; set; }
     public int ImageWrong { get; set; }
     public double ImageCorrectRatio { get; set; }

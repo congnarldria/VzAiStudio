@@ -159,7 +159,7 @@ public sealed class CosineAnnealingLrTests
             trainCfg,
             samples,
             shouldStop: () => stoppedAfterEpoch >= 3,
-            progress: (ep, _, _, _, _) => stoppedAfterEpoch = ep);
+            progress: (ep, _, _, _, _, _) => stoppedAfterEpoch = ep);
 
         Assert.True(part1.Success, part1.Message);
         var curvesPart1 = svc.LoadCurvesOrDefault(project.RootPath, nodeId);

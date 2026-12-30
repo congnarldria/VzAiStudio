@@ -940,8 +940,8 @@
                                 </StackPanel>
                             </Border>
 
-                            <Border Background="{StaticResource BgCanvasBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="4" Height="150">
-                                <Canvas x:Name="EmbeddedCurveCanvas" ClipToBounds="True" />
+                            <Border Background="{StaticResource BgCanvasBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="4" MinHeight="280" Height="320" Padding="4">
+                                <controls:TrainingCurveChart x:Name="EmbeddedCurveChart" />
                             </Border>
                         </StackPanel>
                     </ScrollViewer>

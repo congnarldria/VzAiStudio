@@ -112,9 +112,10 @@ public sealed partial class SegmentationTrainingViewModel
             $"評估影像 {_detailed.EvaluatedImages} 張（目前像素閾值 {_detailed.PixelThreshold:0.00}）" +
             (_detailed.ImagesWithoutPrediction > 0 ? $"；{_detailed.ImagesWithoutPrediction} 張沒有推理快取，未列入" : "") + "\n" +
             $"圖級混淆矩陣：TP {im.TruePositive}／FP {im.FalsePositive}／TN {im.TrueNegative}／FN {im.FalseNegative}\n" +
-            $"圖級：精確率 {im.Precision:P1}／召回率 {im.Recall:P1}／F1 {im.F1:P1}／漏檢率 {im.MissRate:P1}／過殺率 {im.OverkillRate:P1}\n" +
-            $"像素級：IoU {px.IoU:P1}／Dice {px.Dice:P1}／精確率 {px.Precision:P1}／召回率 {px.Recall:P1}（TP {px.TruePositive}、FP {px.FalsePositive}、FN {px.FalseNegative}，忽略 {px.IgnoredPixels} 像素）\n" +
-            $"目標級：真實目標 {ob.GroundTruthObjects}／檢出 {ob.DetectedObjects}／漏檢 {ob.MissedObjects}／誤報 {ob.FalseAlarmObjects}；檢出率（召回） {ob.Recall:P1}／精確率 {ob.Precision:P1}（配對 IoU ≥ {ob.MatchIou:0.0#} 或實質重疊）";
+            $"圖級：精確率 {PixelMetricCalculator.FormatPercent(im.PrecisionAvailable, im.Precision, im.PrecisionUnavailableReason)}／召回率 {PixelMetricCalculator.FormatPercent(im.RecallAvailable, im.Recall, im.RecallUnavailableReason)}／F1 {im.F1:P1}／漏檢率 {im.MissRate:P1}／過殺率 {im.OverkillRate:P1}\n" +
+            $"像素級：IoU {PixelMetricCalculator.FormatPercent(px.IoUAvailable, px.IoU, px.IoUUnavailableReason)}／Dice {PixelMetricCalculator.FormatPercent(px.DiceAvailable, px.Dice, px.DiceUnavailableReason)}／精確率 {PixelMetricCalculator.FormatPercent(px.PrecisionAvailable, px.Precision, px.PrecisionUnavailableReason)}／召回率 {PixelMetricCalculator.FormatPercent(px.RecallAvailable, px.Recall, px.RecallUnavailableReason)}（TP {px.TruePositive}、FP {px.FalsePositive}、FN {px.FalseNegative}，忽略 {px.IgnoredPixels} 像素）\n" +
+            $"目標級：真實目標 {ob.GroundTruthObjects}／檢出 {ob.DetectedObjects}／漏檢 {ob.MissedObjects}／誤報 {ob.FalseAlarmObjects}；檢出率（召回） {PixelMetricCalculator.FormatPercent(ob.RecallAvailable, ob.Recall, ob.RecallUnavailableReason)}／精確率 {PixelMetricCalculator.FormatPercent(ob.PrecisionAvailable, ob.Precision, ob.PrecisionUnavailableReason)}（配對 IoU ≥ {ob.MatchIou:0.0#} 或實質重疊）" +
+            (im.RecallAvailable ? "" : "\n圖級正確張數只代表 OK／NG 判定一致；沒有 NG 標註時召回率無法計算，不能把全對當成缺陷都檢出。");
 
         var pr = _detailed.PrCurve;
         HasPrCurve = pr.HasData && pr.Points.Count > 0;

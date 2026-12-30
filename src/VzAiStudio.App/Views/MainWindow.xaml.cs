@@ -25,6 +25,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         _vm = new MainViewModel();
         DataContext = _vm;
+        Loaded += (_, _) => WindowFit.FitToWorkArea(this);
 
         ImageCanvas.ZoomChanged += z => _vm.Zoom = z;
         ImageCanvas.CursorPixelChanged += (x, y, val) => _vm.UpdateCursorPixel(x, y, val);

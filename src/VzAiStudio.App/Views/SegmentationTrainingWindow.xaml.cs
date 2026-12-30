@@ -25,8 +25,12 @@ public partial class SegmentationTrainingWindow : Window
         };
         _vm.RequestRefreshCurves += DrawCurves;
         _vm.RequestRefreshPrCurve += DrawPrCurve;
-        Loaded += (_, _) => { DrawCurves(); DrawPrCurve(); };
-        CurveCanvas.SizeChanged += (_, _) => DrawCurves();
+        Loaded += (_, _) =>
+        {
+            WindowFit.FitToWorkArea(this);
+            DrawCurves();
+            DrawPrCurve();
+        };
         PrCurveCanvas.SizeChanged += (_, _) => DrawPrCurve();
     }
 
@@ -38,35 +42,8 @@ public partial class SegmentationTrainingWindow : Window
 
     private void DrawCurves()
     {
-        CurveCanvas.Children.Clear();
-        var points = _vm.CurvePoints.ToList();
-        if (points.Count == 0 || CurveCanvas.ActualWidth < 10 || CurveCanvas.ActualHeight < 10)
-            return;
-
-        DrawSeries(points, p => p.Loss, Brushes.OrangeRed, NormalizeLoss(points));
-        DrawSeries(points, p => p.PixelRecall, Brushes.LimeGreen, 1);
-        DrawSeries(points, p => p.PixelPrecision, Brushes.DeepSkyBlue, 1);
-    }
-
-    private static double NormalizeLoss(List<TrainingCurvePoint> points)
-    {
-        double max = points.Max(p => p.Loss);
-        return max <= 1e-9 ? 1 : max;
-    }
-
-    private void DrawSeries(List<TrainingCurvePoint> points, Func<TrainingCurvePoint, double> selector, Brush brush, double max)
-    {
-        var poly = new Polyline { Stroke = brush, StrokeThickness = 1.6 };
-        double w = CurveCanvas.ActualWidth;
-        double h = CurveCanvas.ActualHeight;
-        for (int i = 0; i < points.Count; i++)
-        {
-            double x = points.Count == 1 ? w / 2 : i * (w - 8) / (points.Count - 1) + 4;
-            double y = h - 4 - Math.Clamp(selector(points[i]) / max, 0, 1) * (h - 8);
-            poly.Points.Add(new Point(x, y));
-        }
-
-        CurveCanvas.Children.Add(poly);
+        int? best = _vm.BestEpochForChart;
+        CurveChart.SetData(_vm.CurvePoints.ToList(), best);
     }
 
     /// <summary>

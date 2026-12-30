@@ -133,6 +133,54 @@ public static class DatasetSplitService
         return trainCount / (double)totalCount + 1e-12 >= RecommendedMinTrainRatio;
     }
 
+    /// <summary>
+    /// 若訓練集與測試集都是空的，依預設比例 0.8 補上真實劃分。
+    /// 已有任一清單時不改動，避免覆寫使用者手動劃分。
+    /// </summary>
+    public static DatasetSplitDocument EnsureSplit(
+        DatasetSplitDocument? existing,
+        IReadOnlyList<string> imageIds,
+        string nodeId,
+        double trainRatio = 0.8)
+    {
+        existing ??= new DatasetSplitDocument { NodeId = nodeId };
+        existing.TrainImageIds ??= [];
+        existing.TestImageIds ??= [];
+        existing.RecommendedImageIds ??= [];
+        if (existing.TrainImageIds.Count > 0 || existing.TestImageIds.Count > 0)
+            return existing;
+        if (imageIds.Count == 0)
+            return existing;
+        var split = SplitByRatio(imageIds, trainRatio, nodeId);
+        split.RecommendedImageIds = existing.RecommendedImageIds;
+        split.ModelFingerprint = existing.ModelFingerprint;
+        return split;
+    }
+
+    /// <summary>依實際參與訓練／驗證的樣本識別碼寫入劃分紀錄。</summary>
+    public static DatasetSplitDocument FromSampleIds(
+        IReadOnlyList<string> trainIds,
+        IReadOnlyList<string> testIds,
+        string nodeId,
+        DatasetSplitDocument? previous = null)
+    {
+        var train = trainIds.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var test = testIds.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        int total = train.Count + test.Count;
+        return new DatasetSplitDocument
+        {
+            NodeId = nodeId,
+            Mode = previous?.Mode ?? DatasetSplitMode.Ratio,
+            TrainRatio = total == 0 ? previous?.TrainRatio ?? 0.8 : train.Count / (double)total,
+            TrainCount = train.Count,
+            ClassBalanceBudget = previous?.ClassBalanceBudget ?? 0,
+            TrainImageIds = train,
+            TestImageIds = test,
+            RecommendedImageIds = previous?.RecommendedImageIds ?? [],
+            ModelFingerprint = previous?.ModelFingerprint ?? ""
+        };
+    }
+
     /// <summary>模型指紋改變時清空推薦集。</summary>
     public static bool ClearRecommendationsIfModelChanged(DatasetSplitDocument split, string newFingerprint)
     {

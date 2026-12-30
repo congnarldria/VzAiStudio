@@ -32,6 +32,10 @@ public sealed class SegmentationImageLevelMetrics
     public double MissRate { get; set; }
     /// <summary>過殺率＝FP／(TN＋FP)。</summary>
     public double OverkillRate { get; set; }
+    public bool PrecisionAvailable { get; set; } = true;
+    public bool RecallAvailable { get; set; } = true;
+    public string PrecisionUnavailableReason { get; set; } = "";
+    public string RecallUnavailableReason { get; set; } = "";
 }
 
 /// <summary>P1-3：像素級指標（忽略 ignore 區域像素）。</summary>
@@ -46,6 +50,14 @@ public sealed class SegmentationPixelLevelMetrics
     public double Recall { get; set; }
     public double IoU { get; set; }
     public double Dice { get; set; }
+    public bool PrecisionAvailable { get; set; } = true;
+    public bool RecallAvailable { get; set; } = true;
+    public bool DiceAvailable { get; set; } = true;
+    public bool IoUAvailable { get; set; } = true;
+    public string PrecisionUnavailableReason { get; set; } = "";
+    public string RecallUnavailableReason { get; set; } = "";
+    public string DiceUnavailableReason { get; set; } = "";
+    public string IoUUnavailableReason { get; set; } = "";
 }
 
 /// <summary>P1-3：目標級（連通域）指標。</summary>
@@ -63,6 +75,10 @@ public sealed class SegmentationObjectLevelMetrics
     public int FalseAlarmObjects { get; set; }
     public double Recall { get; set; }
     public double Precision { get; set; }
+    public bool RecallAvailable { get; set; } = true;
+    public bool PrecisionAvailable { get; set; } = true;
+    public string RecallUnavailableReason { get; set; } = "";
+    public string PrecisionUnavailableReason { get; set; } = "";
     /// <summary>配對使用的 IoU 門檻。</summary>
     public double MatchIou { get; set; } = 0.1;
 }
@@ -600,6 +616,10 @@ public static partial class SegmentationEvaluationEngine
             else m.TrueNegative++;
         }
 
+        m.PrecisionAvailable = m.TruePositive + m.FalsePositive > 0;
+        m.RecallAvailable = m.TruePositive + m.FalseNegative > 0;
+        m.PrecisionUnavailableReason = m.PrecisionAvailable ? "" : "沒有預測為 NG 的影像，圖級精確率無法計算";
+        m.RecallUnavailableReason = m.RecallAvailable ? "" : "標註中沒有 NG 影像，圖級召回率無法計算";
         m.Precision = SafeDiv(m.TruePositive, m.TruePositive + m.FalsePositive);
         m.Recall = SafeDiv(m.TruePositive, m.TruePositive + m.FalseNegative);
         m.F1 = SafeDiv(2 * m.Precision * m.Recall, m.Precision + m.Recall);
@@ -620,6 +640,14 @@ public static partial class SegmentationEvaluationEngine
             m.IgnoredPixels += p.Ignored;
         }
 
+        m.PrecisionAvailable = m.TruePositive + m.FalsePositive > 0;
+        m.RecallAvailable = m.TruePositive + m.FalseNegative > 0;
+        m.IoUAvailable = m.TruePositive + m.FalsePositive + m.FalseNegative > 0;
+        m.DiceAvailable = 2 * m.TruePositive + m.FalsePositive + m.FalseNegative > 0;
+        m.PrecisionUnavailableReason = m.PrecisionAvailable ? "" : PixelMetricCalculator.NoPredictedForegroundReason;
+        m.RecallUnavailableReason = m.RecallAvailable ? "" : PixelMetricCalculator.NoGroundTruthForegroundReason;
+        m.IoUUnavailableReason = m.IoUAvailable ? "" : "沒有前景像素可計算 IoU";
+        m.DiceUnavailableReason = m.DiceAvailable ? "" : "Dice 分母為 0，無法計算";
         m.Precision = SafeDiv(m.TruePositive, m.TruePositive + m.FalsePositive);
         m.Recall = SafeDiv(m.TruePositive, m.TruePositive + m.FalseNegative);
         m.IoU = SafeDiv(m.TruePositive, m.TruePositive + m.FalsePositive + m.FalseNegative);
@@ -639,6 +667,10 @@ public static partial class SegmentationEvaluationEngine
 
         m.MissedObjects = m.GroundTruthObjects - m.DetectedObjects;
         m.FalseAlarmObjects = m.PredictedObjects - m.DetectedObjects;
+        m.RecallAvailable = m.GroundTruthObjects > 0;
+        m.PrecisionAvailable = m.PredictedObjects > 0;
+        m.RecallUnavailableReason = m.RecallAvailable ? "" : "沒有真實目標，目標級召回率無法計算";
+        m.PrecisionUnavailableReason = m.PrecisionAvailable ? "" : "沒有預測目標，目標級精確率無法計算";
         m.Recall = SafeDiv(m.DetectedObjects, m.GroundTruthObjects);
         m.Precision = SafeDiv(m.DetectedObjects, m.PredictedObjects);
         return m;
