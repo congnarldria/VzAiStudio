@@ -27,6 +27,7 @@
 
   <ItemGroup>
     <Compile Include="..\VzAiStudio.Tests\ExternalLabelingRoundTripTests.cs" Link="ExternalLabelingRoundTripTests.cs" />
+    <Compile Include="..\VzAiStudio.Tests\DetrExportTests.cs" Link="DetrExportTests.cs" />
     <Compile Include="..\VzAiStudio.Tests\TestSupport\TempWorkspace.cs" Link="TestSupport\TempWorkspace.cs" />
     <Compile Include="..\VzAiStudio.Tests\AssemblyInfo.TestParallelization.cs" Link="AssemblyInfo.TestParallelization.cs" />
     <Compile Include="..\VzAiStudio.Tests\GlobalUsings.cs" Link="GlobalUsings.cs" />
