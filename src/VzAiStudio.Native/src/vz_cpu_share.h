@@ -28,6 +28,12 @@ void cpu_share_set_session_cpu(int token, int is_cpu);
 /// 目前開著且走 CPU 的模型數。
 int cpu_share_cpu_model_count();
 
+/// 跨行程同時跑時，整機 CPU 模型數；0 表示未指定。
+int cpu_share_peer_model_count();
+
+/// 設定跨行程整機 CPU 模型數；0 表示只看本行程。
+void cpu_share_set_peer_models(int models);
+
 /// 計算自動分配的 intra-op 執行緒數：max(1, 實體核心÷CPU模型數)。模型數為 0 時以 1 計。
 int cpu_share_compute_intra(int physical_cores, int cpu_models);
 

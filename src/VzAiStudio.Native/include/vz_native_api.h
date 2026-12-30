@@ -328,6 +328,12 @@ VZ_NATIVE_API void vz_cpu_share_set_session_cpu(int token, int is_cpu);
 /// 目前開著的 CPU 模型數。
 VZ_NATIVE_API int vz_cpu_share_cpu_model_count(void);
 
+/// 跨行程同時跑時指定的整機 CPU 模型數；0 表示未指定。
+VZ_NATIVE_API int vz_cpu_share_peer_model_count(void);
+
+/// 設定跨行程整機 CPU 模型數；0 表示只看本行程。
+VZ_NATIVE_API void vz_cpu_share_set_peer_models(int models);
+
 /// 計算 max(1, 實體核心÷CPU模型數)。cpu_models<=0 時以 1 計。
 VZ_NATIVE_API int vz_cpu_share_compute_intra(int physical_cores, int cpu_models);
 

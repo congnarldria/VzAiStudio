@@ -18,6 +18,7 @@ namespace VzAiStudio.Runtime
         private static bool _envLocked;
         private static int _fixedThreads;
         private static int _cpuModels;
+        private static int _peerModels;
         private static int _lastLoggedN = -1;
         private static int _lastLoggedM = -1;
         private static int _lastLoggedK = -1;
@@ -87,6 +88,8 @@ namespace VzAiStudio.Runtime
                     _envLocked = Native.vz_cpu_share_env_locked() != 0;
                     if (_fixedThreads > 0)
                         Native.vz_set_cpu_threads(_fixedThreads, 1);
+                    if (_peerModels > 0)
+                        Native.vz_cpu_share_set_peer_models(_peerModels);
                     _nativeReady = true;
                 }
                 catch
@@ -170,7 +173,46 @@ namespace VzAiStudio.Runtime
             }
             if (fixedThreads > 0)
                 return Math.Max(1, Math.Min(fixedThreads, 256));
-            return ComputeIntraThreads(PhysicalCores, cpuModels);
+            int share = Math.Max(cpuModels, PeerModelCount);
+            return ComputeIntraThreads(PhysicalCores, share);
+        }
+
+        /// <summary>跨行程同時跑時的整機 CPU 模型數；0 表示只看本行程。</summary>
+        public static int PeerModelCount
+        {
+            get
+            {
+                PrepareBeforeNativeLoad();
+                if (_peerModels > 0)
+                    return _peerModels;
+                string raw = Environment.GetEnvironmentVariable("VZ_CPU_SHARE_MODELS") ?? "";
+                int n;
+                if (int.TryParse(raw, out n) && n > 0)
+                    return Math.Min(n, 256);
+                return 0;
+            }
+        }
+
+        /// <summary>設定跨行程整機 CPU 模型數。兩個獨立行程各跑一個模型時應設為 2。</summary>
+        public static void SetPeerModels(int models)
+        {
+            _peerModels = models < 0 ? 0 : Math.Min(models, 256);
+            try
+            {
+                if (_peerModels > 0)
+                    Environment.SetEnvironmentVariable("VZ_CPU_SHARE_MODELS", _peerModels.ToString());
+                else
+                    Environment.SetEnvironmentVariable("VZ_CPU_SHARE_MODELS", null);
+            }
+            catch
+            {
+            }
+            EnsureNative();
+            if (_nativeReady)
+            {
+                try { Native.vz_cpu_share_set_peer_models(_peerModels); }
+                catch { }
+            }
         }
 
         /// <summary>登記 CPU 或 GPU session。GPU 不計入分配。</summary>
@@ -331,6 +373,9 @@ namespace VzAiStudio.Runtime
 
             [DllImport(VzNativeBridge.DllName, CallingConvention = CallingConvention.Cdecl)]
             public static extern int vz_cpu_share_cpu_model_count();
+
+            [DllImport(VzNativeBridge.DllName, CallingConvention = CallingConvention.Cdecl)]
+            public static extern void vz_cpu_share_set_peer_models(int models);
 
             [DllImport(VzNativeBridge.DllName, CallingConvention = CallingConvention.Cdecl)]
             public static extern int vz_cpu_share_apply_infer_threads();

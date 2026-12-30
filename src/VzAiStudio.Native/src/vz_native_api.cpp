@@ -592,6 +592,14 @@ int vz_cpu_share_cpu_model_count(void) {
     return vz::cpu_share_cpu_model_count();
 }
 
+int vz_cpu_share_peer_model_count(void) {
+    return vz::cpu_share_peer_model_count();
+}
+
+void vz_cpu_share_set_peer_models(int models) {
+    vz::cpu_share_set_peer_models(models);
+}
+
 int vz_cpu_share_compute_intra(int physical_cores, int cpu_models) {
     return vz::cpu_share_compute_intra(physical_cores, cpu_models);
 }
