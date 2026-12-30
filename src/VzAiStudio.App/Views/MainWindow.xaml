@@ -988,6 +988,28 @@
                 SizeChanged="OnMainStatusBarSizeChanged">
             <DockPanel>
                 <controls:LongOperationProgressPanel DockPanel.Dock="Top" x:Name="SharedLongOperationProgressPanel" />
+                <DockPanel DockPanel.Dock="Top"
+                           Margin="0,2,0,2"
+                           Visibility="{Binding IsImageMemoryLoadVisible, Converter={StaticResource BoolToVis}}">
+                    <Button DockPanel.Dock="Right"
+                            Content="停止"
+                            Command="{Binding StopImageMemoryLoadCommand}"
+                            Padding="8,1"
+                            Margin="8,0,0,0" />
+                    <ProgressBar DockPanel.Dock="Right"
+                                 Width="120"
+                                 Height="10"
+                                 Minimum="0"
+                                 Maximum="100"
+                                 Value="{Binding ImageMemoryLoadPercent}"
+                                 Margin="8,0,0,0"
+                                 VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding ImageMemoryLoadText}"
+                               FontSize="11.5"
+                               Foreground="{StaticResource TextSecondaryBrush}"
+                               TextTrimming="CharacterEllipsis"
+                               VerticalAlignment="Center" />
+                </DockPanel>
                 <DockPanel VerticalAlignment="Center">
                 <!-- 長時間作業進度：與流程節點框同步，沒有作業時隱藏。 -->
                 <StackPanel x:Name="LongJobBar"
@@ -1006,6 +1028,31 @@
                                  Foreground="{StaticResource AccentBlueBrush}"
                                  Background="{StaticResource BgDeepBrush}" />
                 </StackPanel>
+                <!-- 混合格式警告：獨立區塊，不蓋住既有狀態文字。寬度不足時只留圖示，tooltip 仍完整。 -->
+                <Border x:Name="MixedFormatWarningBadge"
+                        DockPanel.Dock="Right"
+                        Margin="8,0,0,0"
+                        Padding="6,1"
+                        CornerRadius="3"
+                        Background="#33F5C542"
+                        BorderBrush="#FFF5C542"
+                        BorderThickness="1"
+                        VerticalAlignment="Center"
+                        Visibility="{Binding IsMixedFormatWarningVisible, Converter={StaticResource BoolToVis}}"
+                        ToolTip="{Binding MixedFormatWarningTooltip}">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="⚠"
+                                   FontSize="12"
+                                   Foreground="#FFF5C542"
+                                   VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding MixedFormatWarningText}"
+                                   FontSize="11.5"
+                                   Foreground="#FFF5C542"
+                                   Margin="4,0,0,0"
+                                   VerticalAlignment="Center"
+                                   Visibility="{Binding IsMixedFormatWarningTextVisible, Converter={StaticResource BoolToVis}}" />
+                    </StackPanel>
+                </Border>
                 <!-- 空間不夠時：狀態｜硬體使用狀態。預設停在狀態頁籤。 -->
                 <StackPanel DockPanel.Dock="Left"
                             Orientation="Horizontal"

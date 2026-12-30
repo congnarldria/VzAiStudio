@@ -107,6 +107,7 @@ public partial class MainWindow : Window
         ImageCanvas.CursorPixelChanged += (x, y, val) => _vm.UpdateCursorPixel(x, y, val);
         ImageCanvas.FilesDropped += files => _vm.AddImages(files, selectFirstNew: true);
 
+        SizeChanged += (_, _) => _vm.IsMixedFormatWarningCompact = ActualWidth < 1500;
         _vm.RequestFitToWindow += () => ImageCanvas.FitToWindow();
         _vm.RequestZoom100 += () => ImageCanvas.ZoomActualSize();
         _vm.RequestZoomIn += () => ImageCanvas.ZoomIn();
@@ -2176,7 +2177,7 @@ public partial class MainWindow : Window
 
         CloseEmbeddedWorkspace();
 
-        var view = new SegmentationWorkspaceView(_vm.Session, nodeId);
+        var view = new SegmentationWorkspaceView(_vm.Session, nodeId, _vm.SharedFullImages);
         _flowJobs.Bind(_vm.Session);
         view.TrainingViewModelReady += vm => _flowJobs.AttachSegmentationViewModel(vm);
         if (_flowJobs.TryGetSegmentationViewModel(nodeId, out var existingTrain))
@@ -2267,6 +2268,7 @@ public partial class MainWindow : Window
                     _skipFlushOnClose = false;
                 else
                     seg.FlushPendingAnnotation();
+                seg.ReleaseDisplayLease();
                 seg.ReleaseSam();
             }
             catch (Exception ex)

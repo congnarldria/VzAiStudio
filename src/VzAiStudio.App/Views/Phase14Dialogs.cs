@@ -672,6 +672,18 @@ public sealed class PreferencesDialog : Window
         };
         var xanyPath = new TextBox { Text = pref.XAnyLabelingExecutablePath, Margin = new Thickness(0, 0, 0, 6) };
         var isatPath = new TextBox { Text = pref.IsatExecutablePath, Margin = new Thickness(0, 0, 0, 6) };
+        var memoryCache = new CheckBox
+        {
+            Content = "開專案與匯入後，把影像預先載入記憶體",
+            IsChecked = pref.ImageMemoryCacheEnabled,
+            Foreground = Phase14Ui.Text,
+            Margin = new Thickness(0, 8, 0, 6)
+        };
+        var memoryLimit = new TextBox
+        {
+            Text = pref.ImageMemoryCacheLimitMb.ToString(),
+            Margin = new Thickness(0, 0, 0, 6)
+        };
         var externalHint = Phase14Ui.Label("X-AnyLabeling 與 ISAT 為 GPL 外部程式，本軟體只以檔案交換，不會內嵌或散布它們。路徑空白時，匯出後只開啟交換資料夾。");
         externalHint.TextWrapping = TextWrapping.Wrap;
         externalHint.Foreground = Phase14Ui.Muted;
@@ -708,6 +720,9 @@ public sealed class PreferencesDialog : Window
         panel.Children.Add(Phase14Ui.Label("ISAT 執行檔路徑"));
         panel.Children.Add(isatPath);
         panel.Children.Add(externalHint);
+        panel.Children.Add(memoryCache);
+        panel.Children.Add(Phase14Ui.Label("影像記憶體上限（MB，0＝自動，使用可用 RAM 的 50%）"));
+        panel.Children.Add(memoryLimit);
         panel.Children.Add(Phase14Ui.Btn("儲存", (_, _) =>
         {
             pref.ThemeName = theme.Text;
@@ -735,6 +750,9 @@ public sealed class PreferencesDialog : Window
             pref.LogDetailedBatchProgress = batchLog.IsChecked == true;
             pref.XAnyLabelingExecutablePath = xanyPath.Text.Trim();
             pref.IsatExecutablePath = isatPath.Text.Trim();
+            pref.ImageMemoryCacheEnabled = memoryCache.IsChecked == true;
+            pref.ImageMemoryCacheLimitMb = int.TryParse(memoryLimit.Text, out var memoryMb) ? memoryMb : 0;
+            pref.Clamp();
             session.Preferences.SavePreferences(pref);
             VzAiStudio.App.ScreenKeyboard.OnScreenKeyboardService.Current?.ReloadSettings();
             VzAiStudio.Core.Training.NativeProgressLog.DetailedBatchProgressOverride = pref.LogDetailedBatchProgress;

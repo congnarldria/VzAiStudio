@@ -97,6 +97,10 @@ public sealed class PersistentFlowEmbeddedWorkspaceTests
                     var segView = new SegmentationWorkspaceView(session, segId);
                     Assert.NotNull(segView.TrainingViewModel);
                     MeasureAndLayout(segView);
+                    // 1600×900 於 120% 縮放後約 1333×750；1920×1080 於 120% 後約 1600×900。
+                    MeasureAndLayout(segView, 1333, 710);
+                    MeasureAndLayout(segView, 1600, 900);
+                    MeasureAndLayout(segView, 1920, 1080);
                     segView.SelectTrainingTab();
                     MeasureAndLayout(segView);
                     segView.SelectInferenceTab();
@@ -134,11 +138,11 @@ public sealed class PersistentFlowEmbeddedWorkspaceTests
         Assert.Empty(bindingErrors);
     }
 
-    private static void MeasureAndLayout(FrameworkElement element)
+    private static void MeasureAndLayout(FrameworkElement element, double width = 1280, double height = 760)
     {
         element.ApplyTemplate();
-        element.Measure(new Size(1280, 760));
-        element.Arrange(new Rect(0, 0, 1280, 760));
+        element.Measure(new Size(width, height));
+        element.Arrange(new Rect(0, 0, width, height));
         element.UpdateLayout();
     }
 

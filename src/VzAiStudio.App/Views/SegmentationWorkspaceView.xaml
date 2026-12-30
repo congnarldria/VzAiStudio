@@ -155,13 +155,27 @@
     </UserControl.Resources>
     <DockPanel>
         <!-- ==================== 頂部單行標題與動作列（42px） ==================== -->
-        <Border DockPanel.Dock="Top" Height="42"
+        <Border DockPanel.Dock="Top" MinHeight="42"
                 Background="{StaticResource BgPanelBrush}"
                 BorderBrush="{StaticResource BorderSubtleBrush}"
                 BorderThickness="0,0,0,1"
-                Padding="8,0">
-            <DockPanel>
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                Padding="8,4"
+                ClipToBounds="True">
+            <WrapPanel>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
+                    <TextBlock Text="{Binding NodeTitle}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,14,0" MaxWidth="280" TextTrimming="CharacterEllipsis" ToolTip="{Binding NodeTitle}" />
+                    <Border Background="{StaticResource BgDeepBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="15" Padding="2">
+                        <StackPanel Orientation="Horizontal">
+                            <Button x:Name="LayerDefectButton" Content="缺陷" Style="{StaticResource SegModePillStyle}" Command="{Binding LayerDefectCommand}"
+                                    ToolTip="缺陷標注 — 切換到缺陷圖層，繪製工具會把缺陷區域寫入目前選取的類別" />
+                            <Button x:Name="LayerFocusButton" Content="重點學習" Style="{StaticResource SegModePillStyle}" Command="{Binding LayerFocusCommand}"
+                                    ToolTip="重點學習區 — 切換到重點學習圖層，標出訓練時要特別學習的區域" />
+                            <Button x:Name="LayerIgnoreButton" Content="不學習" Style="{StaticResource SegModePillStyle}" Command="{Binding LayerIgnoreCommand}"
+                                    ToolTip="不學習區 — 切換到不學習圖層，標出訓練時要忽略的區域" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <Button x:Name="UndoIconButton" Style="{StaticResource SegTopIconButtonStyle}" Command="{Binding UndoCommand}"
                             ToolTip="復原 — 復原上一步標注編輯（Ctrl+Z）">
                         <Grid Width="18" Height="18">
@@ -264,21 +278,7 @@
                         </Grid>
                     </Button>
                 </StackPanel>
-
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="{Binding NodeTitle}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,14,0" />
-                    <Border Background="{StaticResource BgDeepBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="15" Padding="2">
-                        <StackPanel Orientation="Horizontal">
-                            <Button x:Name="LayerDefectButton" Content="缺陷" Style="{StaticResource SegModePillStyle}" Command="{Binding LayerDefectCommand}"
-                                    ToolTip="缺陷標注 — 切換到缺陷圖層，繪製工具會把缺陷區域寫入目前選取的類別" />
-                            <Button x:Name="LayerFocusButton" Content="重點學習" Style="{StaticResource SegModePillStyle}" Command="{Binding LayerFocusCommand}"
-                                    ToolTip="重點學習區 — 切換到重點學習圖層，標出訓練時要特別學習的區域" />
-                            <Button x:Name="LayerIgnoreButton" Content="不學習" Style="{StaticResource SegModePillStyle}" Command="{Binding LayerIgnoreCommand}"
-                                    ToolTip="不學習區 — 切換到不學習圖層，標出訓練時要忽略的區域" />
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
-            </DockPanel>
+            </WrapPanel>
         </Border>
 
         <!-- ==================== 底部狀態列 ==================== -->
@@ -303,16 +303,17 @@
             </DockPanel>
         </Border>
 
-        <!-- 單行動態屬性列：橫跨整個工作區寬度，確保 1280 寬螢幕下所有控制項都不被裁切 -->
+        <!-- 屬性列：寬度不足時透明度控制項換到下一行，避免 1600×900 於 120% 縮放時被裁切。 -->
         <DockPanel>
-                    <Border DockPanel.Dock="Top" Height="38"
+                    <Border DockPanel.Dock="Top" MinHeight="38"
                             Background="{StaticResource BgElevatedBrush}"
                             BorderBrush="{StaticResource BorderSubtleBrush}"
                             BorderThickness="0,0,0,1"
-                            Padding="8,0">
-                        <DockPanel>
-                            <!-- 標注透明度：各工具共用，固定在屬性列右側 -->
-                            <StackPanel x:Name="OpacityGroup" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                            Padding="8,2">
+                        <DockPanel LastChildFill="True">
+                            <!-- 標注透明度：各工具共用。空間足夠時靠右，不足時整組換行。 -->
+                            <WrapPanel>
+                            <StackPanel x:Name="OpacityGroup" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,12,2">
                                 <Border Width="1" Background="{StaticResource BorderSubtleBrush}" Margin="6,8" />
                                 <TextBlock Text="標注透明度" VerticalAlignment="Center" Margin="0,0,6,0" ToolTip="調整標注筆與遮罩疊加的填色不透明度。0% 為透明（純外框），只保留彩色輪廓邊線，方便看清底圖紋理。" />
                                 <Slider Width="80" Minimum="0" Maximum="1" TickFrequency="0.05" IsSnapToTickEnabled="False" Value="{Binding OverlayOpacity}" VerticalAlignment="Center" Margin="0,0,4,0" ToolTip="標注填色不透明度 0%～100%" />
@@ -401,6 +402,7 @@
                                     <TextBlock x:Name="PropHintText" Text="" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
                                 </StackPanel>
                             </Grid>
+                            </WrapPanel>
                         </DockPanel>
                     </Border>
         <Grid>
@@ -413,13 +415,65 @@
                 <ColumnDefinition Width="330" MinWidth="280" />
             </Grid.ColumnDefinitions>
 
-            <!-- 左側圖像清單 -->
+            <!-- 左側圖像清單：預設縮圖，可切回詳細文字清單 -->
             <DockPanel Grid.Column="0" Margin="8">
-                <TextBlock DockPanel.Dock="Top" Text="圖像清單" FontWeight="SemiBold" Margin="0,0,0,6" />
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                    <Button DockPanel.Dock="Right"
+                            Content="{Binding ImageListModeToggleText}"
+                            Command="{Binding ToggleImageListModeCommand}"
+                            Padding="8,2"
+                            ToolTip="切換縮圖／詳細清單。選擇會記住，下次開啟仍使用同一模式。" />
+                    <TextBlock Text="圖像清單" FontWeight="SemiBold" VerticalAlignment="Center" />
+                </DockPanel>
                 <TextBox DockPanel.Dock="Top" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6" ToolTip="依圖像名稱搜尋" />
-                <ComboBox DockPanel.Dock="Top" Margin="0,0,0,6" ItemsSource="{Binding ImageTags}" DisplayMemberPath="Name" SelectedValuePath="Id" SelectedValue="{Binding SelectedImageTagId}" />
+                <ComboBox DockPanel.Dock="Top" Margin="0,0,0,6" ItemsSource="{Binding ImageTags}" DisplayMemberPath="Name" SelectedValuePath="Id" SelectedValue="{Binding SelectedImageTagId, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                 <ComboBox DockPanel.Dock="Top" Margin="0,0,0,6" ItemsSource="{Binding Views}" DisplayMemberPath="DisplayText" SelectedItem="{Binding SelectedView}" ToolTip="整張圖或第 5 階段視圖" />
-                <ListBox ItemsSource="{Binding Images}" DisplayMemberPath="DisplayText" SelectedItem="{Binding SelectedImage}" />
+                <ListBox x:Name="ImageListBox"
+                         ItemsSource="{Binding Images}"
+                         SelectedItem="{Binding SelectedImage}"
+                         VirtualizingPanel.IsVirtualizing="True"
+                         VirtualizingPanel.VirtualizationMode="Recycling"
+                         VirtualizingPanel.ScrollUnit="Pixel"
+                         ScrollViewer.CanContentScroll="True"
+                         Loaded="OnImageListLoaded"
+                         ScrollViewer.ScrollChanged="OnImageListScrollChanged">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <Grid>
+                                <!-- 縮圖模式：縮圖下方顯示編號與是否已標註 -->
+                                <StackPanel Visibility="{Binding DataContext.IsThumbnailImageList, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVis}}">
+                                    <Border Height="72"
+                                            Background="{StaticResource BgDeepBrush}"
+                                            BorderBrush="{StaticResource BorderSubtleBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="3"
+                                            ClipToBounds="True">
+                                        <Grid>
+                                            <Image Source="{Binding Thumbnail}" Stretch="Uniform" />
+                                            <TextBlock Text="載入中"
+                                                       FontSize="10"
+                                                       Foreground="{StaticResource TextMutedBrush}"
+                                                       HorizontalAlignment="Center"
+                                                       VerticalAlignment="Center"
+                                                       Visibility="{Binding IsThumbnailLoading, Converter={StaticResource BoolToVis}}" />
+                                            <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="3" Padding="4,0" CornerRadius="2" Background="#CC2563EB">
+                                                <TextBlock Text="{Binding DisplayIndexText}" FontSize="10" FontFamily="Consolas" Foreground="White" />
+                                            </Border>
+                                            <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="3" Padding="4,0" CornerRadius="2" Background="#CC111827">
+                                                <TextBlock Text="{Binding AnnotationBadgeText}" FontSize="10" Foreground="#FFFCA5A5" />
+                                            </Border>
+                                        </Grid>
+                                    </Border>
+                                    <TextBlock Text="{Binding FileName}" FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,2,0,4" ToolTip="{Binding DisplayText}" />
+                                </StackPanel>
+                                <!-- 詳細模式：維持原本編號＋檔名一列一張 -->
+                                <TextBlock Text="{Binding DisplayText}"
+                                           TextTrimming="CharacterEllipsis"
+                                           Visibility="{Binding DataContext.IsThumbnailImageList, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVisInv}}" />
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
             </DockPanel>
 
             <GridSplitter Grid.Column="1" Width="4" HorizontalAlignment="Stretch" />

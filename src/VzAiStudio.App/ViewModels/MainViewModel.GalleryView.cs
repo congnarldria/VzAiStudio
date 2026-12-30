@@ -16,6 +16,7 @@ public sealed partial class MainViewModel
 {
     private ThumbnailService _thumbnailService = new();
     private readonly FullImageCache _fullImageCache = new();
+    private PixelLease? _canvasLease;
     private readonly LatestWinsGate _canvasLoadGate = new();
     private readonly LatestWinsGate _prefetchGate = new();
     private GalleryBadgeIndex _badgeIndex = new();
@@ -180,10 +181,15 @@ public sealed partial class MainViewModel
                 _ = LoadThumbnailForItemAsync(item, token);
         }
 
-        foreach (var item in GalleryImages)
+        // 記憶體預載開啟時，縮圖全部常駐，捲出畫面也不取消。
+        bool keepAll = _session.Preferences.LoadPreferences().ImageMemoryCacheEnabled;
+        if (!keepAll)
         {
-            if (!keep.Contains(item))
-                item.CancelThumbnailLoad();
+            foreach (var item in GalleryImages)
+            {
+                if (!keep.Contains(item))
+                    item.CancelThumbnailLoad();
+            }
         }
 
         MaybeLogGalleryStats();
@@ -342,6 +348,7 @@ public sealed partial class MainViewModel
         if (item is null)
         {
             CurrentBitmap = null;
+            ReleaseCanvasLease();
             RememberRawBitmap(null);
             UpdateCursorPixel(null, null, "--");
             StatusMessage = "已關閉目前影像。";
@@ -355,15 +362,16 @@ public sealed partial class MainViewModel
         if (item.IsMissing)
         {
             CurrentBitmap = null;
+            ReleaseCanvasLease();
             item.LoadError = "缺檔";
             StatusMessage = $"缺檔：{item.FileName}";
             RequestShowError?.Invoke("影像缺檔", $"找不到專案影像：\n{item.FilePath}\n\n可使用「手動重新整理」重掃專案資料夾。");
             return;
         }
 
-        if (_fullImageCache.TryGet(item.FilePath, out var cached))
+        if (_fullImageCache.TryAcquire(item.FilePath, out var cachedLease))
         {
-            ApplyLoadedCanvas(item, cached, generation, fromCache: true);
+            ShowCanvasLease(item, cachedLease, generation, fromCache: true);
             _ = PrefetchNeighborImagesAsync(token);
             return;
         }
@@ -382,20 +390,25 @@ public sealed partial class MainViewModel
     {
         try
         {
-            var bmp = await Task.Run(() =>
+            var loaded = await Task.Run(() =>
             {
                 token.ThrowIfCancellationRequested();
                 if (!File.Exists(item.FilePath))
                     throw new FileNotFoundException("找不到指定的影像檔案。", item.FilePath);
-                return _imageLoader.LoadFullImage(item.FilePath);
+                return _imageLoader.LoadForCache(item.FilePath);
             }, token).ConfigureAwait(false);
 
             if (!_canvasLoadGate.IsCurrent(generation) || token.IsCancellationRequested)
+            {
+                loaded.ReleaseCreationRef();
+                return;
+            }
+
+            _fullImageCache.Adopt(item.FilePath, loaded);
+            if (!_fullImageCache.TryAcquire(item.FilePath, out var lease))
                 return;
 
-            _fullImageCache.Set(item.FilePath, bmp);
-
-            void Apply() => ApplyLoadedCanvas(item, bmp, generation, fromCache: false);
+            void Apply() => ShowCanvasLease(item, lease, generation, fromCache: false);
             var dispatcher = Application.Current?.Dispatcher;
             if (dispatcher is null || dispatcher.CheckAccess())
                 Apply();
@@ -429,6 +442,27 @@ public sealed partial class MainViewModel
             else
                 dispatcher.Invoke(Fail);
         }
+    }
+
+    private void ShowCanvasLease(ImageItem item, PixelLease lease, int generation, bool fromCache)
+    {
+        if (!_canvasLoadGate.IsCurrent(generation) || !ReferenceEquals(item, SelectedImage))
+        {
+            lease.Dispose();
+            return;
+        }
+
+        var previous = _canvasLease;
+        _canvasLease = lease;
+        ApplyLoadedCanvas(item, lease.Bitmap, generation, fromCache);
+        previous?.Dispose();
+    }
+
+    private void ReleaseCanvasLease()
+    {
+        var lease = _canvasLease;
+        _canvasLease = null;
+        lease?.Dispose();
     }
 
     private void ApplyLoadedCanvas(ImageItem item, BitmapSource bmp, int generation, bool fromCache)
@@ -469,17 +503,19 @@ public sealed partial class MainViewModel
             if (ct.IsCancellationRequested || !_prefetchGate.IsCurrent(generation))
                 return;
             var item = GalleryImages[n];
-            if (item.IsMissing || _fullImageCache.TryGet(item.FilePath, out _))
+            if (item.IsMissing || _fullImageCache.Contains(item.FilePath))
                 continue;
             try
             {
-                var bmp = await Task.Run(() =>
+                var loaded = await Task.Run(() =>
                 {
                     ct.ThrowIfCancellationRequested();
-                    return _imageLoader.LoadFullImage(item.FilePath);
+                    return _imageLoader.LoadForCache(item.FilePath);
                 }, ct).ConfigureAwait(false);
                 if (!ct.IsCancellationRequested)
-                    _fullImageCache.Set(item.FilePath, bmp);
+                    _fullImageCache.Adopt(item.FilePath, loaded);
+                else
+                    loaded.ReleaseCreationRef();
             }
             catch (OperationCanceledException)
             {

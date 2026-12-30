@@ -50,6 +50,10 @@
   </Target>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="VzAiStudio.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <None Include="..\..\docs\SECONDARY_DEVELOPMENT.md" Link="docs\SECONDARY_DEVELOPMENT.md" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\docs\EXTERNAL_LABELING.md" Link="docs\EXTERNAL_LABELING.md" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\docs\help\index.html" Link="docs\help\index.html" CopyToOutputDirectory="PreserveNewest" />
