@@ -28,6 +28,8 @@ internal static class Program
     {
         Console.OutputEncoding = Encoding.UTF8;
         VzCpuShare.PrepareBeforeNativeLoad();
+        LibTorchCudaPin.PrepareProcessCudaRuntime();
+        NativeDllLoadLog.WriteLoadedNativeModules();
         if (args.Length == 0 || IsHelp(args[0]))
         {
             PrintRootHelp();

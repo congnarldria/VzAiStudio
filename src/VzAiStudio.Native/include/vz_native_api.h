@@ -39,6 +39,12 @@ VZ_NATIVE_API void vz_free_string(char* s);
 /// 回傳 0 表示成功。
 VZ_NATIVE_API int vz_probe_device(char** out_json);
 
+/// 在任何 CUDA／cuBLAS 初始化之前設定 CUBLAS_WORKSPACE_CONFIG，並釘選 LibTorch DLL 搜尋。
+VZ_NATIVE_API int vz_prepare_cuda_runtime(void);
+
+/// 診斷 JSON：CUBLAS Win32／CRT、已載入 CUDA DLL 完整路徑。須以 vz_free_string 釋放。
+VZ_NATIVE_API int vz_cuda_runtime_diagnostics(char** out_json);
+
 /// 分割訓練。config_json／samples_json 為 UTF-8。stop_flag 非 0 時盡快停止。
 /// 成功時 *out_json 含曲線與耗時，須以 vz_free_string 釋放。回傳 0 表示成功。
 VZ_NATIVE_API int vz_train_segmentation(

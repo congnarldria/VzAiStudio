@@ -73,6 +73,8 @@ public sealed class StudioUserDataIsolationTests
     {
         LibTorchCudaPin.PrepareProcessCudaRuntime();
         Assert.Equal(LibTorchCudaPin.CublasWorkspaceConfig, Environment.GetEnvironmentVariable("CUBLAS_WORKSPACE_CONFIG"));
+        Assert.Equal(LibTorchCudaPin.CublasWorkspaceConfig, LibTorchCudaPin.ReadCublasWorkspaceConfigWin32());
+        Assert.Equal(LibTorchCudaPin.CublasWorkspaceConfig, LibTorchCudaPin.ReadCublasWorkspaceConfigCrt());
         Assert.Contains("nvrtc-builtins64_126.dll", LibTorchCudaPin.Cu126RuntimeDllNames);
         Assert.DoesNotContain(LibTorchCudaPin.Cu126RuntimeDllNames, n => n.Contains("128", StringComparison.Ordinal));
         if (!LibTorchCudaPin.IsNvCudaPresent())
@@ -99,10 +101,10 @@ public sealed class StudioUserDataIsolationTests
         SamCudaRuntimeProbe.TryPrepareNativeSearchPath(fake, out _);
         string after = Environment.GetEnvironmentVariable("PATH") ?? "";
         Assert.Equal(before, after);
-        if (LibTorchCudaPin.LoadedCudaRuntimeIsLibTorchCu126())
+        if (LibTorchCudaPin.ProcessUsesOrWillUseLibTorchCuda() || LibTorchCudaPin.LoadedCudaRuntimeIsLibTorchCu126())
         {
             Assert.False(SamCudaRuntimeProbe.TryPrepareNativeSearchPath(fake, out string error));
-            Assert.Contains("12.6", error);
+            Assert.Contains("CPU", error);
         }
     }
 

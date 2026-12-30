@@ -18,7 +18,9 @@ public partial class App : Application
         base.OnStartup(e);
         StudioLogService.Default.Info("VzAiStudio 應用程式啟動。");
         VzAiStudio.Runtime.VzCpuShare.PrepareBeforeNativeLoad();
-        VzAiStudio.Runtime.LibTorchCudaPin.PrepareProcessCudaRuntime();
+        // 啟動時只設 CUBLAS 與搜尋路徑，不預載 LibTorch CUDA 12.6。SAM 獨立使用時才能改走 sam-cuda 的 12.8。
+        VzAiStudio.Runtime.LibTorchCudaPin.PrepareSearchPathAndCublas();
+        VzAiStudio.Runtime.NativeDllLoadLog.WriteLoadedNativeModules();
         StudioLogService.Default.Info("CPU 拓樸：實體核心 " + VzAiStudio.Runtime.VzCpuShare.PhysicalCores +
             (VzAiStudio.Runtime.VzCpuShare.EnvLocked
                 ? "。機器已設定 OMP_NUM_THREADS／MKL_NUM_THREADS，依機器設定、不自動分配。"
