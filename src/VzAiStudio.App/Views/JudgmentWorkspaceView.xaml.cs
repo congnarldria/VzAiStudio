@@ -25,6 +25,7 @@ public partial class JudgmentWorkspaceView : UserControl
     private JudgmentSample? _currentSample;
     private int _overlayIndex;
     private bool _suppressMode;
+    private List<JudgmentInstance> _instances = [];
     private bool _suppressImageSelection;
 
     /// <summary>判定完成後通知主視窗同步右下角統計與徽章。</summary>
@@ -114,6 +115,7 @@ public partial class JudgmentWorkspaceView : UserControl
             var result = _session.Judgments.Evaluate(project, _document, image.ImageId, jImg, library);
             _currentSample = _session.Judgments.BuildSample(project, _document, image.ImageId, jImg);
             _overlayIndex = 0;
+            ShowInstances(result.Instances, _currentSample.HasInstanceFlow);
 
             _session.Logs.Info("執行綜合判定：節點 " + _nodeId + "，影像 " + image.ImageId + "，結果 " + result.FinalClass);
             LastFinalClass = result.FinalClass;
@@ -127,6 +129,7 @@ public partial class JudgmentWorkspaceView : UserControl
         }
         catch (Exception ex)
         {
+            ShowInstances([], false);
             _session.Logs.Error("綜合判定", "執行綜合判定失敗：" + ex.Message, ex);
             StatusText.Text = "綜合判定失敗：" + ex.Message;
             UpdateBadge("判定失敗", "#E05252", ex.Message);
@@ -156,7 +159,7 @@ public partial class JudgmentWorkspaceView : UserControl
         }
 
         var nodes = JudgmentBitmapHelper.OverlayNodes(_currentSample);
-        PreviewCanvas.ImageSource = JudgmentBitmapHelper.ComposeOverlay(_currentRawBitmap, _currentSample, _overlayIndex);
+        PreviewCanvas.ImageSource = JudgmentBitmapHelper.ComposeOverlay(_currentRawBitmap, _currentSample, _overlayIndex, _instances);
         if (_overlayIndex <= 0)
             OverlayCaptionText.Text = nodes.Count == 0 ? "全部疊圖（目前沒有可疊合的模組結果）" : "全部疊圖（空白鍵切換單模組）";
         else
@@ -195,6 +198,10 @@ public partial class JudgmentWorkspaceView : UserControl
         _suppressMode = true;
         UiModeRadio.IsChecked = _document.Mode == JudgmentMode.UiConditions;
         ScriptModeRadio.IsChecked = _document.Mode == JudgmentMode.CSharpScript;
+        AggregationCombo.SelectedIndex = Math.Clamp((int)_document.Aggregation, 0, 3);
+        var proj = _session.ActiveProject;
+        bool hasCrop = proj is not null && _document.Participants.Any(p => !p.IsInputLocked && VzAiStudio.Core.Viewing.DynamicCropResolver.FindActive(proj, p.NodeId) is not null);
+        AggregationPanel.Visibility = hasCrop || _document.Aggregation != JudgmentAggregation.Auto ? Visibility.Visible : Visibility.Collapsed;
         _suppressMode = false;
         ReloadClasses();
         ReloadParticipants();
@@ -530,6 +537,21 @@ public partial class JudgmentWorkspaceView : UserControl
         GraphEditor.SyncFromUi(_document);
     }
 
+    private void OnAggregationChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressMode || _document is null || AggregationCombo.SelectedIndex < 0) return;
+        _document.Aggregation = (JudgmentAggregation)AggregationCombo.SelectedIndex;
+        EvaluateCurrentImage();
+    }
+
+    private void ShowInstances(List<JudgmentInstance> list, bool hasFlow)
+    {
+        _instances = list;
+        InstancePanel.Visibility = hasFlow && _document?.Mode != JudgmentMode.CSharpScript ? Visibility.Visible : Visibility.Collapsed;
+        InstanceTitleText.Text = $"個體判定（{list.Count} 個，紅框為不合格）";
+        InstanceList.ItemsSource = list.Select(i => $"#{i.Index + 1} {i.FinalClass}　缺陷 {i.DefectCount} 個\n位置 ({i.X:0}, {i.Y:0}) {i.Width:0}×{i.Height:0}").ToList();
+    }
+
     private void OnParticipantChanged(object sender, RoutedEventArgs e)
     {
         if (_document is null) return;
@@ -553,6 +575,7 @@ public partial class JudgmentWorkspaceView : UserControl
         if (_document is null) return;
         bool script = _document.Mode == JudgmentMode.CSharpScript;
         UiPanel.IsEnabled = !script;
+        AggregationCombo.IsEnabled = !script;
         GraphEditor.IsEnabled = !script;
         ScriptBox.IsEnabled = script;
     }
@@ -687,4 +710,87 @@ public partial class JudgmentWorkspaceView : UserControl
             (string.IsNullOrWhiteSpace(Condition.ModuleDisplayName) ? Condition.ModuleNodeId : Condition.ModuleDisplayName) +
             (string.IsNullOrWhiteSpace(Condition.ClassName) ? "" : "／" + Condition.ClassName);
     }
+
+    /// <summary>對圖庫全部影像依序執行綜合判定（背景執行、可停止、回報真實進度）。</summary>
+    private async void OnEvaluateAll(object sender, RoutedEventArgs e)
+    {
+        var hub = LongOperationHub.Shared;
+        var project = _session.ActiveProject;
+        if (project is null || _document is null || _images.Count == 0)
+        {
+            StatusText.Text = "沒有可判定的影像。";
+            return;
+        }
+        if (!hub.TryBegin("綜合判定批次", "正在準備綜合判定…", out var token))
+        {
+            StatusText.Text = "已有長時間作業執行中，請等待完成或先按「停止」。";
+            return;
+        }
+
+        _document.ScriptSource = ScriptBox.Text;
+        var document = _document;
+        var images = _images.ToList();
+        int total = images.Count;
+        int done = 0, failed = 0;
+        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+        string outcome = "完成";
+        string finalStatus = "";
+        EvaluateAllButton.IsEnabled = false;
+        EvaluateCurrentButton.IsEnabled = false;
+        try
+        {
+            var library = _session.JudgmentFunctions.LoadShared();
+            await Task.Run(() =>
+            {
+                foreach (var image in images)
+                {
+                    if (token.IsCancellationRequested)
+                        break;
+                    done++;
+                    hub.Report($"正在綜合判定 影像 {done}/{total}：{image.Name}", done - 1, total, $"影像 {done}/{total}");
+                    try
+                    {
+                        var bmp = new ImageLoaderService().LoadFullImage(image.FilePath);
+                        var jImg = JudgmentBitmapHelper.ToJudgmentImage(bmp);
+                        var result = _session.Judgments.Evaluate(project, document, image.ImageId, jImg, library);
+                        counts[result.FinalClass] = counts.TryGetValue(result.FinalClass, out var c) ? c + 1 : 1;
+                    }
+                    catch (Exception ex)
+                    {
+                        failed++;
+                        _session.Logs.Error("綜合判定批次", $"影像 {image.ImageId} 判定失敗：" + ex.Message, ex);
+                    }
+                    hub.Report($"正在綜合判定 影像 {done}/{total}：{image.Name}", done, total, $"影像 {done}/{total}");
+                }
+            });
+
+            _session.Judgments.Save(project.RootPath, document);
+            string summary = string.Join("、", counts.Select(kv => $"{kv.Key} {kv.Value} 張"));
+            if (token.IsCancellationRequested)
+            {
+                outcome = "已停止";
+                finalStatus = $"綜合判定批次已停止：已處理 {done}/{total} 張" + (summary.Length > 0 ? $"（{summary}）" : "") + "。";
+            }
+            else
+            {
+                finalStatus = $"綜合判定批次完成：共 {total} 張" + (summary.Length > 0 ? $"（{summary}）" : "") + (failed > 0 ? $"，失敗 {failed} 張，詳見 studio.log。" : "。");
+            }
+            StatusText.Text = finalStatus;
+            _session.Logs.Info("綜合判定批次：節點 " + _nodeId + "，" + finalStatus);
+        }
+        catch (Exception ex)
+        {
+            outcome = "失敗";
+            finalStatus = "綜合判定批次失敗：" + ex.Message;
+            _session.Logs.Error("綜合判定批次", finalStatus, ex);
+            StatusText.Text = finalStatus;
+        }
+        finally
+        {
+            EvaluateAllButton.IsEnabled = true;
+            EvaluateCurrentButton.IsEnabled = true;
+            hub.Finish(outcome, finalStatus ?? "");
+        }
+    }
+
 }

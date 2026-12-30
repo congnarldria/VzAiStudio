@@ -1,5 +1,6 @@
 ﻿<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:services="clr-namespace:VzAiStudio.App.Services">
 
     <!-- 深色工業風色票 -->
     <Color x:Key="BgDeepColor">#13151A</Color>
@@ -35,10 +36,12 @@
     <SolidColorBrush x:Key="StatusOkBrush" Color="{StaticResource StatusOkColor}" />
     <SolidColorBrush x:Key="StatusNgBrush" Color="{StaticResource StatusNgColor}" />
     <SolidColorBrush x:Key="StatusNeutralBrush" Color="{StaticResource StatusNeutralColor}" />
+    <SolidColorBrush x:Key="StatusWarnBrush" Color="#E6B84D" />
 
     <FontFamily x:Key="AppFontFamily">Microsoft JhengHei UI, Segoe UI</FontFamily>
 
     <BooleanToVisibilityConverter x:Key="BoolToVis" />
+    <services:InverseBooleanToVisibilityConverter x:Key="BoolToVisInv" />
 
     <!-- 原創向量圖示路徑（不含任何外部軟體資源） -->
     <Geometry x:Key="IconOpenFile">M3,5 L9,5 L11,7 L19,7 L19,17 L3,17 Z M3,8 L19,8</Geometry>

@@ -29,7 +29,7 @@ public sealed class GeometricMatchViewModel : ViewModelBase
         var node = FlowGraph.FindNode(project.Flow, nodeId);
         NodeTitle = (node?.DisplayName ?? "幾何匹配") + " — 傳統邊緣匹配";
         CreateTemplateCommand = new RelayCommand(CreateTemplate);
-        FindCommand = new RelayCommand(Find);
+        FindCommand = new RelayCommand(() => _ = FindAsync(), () => !_finding);
         SaveCommand = new RelayCommand(Save);
         BackCommand = new RelayCommand(() => RequestClose?.Invoke());
         ReloadImages();
@@ -86,7 +86,9 @@ public sealed class GeometricMatchViewModel : ViewModelBase
         StatusText = $"已建立類別 1 模板 {templ.Width}×{templ.Height}。每類一張模板。";
     }
 
-    private void Find()
+    private bool _finding;
+
+    private async Task FindAsync()
     {
         if (CurrentBitmap is null) return;
         if (_document.Templates.Count == 0)
@@ -95,12 +97,48 @@ public sealed class GeometricMatchViewModel : ViewModelBase
             return;
         }
 
-        var rgb = RgbImageBufferConverter.FromBitmap(CurrentBitmap);
-        var hits = _session.GeometricMatches.Find(_document, rgb.Rgb, rgb.Width, rgb.Height, 3, _session.LocationTraining.Native);
-        ResultText = hits.Count == 0
-            ? "沒有超過分數閾值的匹配。"
-            : string.Join(Environment.NewLine, hits.Select(h => $"類別{h.ClassId}  x={h.X:0.0} y={h.Y:0.0} 角度={h.AngleDeg:0.0} 縮放={h.Scale:0.00} 分數={h.Score:0.000}"));
-        StatusText = $"找到 {hits.Count} 筆匹配。無 LibTorch、無顯卡也可執行。";
+
+        var hub = LongOperationHub.Shared;
+        if (!hub.TryBegin("幾何匹配", "正在搜尋匹配…", out var token))
+        {
+            StatusText = "已有長時間作業執行中，請等待完成或先按「停止」。";
+            return;
+        }
+        _finding = true;
+        CommandManager.InvalidateRequerySuggested();
+        string outcome = "完成";
+        var bitmap = CurrentBitmap;
+        try
+        {
+            StatusText = "正在背景搜尋匹配…";
+            // 複製一份設定交給背景，使用者中途改參數不會互相干擾。
+            _document.Config.Clamp();
+            var copy = System.Text.Json.JsonSerializer.Deserialize<GeometricMatchDocument>(System.Text.Json.JsonSerializer.Serialize(_document))!;
+            var hits = await Task.Run(() =>
+            {
+                var rgb = RgbImageBufferConverter.FromBitmap(bitmap);
+                return _session.GeometricMatches.Find(copy, rgb.Rgb, rgb.Width, rgb.Height, 3, _session.LocationTraining.Native, token);
+            }, token);
+            token.ThrowIfCancellationRequested();
+            ResultText = hits.Count == 0
+                ? "沒有超過分數閾值的匹配。"
+                : string.Join(Environment.NewLine, hits.Select(h => $"類別{h.ClassId}  x={h.X:0.0} y={h.Y:0.0} 角度={h.AngleDeg:0.0} 縮放={h.Scale:0.00} 分數={h.Score:0.000}"));
+            StatusText = $"找到 {hits.Count} 筆匹配。無 LibTorch、無顯卡也可執行。";
+        }
+        catch (OperationCanceledException) { outcome = "已停止"; StatusText = "幾何匹配已停止，保留先前的結果。"; }
+        catch (Exception ex)
+        {
+            outcome = "失敗";
+            StatusText = "幾何匹配失敗：" + ex.Message;
+            _session.Logs.Error("幾何匹配", StatusText, ex);
+        }
+        finally
+        {
+            _finding = false;
+            CommandManager.InvalidateRequerySuggested();
+            hub.Finish(outcome, StatusText);
+        }
+        if (outcome == "失敗") RequestNotice?.Invoke("幾何匹配", StatusText);
     }
 
     private void Save()

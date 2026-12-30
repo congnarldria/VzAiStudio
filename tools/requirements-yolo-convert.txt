@@ -1,0 +1,4 @@
+# 僅供一次性把官方 YOLO11 權重轉成 TorchScript。產品執行時不安裝、不呼叫這些套件。
+torch==2.9.1
+torchvision==0.24.1
+ultralytics>=8.3.0

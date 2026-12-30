@@ -18,7 +18,11 @@ public sealed class OcrTrainingService
     public static string NodeDir(string projectRoot, string nodeId) =>
         PathGuard.ResolveInside(ProjectLayout.ModelsDir(projectRoot), SegmentationService.ValidateId(nodeId, "OCR 節點識別碼"), "OCR 節點識別碼");
 
-    public NativeCallResult Train(OpenProjectState project, string nodeId, OcrTrainConfig config, IReadOnlyList<OcrTrainSample> samples, Func<bool>? shouldStop = null, Action<int, int, double, double, double>? progress = null)
+    public NativeCallResult Train(OpenProjectState project, string nodeId, OcrTrainConfig config, IReadOnlyList<OcrTrainSample> samples, Func<bool>? shouldStop = null, Action<int, int, double, double, double>? progress = null) =>
+        config is null ? TrainCore(project, nodeId, config!, samples!, shouldStop, progress) : ExternalData.TrainingProvenanceStore.Guard(project, () => NodeDir(project.RootPath, nodeId), config.TrainMode, config.PretrainedModelPath,
+            (samples ?? []).Select(s => s.ImageId), () => TrainCore(project, nodeId, config!, samples!, shouldStop, progress));
+
+    private NativeCallResult TrainCore(OpenProjectState project, string nodeId, OcrTrainConfig config, IReadOnlyList<OcrTrainSample> samples, Func<bool>? shouldStop = null, Action<int, int, double, double, double>? progress = null)
     {
         config.Clamp();
         var ready = _native.EnsureReadyForCompute();
@@ -51,7 +55,8 @@ public sealed class OcrTrainingService
         NativeCallResult result;
         try
         {
-            result = _native.TrainOcr(BuildTrainJson(config, samples, dir, device, pretrained.UsedPretrained), WriteSamples(work, samples), dir, shouldStop, progress);
+            result = NativeProgressLog.RunTrain(project, nodeId, "OCR 訓練", device, shouldStop,
+                () => _native.TrainOcr(BuildTrainJson(config!, samples, dir, device, pretrained.UsedPretrained), WriteSamples(work, samples), dir, shouldStop, progress));
         }
         finally
         {

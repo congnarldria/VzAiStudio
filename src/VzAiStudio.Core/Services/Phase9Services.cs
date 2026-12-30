@@ -37,12 +37,18 @@ public sealed class GeometricMatchService
     }
 
     public List<GeometricMatchHit> Find(GeometricMatchDocument document, byte[] image, int width, int height, int channels, NativeSegmentationBridge native)
+        => Find(document, image, width, height, channels, native, CancellationToken.None);
+
+    /// <summary>可在背景執行並取消。原生實作無法中途打斷，會在它結束後丟棄結果。</summary>
+    public List<GeometricMatchHit> Find(GeometricMatchDocument document, byte[] image, int width, int height, int channels, NativeSegmentationBridge native, CancellationToken cancellationToken)
     {
         document.Config.Clamp();
+        cancellationToken.ThrowIfCancellationRequested();
         var nativeResult = native.GeomMatchFind(document, image, width, height, channels);
+        cancellationToken.ThrowIfCancellationRequested();
         if (nativeResult.Success)
             return ParseHits(nativeResult.Json);
-        return GeometricMatchEngine.Find(image, width, height, channels, document.Templates, document.Config);
+        return GeometricMatchEngine.Find(image, width, height, channels, document.Templates, document.Config, null, cancellationToken);
     }
 
     public static List<GeometricMatchHit> ParseHits(string json)

@@ -26,6 +26,9 @@ public sealed class ImageItem : ViewModelBase
     private bool _isMissing;
     private string _notes = "";
     private JudgmentStatus _judgmentStatus = JudgmentStatus.Unknown;
+    private bool _hasAnnotation;
+    private string _splitLabel = "";
+    private CancellationTokenSource? _thumbnailCts;
 
     public ImageItem(
         int id,
@@ -52,6 +55,11 @@ public sealed class ImageItem : ViewModelBase
         {
             _isThumbnailLoading = false;
             _loadError = "缺檔";
+        }
+        else
+        {
+            // 縮圖改由可見範圍按需載入，尚未進入畫面時不顯示「載入中」。
+            _isThumbnailLoading = false;
         }
     }
 
@@ -110,7 +118,10 @@ public sealed class ImageItem : ViewModelBase
         set
         {
             if (SetProperty(ref _judgmentStatus, value))
+            {
                 OnPropertyChanged(nameof(StatusText));
+                OnPropertyChanged(nameof(IdBadgeIsAlert));
+            }
         }
     }
 
@@ -123,6 +134,49 @@ public sealed class ImageItem : ViewModelBase
         JudgmentStatus.Ng => "NG",
         _ => "未判定"
     };
+
+    public bool HasAnnotation
+    {
+        get => _hasAnnotation;
+        set
+        {
+            if (SetProperty(ref _hasAnnotation, value))
+            {
+                OnPropertyChanged(nameof(IdBadgeIsAlert));
+                OnPropertyChanged(nameof(AnnotationBadgeText));
+            }
+        }
+    }
+
+    public string AnnotationBadgeText => HasAnnotation ? "已標註" : "";
+
+    public string SplitLabel
+    {
+        get => _splitLabel;
+        set
+        {
+            if (SetProperty(ref _splitLabel, value ?? ""))
+                OnPropertyChanged(nameof(HasSplitLabel));
+        }
+    }
+
+    public bool HasSplitLabel => !string.IsNullOrWhiteSpace(SplitLabel);
+
+    /// <summary>有標註或判定為 NG 時，ID 角標改為紅色，對齊快速檢查時的視覺提示。</summary>
+    public bool IdBadgeIsAlert => HasAnnotation || JudgmentStatus == JudgmentStatus.Ng;
+
+    public CancellationTokenSource ReplaceThumbnailLoad()
+    {
+        try { _thumbnailCts?.Cancel(); } catch { }
+        _thumbnailCts?.Dispose();
+        _thumbnailCts = new CancellationTokenSource();
+        return _thumbnailCts;
+    }
+
+    public void CancelThumbnailLoad()
+    {
+        try { _thumbnailCts?.Cancel(); } catch { }
+    }
 
     public ObservableCollection<TagCapsuleItem> VisibleTagCapsules { get; } = new();
 

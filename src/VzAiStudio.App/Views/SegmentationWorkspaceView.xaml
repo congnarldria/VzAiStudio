@@ -83,6 +83,41 @@
         </Style>
 
         <!-- ===== 100% 原創自繪向量圖示（18×18 座標） ===== -->
+        <!-- 最右緣直排步驟分頁：文字直排，選取時以強調藍外框標示。 -->
+        <Style x:Key="SegStepTabStyle" TargetType="RadioButton">
+            <Setter Property="Margin" Value="0,0,0,4" />
+            <!-- 具名樣式不會繼承 DarkTheme 的隱含 RadioButton 樣式，需明確指定前景色，否則直排文字會是預設黑色、在深色底上幾乎看不見。 -->
+            <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="ToolTipService.InitialShowDelay" Value="150" />
+            <Setter Property="ToolTipService.ShowDuration" Value="8000" />
+            <Setter Property="ToolTipService.Placement" Value="Left" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="StepBorder" Background="{StaticResource BgCanvasBrush}" BorderBrush="{StaticResource BorderSubtleBrush}"
+                                BorderThickness="1" CornerRadius="3" Padding="4,8" MinHeight="96">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <ContentPresenter.LayoutTransform>
+                                    <RotateTransform Angle="90" />
+                                </ContentPresenter.LayoutTransform>
+                            </ContentPresenter>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="StepBorder" Property="BorderBrush" Value="{StaticResource AccentBlueBrush}" />
+                                <Setter TargetName="StepBorder" Property="BorderThickness" Value="2" />
+                                <Setter TargetName="StepBorder" Property="Background" Value="{StaticResource BgPressedBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="StepBorder" Property="BorderBrush" Value="{StaticResource AccentBlueBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <Style x:Key="SegIconPath" TargetType="Path">
             <Setter Property="Stroke" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
             <Setter Property="StrokeThickness" Value="1.5" />
@@ -97,6 +132,25 @@
         <Style x:Key="SegIconFillPath" TargetType="Path" BasedOn="{StaticResource SegIconPath}">
             <Setter Property="Fill" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
             <Setter Property="StrokeThickness" Value="0" />
+        </Style>
+        <!-- 可點的色塊：背景就是類別顏色，滑鼠移上時外框加亮。 -->
+        <Style x:Key="SegSwatchButtonStyle" TargetType="Button">
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="SwatchBorder" Background="{TemplateBinding Background}" BorderBrush="#99FFFFFF" BorderThickness="1" CornerRadius="3" />
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="SwatchBorder" Property="BorderBrush" Value="White" />
+                                <Setter TargetName="SwatchBorder" Property="BorderThickness" Value="2" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
     </UserControl.Resources>
     <DockPanel>
@@ -127,6 +181,20 @@
                         <Grid Width="18" Height="18">
                             <Path Style="{StaticResource SegIconPath}" Data="M9,2.5 A6.5,6.5 0 1 1 8.99,2.5 Z" />
                             <Path Style="{StaticResource SegIconFillPath}" Data="M9,2.5 A6.5,6.5 0 0 1 9,15.5 Z" />
+                        </Grid>
+                    </Button>
+                    <Button x:Name="ClearCurrentIconButton" Style="{StaticResource SegTopIconButtonStyle}" Command="{Binding ClearCurrentCommand}"
+                            ToolTip="清空目前影像標注 — 清除目前影像、目前視圖、目前圖層的標注，可按 Ctrl+Z 復原">
+                        <Grid Width="18" Height="18">
+                            <Path Style="{StaticResource SegIconPath}" Data="M2.5,3.5 H15.5 V14.5 H2.5 Z" />
+                            <Path Style="{StaticResource SegIconPath}" Data="M6.5,6.5 L11.5,11.5 M11.5,6.5 L6.5,11.5" />
+                        </Grid>
+                    </Button>
+                    <Button x:Name="ClearAllIconButton" Style="{StaticResource SegTopIconButtonStyle}" Command="{Binding ClearAllCommand}"
+                            ToolTip="清空此節點全部標注 — 確認後先備份到工程的 backup 資料夾，再清空所有影像的標注">
+                        <Grid Width="18" Height="18">
+                            <Path Style="{StaticResource SegIconPath}" Stroke="{StaticResource StatusNgBrush}" Data="M2.5,5 H15.5 M6.5,5 V2.5 H11.5 V5 M4,5 L5,15.5 H13 L14,5" />
+                            <Path Style="{StaticResource SegIconPath}" Stroke="{StaticResource StatusNgBrush}" Data="M7.5,8 V12.5 M10.5,8 V12.5" />
                         </Grid>
                     </Button>
                     <Button x:Name="FitIconButton" Style="{StaticResource SegTopIconButtonStyle}" Command="{Binding FitCommand}"
@@ -179,7 +247,7 @@
                     <Button x:Name="OpenTrainingButton" Content="訓練／測試／評估" Style="{StaticResource PrimaryButtonStyle}"
                             Height="30" Padding="12,0" Margin="2,0" Command="{Binding OpenTrainingCommand}"
                             ToolTipService.InitialShowDelay="150" ToolTipService.ShowDuration="8000"
-                            ToolTip="訓練參數 — 切換到右側訓練參數與推理參數分頁" />
+                            ToolTip="訓練／測試／評估 — 先保存目前標注，再把右側切到「② 訓練」，可在「訓練參數」與「推理參數」分頁進行訓練、測試與評估。只切換畫面，不會自動開始。" />
                     <Button x:Name="HelpIconButton" Style="{StaticResource SegTopIconButtonStyle}" Click="OnHelpClick"
                             ToolTipService.InitialShowDelay="150" ToolTipService.ShowDuration="8000">
                         <Button.ToolTip>
@@ -219,7 +287,20 @@
                 BorderBrush="{StaticResource BorderSubtleBrush}"
                 BorderThickness="0,1,0,0"
                 Padding="10,4">
-            <TextBlock Text="{Binding StatusText}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11.5" />
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Right" Text="{Binding AutoSaveStatusText}" FontSize="11.5" Margin="12,0,0,0" Foreground="{StaticResource TextSecondaryBrush}">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding AutoSaveFailed}" Value="True">
+                                    <Setter Property="Foreground" Value="#E5484D" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+                <TextBlock Text="{Binding StatusText}" ToolTip="{Binding StatusText}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11.5" TextTrimming="CharacterEllipsis" />
+            </DockPanel>
         </Border>
 
         <!-- 單行動態屬性列：橫跨整個工作區寬度，確保 1280 寬螢幕下所有控制項都不被裁切 -->
@@ -284,6 +365,14 @@
                                     <Slider Width="80" Minimum="1" Maximum="512" Value="{Binding BrushSize}" VerticalAlignment="Center" ToolTip="拖曳調整畫筆大小（A 放大／D 縮小）" />
                                 </StackPanel>
     
+                                <!-- SAM 智能標注 -->
+                                <StackPanel x:Name="PropSamPanel" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
+                                    <Button Content="接受草稿" Style="{StaticResource SegPropButtonStyle}" Command="{Binding AcceptSamCommand}" ToolTip="把 SAM 草稿寫入目前類別，顏色沿用專案標註色。寫入後仍可用筆刷微調。" />
+                                    <Button Content="扣除" Style="{StaticResource SegPropButtonStyle}" Command="{Binding SubtractSamCommand}" ToolTip="從目前類別扣除 SAM 草稿範圍（Shift＋Enter）" />
+                                    <Button Content="捨棄草稿" Style="{StaticResource SegPropButtonStyle}" Command="{Binding DiscardSamCommand}" ToolTip="捨棄 SAM 提示與草稿，不改動正式標注（Esc）" />
+                                    <TextBlock Text="{Binding SamDeviceStatus}" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11" Margin="6,0,0,0" TextTrimming="CharacterEllipsis" MaxWidth="420" />
+                                </StackPanel>
+
                                 <!-- 貼邊框選／貼邊點選 -->
                                 <StackPanel x:Name="PropEdgePanel" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
                                     <TextBlock Text="靈敏度" VerticalAlignment="Center" Margin="0,0,4,0" ToolTip="半自動貼邊標注的靈敏度／容差 0～100，數值越大越容易納入與背景差異較小的像素。調整後會即時重算貼邊預覽。" />
@@ -318,7 +407,7 @@
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="230" MinWidth="180" />
                 <ColumnDefinition Width="4" />
-                <ColumnDefinition Width="48" />
+                <ColumnDefinition Width="102" />
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="4" />
                 <ColumnDefinition Width="330" MinWidth="280" />
@@ -339,7 +428,16 @@
             <Border Grid.Column="2" Background="{StaticResource BgPanelBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="0,0,1,0">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <StackPanel HorizontalAlignment="Center" Margin="0,4">
-                        <!-- 分組 1：手繪筆刷 -->
+                        <!-- 依常用程度由上而下排列；調整順序不影響任何快捷鍵。 -->
+                        <!-- 分組 1：瀏覽 -->
+                        <Button x:Name="ToolPanButton" Style="{StaticResource SegIconToolButtonStyle}" Command="{Binding ToolCommand}" CommandParameter="Pan"
+                                ToolTip="平移 — 拖曳移動畫布檢視位置，不會修改標注">
+                            <Path Style="{StaticResource SegIconPath}" Data="M9,2 V16 M2,9 H16 M9,2 L6.8,4.2 M9,2 L11.2,4.2 M9,16 L6.8,13.8 M9,16 L11.2,13.8 M2,9 L4.2,6.8 M2,9 L4.2,11.2 M16,9 L13.8,6.8 M16,9 L13.8,11.2" />
+                        </Button>
+
+                        <Border x:Name="ToolGroupSeparator1" Height="1" Width="26" Background="{StaticResource BorderStrongBrush}" Margin="0,5" />
+
+                        <!-- 分組 2：常用筆刷 -->
                         <Button x:Name="ToolCircleBrushButton" Style="{StaticResource SegIconToolButtonStyle}" Command="{Binding ToolCommand}" CommandParameter="CircleBrush"
                                 ToolTip="圓形筆 — 以圓形筆刷塗抹標注區域（A 放大／D 縮小畫筆）">
                             <Grid Width="18" Height="18">
@@ -347,11 +445,70 @@
                                 <Ellipse Width="5" Height="5" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
                             </Grid>
                         </Button>
+                        <Button x:Name="ToolEraserButton" Style="{StaticResource SegIconToolButtonStyle}" Command="{Binding ToolCommand}" CommandParameter="Eraser"
+                                ToolTip="橡皮擦 — 擦除標注區域，可選圓形／方形與擦除範圍（A 放大／D 縮小）">
+                            <Grid Width="18" Height="18">
+                                <Path Style="{StaticResource SegIconPath}" Data="M2.5,11 L9.5,4 L15.5,9 L9,15.5 H6.5 Z" />
+                                <Path Style="{StaticResource SegIconPath}" Data="M6,7.5 L12,12.5" />
+                            </Grid>
+                        </Button>
                         <Button x:Name="ToolSquareBrushButton" Style="{StaticResource SegIconToolButtonStyle}" Command="{Binding ToolCommand}" CommandParameter="SquareBrush"
                                 ToolTip="方形筆 — 以方形筆刷塗抹標注區域（A 放大／D 縮小畫筆）">
                             <Grid Width="18" Height="18">
                                 <Rectangle Width="14" Height="14" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.5" />
                                 <Rectangle Width="5" Height="5" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                            </Grid>
+                        </Button>
+                        <!-- 筆刷大小：緊貼在筆刷群（圓形筆、橡皮擦、方形筆）下方 的可編輯下拉選單。可選四檔預設，也可直接輸入 1～512 的整數；不在四檔時顯示「自訂 N px」。 -->
+                        <ComboBox x:Name="BrushSizePresetCombo"
+                                  Width="96" Height="26" Margin="0,2,0,3" Padding="2,0"
+                                  FontSize="11"
+                                  IsEditable="True"
+                                  IsTextSearchEnabled="False"
+                                  InputMethod.IsInputMethodEnabled="False"
+                                  TextSearch.TextPath="DisplayText"
+                                  ItemsSource="{Binding BrushSizePresetItems}"
+                                  SelectionChanged="OnBrushSizeComboSelectionChanged"
+                                  DropDownClosed="OnBrushSizeComboDropDownClosed"
+                                  IsKeyboardFocusWithinChanged="OnBrushSizeComboFocusChanged"
+                                  ToolTipService.InitialShowDelay="150" ToolTipService.ShowDuration="8000"
+                                  ToolTip="筆刷大小 — 可選小 5 px、中 25 px、大 50 px、特大 100 px，也可以直接在框內輸入 1～512 的整數，按 Enter 或點到別處後生效。圓形筆、方形筆、線形筆、方形線筆與橡皮擦都會套用；與上方 px 欄位及 A／D 鍵同步，不在四檔時顯示「自訂 N px」。">
+                            <ComboBox.Resources>
+                                <!-- 內建輸入框沿用全域 TextBox 樣式會被內距擠掉文字，這裡改小內距。 -->
+                                <Style TargetType="TextBox">
+                                    <Setter Property="Background" Value="Transparent" />
+                                    <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+                                    <Setter Property="CaretBrush" Value="{StaticResource TextPrimaryBrush}" />
+                                    <Setter Property="BorderThickness" Value="0" />
+                                    <Setter Property="Padding" Value="0" />
+                                </Style>
+                            </ComboBox.Resources>
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel Orientation="Horizontal" ToolTip="{Binding ToolTip}">
+                                        <Grid Width="16" Height="16" VerticalAlignment="Center">
+                                            <Ellipse Fill="{Binding DotBrush}" Width="{Binding DotDiameter}" Height="{Binding DotDiameter}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Grid>
+                                        <TextBlock Text="{Binding ShortText}" VerticalAlignment="Center" Margin="2,0,0,0" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
+                        <TextBlock x:Name="BrushSizeHintText" Width="96" Margin="0,0,0,3" FontSize="10"
+                                   TextWrapping="Wrap" Visibility="Collapsed"
+                                   Foreground="{StaticResource StatusNgBrush}"
+                                   Text="{Binding BrushSizeHint}" />
+
+                        <Border x:Name="ToolGroupSeparator2" Height="1" Width="26" Background="{StaticResource BorderStrongBrush}" Margin="0,5" />
+
+                        <!-- 分組 3：形狀與線條 -->
+                        <Button x:Name="ToolPenFillButton" Style="{StaticResource SegIconToolButtonStyle}" Command="{Binding ToolCommand}" CommandParameter="PenFill"
+                                ToolTip="鋼筆填充 — 逐點點出多邊形頂點，按 Enter 閉合並填充為標注（Esc 取消）">
+                            <Grid Width="18" Height="18">
+                                <!-- 鋼筆筆尖：朝右上的筆桿＋朝左下的尖端 -->
+                                <Path Style="{StaticResource SegIconPath}" Data="M15.5,2.5 L8,10 L6,8 Z" />
+                                <Path Style="{StaticResource SegIconPath}" Data="M6,8 L8,10 L4.5,13.5 L2.5,15.5 L3.5,12.5 Z" />
+                                <Path Style="{StaticResource SegIconPath}" Data="M4.2,13.8 L2.5,15.5" />
                             </Grid>
                         </Button>
                         <Button x:Name="ToolLineBrushButton" Style="{StaticResource SegIconToolButtonStyle}" Command="{Binding ToolCommand}" CommandParameter="LineBrush"
@@ -364,15 +521,6 @@
                                 <Path Style="{StaticResource SegIconPath}" StrokeThickness="3.2" Data="M5.5,12.5 L12.5,5.5" />
                                 <Rectangle Width="5" Height="5" HorizontalAlignment="Left" VerticalAlignment="Bottom" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.3" />
                                 <Rectangle Width="5" Height="5" HorizontalAlignment="Right" VerticalAlignment="Top" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.3" />
-                            </Grid>
-                        </Button>
-                        <Button x:Name="ToolPenFillButton" Style="{StaticResource SegIconToolButtonStyle}" Command="{Binding ToolCommand}" CommandParameter="PenFill"
-                                ToolTip="鋼筆填充 — 逐點點出多邊形頂點，按 Enter 閉合並填充為標注（Esc 取消）">
-                            <Grid Width="18" Height="18">
-                                <!-- 鋼筆筆尖：朝右上的筆桿＋朝左下的尖端 -->
-                                <Path Style="{StaticResource SegIconPath}" Data="M15.5,2.5 L8,10 L6,8 Z" />
-                                <Path Style="{StaticResource SegIconPath}" Data="M6,8 L8,10 L4.5,13.5 L2.5,15.5 L3.5,12.5 Z" />
-                                <Path Style="{StaticResource SegIconPath}" Data="M4.2,13.8 L2.5,15.5" />
                             </Grid>
                         </Button>
                         <Button x:Name="ToolPencilFillButton" Style="{StaticResource SegIconToolButtonStyle}" Command="{Binding ToolCommand}" CommandParameter="PencilFill"
@@ -391,9 +539,9 @@
                             </Grid>
                         </Button>
 
-                        <Border Height="1" Width="26" Background="{StaticResource BorderSubtleBrush}" Margin="0,5" />
+                        <Border x:Name="ToolGroupSeparator3" Height="1" Width="26" Background="{StaticResource BorderStrongBrush}" Margin="0,5" />
 
-                        <!-- 分組 2：智慧輔助 -->
+                        <!-- 分組 4：智慧輔助 -->
                         <Button x:Name="ToolMagicWandButton" Style="{StaticResource SegIconToolButtonStyle}" Command="{Binding ToolCommand}" CommandParameter="MagicWand"
                                 ToolTip="魔術棒 — 點一下，依顏色容差自動選取相近顏色的連續區域作為標注">
                             <Grid Width="18" Height="18">
@@ -429,21 +577,27 @@
                                 <Path Style="{StaticResource SegIconPath}" Data="M9,1 V5 M9,13 V17 M1,9 H5 M13,9 H17" />
                             </Grid>
                         </Button>
-
-                        <Border Height="1" Width="26" Background="{StaticResource BorderSubtleBrush}" Margin="0,5" />
-
-                        <!-- 分組 3：編修與瀏覽 -->
-                        <Button x:Name="ToolEraserButton" Style="{StaticResource SegIconToolButtonStyle}" Command="{Binding ToolCommand}" CommandParameter="Eraser"
-                                ToolTip="橡皮擦 — 擦除標注區域，可選圓形／方形與擦除範圍（A 放大／D 縮小）">
+                        <Button x:Name="ToolSamButton" Style="{StaticResource SegIconToolButtonStyle}" Command="{Binding ToolCommand}" CommandParameter="Sam"
+                                IsEnabled="{Binding CanUseSam}"
+                                ToolTip="{Binding SamButtonToolTip}">
                             <Grid Width="18" Height="18">
-                                <Path Style="{StaticResource SegIconPath}" Data="M2.5,11 L9.5,4 L15.5,9 L9,15.5 H6.5 Z" />
-                                <Path Style="{StaticResource SegIconPath}" Data="M6,7.5 L12,12.5" />
+                                <Path Style="{StaticResource SegIconPath}" Data="M3,13 C4,7 8,4 13,6 C16,8 15,13 11,15 C7,16 3,15 3,13 Z" />
+                                <Path Style="{StaticResource SegIconPath}" Data="M9,2 V5 M7.5,3.5 H10.5" />
                             </Grid>
                         </Button>
-                        <Button x:Name="ToolPanButton" Style="{StaticResource SegIconToolButtonStyle}" Command="{Binding ToolCommand}" CommandParameter="Pan"
-                                ToolTip="平移 — 拖曳移動畫布檢視位置，不會修改標注">
-                            <Path Style="{StaticResource SegIconPath}" Data="M9,2 V16 M2,9 H16 M9,2 L6.8,4.2 M9,2 L11.2,4.2 M9,16 L6.8,13.8 M9,16 L11.2,13.8 M2,9 L4.2,6.8 M2,9 L4.2,11.2 M16,9 L13.8,6.8 M16,9 L13.8,11.2" />
-                        </Button>
+                        <TextBlock x:Name="SamUnavailableReasonText"
+                                   Text="{Binding SamUnavailableReason}"
+                                   TextWrapping="Wrap"
+                                   FontSize="10"
+                                   Width="92"
+                                   Margin="2,2,2,4"
+                                   Foreground="{StaticResource StatusNgBrush}"
+                                   Visibility="{Binding HasSamUnavailableReason, Converter={StaticResource BoolToVis}}"
+                                   ToolTip="{Binding SamUnavailableReason}" />
+
+                        <Border x:Name="ToolGroupSeparator4" Height="1" Width="26" Background="{StaticResource BorderStrongBrush}" Margin="0,5" />
+
+                        <!-- 分組 5：其他 -->
                         <Button x:Name="MorphPanelButton" Style="{StaticResource SegIconToolButtonStyle}" Click="OnMorphPanelClick"
                                 ToolTip="腐蝕膨脹 — 在上方屬性列顯示半徑與結構元素，對目前類別的標注做腐蝕（負值）或膨脹（正值）">
                             <Grid Width="18" Height="18">
@@ -481,7 +635,7 @@
                         <TextBlock Text="圖層顯示：" VerticalAlignment="Center" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,0" />
                         <CheckBox x:Name="ShowDefectLayerCheck" Content="缺陷標註" IsChecked="{Binding ShowDefectLayer}" VerticalAlignment="Center" Margin="0,0,12,0" FontSize="12" ToolTip="顯示／隱藏人工缺陷標註（GT）遮罩" />
                         <CheckBox x:Name="ShowIgnoreLayerCheck" Content="不學習區域" IsChecked="{Binding ShowIgnoreLayer}" VerticalAlignment="Center" Margin="0,0,12,0" FontSize="12" ToolTip="顯示／隱藏不學習（Ignore）遮罩區域" />
-                        <CheckBox x:Name="ShowPredictionLayerCheck" Content="測試推論結果" IsChecked="{Binding ShowPredictionLayer}" VerticalAlignment="Center" Margin="0,0,12,0" FontSize="12" ToolTip="顯示／隱藏模型測試推論預測遮罩，可與缺陷標註疊加比對" />
+                        <CheckBox x:Name="ShowPredictionLayerCheck" Content="測試推論結果" IsChecked="{Binding ShowPredictionLayer}" VerticalAlignment="Center" Margin="0,0,12,0" FontSize="12" ToolTip="顯示／隱藏模型測試推論預測遮罩，以該類別的顏色搭配斜紋與虛線顯示，可與缺陷標註疊加比對" />
                         <CheckBox x:Name="ShowFocusLayerCheck" Content="重點學習區域" IsChecked="{Binding ShowFocusLayer}" VerticalAlignment="Center" Margin="0,0,12,0" FontSize="12" ToolTip="顯示／隱藏重點學習權重區域" />
                         <CheckBox x:Name="ShowLabelNamesCheck" Content="標籤名稱" IsChecked="{Binding ShowLabelNames}" VerticalAlignment="Center" Margin="0,0,12,0" FontSize="12" ToolTip="在缺陷區塊旁顯示類別標籤名稱" />
                         <CheckBox x:Name="ShowDefectScoresCheck" Content="缺陷得分" IsChecked="{Binding ShowDefectScores}" VerticalAlignment="Center" Margin="0,0,4,0" FontSize="12" ToolTip="在推論預測區塊旁顯示置信度分數" />
@@ -556,6 +710,10 @@
                                         <Setter Property="Background" Value="#D916A34A" />
                                         <Setter Property="BorderBrush" Value="#FF4ADE80" />
                                     </DataTrigger>
+                                    <DataTrigger Binding="{Binding IsJudgmentTarget}" Value="True">
+                                        <Setter Property="Background" Value="#D92563EB" />
+                                        <Setter Property="BorderBrush" Value="#FF60A5FA" />
+                                    </DataTrigger>
                                     <DataTrigger Binding="{Binding IsJudgmentNg}" Value="True">
                                         <Setter Property="Background" Value="#D9DC2626" />
                                         <Setter Property="BorderBrush" Value="#FFF87171" />
@@ -584,16 +742,67 @@
 
             <GridSplitter Grid.Column="4" Width="4" HorizontalAlignment="Stretch" />
 
-            <TabControl x:Name="RightSideTabControl" Grid.Column="5" Margin="8" SelectionChanged="OnRightTabSelectionChanged">
+            <!-- 右側面板：頂端 icon 列＋步驟內容＋最右緣直排步驟分頁（① 標注管理、② 訓練）。 -->
+            <Grid Grid.Column="5" Margin="4">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="34" />
+                </Grid.ColumnDefinitions>
+                <DockPanel Grid.Column="0">
+                    <!-- 面板頂端 icon 列：加入影像、加入資料夾、匯出（原創向量 icon，附繁中提示） -->
+                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="4,2,4,4">
+                        <Button x:Name="RightAddImagesIconButton" Style="{StaticResource SegTopIconButtonStyle}" Click="OnRightAddImagesClick"
+                                ToolTip="加入影像 — 選擇一張或多張影像匯入目前工程的圖庫">
+                            <Grid Width="18" Height="18">
+                                <Path Style="{StaticResource SegIconPath}" Data="M2.5,4 H15.5 V14.5 H2.5 Z" />
+                                <Path Style="{StaticResource SegIconPath}" Data="M4.5,12.5 L7.5,8.5 L10,11 L11.5,9.5 L13.5,12.5" />
+                                <Path Style="{StaticResource SegIconPath}" Data="M12,1.5 V6 M9.8,3.7 H14.2" />
+                            </Grid>
+                        </Button>
+                        <Button x:Name="RightAddFolderIconButton" Style="{StaticResource SegTopIconButtonStyle}" Click="OnRightAddFolderClick"
+                                ToolTip="加入資料夾 — 選擇資料夾，將其中的影像匯入目前工程的圖庫">
+                            <Grid Width="18" Height="18">
+                                <Path Style="{StaticResource SegIconPath}" Data="M2,5 H7 L8.5,6.5 H16 V14.5 H2 Z" />
+                                <Path Style="{StaticResource SegIconPath}" Data="M9,8.5 V12.5 M7,10.5 H11" />
+                            </Grid>
+                        </Button>
+                        <Button x:Name="RightExportIconButton" Style="{StaticResource SegTopIconButtonStyle}" Click="OnExportVzModelClick"
+                                ToolTip="匯出 — 將整條流程的模型、視圖轉換與判定規則匯出為單一 .vzmodel（背景執行，可隨時停止）">
+                            <Grid Width="18" Height="18">
+                                <Path Style="{StaticResource SegIconPath}" Data="M3,10 V15.5 H15 V10" />
+                                <Path Style="{StaticResource SegIconPath}" Data="M9,12 V2.5 M6,5.5 L9,2.5 L12,5.5" />
+                            </Grid>
+                        </Button>
+                    </StackPanel>
+
+                    <!-- ① 標注管理：原本的「標籤」「標注管理」「標注分佈」三個分頁 -->
+                    <TabControl x:Name="AnnotationStepTabControl" Margin="2">
                 <TabItem Header="標籤">
                     <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8">
                         <StackPanel>
                             <CheckBox Content="使用預設標籤" IsChecked="{Binding UseDefaultLabel}" Margin="0,0,0,8" />
                             <DockPanel Margin="0,0,0,8">                                 <TextBlock DockPanel.Dock="Right" Text="{Binding LockedLabelText}" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11" Margin="8,0,0,0" />                                 <CheckBox Content="鎖定單一標籤" IsChecked="{Binding IsLabelLocked, Mode=TwoWay}" VerticalAlignment="Center" ToolTip="勾選後鎖定目前選取的類別：之後在清單點選其他類別，缺陷圖層的畫筆、填充、智能標注與腐蝕膨脹仍使用鎖定的類別。鎖定狀態會隨專案保存。" />                             </DockPanel>
-                            <TextBlock Text="勾選標籤可控制畫布是否顯示該類別遮罩。雙擊切換可見性。" Foreground="{StaticResource TextMutedBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,6" />
-                            <ListBox ItemsSource="{Binding Labels}" DisplayMemberPath="DisplayText" SelectedItem="{Binding SelectedLabel}" Height="180" MouseDoubleClick="OnLabelDoubleClick" />
+                            <TextBlock Text="勾選標籤可控制畫布是否顯示該類別遮罩。雙擊切換可見性，點色塊更換顏色。" Foreground="{StaticResource TextMutedBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,6" />
+                            <ListBox x:Name="LabelListBox" ItemsSource="{Binding Labels}" SelectedItem="{Binding SelectedLabel}" Height="180" MouseDoubleClick="OnLabelDoubleClick">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Orientation="Horizontal">
+                                            <!-- 類別色塊：點一下開啟內嵌調色盤 -->
+                                            <Button Style="{StaticResource SegSwatchButtonStyle}" Width="18" Height="18" Margin="0,0,8,0"
+                                                    Background="{Binding Swatch}" Click="OnLabelSwatchClick" Tag="{Binding}"
+                                                    ToolTip="點一下更換這個類別的顏色" />
+                                            <TextBlock Text="{Binding DisplayText}" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
                             <Label Content="名稱" /><TextBox Text="{Binding NewLabelName}" />
-                            <Label Content="唯一顏色（#RRGGBB）" /><TextBox Text="{Binding NewLabelColor}" />
+                            <Label Content="類別顏色（#RRGGBB）" />
+                            <DockPanel>
+                                <Button x:Name="LabelColorFieldSwatch" DockPanel.Dock="Right" Style="{StaticResource SegSwatchButtonStyle}" Width="30" Height="24" Margin="6,0,0,0"
+                                        Background="{Binding NewLabelColorBrush}" Click="OnLabelSwatchClick" ToolTip="開啟調色盤選擇顏色" />
+                                <TextBox Text="{Binding NewLabelColor, UpdateSourceTrigger=PropertyChanged}" ToolTip="直接輸入 #RRGGBB 色碼後按「修改顏色」。新增類別時若沒有改色碼，會自動分配顏色。" />
+                            </DockPanel>
                             <Button Content="新增類別" Style="{StaticResource SubtleButtonStyle}" Margin="0,8,0,4" Command="{Binding AddLabelCommand}" />
                             <Button Content="重新命名" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,0,4" Command="{Binding RenameLabelCommand}" />
                             <Button Content="修改顏色" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,0,4" Command="{Binding RecolorLabelCommand}" />
@@ -601,28 +810,6 @@
                             <Label Content="類別屬性（選取的類別）" />
                             <ComboBox IsEditable="True" ItemsSource="{Binding LabelAttributeChoices}" Text="{Binding SelectedLabelAttribute, UpdateSourceTrigger=PropertyChanged, Mode=TwoWay}" ToolTip="可選擇「NG 缺陷」、「OK／背景」，或直接輸入自訂屬性。" />
                             <Button Content="套用類別屬性" Style="{StaticResource SubtleButtonStyle}" Margin="0,4,0,8" Command="{Binding ApplyLabelAttributeCommand}" ToolTip="把上方的類別屬性套用到目前選取的類別，並保存到專案。" />
-                            <TextBlock Text="快捷色票（點一下立即套用到選取的類別）" Foreground="{StaticResource TextMutedBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,2,0,4" />
-                            <ItemsControl ItemsSource="{Binding QuickLabelColors}" Margin="0,0,0,8">
-                                <ItemsControl.ItemsPanel>
-                                    <ItemsPanelTemplate>
-                                        <WrapPanel />
-                                    </ItemsPanelTemplate>
-                                </ItemsControl.ItemsPanel>
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <Button Width="26" Height="22" Margin="0,0,4,4" Padding="0"
-                                                Command="{Binding DataContext.QuickRecolorCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                CommandParameter="{Binding}"
-                                                ToolTip="{Binding}">
-                                            <Border Width="18" Height="14" CornerRadius="2" BorderBrush="#FF000000" BorderThickness="1">
-                                                <Border.Background>
-                                                    <SolidColorBrush Color="{Binding}" />
-                                                </Border.Background>
-                                            </Border>
-                                        </Button>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
                             <Button Content="刪除類別" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,0,8" Command="{Binding DeleteLabelCommand}" />
                             <Label Content="繪製過程顏色" /><TextBox Text="{Binding DrawingColor}" />
                             <Button Content="套用繪製過程顏色" Style="{StaticResource SubtleButtonStyle}" Margin="0,8,0,0" Command="{Binding ApplyDrawingColorCommand}" />
@@ -817,6 +1004,45 @@
                         </StackPanel>
                     </ScrollViewer>
                 </TabItem>
+                    </TabControl>
+
+                    <!-- ② 訓練：上方「訓練」「推理」大按鈕、模型訓練助手，下面「訓練參數｜推理參數」只切換顯示 -->
+                    <DockPanel x:Name="TrainingStepPanel" Margin="2" Visibility="Collapsed">
+                        <StackPanel DockPanel.Dock="Top" DataContext="{x:Null}" x:Name="TrainingStepHeader">
+                            <Grid Margin="0,0,0,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="6" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Button x:Name="EmbeddedStartTrainButton" Grid.Column="0" Content="訓練" Height="40" FontSize="15" FontWeight="SemiBold"
+                                        Style="{StaticResource PrimaryButtonStyle}" Command="{Binding StartTrainCommand}"
+                                        ToolTip="訓練 — 依下方訓練參數開始訓練此分割節點。進行中可用底部進度區塊旁的「停止」隨時停止。" />
+                                <Button x:Name="EmbeddedInferAllButton" Grid.Column="2" Content="推理" Height="40" FontSize="15" FontWeight="SemiBold"
+                                        Style="{StaticResource PrimaryButtonStyle}" Command="{Binding InferCommand}"
+                                        ToolTip="推理 — 對全資料夾影像執行推理並保存推理快取。只有按下這個按鈕才會開始推理；進行中可用底部「停止」隨時停止。" />
+                            </Grid>
+                            <Button x:Name="TrainingAssistantButton" Content="模型訓練助手" Style="{StaticResource SubtleButtonStyle}"
+                                    HorizontalAlignment="Stretch" Margin="0,0,0,4" Click="OnTrainingAssistantClick"
+                                    ToolTip="模型訓練助手 — 展開或收合自動參數搜尋：在暫存目錄實際訓練多組候選參數，並用驗證集挑出最佳組合，不會覆蓋目前正式模型。" />
+                            <Border x:Name="TrainingAssistantPanel" Visibility="Collapsed" Background="{StaticResource BgCanvasBrush}"
+                                    BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="4" Padding="6" Margin="0,0,0,4">
+                                <StackPanel>
+                                    <TextBlock Text="自動參數搜尋（學習率、輪數、像素閾值）" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                    <TextBlock Text="每組候選都會在暫存目錄真正訓練，並以驗證集閾值掃描挑出最佳像素閾值；不會變更目前專案的正式模型。" Foreground="{StaticResource TextMutedBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,4" />
+                                    <Label Content="總時間上限（秒，預設 180）" /><TextBox Text="{Binding SearchMaxSeconds}" />
+                                    <Label Content="最大嘗試組數（預設 6）" /><TextBox Text="{Binding SearchMaxTrials}" />
+                                    <WrapPanel Margin="0,6,0,4">
+                                        <Button Content="開始自動尋參" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding StartSearchCommand}" Margin="0,0,6,4" />
+                                        <Button Content="停止尋參" Style="{StaticResource SubtleButtonStyle}" Command="{Binding StopSearchCommand}" Margin="0,0,6,4" />
+                                        <Button Content="套用最佳參數" Style="{StaticResource SubtleButtonStyle}" Command="{Binding ApplyBestSearchCommand}" Margin="0,0,0,4" />
+                                    </WrapPanel>
+                                    <TextBlock Text="{Binding SearchProgressText}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11" TextWrapping="Wrap" />
+                                    <ListBox ItemsSource="{Binding SearchTrials}" DisplayMemberPath="DisplayText" MaxHeight="120" FontSize="11" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                        <TabControl x:Name="RightSideTabControl" SelectionChanged="OnRightTabSelectionChanged">
                             <TabItem x:Name="TrainingParamsTab" Header="訓練參數" DataContext="{x:Null}">
                     <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8">
                         <StackPanel>
@@ -831,6 +1057,9 @@
                             <TextBlock Text="模型與解析度" FontWeight="SemiBold" Margin="0,4,0,4" />
                             <Label Content="模型架構" />
                             <ComboBox ItemsSource="{Binding ArchitectureNames}" SelectedIndex="{Binding ArchitectureIndex}" Margin="0,0,0,4" />
+                            <!-- 內嵌訓練分頁是目前唯一入口；缺 YOLO 權重時要直接顯示繁中原因，不能只把訓練按鈕停用。 -->
+                            <TextBlock Text="{Binding YoloHint}" TextWrapping="Wrap" Foreground="{StaticResource TextMutedBrush}" FontSize="11.5" Margin="0,0,0,6"
+                                       Visibility="{Binding YoloHintVisible, Converter={StaticResource BoolToVis}}" />
                             <Label Content="骨幹架構" />
                             <ComboBox ItemsSource="{Binding BackboneNames}" SelectedIndex="{Binding BackboneIndex}" Margin="0,0,0,4" />
                             <CheckBox Content="自動推薦精度等級" IsChecked="{Binding AutoPrecision}" Margin="0,2,0,4" />
@@ -882,13 +1111,18 @@
 
                             <Border Background="{StaticResource BgPanelBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="4" Padding="6" Margin="0,0,0,6">
                                 <StackPanel>
-                                    <TextBlock Text="預訓練權重微調（.vzmodel／.pt）" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                    <TextBlock Text="從既有模型初始化（母模型微調）" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                    <TextBlock Text="可選自家牙傷／鏽水等 .vzseg.pt 當起點，再用新料號資料微調。通道數或類別數不同時，對得上的層會載入，對不上的層重新初始化。" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,4" />
                                     <DockPanel Margin="0,0,0,4">
                                         <Button DockPanel.Dock="Right" Content="清空" Style="{StaticResource SubtleButtonStyle}" Command="{Binding ClearPretrainedModelCommand}" Padding="6,2" Margin="4,0,0,0" />
                                         <Button DockPanel.Dock="Right" Content="瀏覽" Style="{StaticResource SubtleButtonStyle}" Command="{Binding BrowsePretrainedModelCommand}" Padding="6,2" Margin="4,0,0,0" />
                                         <TextBox Text="{Binding PretrainedModelPath, UpdateSourceTrigger=PropertyChanged}" />
                                     </DockPanel>
                                     <TextBlock Text="{Binding EffectiveLearningRateText, Mode=OneWay}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11" TextWrapping="Wrap" />
+                                    <Button x:Name="OpenExternalDataButton" Content="公開資料／預訓練／授權…" Style="{StaticResource SubtleButtonStyle}" Command="{Binding OpenExternalDataCommand}" Margin="0,6,0,0" Padding="6,3"
+                                            ToolTip="匯入 YOLO-seg／COCO 公開資料、設定混入比例、把目前模型存成預訓練模型、切換評估／實驗模式。" />
+                                    <TextBlock Text="【僅評估】此模型不得商用" Foreground="#FF6B5E" FontWeight="Bold" Margin="0,4,0,0" Visibility="{Binding IsEvaluationOnly, Converter={StaticResource BoolToVis}}" />
+                                    <TextBlock Text="{Binding ProvenanceText, Mode=OneWay}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" Visibility="{Binding HasProvenanceText, Converter={StaticResource BoolToVis}}" />
                                 </StackPanel>
                             </Border>
 
@@ -902,6 +1136,54 @@
                                     </StackPanel>
                                     <Label Content="損失函數模式" />
                                     <ComboBox ItemsSource="{Binding LossModeNames}" SelectedIndex="{Binding LossModeIndex}" Margin="0,0,0,4" />
+                                    <StackPanel IsEnabled="{Binding FocalOptionsEnabled}" Margin="0,0,0,4">
+                                        <Label Content="Focal gamma（0～8，預設 2）" />
+                                        <TextBox Text="{Binding FocalGamma}" />
+                                    </StackPanel>
+                                    <StackPanel IsEnabled="{Binding DiceMixEnabled}" Margin="0,0,0,4">
+                                        <Label Content="Dice 比例（0～1，預設 0.5）" />
+                                        <TextBox Text="{Binding DiceMix}" />
+                                    </StackPanel>
+                                    <TextBlock Text="類別損失權重（含背景）" FontWeight="SemiBold" Margin="0,6,0,4" />
+                                    <Label Content="類別權重模式" />
+                                    <ComboBox ItemsSource="{Binding ClassWeightModeNames}" SelectedIndex="{Binding ClassWeightModeIndex}" Margin="0,0,0,4" />
+                                    <TextBlock Text="{Binding ClassWeightFormulaText}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,4" />
+                                    <Label Content="自動計算上限（1～100，預設 10）" />
+                                    <TextBox Text="{Binding ClassWeightCap}" Margin="0,0,0,4" />
+                                    <DockPanel Margin="0,0,0,4">
+                                        <Button DockPanel.Dock="Right" Content="依像素頻率自動計算" Style="{StaticResource SubtleButtonStyle}" Command="{Binding AutoComputeClassWeightsCommand}" Padding="6,2" Margin="4,0,0,0" />
+                                        <ComboBox ItemsSource="{Binding AutoWeightFormulaNames}" SelectedIndex="{Binding AutoWeightFormulaIndex}" />
+                                    </DockPanel>
+                                    <Grid Margin="0,0,0,2">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="70" />
+                                            <ColumnDefinition Width="70" />
+                                            <ColumnDefinition Width="70" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="類別名稱" FontWeight="SemiBold" />
+                                        <TextBlock Grid.Column="1" Text="權重" FontWeight="SemiBold" />
+                                        <TextBlock Grid.Column="2" Text="Focal α" FontWeight="SemiBold" />
+                                        <TextBlock Grid.Column="3" Text="像素佔比" FontWeight="SemiBold" />
+                                    </Grid>
+                                    <ItemsControl ItemsSource="{Binding ClassWeightRows}" Margin="0,0,0,6">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Grid Margin="0,0,0,2">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="70" />
+                                                        <ColumnDefinition Width="70" />
+                                                        <ColumnDefinition Width="70" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Text="{Binding ClassName}" VerticalAlignment="Center" />
+                                                    <TextBox Grid.Column="1" Text="{Binding Weight, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding DataContext.ManualClassWeightsEnabled, RelativeSource={RelativeSource AncestorType=UserControl}}" />
+                                                    <TextBox Grid.Column="2" Text="{Binding FocalAlpha, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding DataContext.FocalOptionsEnabled, RelativeSource={RelativeSource AncestorType=UserControl}}" />
+                                                    <TextBlock Grid.Column="3" Text="{Binding PixelRatioText}" VerticalAlignment="Center" />
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
                                     <CheckBox Content="啟用像素級 OHEM" IsChecked="{Binding UsePixelOhem}" Margin="0,0,0,4" />
                                     <Label Content="輸入色彩前處理" />
                                     <ComboBox ItemsSource="{Binding ColorPreprocessModeNames}" SelectedIndex="{Binding ColorPreprocessModeIndex}" Margin="0,0,0,4" />
@@ -925,8 +1207,6 @@
                             </Expander>
 
                             <WrapPanel Margin="0,4,0,6">
-                                <Button x:Name="EmbeddedStartTrainButton" Content="開始訓練" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding StartTrainCommand}" Margin="0,0,6,4" />
-                                <Button x:Name="EmbeddedStopTrainButton" Content="停止訓練" Style="{StaticResource SubtleButtonStyle}" Command="{Binding StopTrainCommand}" Margin="0,0,6,4" />
                                 <Button Content="預估速度" Style="{StaticResource SubtleButtonStyle}" Command="{Binding EstimateSpeedCommand}" Margin="0,0,0,4" />
                             </WrapPanel>
 
@@ -963,6 +1243,9 @@
                             <CheckBox Content="高解析自動切塊推理" IsChecked="{Binding AutoSplitEnabled}" Margin="0,0,0,6" />
 
                             <TextBlock Text="門檻與缺陷過濾" FontWeight="SemiBold" Margin="0,4,0,4" />
+                            <Label Content="分割判定方式" />
+                            <ComboBox ItemsSource="{Binding LabelDecisionModeNames}" SelectedIndex="{Binding LabelDecisionModeIndex}" Margin="0,0,0,4"
+                                      ToolTip="argmax：先取機率最高的類別，最高者若是背景就不出框。類別機率門檻：前景機率達到像素門檻即可成立，不必贏過背景。小模型前景 0.41、背景 0.63 時，只有類別機率門檻會出框。" />
                             <DockPanel>
                                 <TextBlock DockPanel.Dock="Right" Text="{Binding PixelThreshold, StringFormat={}{0:0.00}}" FontFamily="Consolas" VerticalAlignment="Center" />
                                 <Label Content="像素機率門檻（0～1）" />
@@ -1009,10 +1292,9 @@
 
                             <WrapPanel Margin="0,6,0,6">
                                 <Button x:Name="EmbeddedTestSingleButton" Content="測試單張" Style="{StaticResource SubtleButtonStyle}" Command="{Binding RefreshPostResultCommand}" Margin="0,0,6,4" />
-                                <Button x:Name="EmbeddedInferAllButton" Content="全資料夾推論" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding InferCommand}" Margin="0,0,6,4" />
                                 <Button x:Name="EmbeddedEvaluateButton" Content="評估指標" Style="{StaticResource SubtleButtonStyle}" Command="{Binding EvaluateCommand}" Margin="0,0,6,4" />
                                 <Button Content="保存推論為標注" Style="{StaticResource SubtleButtonStyle}" Command="{Binding SaveAsLabelCommand}" Margin="0,0,6,4" />
-                                <Button x:Name="EmbeddedExportVzModelButton" Content="匯出 .vzmodel" Style="{StaticResource SubtleButtonStyle}" Click="OnExportVzModelClick" Margin="0,0,0,4" />
+                                <Button x:Name="EmbeddedExportVzModelButton" Content="匯出 .vzmodel" ToolTip="將整條流程匯出為單一 .vzmodel" Style="{StaticResource SubtleButtonStyle}" Click="OnExportVzModelClick" Margin="0,0,0,4" />
                             </WrapPanel>
 
                             <Border Background="{StaticResource BgCanvasBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="4" Padding="6" Margin="0,0,0,8">
@@ -1033,7 +1315,22 @@
                         </StackPanel>
                     </ScrollViewer>
                 </TabItem>
-            </TabControl>
+                        </TabControl>
+                    </DockPanel>
+                </DockPanel>
+
+                <!-- 最右緣直排步驟分頁 -->
+                <StackPanel Grid.Column="1" Margin="2,32,0,0">
+                    <RadioButton x:Name="StepAnnotationRadio" GroupName="SegRightStep" Style="{StaticResource SegStepTabStyle}" IsChecked="True"
+                                 Checked="OnStepAnnotationChecked" ToolTip="① 標注管理 — 標籤、標注管理與標注分佈">
+                        <TextBlock Text="① 標注管理" />
+                    </RadioButton>
+                    <RadioButton x:Name="StepTrainingRadio" GroupName="SegRightStep" Style="{StaticResource SegStepTabStyle}"
+                                 Checked="OnStepTrainingChecked" ToolTip="② 訓練 — 訓練、推理與訓練參數／推理參數（切換分頁不會開始訓練或推理）">
+                        <TextBlock Text="② 訓練" />
+                    </RadioButton>
+                </StackPanel>
+            </Grid>
         </Grid>
         </DockPanel>
     </DockPanel>

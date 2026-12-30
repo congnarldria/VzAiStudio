@@ -11,7 +11,7 @@ namespace VzAiStudio.Core.Services;
 /// 分割標注讀寫。每個分割節點對應 labels/{nodeId}/。
 /// 舊專案沒有 labels/ 時不報錯。刪除節點時封存，Undo 可還原。
 /// </summary>
-public sealed class SegmentationService
+public sealed partial class SegmentationService
 {
     public const string SegmentTypeId = "segment";
 
@@ -70,6 +70,9 @@ public sealed class SegmentationService
         {
             document = JsonFileStore.Read<SegmentationAnnotationDocument>(path, "分割標注檔");
             ValidateFormat(document, path);
+            // 舊工程的預設紅色在這裡遷移，下方 SaveDocument 會一併寫回。
+            if (document.Palette is not null)
+                LabelPaletteService.MigrateLegacyColors(document.Palette);
         }
 
         Normalize(document);
@@ -84,6 +87,9 @@ public sealed class SegmentationService
             return CreateEmpty(nodeId);
         var document = JsonFileStore.Read<SegmentationAnnotationDocument>(path, "分割標注檔");
         ValidateFormat(document, path);
+        // 唯讀查看只在記憶體中呈現遷移後的顏色。
+        if (document.Palette is not null)
+            LabelPaletteService.MigrateLegacyColors(document.Palette);
         Normalize(document);
         return document;
     }
@@ -107,6 +113,9 @@ public sealed class SegmentationService
     {
         document.Palette ??= LabelPaletteService.CreateDefault();
         LabelPaletteService.Normalize(document.Palette);
+        // 由新版寫出的調色盤都視為已處理過，避免日後把使用者刻意選的紅色改掉。
+        if (document.Palette.ColorSchemeVersion < LabelPaletteService.CurrentColorSchemeVersion)
+            document.Palette.ColorSchemeVersion = LabelPaletteService.CurrentColorSchemeVersion;
         document.Images ??= new Dictionary<string, SegmentationImageRecord>(StringComparer.OrdinalIgnoreCase);
         foreach (var pair in document.Images)
         {

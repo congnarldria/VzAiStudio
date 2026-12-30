@@ -1,4 +1,4 @@
-﻿using VzAiStudio.Core.IO;
+using VzAiStudio.Core.IO;
 using VzAiStudio.Core.Training;
 
 namespace VzAiStudio.Core.Segmentation;
@@ -216,9 +216,17 @@ public static class SegmentationColorPreprocess
     }
 
     /// <summary>把列範圍切給少量工作執行緒平行處理（小圖或單核時直接序列執行，避免執行緒排程成本）。</summary>
+    #if VZ_SHARED_RUNTIME
+    [ThreadStatic] internal static bool SingleThreaded;
+#endif
     private static void ParallelRows(int height, Action<int, int> body)
     {
         int workers = Math.Min(Environment.ProcessorCount, 8);
+#if VZ_SHARED_RUNTIME
+        // 多個 .vzmodel 在 CPU 並行時不再內部開執行緒，避免互搶。
+        if (SingleThreaded)
+            workers = 1;
+#endif
         if (workers <= 1 || height < 64)
         {
             body(0, height);
@@ -633,6 +641,7 @@ public static class SegmentationColorPreprocess
     }
 
     /// <summary>讀取專案色彩前處理設定；沒有設定檔時回傳 null。</summary>
+#if !VZ_SHARED_RUNTIME // 以下只在工作站使用，產線 SDK 不編入
     public static ProjectSettings? TryLoadProjectSettings(string nodeDir)
     {
         var path = Path.Combine(nodeDir, ProjectSettingsFileName);
@@ -650,4 +659,5 @@ public static class SegmentationColorPreprocess
         Directory.CreateDirectory(nodeDir);
         JsonFileStore.Write(Path.Combine(nodeDir, ProjectSettingsFileName), new ProjectSettings { ColorPreprocessMode = Normalize(mode) });
     }
+#endif
 }

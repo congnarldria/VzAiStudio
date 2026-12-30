@@ -1,3 +1,4 @@
+using VzAiStudio.Core.IO;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
@@ -74,7 +75,7 @@ public sealed class VlmOpenAiClient
         return JsonSerializer.Serialize(payload, new JsonSerializerOptions
         {
             Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
-        });
+        }.WithFiniteNumbers());
     }
 
     public async Task<VlmInferResult> InferAsync(

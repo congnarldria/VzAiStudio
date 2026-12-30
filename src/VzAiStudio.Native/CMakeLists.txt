@@ -91,6 +91,7 @@ add_library(VzAiStudio.Native SHARED
   src/vz_json.cpp
   src/vz_native_api.cpp
   src/vz_geom_match.cpp
+  src/vz_cpu_share.cpp
 )
 
 target_include_directories(VzAiStudio.Native
@@ -120,12 +121,17 @@ if(VZ_LIBTORCH_FOUND)
     src/vz_seg_torch.cpp
     src/vz_torch_runtime.cpp
     src/vz_det_torch.cpp
+    src/vz_detr_torch.cpp
     src/vz_cls_torch.cpp
     src/vz_loc_torch.cpp
     src/vz_ocr_torch.cpp
     src/vz_unsuper_seg_torch.cpp
     src/vz_unsuper_cls_torch.cpp
+    src/vz_patchcore_torch.cpp
+    src/vz_efficientad_torch.cpp
     src/vz_vlm_torch.cpp
+    src/vz_yolo_torch.cpp
+    src/vz_jit_device.cpp
   )
   target_compile_definitions(VzAiStudio.Native PRIVATE VZ_WITH_LIBTORCH=1)
   target_compile_definitions(VzAiStudio.Native PRIVATE VZ_LIBTORCH_HAS_CUDA=${VZ_LIBTORCH_HAS_CUDA})
@@ -183,4 +189,16 @@ endif()
 
 if(UNIX AND NOT APPLE)
   target_link_libraries(VzAiStudio.Native PRIVATE ${CMAKE_DL_LIBS})
+  find_package(OpenMP)
+  if(OpenMP_CXX_FOUND)
+    # Linux 測試建置連結 OpenMP，讓 stub 也能驗證每條執行緒各自的 omp_set_num_threads。
+    target_link_libraries(VzAiStudio.Native PRIVATE OpenMP::OpenMP_CXX)
+  endif()
+endif()
+
+add_executable(vz_detr_self_test src/vz_detr_self_test_main.cpp)
+target_include_directories(vz_detr_self_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(vz_detr_self_test PRIVATE VzAiStudio.Native)
+if(UNIX AND NOT APPLE)
+  set_target_properties(vz_detr_self_test PROPERTIES BUILD_RPATH "$ORIGIN")
 endif()

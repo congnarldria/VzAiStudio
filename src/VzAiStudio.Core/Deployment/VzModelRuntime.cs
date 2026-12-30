@@ -20,6 +20,8 @@ public sealed class VzModelRuntime : IDisposable
     private VzModelManifest _manifest;
     private VzModelRuntimeConfig _config;
     private VzDeviceResolution _device;
+    private int _cpuShareToken;
+    private bool _cpuShareIsCpu;
     private bool _disposed;
 
     private VzModelRuntime(
@@ -139,7 +141,7 @@ public sealed class VzModelRuntime : IDisposable
             throw;
         }
 
-        return new VzModelRuntime(
+        var runtime = new VzModelRuntime(
             Path.GetFullPath(vzModelPath),
             manifest,
             config,
@@ -148,6 +150,12 @@ public sealed class VzModelRuntime : IDisposable
             extractDir,
             weights,
             moduleBackend);
+        VzAiStudio.Runtime.VzCpuShare.PrepareBeforeNativeLoad();
+        if (string.Equals(config.CpuThreadMode, "fixed", StringComparison.OrdinalIgnoreCase) && config.CpuThreads > 0)
+            VzAiStudio.Runtime.VzCpuShare.SetFixedThreads(config.CpuThreads);
+        runtime._cpuShareIsCpu = resolution.Resolved != VzDeviceMode.Cuda;
+        runtime._cpuShareToken = VzAiStudio.Runtime.VzCpuShare.RegisterSession(runtime._cpuShareIsCpu);
+        return runtime;
     }
 
     /// <summary>
@@ -169,6 +177,9 @@ public sealed class VzModelRuntime : IDisposable
             config = _config.Clone();
             device = _device;
         }
+
+        if (device.Resolved != VzDeviceMode.Cuda)
+            VzAiStudio.Runtime.VzCpuShare.ApplyInferThreads();
 
         var result = new VzInspectionResult
         {
@@ -438,6 +449,8 @@ public sealed class VzModelRuntime : IDisposable
         if (_disposed)
             return;
         _disposed = true;
+        VzAiStudio.Runtime.VzCpuShare.UnregisterSession(_cpuShareToken, _cpuShareIsCpu);
+        _cpuShareToken = 0;
         TryDeleteDir(_extractDir);
     }
 

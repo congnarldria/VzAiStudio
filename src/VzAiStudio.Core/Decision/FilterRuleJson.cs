@@ -1,3 +1,4 @@
+using VzAiStudio.Core.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using VzAiStudio.Core.Exceptions;
@@ -74,7 +75,7 @@ public static class FilterRuleJson
         };
         options.Converters.Add(new FilterRuleOperatorConverter());
         options.Converters.Add(new JsonStringEnumConverter());
-        return options;
+        return options.WithFiniteNumbers();
     }
 }
 

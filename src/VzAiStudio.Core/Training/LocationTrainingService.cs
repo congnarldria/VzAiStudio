@@ -1,3 +1,4 @@
+using VzAiStudio.Runtime.Pipeline;
 using System.Text;
 using System.Text.Json;
 using VzAiStudio.Core.Detection;
@@ -19,7 +20,11 @@ public sealed class LocationTrainingService
     public static string NodeDir(string projectRoot, string nodeId) =>
         PathGuard.ResolveInside(ProjectLayout.ModelsDir(projectRoot), SegmentationService.ValidateId(nodeId, "定位節點識別碼"), "定位節點識別碼");
 
-    public NativeCallResult Train(OpenProjectState project, string nodeId, LocationTrainConfig config, IReadOnlyList<LocationTrainSample> samples, Func<bool>? shouldStop = null, Action<int, int, double, double, double>? progress = null)
+    public NativeCallResult Train(OpenProjectState project, string nodeId, LocationTrainConfig config, IReadOnlyList<LocationTrainSample> samples, Func<bool>? shouldStop = null, Action<int, int, double, double, double>? progress = null) =>
+        config is null ? TrainCore(project, nodeId, config!, samples!, shouldStop, progress) : ExternalData.TrainingProvenanceStore.Guard(project, () => NodeDir(project.RootPath, nodeId), config.TrainMode, config.PretrainedModelPath,
+            (samples ?? []).Select(s => s.ImageId), () => TrainCore(project, nodeId, config!, samples!, shouldStop, progress));
+
+    private NativeCallResult TrainCore(OpenProjectState project, string nodeId, LocationTrainConfig config, IReadOnlyList<LocationTrainSample> samples, Func<bool>? shouldStop = null, Action<int, int, double, double, double>? progress = null)
     {
         config.Clamp();
         var ready = _native.EnsureReadyForCompute();
@@ -53,8 +58,9 @@ public sealed class LocationTrainingService
         {
             var samplesJson = WriteSamples(work, samples);
             int maxSide = config.AutoMaxSide ? 256 : config.MaxSide;
-            var json = BuildTrainJson(config, samples, maxSide, dir, device, pretrained.UsedPretrained);
-            var result = _native.TrainLocation(json, samplesJson, dir, shouldStop, progress);
+            var json = BuildTrainJson(config!, samples, maxSide, dir, device, pretrained.UsedPretrained);
+            var result = NativeProgressLog.RunTrain(project, nodeId, "定位訓練", device, shouldStop,
+                () => _native.TrainLocation(json, samplesJson, dir, shouldStop, progress));
             if (result.Success && NativeSegmentationBridge.DidSaveCheckpoint(result.Json))
             {
                 BestCheckpointStore.RetainAfterTrain(dir, StudioFormat.LocationWeightsFileName);
@@ -144,7 +150,7 @@ public sealed class LocationTrainingService
             if (node is null)
                 return;
             node["channelMode"] = config.ChannelMode == ChannelMode.Grayscale ? "Gray" : "Color";
-            File.WriteAllText(metaPath, node.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+            File.WriteAllText(metaPath, node.ToFiniteJsonString(new JsonSerializerOptions { WriteIndented = true }));
         }
         catch (JsonException)
         {
@@ -195,7 +201,7 @@ public sealed class LocationTrainingService
     public static LocationPredictionCache ParseLocationCache(string imageId, string json)
     {
         var cache = new LocationPredictionCache { ImageId = imageId };
-        using var doc = JsonDocument.Parse(SanitizeNativeJson(json));
+        using var doc = JsonDocument.Parse(VzJsonSafe.Sanitize(json));
         var root = doc.RootElement;
         if (root.ValueKind != JsonValueKind.Object)
             return cache;
@@ -251,7 +257,7 @@ public sealed class LocationTrainingService
 
     private static void Persist(string dir, string nodeId, LocationTrainConfig config, NativeCallResult result, ComputeDeviceDecision device)
     {
-        using var doc = JsonDocument.Parse(SanitizeNativeJson(result.Json));
+        using var doc = JsonDocument.Parse(VzJsonSafe.Sanitize(result.Json));
         var root = doc.RootElement;
         var curves = new List<TrainingCurvePoint>();
         if (root.TryGetProperty("curves", out var arr) && arr.ValueKind == JsonValueKind.Array)
@@ -339,21 +345,5 @@ public sealed class LocationTrainingService
               "preprocess": { "lighting": {{config.Preprocess.Lighting.ToString(System.Globalization.CultureInfo.InvariantCulture)}} }
             }
             """;
-    }
-
-    /// <summary>把原生 JSON 中的 NaN／Infinity 換成 0，避免 System.Text.Json 解析失敗。</summary>
-    private static string SanitizeNativeJson(string? json)
-    {
-        if (string.IsNullOrWhiteSpace(json))
-            return "{}";
-        return json
-            .Replace(": -nan", ": 0", StringComparison.OrdinalIgnoreCase)
-            .Replace(": nan", ": 0", StringComparison.OrdinalIgnoreCase)
-            .Replace(": -inf", ": 0", StringComparison.OrdinalIgnoreCase)
-            .Replace(": inf", ": 0", StringComparison.OrdinalIgnoreCase)
-            .Replace(":-nan", ":0", StringComparison.OrdinalIgnoreCase)
-            .Replace(":nan", ":0", StringComparison.OrdinalIgnoreCase)
-            .Replace(":-inf", ":0", StringComparison.OrdinalIgnoreCase)
-            .Replace(":inf", ":0", StringComparison.OrdinalIgnoreCase);
     }
 }

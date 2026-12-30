@@ -267,6 +267,9 @@ public static class ModelVersionComparisonEngine
     private static readonly string[] SnapshotArtifactFiles =
     [
         StudioFormat.ModelWeightsFileName,
+        ExternalData.TrainingProvenanceStore.EvaluationWeightsFileName,
+        ExternalData.TrainingProvenanceStore.FileName,
+        ExternalData.TrainingProvenanceStore.MarkerFileName,
         StudioFormat.ModelMetaFileName,
         StudioFormat.ModelOptimizerFileName,
         StudioFormat.ModelEmaWeightsFileName,
@@ -327,6 +330,10 @@ public static class ModelVersionComparisonEngine
         var nodeDir = SegmentationTrainingService.NodeDir(projectRoot, nodeId);
         var snapDir = SnapshotDir(projectRoot, nodeId, snapshot.VersionId);
         Directory.CreateDirectory(snapDir);
+        if (snapshot.WeightsFile == ExternalData.TrainingProvenanceStore.EvaluationWeightsFileName)
+            ExternalData.TrainingProvenanceStore.RenameSegmentWeights(nodeDir, true);
+        foreach (var stale in new[] { StudioFormat.ModelWeightsFileName, ExternalData.TrainingProvenanceStore.EvaluationWeightsFileName, ExternalData.TrainingProvenanceStore.FileName, ExternalData.TrainingProvenanceStore.MarkerFileName })
+            if (!File.Exists(Path.Combine(nodeDir, stale))) File.Delete(Path.Combine(snapDir, stale));
 
         foreach (var fileName in SnapshotArtifactFiles)
         {
@@ -552,7 +559,7 @@ public static class ModelVersionComparisonEngine
         }
 
         var snapDir = SnapshotDir(projectRoot, nodeId, versionId);
-        var srcWeights = Path.Combine(snapDir, StudioFormat.ModelWeightsFileName);
+        var srcWeights = ExternalData.TrainingProvenanceStore.SegmentWeightsIn(snapDir);
         var srcMeta = Path.Combine(snapDir, StudioFormat.ModelMetaFileName);
         if (!File.Exists(srcWeights) || !File.Exists(srcMeta))
         {
@@ -567,8 +574,13 @@ public static class ModelVersionComparisonEngine
         var nodeDir = SegmentationTrainingService.NodeDir(projectRoot, nodeId);
         Directory.CreateDirectory(nodeDir);
 
-        var dstWeights = Path.Combine(nodeDir, StudioFormat.ModelWeightsFileName);
-        DateTime prevWeightsMtime = File.Exists(dstWeights) ? File.GetLastWriteTimeUtc(dstWeights) : DateTime.MinValue;
+        var currentWeights = ExternalData.TrainingProvenanceStore.SegmentWeightsIn(nodeDir);
+        DateTime prevWeightsMtime = File.Exists(currentWeights) ? File.GetLastWriteTimeUtc(currentWeights) : DateTime.MinValue;
+        // 來源紀錄與檔名跟著還原的版本走，不沿用目前模型的。
+        foreach (var stale in new[] { Path.GetFileName(srcWeights) == StudioFormat.ModelWeightsFileName ? ExternalData.TrainingProvenanceStore.EvaluationWeightsFileName : StudioFormat.ModelWeightsFileName,
+                     ExternalData.TrainingProvenanceStore.FileName, ExternalData.TrainingProvenanceStore.MarkerFileName })
+            File.Delete(Path.Combine(nodeDir, stale));
+        var dstWeights = Path.Combine(nodeDir, Path.GetFileName(srcWeights));
 
         // 複製快照內所有存在的模型與中繼檔回活躍節點目錄。
         foreach (var fileName in SnapshotArtifactFiles)
