@@ -1,3 +1,4 @@
+using VzAiStudio.Core.AutoLabeling;
 using VzAiStudio.Core.IO;
 using System.Net.Http.Headers;
 using System.Text;
@@ -9,6 +10,7 @@ namespace VzAiStudio.Core.VlmDetection;
 
 /// <summary>
 /// 外部／本機 OpenAI-compatible VLM 客戶端。真正以 HTTP POST 送出影像與結構化 Prompt。
+/// 同時支援 Qwen3-VL／Qwen3.5（0～1000 相對座標、think: false）與 Qwen2.5-VL（絕對像素）。
 /// 失敗時誠實回報，絕不產生假檢測框。
 /// </summary>
 public sealed class VlmOpenAiClient
@@ -18,7 +20,7 @@ public sealed class VlmOpenAiClient
 
     public const string SetupGuide =
         "請確認：1) 本機已啟動 Ollama／LM Studio／vLLM 等 OpenAI-compatible 服務；" +
-        "2) Base URL 例如 http://127.0.0.1:11434/v1；3) 模型名稱例如 qwen2.5vl:7b；" +
+        "2) Base URL 例如 http://127.0.0.1:11434/v1；3) 模型名稱例如 qwen3-vl:8b-instruct（或 qwen3.5:9b、qwen2.5vl:7b）；" +
         "4) 若端點需要金鑰，請設定環境變數（預設 VZ_VLM_API_KEY），金鑰不會寫入專案或版控。";
 
     private readonly HttpMessageHandler? _handler;
@@ -30,15 +32,36 @@ public sealed class VlmOpenAiClient
         _readEnv = readEnv ?? (name => Environment.GetEnvironmentVariable(name));
     }
 
-    public string BuildDetectionPrompt(VlmPalette palette, int width, int height)
+    public static bool ResolveUseRelative1000(string? modelName, VlmCoordinateMode mode) => mode switch
+    {
+        VlmCoordinateMode.Relative1000 => true,
+        VlmCoordinateMode.AbsolutePixels => false,
+        _ => VlmCoordinateHelper.IsRelative1000Model(modelName)
+    };
+
+    public string BuildDetectionPrompt(VlmPalette palette, int width, int height) =>
+        BuildDetectionPrompt(palette, width, height, useRelative1000: false);
+
+    public string BuildDetectionPrompt(VlmPalette palette, int width, int height, bool useRelative1000)
     {
         var enabled = palette.Classes.Where(c => c.Enabled).ToList();
         var sb = new StringBuilder();
         sb.AppendLine("你是工業視覺檢測助手。請只輸出 JSON，不要其他說明。");
-        sb.AppendLine($"影像寬={width}、高={height}，座標原點在左上，單位為像素。");
-        sb.AppendLine("請依下列啟用類別與文字提示詞找出目標，回傳 JSON 陣列，每個元素欄位必須是：");
-        sb.AppendLine("className, x, y, w, h, score, reason");
-        sb.AppendLine("若沒有目標，回傳空陣列 []。座標必須落在影像範圍內。");
+        if (useRelative1000)
+        {
+            sb.AppendLine("座標原點在左上，請使用 0～1000 相對座標（整張圖寬=1000、高=1000）。");
+            sb.AppendLine("請依下列啟用類別與文字提示詞找出目標，回傳 JSON 陣列，每個元素欄位必須是：");
+            sb.AppendLine("className, x, y, w, h, score, reason（或 bbox_2d: [x1, y1, x2, y2]）");
+            sb.AppendLine("若沒有目標，回傳空陣列 []。座標必須落在 0～1000 範圍內。");
+        }
+        else
+        {
+            sb.AppendLine($"影像寬={width}、高={height}，座標原點在左上，單位為像素。");
+            sb.AppendLine("請依下列啟用類別與文字提示詞找出目標，回傳 JSON 陣列，每個元素欄位必須是：");
+            sb.AppendLine("className, x, y, w, h, score, reason");
+            sb.AppendLine("若沒有目標，回傳空陣列 []。座標必須落在影像範圍內。");
+        }
+
         foreach (var c in enabled)
         {
             sb.Append("- 類別「").Append(c.Name).Append("」");
@@ -52,13 +75,14 @@ public sealed class VlmOpenAiClient
 
     public string BuildRequestJson(VlmEndpointSettings settings, VlmPalette palette, RgbImageBuffer image)
     {
-        var prompt = BuildDetectionPrompt(palette, image.Width, image.Height);
+        bool relative1000 = ResolveUseRelative1000(settings.ModelName, settings.CoordinateMode);
+        var prompt = BuildDetectionPrompt(palette, image.Width, image.Height, relative1000);
         var dataUrl = VlmPngEncoder.ToDataUrl(image);
-        var payload = new
+        var payload = new Dictionary<string, object>
         {
-            model = settings.ModelName,
-            temperature = 0,
-            messages = new object[]
+            ["model"] = settings.ModelName,
+            ["temperature"] = 0,
+            ["messages"] = new object[]
             {
                 new { role = "system", content = "只輸出 JSON 框清單。" },
                 new
@@ -72,6 +96,9 @@ public sealed class VlmOpenAiClient
                 }
             }
         };
+        if (settings.DisableThinking && VlmCoordinateHelper.ShouldDisableThinking(settings.ModelName))
+            payload["think"] = false;
+
         return JsonSerializer.Serialize(payload, new JsonSerializerOptions
         {
             Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
@@ -126,7 +153,7 @@ public sealed class VlmOpenAiClient
                 return result;
             }
 
-            if (!TryParseBoxes(text, palette, image.Width, image.Height, out var boxes, out var parseError))
+            if (!TryParseBoxes(text, palette, image.Width, image.Height, out var boxes, out var parseError, settings.ModelName, settings.CoordinateMode))
             {
                 result.Success = false;
                 result.Message = "VLM 回應 JSON 格式錯誤：" + parseError + "。" + SetupGuide;
@@ -208,11 +235,23 @@ public sealed class VlmOpenAiClient
         }
     }
 
-    public static bool TryParseBoxes(string text, VlmPalette palette, int width, int height, out List<VlmBox> boxes, out string error)
+    public static bool TryParseBoxes(string text, VlmPalette palette, int width, int height, out List<VlmBox> boxes, out string error) =>
+        TryParseBoxes(text, palette, width, height, out boxes, out error, modelName: null, coordinateMode: VlmCoordinateMode.Auto);
+
+    public static bool TryParseBoxes(
+        string text,
+        VlmPalette palette,
+        int width,
+        int height,
+        out List<VlmBox> boxes,
+        out string error,
+        string? modelName,
+        VlmCoordinateMode coordinateMode = VlmCoordinateMode.Auto)
     {
         boxes = [];
         error = "";
         var json = UnwrapJson(text);
+        bool relative1000 = ResolveUseRelative1000(modelName, coordinateMode);
         try
         {
             using var doc = JsonDocument.Parse(json);
@@ -234,13 +273,16 @@ public sealed class VlmOpenAiClient
             {
                 if (item.ValueKind != JsonValueKind.Object)
                     continue;
+                if (!VlmCoordinateHelper.TryExtractBox(item, width, height, relative1000, out var x, out var y, out var w, out var h))
+                    continue;
+
                 var box = new VlmBox
                 {
                     ClassName = ReadString(item, "className", "class", "label", "name"),
-                    X = ReadNumber(item, "x"),
-                    Y = ReadNumber(item, "y"),
-                    Width = ReadNumber(item, "w", "width"),
-                    Height = ReadNumber(item, "h", "height"),
+                    X = x,
+                    Y = y,
+                    Width = w,
+                    Height = h,
                     Score = ReadNumber(item, "score", "confidence"),
                     Reason = ReadString(item, "reason", "desc", "description")
                 };
@@ -265,8 +307,8 @@ public sealed class VlmOpenAiClient
 
     public static string UnwrapJson(string text)
     {
-        var raw = (text ?? "").Trim();
-        var fence = Regex.Match(raw, "```(?:json)?\\s*([\\s\\S]*?)```", RegexOptions.IgnoreCase);
+        var raw = VlmCoordinateHelper.StripThinkTags(text);
+        var fence = Regex.Match(raw, @"```(?:json)?\s*([\s\S]*?)```", RegexOptions.IgnoreCase);
         if (fence.Success)
             raw = fence.Groups[1].Value.Trim();
         int arr = raw.IndexOf('[');

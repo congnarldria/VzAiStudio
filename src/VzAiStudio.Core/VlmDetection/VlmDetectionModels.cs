@@ -245,12 +245,29 @@ public sealed class VlmPredictionCache
 }
 
 /// <summary>本機／自訂 OpenAI-compatible VLM 端點設定。金鑰不進版控、不明文硬編碼。</summary>
+/// <summary>VLM 回傳邊界框的座標系統。</summary>
+public enum VlmCoordinateMode
+{
+    /// <summary>依模型名稱自動判定（Qwen3-VL／Qwen3.5／Gemini 使用 0～1000 相對座標，Qwen2.5-VL 使用絕對像素）。</summary>
+    Auto = 0,
+    /// <summary>強制使用絕對像素座標。</summary>
+    AbsolutePixels = 1,
+    /// <summary>強制使用 0～1000 相對座標。</summary>
+    Relative1000 = 2
+}
+
 public sealed class VlmEndpointSettings
 {
     public string BaseUrl { get; set; } = "";
     public string ModelName { get; set; } = "";
     public int TimeoutSeconds { get; set; } = 60;
     public string ApiKeyEnvironmentVariable { get; set; } = "VZ_VLM_API_KEY";
+
+    /// <summary>邊界框座標模式：預設 Auto，自動相容 Qwen3-VL（0～1000）與 Qwen2.5-VL（絕對像素）。</summary>
+    public VlmCoordinateMode CoordinateMode { get; set; } = VlmCoordinateMode.Auto;
+
+    /// <summary>呼叫 Qwen3-VL／Qwen3.5 等支援推理模式的模型時，自動送出 think: false 關閉慢速思考。</summary>
+    public bool DisableThinking { get; set; } = true;
 }
 
 public sealed class VlmInferResult

@@ -42,6 +42,12 @@ public sealed class AutoLabelProviderDescriptor
     public string DefaultEndpoint { get; set; } = "";
     public string DefaultModelName { get; set; } = "";
 
+    /// <summary>模型授權名稱（依 2026-12-30 廠內自用規範，所有模型皆須明確記錄授權）。</summary>
+    public string License { get; set; } = "";
+
+    /// <summary>選用的 repo 外部權重目錄（例如 D:\Models\AutoLabel\...）。</summary>
+    public string ExternalWeightsPath { get; set; } = "";
+
     /// <summary>下拉選單顯示文字。</summary>
     [JsonIgnore]
     public string ComboDisplayText =>
@@ -56,6 +62,8 @@ public static class AutoLabelProviderCatalog
     public const string LocalSegmentationModelId = "local-segmentation-model";
     public const string LocalEdgeFeatureMaskId = "local-edge-feature-mask";
     public const string LocalOllamaVisionId = "local-ollama-vision";
+    public const string LocalMmGroundingDinoId = "local-mm-grounding-dino";
+    public const string LocalYoloe26Id = "local-yoloe-26";
     public const string RemoteLanGatewayId = "remote-lan-gateway";
     public const string OpenRouterFreeId = "openrouter-free";
     public const string OpenRouterPaidId = "openrouter-paid";
@@ -105,15 +113,46 @@ public static class AutoLabelProviderCatalog
             new()
             {
                 Id = LocalOllamaVisionId,
-                DisplayName = "本機 Ollama 視覺模型",
+                DisplayName = "本機 Ollama 視覺模型（Qwen3-VL／Qwen3.5）",
                 Category = AutoLabelSourceCategory.LocalAvailable,
                 CategoryDisplayName = GetCategoryDisplayName(AutoLabelSourceCategory.LocalAvailable),
-                PurposeDescription = "本機 Ollama 視覺模型：適合圖檔分類、文字 OCR 與大範圍初篩，不適合精細像素級不規則分割；需主機 VRAM／RAM 達標才允許啟動。",
+                PurposeDescription = "本機 Ollama 視覺模型（預設 qwen3-vl:8b-instruct，備援 qwen3.5:9b 關閉推理模式，亦相容舊版 qwen2.5vl:7b）：全程本機輸出缺陷框（支援 0～1000 相對座標與絕對像素），再由 SAM 2.1／MobileSAM 或框內貼邊轉成不規則遮罩，零雲端流量。",
                 RequiresInternet = false,
-                SupportsPixelIrregularMask = false,
+                SupportsPixelIrregularMask = true,
                 SupportsServerRelay = true,
                 DefaultEndpoint = "http://127.0.0.1:11434",
-                DefaultModelName = "qwen2.5vl:7b"
+                DefaultModelName = AiGatewaySettingsDocument.DefaultOllamaModel,
+                License = "Apache-2.0"
+            },
+            new()
+            {
+                Id = LocalMmGroundingDinoId,
+                DisplayName = "本機開放詞彙檢測：MM-Grounding-DINO",
+                Category = AutoLabelSourceCategory.LocalAvailable,
+                CategoryDisplayName = GetCategoryDisplayName(AutoLabelSourceCategory.LocalAvailable),
+                PurposeDescription = "本機開放詞彙檢測（MM-Grounding-DINO，Apache-2.0）：以文字描述找出未知類別或新缺陷候選框，再交由 SAM 轉成像素遮罩；權重置於 repo 外部 D:\\Models\\AutoLabel\\MM-Grounding-DINO。",
+                RequiresInternet = false,
+                SupportsPixelIrregularMask = true,
+                SupportsServerRelay = true,
+                DefaultEndpoint = "local://open-vocab/mm-grounding-dino",
+                DefaultModelName = "mm-grounding-dino-large",
+                License = "Apache-2.0",
+                ExternalWeightsPath = @"D:\Models\AutoLabel\MM-Grounding-DINO"
+            },
+            new()
+            {
+                Id = LocalYoloe26Id,
+                DisplayName = "本機開放詞彙／視覺提示檢測：YOLOE-26",
+                Category = AutoLabelSourceCategory.LocalAvailable,
+                CategoryDisplayName = GetCategoryDisplayName(AutoLabelSourceCategory.LocalAvailable),
+                PurposeDescription = "本機開放詞彙與視覺範例檢測（YOLOE-26，AGPL-3.0）：支援文字提示與以圖找圖（框一個缺陷範例找出同類缺陷），再交由 SAM 精修遮罩；權重置於 repo 外部 D:\\Models\\AutoLabel\\YOLOE-26。",
+                RequiresInternet = false,
+                SupportsPixelIrregularMask = true,
+                SupportsServerRelay = true,
+                DefaultEndpoint = "local://open-vocab/yoloe-26",
+                DefaultModelName = "yoloe-26l-seg",
+                License = "AGPL-3.0",
+                ExternalWeightsPath = @"D:\Models\AutoLabel\YOLOE-26"
             },
             new()
             {
@@ -219,7 +258,10 @@ public sealed class AiGatewaySettingsDocument
     [JsonIgnore]
     public string? KeyDirectory { get; set; }
 
+    public const string DefaultOllamaModel = "qwen3-vl:8b-instruct";
+
     public string OllamaEndpoint { get; set; } = "http://127.0.0.1:11434";
+    public string OllamaModel { get; set; } = DefaultOllamaModel;
     public string CloudBaseUrl { get; set; } = DefaultCloudBaseUrl;
     public string CloudFreeModel { get; set; } = "";
     public string CloudPaidModel { get; set; } = "";
@@ -229,8 +271,8 @@ public sealed class AiGatewaySettingsDocument
     public int CloudMaxSide { get; set; } = CloudVisionImageEncoder.DefaultMaxSide;
 
     public const string DefaultCloudBaseUrl = "https://openrouter.ai/api/v1";
-    public const string SuggestedFreeModels = "google/gemma-3-27b-it:free、meta-llama/llama-3.2-11b-vision-instruct:free";
-    public const string SuggestedPaidModels = "openai/gpt-4o-mini、anthropic/claude-sonnet-4、x-ai/grok-2-vision-1212";
+    public const string SuggestedFreeModels = "google/gemma-4-31b-it:free、google/gemma-4-26b-a4b-it:free";
+    public const string SuggestedPaidModels = "google/gemini-helium、google/gemini-4-carbon、anthropic/claude-sonnet-5.6、openai/gpt-6.3-astra、openai/gpt-6.2-sol、x-ai/grok-4.7";
 
     public string ResolveCloudModel(string providerId) =>
         string.Equals(providerId, AutoLabelProviderCatalog.OpenRouterPaidId, StringComparison.OrdinalIgnoreCase)
@@ -250,6 +292,7 @@ public sealed class AiGatewaySettingsDocument
         RemoteServerUrl = (RemoteServerUrl ?? "").Trim();
         OpenRouterApiKey = (OpenRouterApiKey ?? "").Trim();
         OllamaEndpoint = string.IsNullOrWhiteSpace(OllamaEndpoint) ? "http://127.0.0.1:11434" : OllamaEndpoint.Trim();
+        OllamaModel = string.IsNullOrWhiteSpace(OllamaModel) ? DefaultOllamaModel : OllamaModel.Trim();
         CloudBaseUrl = string.IsNullOrWhiteSpace(CloudBaseUrl) ? DefaultCloudBaseUrl : CloudBaseUrl.Trim();
         CloudFreeModel = (CloudFreeModel ?? "").Trim();
         CloudPaidModel = (CloudPaidModel ?? "").Trim();
@@ -278,6 +321,7 @@ public sealed class AiGatewaySettingsDocument
         OpenRouterApiKey = OpenRouterApiKey,
         KeyDirectory = KeyDirectory,
         OllamaEndpoint = OllamaEndpoint,
+        OllamaModel = OllamaModel,
         CloudBaseUrl = CloudBaseUrl,
         CloudFreeModel = CloudFreeModel,
         CloudPaidModel = CloudPaidModel,

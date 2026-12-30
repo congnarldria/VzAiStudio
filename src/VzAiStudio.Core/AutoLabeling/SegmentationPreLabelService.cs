@@ -61,17 +61,20 @@ public sealed class SegmentationPreLabelService
     private readonly AiLabelGatewayClient _gatewayClient;
     private readonly CloudVisionPreLabelClient _cloudClient;
     private readonly ICloudBoxMaskRefiner? _cloudMaskRefiner;
+    private readonly IOpenVocabDetector? _openVocabDetector;
 
     public SegmentationPreLabelService(
         SegmentationTrainingService? training = null,
         AiLabelGatewayClient? gatewayClient = null,
         CloudVisionPreLabelClient? cloudClient = null,
-        ICloudBoxMaskRefiner? cloudMaskRefiner = null)
+        ICloudBoxMaskRefiner? cloudMaskRefiner = null,
+        IOpenVocabDetector? openVocabDetector = null)
     {
         _training = training ?? new SegmentationTrainingService();
         _gatewayClient = gatewayClient ?? new AiLabelGatewayClient();
         _cloudClient = cloudClient ?? new CloudVisionPreLabelClient();
         _cloudMaskRefiner = cloudMaskRefiner;
+        _openVocabDetector = openVocabDetector;
     }
 
     /// <summary>
@@ -154,9 +157,21 @@ public sealed class SegmentationPreLabelService
                 project, nodeId, imageId, viewId, image, providerId, displayName, gatewaySettings, ct).ConfigureAwait(false);
         }
 
-        // 本機 Ollama 視覺模型尚未接到分割預標。
+        if (string.Equals(providerId, AutoLabelProviderCatalog.LocalOllamaVisionId, StringComparison.OrdinalIgnoreCase))
+        {
+            return await GenerateFromLocalOllamaVisionAsync(
+                project, nodeId, imageId, viewId, image, providerId, displayName, gatewaySettings, ct).ConfigureAwait(false);
+        }
+
+        if (string.Equals(providerId, AutoLabelProviderCatalog.LocalMmGroundingDinoId, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(providerId, AutoLabelProviderCatalog.LocalYoloe26Id, StringComparison.OrdinalIgnoreCase))
+        {
+            return await GenerateFromOpenVocabAsync(
+                project, nodeId, imageId, viewId, image, providerId, displayName, ct).ConfigureAwait(false);
+        }
+
         return SegmentationPreLabelResult.Fail(
-            $"「{displayName}」尚未接到分割預標。若要畫出貼合瑕疵邊緣的不規則形草稿，請改選本機分割模型、本機特徵貼邊、遠端我的主機，或已設定金鑰的雲端預標。");
+            $"「{displayName}」尚未接到分割預標。若要畫出貼合瑕疵邊緣的不規則形草稿，請改選本機分割模型、本機特徵貼邊、本機 Ollama 視覺模型、遠端我的主機，或已設定金鑰的雲端預標。");
     }
 
     private async Task<SegmentationPreLabelResult> GenerateFromCloudVisionAsync(
@@ -209,6 +224,105 @@ public sealed class SegmentationPreLabelService
         string message = fg > 0
             ? $"已產生雲端預標草稿（{call.Boxes.Count} 個框，{fg:N0} 像素）。{call.Message} 請按「接受草稿」才寫入標注。"
             : $"雲端模型已回應，但草稿沒有前景像素。{call.Message}";
+        return SegmentationPreLabelResult.Ok(draft, message);
+    }
+
+    private async Task<SegmentationPreLabelResult> GenerateFromLocalOllamaVisionAsync(
+        OpenProjectState? project,
+        string nodeId,
+        string imageId,
+        string viewId,
+        RgbImageBuffer image,
+        string providerId,
+        string displayName,
+        AiGatewaySettingsDocument? gatewaySettings,
+        CancellationToken ct)
+    {
+        var settings = gatewaySettings ?? AiGatewaySettingsStore.Load();
+        var classNames = LoadClassNames(project, nodeId);
+        var call = await _cloudClient.DetectBoxesFromOllamaAsync(settings, image, classNames, ct).ConfigureAwait(false);
+        if (!call.Success)
+            return SegmentationPreLabelResult.Fail(call.Message);
+
+        return BuildBoxRefinedDraft(
+            imageId, viewId, image, providerId, displayName,
+            call.Boxes, "本機 Ollama 預標草稿", call.Message, ct);
+    }
+
+    private async Task<SegmentationPreLabelResult> GenerateFromOpenVocabAsync(
+        OpenProjectState? project,
+        string nodeId,
+        string imageId,
+        string viewId,
+        RgbImageBuffer image,
+        string providerId,
+        string displayName,
+        CancellationToken ct)
+    {
+        var model = OpenVocabModelCatalog.FindByProviderId(providerId);
+        if (_openVocabDetector is null)
+        {
+            string dirHint = model is null
+                ? ""
+                : $"（權重目錄：{model.ExternalDirectory}，授權：{model.License}）";
+            return SegmentationPreLabelResult.Fail(
+                $"「{displayName}」尚未掛載外部開放詞彙檢測橋接器{dirHint}。請確認外部獨立 Python 環境已部署後再使用。");
+        }
+
+        var classNames = LoadClassNames(project, nodeId);
+        var call = await _openVocabDetector.DetectAsync(providerId, image, classNames, ct).ConfigureAwait(false);
+        if (!call.Success)
+            return SegmentationPreLabelResult.Fail(call.Message);
+
+        return BuildBoxRefinedDraft(
+            imageId, viewId, image, providerId, displayName,
+            call.Boxes, $"{displayName} 預標草稿", call.Message, ct);
+    }
+
+    private SegmentationPreLabelResult BuildBoxRefinedDraft(
+        string imageId,
+        string viewId,
+        RgbImageBuffer image,
+        string providerId,
+        string displayName,
+        IReadOnlyList<CloudDefectBox> boxes,
+        string summaryPrefix,
+        string sourceMessage,
+        CancellationToken ct)
+    {
+        byte[] mask;
+        string maskNote;
+        if (_cloudMaskRefiner is not null &&
+            _cloudMaskRefiner.TryBuildMask(image, boxes, ct, out var samMask, out var samNote) &&
+            samMask.Length == image.Width * image.Height)
+        {
+            mask = samMask;
+            maskNote = string.IsNullOrWhiteSpace(samNote) ? "遮罩來自 SAM 框提示" : samNote;
+        }
+        else
+        {
+            mask = CloudBoxMaskBuilder.BuildFeatureMaskInsideBoxes(image, boxes);
+            maskNote = "沒有可用的 SAM 權重，已在缺陷框內用特徵貼邊產生遮罩";
+        }
+
+        int fg = CloudBoxMaskBuilder.CountForeground(mask);
+        double confidence = boxes.Count == 0 ? 0 : boxes.Max(b => b.Score);
+        var draft = new SegmentationPreLabelDraft
+        {
+            ImageId = imageId,
+            ViewId = viewId,
+            Width = image.Width,
+            Height = image.Height,
+            Mask = mask,
+            ForegroundPixels = fg,
+            ConfidenceScore = confidence,
+            ProviderId = providerId,
+            ProviderDisplayName = displayName,
+            Summary = $"{summaryPrefix}：{boxes.Count} 個框、{fg:N0} 像素。{maskNote}"
+        };
+        string message = fg > 0
+            ? $"已產生{summaryPrefix}（{boxes.Count} 個框，{fg:N0} 像素）。{sourceMessage} 請按「接受草稿」才寫入標注。"
+            : $"模型已回應，但草稿沒有前景像素。{sourceMessage}";
         return SegmentationPreLabelResult.Ok(draft, message);
     }
 

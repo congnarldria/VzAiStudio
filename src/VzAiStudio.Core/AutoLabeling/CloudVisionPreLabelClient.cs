@@ -99,7 +99,7 @@ public sealed class CloudVisionPreLabelClient
         }
 
         var url = BuildChatCompletionsUrl(baseUrl);
-        var payload = BuildRequestJson(model, classNames, prepared);
+        var payload = BuildRequestJson(model, classNames, prepared, useRelative1000: VlmCoordinateHelper.IsRelative1000Model(model), disableThinking: VlmCoordinateHelper.ShouldDisableThinking(model));
         int timeout = Math.Clamp(settings.CloudTimeoutSeconds <= 0 ? 90 : settings.CloudTimeoutSeconds, 5, 600);
         int retries = Math.Clamp(settings.CloudRetryCount, 0, 5);
         int delayMs = Math.Clamp(settings.CloudRetryDelayMs <= 0 ? 800 : settings.CloudRetryDelayMs, 10, 10_000);
@@ -154,7 +154,7 @@ public sealed class CloudVisionPreLabelClient
 
                 var text = ExtractAssistantText(body);
                 ReadUsage(body, out var promptTokens, out var completionTokens, out var totalTokens);
-                if (!TryParseBoxes(text, prepared, out var boxes, out var ignored, out var parseError))
+                if (!TryParseBoxes(text, prepared, out var boxes, out var ignored, out var parseError, modelName: model))
                 {
                     StudioLogService.Default.Warn("雲端預標 JSON 無法解析：" + CloudVisionKeyStore.Redact(parseError, key));
                     return new CloudVisionCallResult
@@ -228,6 +228,108 @@ public sealed class CloudVisionPreLabelClient
         return CloudVisionCallResult.Fail(lastMessage, lastStatus, attempts);
     }
 
+    /// <summary>
+    /// 呼叫本機 Ollama OpenAI 相容端點偵測缺陷框（全程本機運算、零雲端流量、不需要 API 金鑰）。
+    /// 預設支援 qwen3-vl:8b-instruct／qwen3.5:9b（0～1000 相對座標、自動帶入 think: false）與 qwen2.5vl:7b（絕對像素）。
+    /// </summary>
+    public async Task<CloudVisionCallResult> DetectBoxesFromOllamaAsync(
+        AiGatewaySettingsDocument settings,
+        RgbImageBuffer image,
+        IReadOnlyList<string> classNames,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(image);
+
+        var endpoint = string.IsNullOrWhiteSpace(settings.OllamaEndpoint)
+            ? "http://127.0.0.1:11434"
+            : settings.OllamaEndpoint.Trim();
+        var model = string.IsNullOrWhiteSpace(settings.OllamaModel)
+            ? AiGatewaySettingsDocument.DefaultOllamaModel
+            : settings.OllamaModel.Trim();
+
+        CloudVisionPreparedImage prepared;
+        try
+        {
+            prepared = CloudVisionImageEncoder.Prepare(image, settings.CloudMaxSide);
+        }
+        catch (Exception ex)
+        {
+            return CloudVisionCallResult.Fail("本機 Ollama 影像編碼失敗：" + ex.Message);
+        }
+
+        bool relative1000 = VlmCoordinateHelper.IsRelative1000Model(model);
+        bool disableThinking = VlmCoordinateHelper.ShouldDisableThinking(model);
+        var url = BuildChatCompletionsUrl(endpoint);
+        var payload = BuildRequestJson(model, classNames, prepared, useRelative1000: relative1000, disableThinking: disableThinking);
+        int timeout = Math.Clamp(settings.CloudTimeoutSeconds <= 0 ? 90 : settings.CloudTimeoutSeconds, 5, 600);
+
+        try
+        {
+            using var client = CreateClient(timeout);
+            using var content = new StringContent(payload, Encoding.UTF8, "application/json");
+            using var response = await client.PostAsync(url, content, ct).ConfigureAwait(false);
+            var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            int status = (int)response.StatusCode;
+            if (!response.IsSuccessStatusCode)
+            {
+                return CloudVisionCallResult.Fail(
+                    $"本機 Ollama 端點回傳 HTTP {status}。請確認 Ollama 已啟動且已下載模型「{model}」。",
+                    status,
+                    attempts: 1);
+            }
+
+            var text = ExtractAssistantText(body);
+            ReadUsage(body, out var promptTokens, out var completionTokens, out var totalTokens);
+            if (!TryParseBoxes(text, prepared, out var boxes, out var ignored, out var parseError, modelName: model))
+            {
+                StudioLogService.Default.Warn("本機 Ollama 預標 JSON 無法解析：" + parseError);
+                return new CloudVisionCallResult
+                {
+                    Success = false,
+                    Message = "本機 Ollama 回應不是可解析的缺陷框 JSON：" + parseError,
+                    HttpStatus = status,
+                    Attempts = 1,
+                    PromptTokens = promptTokens,
+                    CompletionTokens = completionTokens,
+                    TotalTokens = totalTokens,
+                    Prepared = prepared
+                };
+            }
+
+            return new CloudVisionCallResult
+            {
+                Success = true,
+                Message = $"本機 Ollama（{model}）回傳 {boxes.Count} 個缺陷框" +
+                          (ignored > 0 ? $"，已忽略 {ignored} 個無效或超界框。" : "。"),
+                HttpStatus = status,
+                Boxes = boxes,
+                IgnoredBoxCount = ignored,
+                PromptTokens = promptTokens,
+                CompletionTokens = completionTokens,
+                TotalTokens = totalTokens,
+                Attempts = 1,
+                Prepared = prepared
+            };
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            return CloudVisionCallResult.Fail($"本機 Ollama（{model}）逾時。請確認 GPU VRAM 足夠或加大逾時秒數。", 0, 1);
+        }
+        catch (HttpRequestException ex)
+        {
+            return CloudVisionCallResult.Fail($"無法連線本機 Ollama 端點（{endpoint}）：{ex.Message}。請確認 Ollama 服務已啟動。", 0, 1);
+        }
+        catch (Exception ex)
+        {
+            return CloudVisionCallResult.Fail("本機 Ollama 預標失敗：" + ex.Message, 0, 1);
+        }
+    }
+
     public async Task<(bool Ok, string Message)> TestConnectionAsync(
         AiGatewaySettingsDocument settings,
         CancellationToken ct = default)
@@ -290,7 +392,12 @@ public sealed class CloudVisionPreLabelClient
         return trimmed + "/v1/models";
     }
 
-    public static string BuildRequestJson(string model, IReadOnlyList<string> classNames, CloudVisionPreparedImage prepared)
+    public static string BuildRequestJson(
+        string model,
+        IReadOnlyList<string> classNames,
+        CloudVisionPreparedImage prepared,
+        bool useRelative1000 = false,
+        bool disableThinking = false)
     {
         var names = classNames.Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => n.Trim()).Distinct().ToList();
         if (names.Count == 0)
@@ -298,19 +405,30 @@ public sealed class CloudVisionPreLabelClient
 
         var sb = new StringBuilder();
         sb.AppendLine("你是工業視覺缺陷檢測助手。只輸出 JSON，不要其他說明或 Markdown。");
-        sb.AppendLine($"這張影像寬={prepared.SentWidth}、高={prepared.SentHeight}，座標原點在左上，單位是像素。");
-        sb.AppendLine("請依下列類別名稱找出缺陷，回傳嚴格 JSON：");
-        sb.AppendLine("{\"boxes\":[{\"className\":\"類別\",\"x\":0,\"y\":0,\"w\":0,\"h\":0,\"score\":0.0}]}");
-        sb.AppendLine("x、y 是框左上角；w、h 是寬與高。score 介於 0 與 1。沒有缺陷時回傳 {\"boxes\":[]}。");
+        if (useRelative1000)
+        {
+            sb.AppendLine("座標原點在左上，請使用 0～1000 相對座標（整張圖寬=1000、高=1000）。");
+            sb.AppendLine("請依下列類別名稱找出缺陷，回傳嚴格 JSON：");
+            sb.AppendLine("{\"boxes\":[{\"className\":\"類別\",\"x\":0,\"y\":0,\"w\":0,\"h\":0,\"score\":0.0}]}");
+            sb.AppendLine("（也可使用 bbox_2d: [x1, y1, x2, y2] 0～1000 相對座標）。沒有缺陷時回傳 {\"boxes\":[]}。");
+        }
+        else
+        {
+            sb.AppendLine($"這張影像寬={prepared.SentWidth}、高={prepared.SentHeight}，座標原點在左上，單位是像素。");
+            sb.AppendLine("請依下列類別名稱找出缺陷，回傳嚴格 JSON：");
+            sb.AppendLine("{\"boxes\":[{\"className\":\"類別\",\"x\":0,\"y\":0,\"w\":0,\"h\":0,\"score\":0.0}]}");
+            sb.AppendLine("x、y 是框左上角；w、h 是寬與高。score 介於 0 與 1。沒有缺陷時回傳 {\"boxes\":[]}。");
+        }
+
         sb.AppendLine("類別名稱必須是下列之一：");
         foreach (var name in names)
             sb.Append("- ").AppendLine(name);
 
-        var payload = new
+        var payload = new Dictionary<string, object>
         {
-            model,
-            temperature = 0,
-            messages = new object[]
+            ["model"] = model,
+            ["temperature"] = 0,
+            ["messages"] = new object[]
             {
                 new { role = "system", content = "只輸出缺陷框 JSON。" },
                 new
@@ -324,6 +442,9 @@ public sealed class CloudVisionPreLabelClient
                 }
             }
         };
+        if (disableThinking)
+            payload["think"] = false;
+
         return JsonSerializer.Serialize(payload, new JsonSerializerOptions
         {
             Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
@@ -335,12 +456,15 @@ public sealed class CloudVisionPreLabelClient
         CloudVisionPreparedImage prepared,
         out List<CloudDefectBox> boxes,
         out int ignored,
-        out string error)
+        out string error,
+        string? modelName = null,
+        bool? forceRelative1000 = null)
     {
         boxes = [];
         ignored = 0;
         error = "";
         var json = UnwrapJson(text);
+        bool relative1000 = forceRelative1000 ?? VlmCoordinateHelper.IsRelative1000Model(modelName);
         try
         {
             using var doc = JsonDocument.Parse(json);
@@ -363,29 +487,26 @@ public sealed class CloudVisionPreLabelClient
                 if (item.ValueKind != JsonValueKind.Object)
                 {
                     ignored++;
-                    StudioLogService.Default.Warn("雲端預標忽略非物件框。");
+                    StudioLogService.Default.Warn("預標忽略非物件框。");
                     continue;
                 }
 
                 string className = ReadString(item, "className", "class", "label", "name");
-                double x = ReadNumber(item, "x");
-                double y = ReadNumber(item, "y");
-                double w = ReadNumber(item, "w", "width");
-                double h = ReadNumber(item, "h", "height");
                 double score = ReadNumber(item, "score", "confidence");
                 if (score <= 0)
                     score = 0.5;
-                if (string.IsNullOrWhiteSpace(className) || w <= 0 || h <= 0)
+                if (string.IsNullOrWhiteSpace(className) ||
+                    !VlmCoordinateHelper.TryExtractBox(item, prepared.SentWidth, prepared.SentHeight, relative1000, out var x, out var y, out var w, out var h))
                 {
                     ignored++;
-                    StudioLogService.Default.Warn("雲端預標忽略缺少類別或尺寸無效的框。");
+                    StudioLogService.Default.Warn("預標忽略缺少類別或尺寸無效的框。");
                     continue;
                 }
 
                 if (!CloudVisionImageEncoder.TryMapBox(x, y, w, h, prepared, out var mx, out var my, out var mw, out var mh))
                 {
                     ignored++;
-                    StudioLogService.Default.Warn($"雲端預標忽略超出邊界的框：類別 {className}。");
+                    StudioLogService.Default.Warn($"預標忽略超出邊界的框：類別 {className}。");
                     continue;
                 }
 
@@ -484,7 +605,7 @@ public sealed class CloudVisionPreLabelClient
 
     private static string UnwrapJson(string text)
     {
-        var raw = (text ?? "").Trim();
+        var raw = VlmCoordinateHelper.StripThinkTags(text);
         var fence = Regex.Match(raw, "```(?:json)?\\s*([\\s\\S]*?)```", RegexOptions.IgnoreCase);
         if (fence.Success)
             raw = fence.Groups[1].Value.Trim();
