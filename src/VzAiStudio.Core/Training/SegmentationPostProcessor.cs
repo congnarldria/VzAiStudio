@@ -94,7 +94,7 @@ public static class SegmentationPostProcessor
             {
                 var stamp = MorphStamp(n);
                 stampGen++;
-                if (stampGen == int.MaxValue) { Array.Clear(stamp); stampGen = 1; }
+                if (stampGen == int.MaxValue) { Array.Clear(stamp, 0, stamp.Length); stampGen = 1; }
                 int gen = stampGen;
                 foreach (int f in fgIdx)
                 {
@@ -312,6 +312,7 @@ public static class SegmentationPostProcessor
     /// 找不到影像、格式不支援或尺寸與機率圖不符時回傳 null（呼叫端略過背景灰階差，不崩潰）。
     /// imageId 可為原圖識別碼，或視圖樣本識別碼（影像__視圖）。
     /// </summary>
+#if !VZ_SHARED_RUNTIME // 以下只在工作站使用，產線 SDK 不編入
     public static byte[]? TryLoadGray(string projectRoot, string imageId, int width, int height)
     {
         try
@@ -338,6 +339,7 @@ public static class SegmentationPostProcessor
         }
     }
 
+#endif
     /// <summary>RGB 交錯緩衝轉灰階。</summary>
     public static byte[] ToGray(byte[] rgb, int width, int height)
     {

@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.IO;
 using System.Threading.Tasks;
 using System.Windows;
 using VzAiStudio.App.ScreenKeyboard;
@@ -19,17 +18,31 @@ public partial class App : Application
         AttachDiagnostics();
         base.OnStartup(e);
         StudioLogService.Default.Info("VzAiStudio 應用程式啟動。");
+        VzAiStudio.Runtime.VzCpuShare.PrepareBeforeNativeLoad();
+        // 啟動時只設 CUBLAS 與搜尋路徑，不預載 LibTorch CUDA 12.6。SAM 獨立使用時才能改走 sam-cuda 的 12.8。
+        VzAiStudio.Runtime.LibTorchCudaPin.PrepareSearchPathAndCublas();
+        VzAiStudio.Runtime.NativeDllLoadLog.WriteLoadedNativeModules();
+        StudioLogService.Default.Info("CPU 拓樸：實體核心 " + VzAiStudio.Runtime.VzCpuShare.PhysicalCores +
+            (VzAiStudio.Runtime.VzCpuShare.EnvLocked
+                ? "。機器已設定 OMP_NUM_THREADS／MKL_NUM_THREADS，依機器設定、不自動分配。"
+                : "。未設定 OMP／MKL 執行緒，推論採自動分配（實體核心÷CPU 模型數）。"));
+        var pref = new VzAiStudio.Core.Services.StudioPreferencesService(
+            VzAiStudio.Runtime.StudioAppPaths.UserHome())
+            .LoadPreferences();
+        if (string.Equals(pref.CpuThreadMode, "fixed", StringComparison.OrdinalIgnoreCase) && pref.CpuThreads > 0)
+            VzAiStudio.Runtime.VzCpuShare.SetFixedThreads(pref.CpuThreads);
+        else
+            VzAiStudio.Runtime.VzCpuShare.SetFixedThreads(0);
 
         // 全域螢幕鍵盤：任何視窗／對話框的文字或數字欄取得焦點時自動彈出。
-        var settingsDir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "VzAiStudio");
-        OnScreenKeyboardService.Start(new StudioPreferencesService(settingsDir));
+        OnScreenKeyboardService.Start(new StudioPreferencesService(VzAiStudio.Runtime.StudioAppPaths.UserHome()));
     }
 
     protected override void OnExit(ExitEventArgs e)
     {
         StudioLogService.Default.Info($"VzAiStudio 應用程式結束，結束代碼 {e.ApplicationExitCode}。");
+        try { VzAiStudio.Sam.SamRuntime.ShutdownWorkers(); }
+        catch (Exception ex) { StudioLogService.Default.Warn("結束 SAM worker 失敗：" + ex.Message); }
         base.OnExit(e);
     }
 

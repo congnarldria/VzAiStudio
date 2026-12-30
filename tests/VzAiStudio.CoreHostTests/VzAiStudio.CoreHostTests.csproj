@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- Linux 沒有 WindowsDesktop runtime 時，用 net10.0 宿主跑不依賴 WPF 的核心測試。 -->
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <RootNamespace>VzAiStudio.Tests</RootNamespace>
+    <AssemblyName>VzAiStudio.CoreHostTests</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\VzAiStudio.Core\VzAiStudio.Core.csproj" />
+    <ProjectReference Include="..\..\src\VzAiStudio.Runtime\VzAiStudio.Runtime.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\VzAiStudio.Tests\ExternalLabelingRoundTripTests.cs" Link="ExternalLabelingRoundTripTests.cs" />
+    <Compile Include="..\VzAiStudio.Tests\TestSupport\TempWorkspace.cs" Link="TestSupport\TempWorkspace.cs" />
+    <Compile Include="..\VzAiStudio.Tests\AssemblyInfo.TestParallelization.cs" Link="AssemblyInfo.TestParallelization.cs" />
+    <Compile Include="..\VzAiStudio.Tests\GlobalUsings.cs" Link="GlobalUsings.cs" />
+    <Compile Include="..\Shared\StudioTestIsolation.cs" Link="StudioTestIsolation.cs" />
+  </ItemGroup>
+
+  <Import Project="..\Shared\CopyNewestNativeDll.targets" />
+
+</Project>

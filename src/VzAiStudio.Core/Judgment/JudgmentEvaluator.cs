@@ -6,7 +6,7 @@ namespace VzAiStudio.Core.Judgment;
 /// 14 欄位條件評估器。條件內屬性預設且，條件之間預設且，支援非／取反與多類別優先順序。
 /// 輸入節點固定參與。
 /// </summary>
-public static class JudgmentEvaluator
+public static partial class JudgmentEvaluator
 {
     public static JudgmentEvaluationResult Evaluate(JudgmentDocument document, JudgmentSample sample)
     {
@@ -28,6 +28,13 @@ public static class JudgmentEvaluator
             };
         }
 
+        if (!sample.HasInstanceFlow)
+            return EvaluateRules(document, sample);
+        return EvaluateInstances(document, sample);
+    }
+
+    private static JudgmentEvaluationResult EvaluateRules(JudgmentDocument document, JudgmentSample sample)
+    {
         var ordered = document.Classes
             .OrderBy(c => c.Priority)
             .ThenBy(c => c.IsFallback ? 1 : 0)
@@ -192,7 +199,14 @@ public static class JudgmentEvaluator
 
     private static bool ItemMatchesProperties(JudgmentCondition condition, JudgmentRegion item, JudgmentSample sample)
     {
+#if VZ_SHARED_RUNTIME
+        // 產線端只在條件真的用到影像統計或缺基本幾何時才逐像素計算，結果不變。
+        if (condition.Gray.Enabled || condition.Contrast.Enabled || condition.RelativeGray.Enabled || condition.Roundness.Enabled
+            || condition.PositionEnabled || item.Area <= 0 || item.LongSide <= 0 || item.ShortSide <= 0)
+            JudgmentImageMath.FillRegionStats(sample.Image, item);
+#else
         JudgmentImageMath.FillRegionStats(sample.Image, item);
+#endif
         var checks = new List<bool>();
         if (condition.Area.Enabled) checks.Add(JudgmentGeometry.Compare(item.Area, condition.Area));
         if (condition.LongSide.Enabled) checks.Add(JudgmentGeometry.Compare(item.LongSide, condition.LongSide));

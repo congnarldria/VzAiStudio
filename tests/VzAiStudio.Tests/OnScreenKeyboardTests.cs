@@ -90,6 +90,14 @@ public sealed class OnScreenKeyboardTests
             Text = "0.3",
             Width = 60
         }));
+        Assert.Equal(OnScreenKeyboardKind.Numeric, OnScreenKeyboardPolicy.ClassifyField(new OnScreenKeyboardFieldDescriptor
+        {
+            Name = "BrushSizePresetCombo",
+            ToolTip = "筆刷大小 — 可選小 5 px、中 25 px、大 50 px、特大 100 px，也可以直接在框內輸入 1～512 的整數",
+            Text = "自訂 25 px",
+            Width = 96,
+            IsEditableComboBox = true
+        }));
     }
 
     [Fact]

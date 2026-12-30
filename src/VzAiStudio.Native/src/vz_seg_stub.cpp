@@ -1,4 +1,5 @@
 #include "vz_seg_engine.h"
+#include "vz_cpu_share.h"
 
 namespace vz {
 namespace {
@@ -79,6 +80,10 @@ EngineResult infer_detection(
 
 EngineResult run_detection_self_test(const std::string&) {
     return no_torch("執行檢測 LibTorch 自我測試");
+}
+
+EngineResult run_detr_self_test(const std::string&) {
+    return no_torch("執行 DETR LibTorch 自我測試");
 }
 
 EngineResult train_classification(
@@ -252,12 +257,25 @@ EngineResult infer_segmentation_fast(
 }
 
 
-int set_cpu_threads(int, int) {
+EngineResult eval_segmentation_loss(
+    const std::string&,
+    const float*,
+    int,
+    int,
+    int,
+    int,
+    const int*) {
+    return no_torch("計算分割損失");
+}
+
+int set_cpu_threads(int intra_op, int) {
+    cpu_share_set_mode(intra_op);
+    cpu_share_apply_infer_threads();
     return 0;
 }
 
 void get_cpu_threads(int& intra_op, int& inter_op) {
-    intra_op = 1;
+    intra_op = cpu_share_this_thread_threads();
     inter_op = 1;
 }
 

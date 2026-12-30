@@ -433,6 +433,17 @@ public sealed class OnScreenKeyboardService
             var binding = textBox.GetBindingExpression(TextBox.TextProperty);
             path = binding?.ParentBinding?.Path?.Path;
             clr = ResolveBoundTypeName(binding);
+
+            // 可編輯 ComboBox 內建輸入框通常沒有自己的 ToolTip／名稱，改讀外層 ComboBox。
+            if (FindParentComboBox(textBox) is ComboBox owner)
+            {
+                path ??= owner.GetBindingExpression(ComboBox.TextProperty)?.ParentBinding?.Path?.Path;
+                clr ??= ResolveBoundTypeName(owner.GetBindingExpression(ComboBox.TextProperty));
+                input = owner;
+                width = owner.ActualWidth > 0 ? owner.ActualWidth : owner.Width;
+                isCombo = owner.IsEditable;
+                text = string.IsNullOrEmpty(text) ? owner.Text : text;
+            }
         }
         else if (input is ComboBox comboBox)
         {
@@ -481,8 +492,8 @@ public sealed class OnScreenKeyboardService
         {
             if (node is TextBox textBox)
             {
-                if (textBox.IsReadOnly || !textBox.IsEnabled)
-                    return textBox;
+                if (FindParentComboBox(textBox) is ComboBox owner)
+                    return owner.IsEditable ? owner : null;
                 return textBox;
             }
 
@@ -507,6 +518,18 @@ public sealed class OnScreenKeyboardService
         if (input is ComboBox combo)
             return !combo.IsEditable || !combo.IsEnabled;
         return false;
+    }
+
+    private static ComboBox? FindParentComboBox(DependencyObject? node)
+    {
+        while (node is not null)
+        {
+            if (node is ComboBox combo)
+                return combo;
+            node = VisualTreeHelper.GetParent(node) ?? LogicalTreeHelper.GetParent(node);
+        }
+
+        return null;
     }
 
     private static TextBox? FindEditableTextBox(ComboBox combo)

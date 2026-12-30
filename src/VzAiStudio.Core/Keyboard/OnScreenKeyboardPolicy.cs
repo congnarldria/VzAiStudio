@@ -79,7 +79,7 @@ public static class OnScreenKeyboardPolicy
             return OnScreenKeyboardKind.Full;
         }
 
-        if (field.IsPassword || field.AcceptsReturn || field.IsEditableComboBox)
+        if (field.IsPassword || field.AcceptsReturn)
             return OnScreenKeyboardKind.Full;
 
         if (!string.IsNullOrWhiteSpace(field.BoundClrTypeName) &&
@@ -96,10 +96,11 @@ public static class OnScreenKeyboardPolicy
         }
 
         // 窄欄且內容是數字（例如筆刷大小 44px 輸入框）視為數值欄。
+        // 可編輯 ComboBox 若顯示「自訂 25 px」這類文字，仍可靠名稱／提示判斷。
         if (!field.AcceptsReturn &&
             field.Width > 0 &&
-            field.Width <= 80 &&
-            LooksLikeNumericText(field.Text))
+            field.Width <= 120 &&
+            LooksLikeNumericText(ExtractLeadingNumber(field.Text)))
         {
             return OnScreenKeyboardKind.Numeric;
         }
@@ -252,5 +253,18 @@ public static class OnScreenKeyboardPolicy
             System.Globalization.CultureInfo.InvariantCulture, out _) ||
                double.TryParse(text.Trim(), System.Globalization.NumberStyles.Float,
             System.Globalization.CultureInfo.CurrentCulture, out _);
+    }
+
+    /// <summary>從「自訂 25 px」、「中 25 px」這類顯示文字取出可解析的數字。</summary>
+    private static string? ExtractLeadingNumber(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return text;
+        var trimmed = text.Trim();
+        if (LooksLikeNumericText(trimmed))
+            return trimmed;
+
+        var chars = trimmed.Where(ch => char.IsDigit(ch) || ch is '.' or '-' or '+').ToArray();
+        return chars.Length == 0 ? trimmed : new string(chars);
     }
 }
