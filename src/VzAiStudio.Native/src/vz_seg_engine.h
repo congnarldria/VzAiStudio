@@ -184,4 +184,15 @@ EngineResult eval_segmentation_loss(
 int set_cpu_threads(int intra_op, int inter_op);
 void get_cpu_threads(int& intra_op, int& inter_op);
 
+/// 釋放指定權重路徑上的推論模型快取（分割、檢測、非監督等）。
+void release_infer_model_cache(const std::string& weights);
+/// 分割推論快取目前保留的模型數。
+int seg_infer_model_cache_count();
+
+void release_seg_infer_cache(const std::string& weights);
+int count_seg_infer_cache();
+void release_unsuper_seg_infer_cache(const std::string& weights);
+void release_det_infer_cache(const std::string& weights);
+void release_detr_infer_cache(const std::string& weights);
+
 }  // namespace vz

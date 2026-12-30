@@ -54,6 +54,8 @@ Windows 雲端／無顯卡機器可用 [`scripts/setup-windows.ps1`](scripts/set
 - 無顯卡／CPU 執行：[`docs/CPU_ONLY_GUIDE.md`](docs/CPU_ONLY_GUIDE.md)
 - 多模型 CPU 執行緒：見 [`docs/CPU_ONLY_GUIDE.md`](docs/CPU_ONLY_GUIDE.md) 與 `samples/VzAiStudio.FlowCli`
 - C# 二次開發：[`docs/SECONDARY_DEVELOPMENT.md`](docs/SECONDARY_DEVELOPMENT.md)
+- 產線 Runtime SDK：[`docs/SDK_GUIDE.md`](docs/SDK_GUIDE.md)
+- 產線範例：`samples/VzAiStudio.RuntimeConsole`（.NET Framework 4.7.2 x64）、`samples/VzAiStudio.RuntimeViewer`（net10.0-windows）
 - 原生 DLL：[`src/VzAiStudio.Native/README.md`](src/VzAiStudio.Native/README.md)
 - YOLO11 偵測與實例分割：[`docs/YOLO11.md`](docs/YOLO11.md)
 - RT-DETR／D-FINE 檢測：[`docs/DETR_DETECTION.md`](docs/DETR_DETECTION.md)

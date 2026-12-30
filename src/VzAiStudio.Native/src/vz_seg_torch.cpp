@@ -1948,6 +1948,15 @@ std::string torch_version_text() {
 
 }  // namespace
 
+void release_seg_infer_cache(const std::string& weights) {
+    seg_model_cache_invalidate(weights);
+}
+
+int count_seg_infer_cache() {
+    std::lock_guard<std::mutex> lock(g_seg_model_cache_mutex);
+    return static_cast<int>(g_seg_model_cache.size());
+}
+
 EngineResult probe_device() {
     EngineResult r;
     r.code = 0;

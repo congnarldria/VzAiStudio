@@ -337,6 +337,13 @@ VZ_NATIVE_API int vz_cpu_share_apply_infer_threads(void);
 /// 查詢目前執行緒實際使用的執行緒數。
 VZ_NATIVE_API int vz_cpu_share_this_thread_threads(void);
 
+/// 釋放指定權重路徑在原生推論快取中的模型。weights_utf8 為 UTF-8 路徑。
+/// 成功回傳 0。未連結 LibTorch 時仍回傳 0。不影響其他路徑的快取。
+VZ_NATIVE_API int vz_release_model_cache(const char* weights_utf8);
+
+/// 目前分割推論快取中的模型數量。未連結 LibTorch 時回傳 0。
+VZ_NATIVE_API int vz_seg_model_cache_count(void);
+
 /// 測試用：只設定目前執行緒的 OpenMP 執行緒數。
 VZ_NATIVE_API void vz_cpu_share_set_this_thread_threads(int n);
 

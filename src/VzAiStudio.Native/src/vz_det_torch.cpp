@@ -736,6 +736,13 @@ std::string previous_curves_json(const std::string& output_dir) {
 
 }  // namespace
 
+void release_det_infer_cache(const std::string& weights) {
+    if (weights.empty()) return;
+    std::lock_guard<std::mutex> lock(g_det_infer_cache_mutex);
+    if (!g_det_infer_cache.key.empty() && g_det_infer_cache.key.find(weights) != std::string::npos)
+        g_det_infer_cache = {};
+}
+
 EngineResult train_detection(
     const std::string& config_json,
     const std::string& samples_json,

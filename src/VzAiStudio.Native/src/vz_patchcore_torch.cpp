@@ -543,6 +543,10 @@ std::string lower(std::string s) {
 
 }  // namespace
 
+void release_infer_cache(const std::string& weights) {
+    invalidate(weights);
+}
+
 bool requested(const Json& cfg) { return lower(cfg.get_string("architecture")) == "patchcore"; }
 
 bool is_model_file(const std::string& path) {

@@ -190,6 +190,51 @@ namespace VzAiStudio.Runtime
             }
         }
 
+        /// <summary>釋放指定權重路徑在原生推論快取中的模型。舊版原生 DLL 沒有此匯出時安靜略過。</summary>
+        public static void ReleaseModelCache(string weightsPath)
+        {
+            if (string.IsNullOrWhiteSpace(weightsPath))
+                return;
+            try
+            {
+                EnsureNativeLoaded();
+                IntPtr ptr = StringToUtf8Ptr(weightsPath);
+                try
+                {
+                    vz_release_model_cache(ptr);
+                }
+                finally
+                {
+                    Marshal.FreeHGlobal(ptr);
+                }
+            }
+            catch (EntryPointNotFoundException)
+            {
+                // 舊版 VzAiStudio.Native.dll 沒有此匯出，維持舊行為。
+            }
+            catch (DllNotFoundException)
+            {
+            }
+        }
+
+        /// <summary>目前分割推論快取中的模型數。舊版原生 DLL 回傳 -1。</summary>
+        public static int SegModelCacheCount()
+        {
+            try
+            {
+                EnsureNativeLoaded();
+                return vz_seg_model_cache_count();
+            }
+            catch (EntryPointNotFoundException)
+            {
+                return -1;
+            }
+            catch
+            {
+                return -1;
+            }
+        }
+
         /// <summary>探測原生引擎與 CUDA／CPU 狀態。</summary>
         public static VzNativeProbeResult ProbeDevice()
         {
@@ -602,6 +647,12 @@ namespace VzAiStudio.Runtime
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
         private static extern int vz_get_cpu_threads(out int outIntraOp, out int outInterOp);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int vz_release_model_cache(IntPtr weightsUtf8);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int vz_seg_model_cache_count();
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
         private static extern int vz_benchmark_inference_speed(IntPtr configJson, out IntPtr outJson);

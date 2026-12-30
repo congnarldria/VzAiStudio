@@ -53,17 +53,51 @@ namespace VzAiStudio.Runtime
         Judgment = 9
     }
 
+    /// <summary>產線 SDK 錯誤代碼。既有例外型別不變，只補上可程式判斷的代碼。</summary>
+    public enum VzRuntimeErrorCode
+    {
+        /// <summary>未分類錯誤。</summary>
+        Unknown = 0,
+        /// <summary>找不到 .vzmodel 或路徑空白。</summary>
+        ModelNotFound = 1,
+        /// <summary>封裝缺檔、格式不符或 JSON 損壞。</summary>
+        InvalidPackage = 2,
+        /// <summary>強制 CUDA 但本機沒有可用 GPU 或 nvcuda.dll。</summary>
+        CudaUnavailable = 3,
+        /// <summary>影像尺寸、通道、stride 或緩衝長度無效。</summary>
+        InvalidImage = 4,
+        /// <summary>工作階段已釋放。</summary>
+        Disposed = 5,
+        /// <summary>原生引擎或 LibTorch 失敗。</summary>
+        NativeFailure = 6,
+        /// <summary>嘗試修改 manifest 唯讀結構。</summary>
+        ReadOnlyManifest = 7,
+        /// <summary>找不到指定階段的可調參數。</summary>
+        StageNotFound = 8
+    }
+
     /// <summary>推論執行期一般錯誤。</summary>
     public class VzRuntimeException : InvalidOperationException
     {
-        public VzRuntimeException(string message) : base(message) { }
-        public VzRuntimeException(string message, Exception innerException) : base(message, innerException) { }
+        /// <summary>錯誤代碼。舊呼叫端只讀 Message 也不受影響。</summary>
+        public VzRuntimeErrorCode Code { get; }
+
+        public VzRuntimeException(string message) : this(message, VzRuntimeErrorCode.Unknown) { }
+        public VzRuntimeException(string message, Exception innerException) : this(message, VzRuntimeErrorCode.Unknown, innerException) { }
+        public VzRuntimeException(string message, VzRuntimeErrorCode code) : base(message)
+        {
+            Code = code;
+        }
+        public VzRuntimeException(string message, VzRuntimeErrorCode code, Exception innerException) : base(message, innerException)
+        {
+            Code = code;
+        }
     }
 
     /// <summary>嘗試修改 .vzmodel 唯讀結構參數時擲出。</summary>
     public sealed class VzReadOnlyManifestException : VzRuntimeException
     {
-        public VzReadOnlyManifestException(string message) : base(message) { }
+        public VzReadOnlyManifestException(string message) : base(message, VzRuntimeErrorCode.ReadOnlyManifest) { }
     }
 
     /// <summary>類別規格。</summary>
@@ -281,7 +315,7 @@ namespace VzAiStudio.Runtime
             var found = (StageConfigs ?? new List<Pipeline.VzFlowStageConfig>()).FirstOrDefault(s =>
                 string.Equals(s.StageId, stageIdOrName, StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(s.StageName, stageIdOrName, StringComparison.OrdinalIgnoreCase));
-            return found ?? throw new VzRuntimeException($"找不到階段「{stageIdOrName}」的可調參數。");
+            return found ?? throw new VzRuntimeException($"找不到階段「{stageIdOrName}」的可調參數。", VzRuntimeErrorCode.StageNotFound);
         }
 
         /// <summary>保留本 SDK 不認得的欄位，回存時不遺失。</summary>

@@ -10,8 +10,9 @@ using Newtonsoft.Json.Linq;
 namespace VzAiStudio.Runtime
 {
     /// <summary>
-    /// 單一 .vzmodel 的無鎖產線推論實例。
-    /// 載入時將權重解壓至純 ASCII 暫存目錄，推論過程無全域鎖，可與其他相機／站別實例真正並行。
+    /// 單一 .vzmodel 的產線推論實例。
+    /// 載入時將權重解壓至純 ASCII 暫存目錄。不同相機／站別應各開一個實例，彼此可真正並行。
+    /// 同一個實例的 Run／Warmup／UpdateRuntimeConfig／Dispose 會以實例鎖序列化；多執行緒共用同一個實例時不必再自行加鎖，但仍建議一條推論執行緒對應一個實例。
     /// </summary>
     public sealed class VzModelSession : IDisposable
     {
@@ -22,6 +23,7 @@ namespace VzAiStudio.Runtime
         private readonly string _extractDir;
         private readonly Dictionary<string, string> _weightPaths;
         private readonly object _configGate = new object();
+        private readonly object _sessionGate = new object();
         private VzModelManifest _manifest;
         private VzRuntimeConfig _runtimeConfig;
         private VzDeviceMode _resolvedDevice;
@@ -84,8 +86,14 @@ namespace VzAiStudio.Runtime
         /// <summary>此實例的 CPU intra-op 執行緒數。0 表示自動（實體核心÷CPU 模型數）；大於 0 表示固定 N。</summary>
         public int CpuIntraThreads
         {
-            get => _cpuIntraThreads;
-            set => _cpuIntraThreads = Math.Max(0, Math.Min(256, value));
+            get { lock (_sessionGate) return _cpuIntraThreads; }
+            set { lock (_sessionGate) _cpuIntraThreads = Math.Max(0, Math.Min(256, value)); }
+        }
+
+        /// <summary>工作階段是否已釋放。</summary>
+        public bool IsDisposed
+        {
+            get { lock (_sessionGate) return _disposed; }
         }
 
         /// <summary>最近一次預熱結果。Open 預設會預熱，因此載入後即可讀取。</summary>
@@ -116,7 +124,7 @@ namespace VzAiStudio.Runtime
         internal static VzModelSession OpenCore(string vzModelPath, VzDeviceMode? overrideDevice, bool? overrideFp16, int cpuIntraThreads, Pipeline.IVzInferenceBackend? backend, VzWarmupOptions? warmup = null, bool autoWarmup = false, VzModelOpenOptions? openOptions = null)
         {
             if (string.IsNullOrWhiteSpace(vzModelPath) || !File.Exists(vzModelPath))
-                throw new VzRuntimeException($"找不到 .vzmodel 檔案：{vzModelPath}");
+                throw new VzRuntimeException($"找不到 .vzmodel 檔案：{vzModelPath}", VzRuntimeErrorCode.ModelNotFound);
 
             string extractDir = VzNativeBridge.CreateAsciiTempDirectory("vzmodel");
             try
@@ -130,23 +138,23 @@ namespace VzAiStudio.Runtime
                 using (var zip = new ZipArchive(fs, ZipArchiveMode.Read))
                 {
                     var manifestEntry = FindEntry(zip, ManifestFileName)
-                        ?? throw new VzRuntimeException(".vzmodel 缺少 manifest.json，檔案不完整。");
+                        ?? throw new VzRuntimeException(".vzmodel 缺少 manifest.json，檔案不完整。", VzRuntimeErrorCode.InvalidPackage);
                     var configEntry = FindEntry(zip, RuntimeConfigFileName)
-                        ?? throw new VzRuntimeException(".vzmodel 缺少 runtime_config.json，檔案不完整。");
+                        ?? throw new VzRuntimeException(".vzmodel 缺少 runtime_config.json，檔案不完整。", VzRuntimeErrorCode.InvalidPackage);
 
                     manifestText = ReadEntryText(manifestEntry);
                     // 先檢查版本，較新的格式才不會變成難以理解的反序列化錯誤。
                     int version;
                     try { version = JObject.Parse(manifestText).GetValue("formatVersion", StringComparison.OrdinalIgnoreCase)?.Value<int>() ?? 1; }
                     catch (Exception ex) when (ex is Newtonsoft.Json.JsonException || ex is FormatException || ex is InvalidCastException || ex is ArgumentException)
-                    { throw new VzRuntimeException("manifest.json 格式錯誤：" + ex.Message, ex); }
+                    { throw new VzRuntimeException("manifest.json 格式錯誤：" + ex.Message, VzRuntimeErrorCode.InvalidPackage, ex); }
                     if (version < 1 || version > VzModelManifest.MaxSupportedFormatVersion)
-                        throw new VzRuntimeException($".vzmodel 格式版本 {version} 不受支援（最高支援 {VzModelManifest.MaxSupportedFormatVersion}），請更新 VzAiStudio.Runtime。");
+                        throw new VzRuntimeException($".vzmodel 格式版本 {version} 不受支援（最高支援 {VzModelManifest.MaxSupportedFormatVersion}），請更新 VzAiStudio.Runtime。", VzRuntimeErrorCode.InvalidPackage);
                     manifest = VzRuntimeJson.Deserialize<VzModelManifest>(manifestText, ManifestFileName);
                     config = VzRuntimeJson.Deserialize<VzRuntimeConfig>(ReadEntryText(configEntry), RuntimeConfigFileName);
 
                     if (!string.Equals(manifest.Format, VzModelManifest.FormatId, StringComparison.OrdinalIgnoreCase))
-                        throw new VzRuntimeException($"不支援的模型封裝格式：{manifest.Format}（僅支援 VzAiStudio .vzmodel）。");
+                        throw new VzRuntimeException($"不支援的模型封裝格式：{manifest.Format}（僅支援 VzAiStudio .vzmodel）。", VzRuntimeErrorCode.InvalidPackage);
 
                     ValidateReadOnlyFields(manifest, config);
                     config.Clamp();
@@ -238,8 +246,10 @@ namespace VzAiStudio.Runtime
         /// <summary>動態更新產線可調參數（禁止修改唯讀結構欄位）。</summary>
         public void UpdateRuntimeConfig(Action<VzRuntimeConfig> edit)
         {
-            ThrowIfDisposed();
             if (edit == null) throw new ArgumentNullException(nameof(edit));
+            lock (_sessionGate)
+            {
+            ThrowIfDisposed();
 
             lock (_configGate)
             {
@@ -255,11 +265,14 @@ namespace VzAiStudio.Runtime
                 _usedFp16 = fp16;
                 _deviceStatusMessage = statusMsg;
             }
+            }
         }
 
         /// <summary>將目前產線可調參數原子寫回 .vzmodel（或另存新檔），保留唯讀 manifest 與權重不變。</summary>
         public void SaveRuntimeConfig(string? targetPath = null)
         {
+            lock (_sessionGate)
+            {
             ThrowIfDisposed();
             string destPath = string.IsNullOrWhiteSpace(targetPath) ? ModelPath : Path.GetFullPath(targetPath!);
             VzRuntimeConfig snapshot;
@@ -299,6 +312,7 @@ namespace VzAiStudio.Runtime
                 if (File.Exists(tempZip))
                     try { File.Delete(tempZip); } catch { }
             }
+            }
         }
 
         /// <summary>預熱模型：逐段用黑圖跑到穩定，消除首張冷啟動延遲。iterations 若大於 0，會覆寫最少次數。</summary>
@@ -310,10 +324,14 @@ namespace VzAiStudio.Runtime
         /// <summary>預熱並回傳次數、總耗時與最後一次耗時。</summary>
         public VzWarmupResult WarmupDetailed(int iterations = 0)
         {
+            lock (_sessionGate)
+            {
             ThrowIfDisposed();
             var opt = _warmupOptions.Clone();
             if (iterations > 0)
             {
+                // Open 時關閉自動預熱，不應擋住之後明確呼叫的 Warmup(n)。
+                opt.Enabled = true;
                 opt.MinRuns = iterations;
                 opt.MaxRuns = Math.Max(opt.MaxRuns, iterations);
             }
@@ -374,6 +392,7 @@ namespace VzAiStudio.Runtime
             };
             System.Diagnostics.Trace.WriteLine("[VzAiStudio] " + _lastWarmup.Message);
             return _lastWarmup;
+            }
         }
 
         private static VzWarmupOptions ResolveWarmup(VzRuntimeConfig config, VzWarmupOptions? overlay, VzModelOpenOptions? openOptions)
@@ -432,6 +451,8 @@ namespace VzAiStudio.Runtime
         /// <param name="options">可選擇回傳遮罩或提供取消權杖；可為 null。</param>
         public VzInspectionResult Run(VzCameraImage image, VzRunOptions? options = null)
         {
+            lock (_sessionGate)
+            {
             ThrowIfDisposed();
             if (image == null) throw new ArgumentNullException(nameof(image));
             options?.CancellationToken.ThrowIfCancellationRequested();
@@ -452,11 +473,14 @@ namespace VzAiStudio.Runtime
             r.ResolvedDevice = device; r.UsedFp16 = fp16; r.DeviceStatusMessage = status;
             if (!keepRaw) r.RawNativeJson = "";
             return r;
+            }
         }
 
-        /// <summary>單張影像無鎖推論。</summary>
+        /// <summary>單張影像推論。同一個實例會序列化；不同實例可並行。</summary>
         public VzInspectionResult Inspect(VzCameraImage image)
         {
+            lock (_sessionGate)
+            {
             ThrowIfDisposed();
             if (image == null) throw new ArgumentNullException(nameof(image));
             if (_resolvedDevice != VzDeviceMode.Cuda)
@@ -464,6 +488,7 @@ namespace VzAiStudio.Runtime
             if (_engine != null) return Run(image);
             var results = InspectBatch(new[] { image });
             return results[0];
+            }
         }
 
         private int EffectiveCpuThreads()
@@ -480,6 +505,8 @@ namespace VzAiStudio.Runtime
         /// </summary>
         public VzInspectionResult[] InspectBatch(IReadOnlyList<VzCameraImage> images)
         {
+            lock (_sessionGate)
+            {
             ThrowIfDisposed();
             if (images == null) throw new ArgumentNullException(nameof(images));
             if (images.Count == 0) return Array.Empty<VzInspectionResult>();
@@ -536,6 +563,7 @@ namespace VzAiStudio.Runtime
             }
 
             return RunUniformBatch(prepared, cfg, resolvedDevice, usedFp16, statusMsg);
+            }
         }
 
         private VzInspectionResult[] RunUniformBatch(
@@ -1006,7 +1034,7 @@ namespace VzAiStudio.Runtime
             if (cfg.DeviceMode == VzDeviceMode.Cuda)
             {
                 if (!cudaReady)
-                    throw new VzRuntimeException("已指定強制使用 CUDA，但本機未偵測到可用 NVIDIA GPU 或 nvcuda.dll：" + probe.Message);
+                    throw new VzRuntimeException("已指定強制使用 CUDA，但本機未偵測到可用 NVIDIA GPU 或 nvcuda.dll：" + probe.Message, VzRuntimeErrorCode.CudaUnavailable);
                 return (VzDeviceMode.Cuda, cfg.EnableFp16, $"使用 CUDA GPU（{probe.DeviceName}，{(cfg.EnableFp16 ? "FP16" : "FP32")}）。");
             }
 
@@ -1061,16 +1089,23 @@ namespace VzAiStudio.Runtime
         private void ThrowIfDisposed()
         {
             if (_disposed)
-                throw new ObjectDisposedException(nameof(VzModelSession));
+                throw new ObjectDisposedException(nameof(VzModelSession), "推論工作階段已釋放，無法再呼叫 Run、Warmup 或 UpdateRuntimeConfig。請重新呼叫 VzModelSession.Open。");
         }
 
+        /// <summary>釋放工作階段：取消 CPU 模型登記、釋放此實例解壓權重的原生快取，並刪除暫存目錄。可重複呼叫。</summary>
         public void Dispose()
         {
-            if (_disposed) return;
-            _disposed = true;
-            VzCpuShare.UnregisterSession(_cpuShareToken, _cpuShareIsCpu);
-            _cpuShareToken = 0;
-            TryDeleteDirectory(_extractDir);
+            lock (_sessionGate)
+            {
+                if (_disposed) return;
+                _disposed = true;
+                VzCpuShare.UnregisterSession(_cpuShareToken, _cpuShareIsCpu);
+                _cpuShareToken = 0;
+                foreach (var path in _weightPaths.Values)
+                    VzNativeBridge.ReleaseModelCache(path);
+                _engine = null;
+                TryDeleteDirectory(_extractDir);
+            }
         }
     }
 }
