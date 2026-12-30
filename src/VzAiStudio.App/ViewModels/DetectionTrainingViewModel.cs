@@ -745,7 +745,7 @@ public sealed class DetectionTrainingViewModel : ViewModelBase
                 if (image is null) return null;
                 var path = ProjectService.ResolveImagePath(project.RootPath, image);
                 if (!File.Exists(path)) return null;
-                try { return RgbImageBufferConverter.FromBitmap(_loader.LoadFullImage(path)); }
+                try { return VzAiStudio.App.Services.TrainingImageCacheBridge.LoadForTraining(path, _loader); }
                 catch { return null; }
             },
             _session.Detections,

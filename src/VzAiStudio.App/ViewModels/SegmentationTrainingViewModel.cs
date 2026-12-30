@@ -1512,10 +1512,10 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
             var path = ProjectService.ResolveImagePath(project.RootPath, image);
             if (!File.Exists(path))
                 continue;
-            BitmapSource bmp;
-            try { bmp = _loader.LoadFullImage(path); }
-            catch { continue; }
-            var rgb = RgbImageBufferConverter.FromBitmap(bmp);
+            var loadedRgb = VzAiStudio.App.Services.TrainingImageCacheBridge.TryLoadForTraining(path, _loader);
+            if (loadedRgb is null)
+                continue;
+            var rgb = loadedRgb;
             var canvas = LoadTrainingCanvas(project, image.Id, rgb.Width, rgb.Height);
             if (dynamicCrop is { } dc && dynamicCore is not null)
             {

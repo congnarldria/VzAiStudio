@@ -588,6 +588,18 @@ public sealed partial class VlmDetectionViewModel : ViewModelBase
             SaveCurrent(null);
             StatusText = "正在準備訓練樣本…";
             var samples = await Task.Run(() => CollectTrainSamples(), token);
+            if (!VzAiStudio.App.Services.GrayColorTrainUi.ConfirmIfNeeded(
+                    System.Windows.Application.Current?.MainWindow,
+                    false,
+                    samples.Select(s => s.Channels),
+                    _session.Logs))
+            {
+                outcome = "已取消";
+                finalStatus = "已取消訓練。";
+                StatusText = finalStatus;
+                return;
+            }
+
             var cfg = new VlmTrainConfig
             {
                 Architecture = string.Equals(Architecture, "Complex", StringComparison.OrdinalIgnoreCase)
@@ -670,7 +682,7 @@ public sealed partial class VlmDetectionViewModel : ViewModelBase
                 if (img is null) return null;
                 var path = ProjectService.ResolveImagePath(project.RootPath, img);
                 if (!File.Exists(path)) return null;
-                try { return RgbImageBufferConverter.FromBitmap(_loader.LoadFullImage(path)); }
+                try { return VzAiStudio.App.Services.TrainingImageCacheBridge.LoadForTraining(path, _loader); }
                 catch { return null; }
             },
             _session.VlmDetections,

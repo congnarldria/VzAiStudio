@@ -159,6 +159,18 @@ public sealed class LocationTrainingViewModel : ViewModelBase
             if (resume) _train.ExtraEpochs = Math.Max(1, _train.ExtraEpochs == 0 ? 5 : _train.ExtraEpochs);
             StatusText = "正在準備訓練樣本…";
             var samples = await Task.Run(() => CollectSamples(), token);
+            if (!VzAiStudio.App.Services.GrayColorTrainUi.ConfirmIfNeeded(
+                    System.Windows.Application.Current?.MainWindow,
+                    _train.ChannelMode == VzAiStudio.Core.Training.ChannelMode.Grayscale,
+                    samples.Select(s => s.Channels),
+                    _session.Logs))
+            {
+                outcome = "已取消";
+                finalStatus = "已取消訓練。";
+                StatusText = finalStatus;
+                return;
+            }
+
             _stopRequested = false;
             StatusText = resume ? "續訓中…" : "訓練中…";
             hub.Report($"正在訓練 準備中（訓練樣本 {samples.Count} 個）…", 0, 0, "", force: true);
@@ -370,7 +382,7 @@ public sealed class LocationTrainingViewModel : ViewModelBase
                 if (img is null) return null;
                 var path = ProjectService.ResolveImagePath(project.RootPath, img);
                 if (!File.Exists(path)) return null;
-                try { return RgbImageBufferConverter.FromBitmap(_loader.LoadFullImage(path)); }
+                try { return VzAiStudio.App.Services.TrainingImageCacheBridge.LoadForTraining(path, _loader); }
                 catch { return null; }
             },
             _session.Locations,

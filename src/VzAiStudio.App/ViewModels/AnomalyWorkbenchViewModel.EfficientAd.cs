@@ -120,6 +120,8 @@ public sealed partial class AnomalyWorkbenchViewModel
         Func<bool> stop = () => token.IsCancellationRequested;
         Action<int, int, double, double, double> progress = (step, total, loss, _, _) => hub.Report(EfficientAdSupport.DescribeProgress(step, total) + (loss > 0 ? $"  Loss={loss:0.####}" : ""), step, Math.Max(1, total), $"{step}%");
         var channel = samples.All(s => s.Channels == 1) ? ChannelMode.Grayscale : ChannelMode.Color;
+        if (!ConfirmMixedFormatOnUi(samples.Select(s => s.Channels), channel == ChannelMode.Grayscale))
+            return;
         var result = _typeId == "unsuper-segment"
             ? _session.UnsuperSegTraining.Train(project, _nodeId, new UnsupervisedSegTrainConfig
             { ModelMode = UnsupervisedSegModelMode.EfficientAd, EfficientAd = ead, Epochs = Epochs, BatchSize = 1, DeviceMode = device, ChannelMode = channel, Geometry = BuildGeometry() }, samples, null, stop, progress)
