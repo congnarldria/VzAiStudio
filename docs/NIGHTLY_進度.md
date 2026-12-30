@@ -29,7 +29,23 @@ powershell -ExecutionPolicy Bypass -File .\scripts\verify_nightly2_2080ti.ps1 -O
 
 腳本以 `scripts` 的上一層當倉庫根目錄，可在任意路徑的 git worktree 執行，不會 `git checkout`，也不寫死 `D:\VzAiStudio`。建置只做一次，後面的 `verify_cuda_2080ti.ps1`、`verify_tests_2080ti.ps1`、`verify_samworker_2080ti.ps1` 加 `-SkipBuild`。每段輸出寫到 `-OutputDir`，最後印總表（通過／失敗／略過與原因）。整段超過 40 分鐘時改用 `-Segment Cuda`、`-Segment Tests`、`-Segment SamWorker`。無 `nvcuda.dll` 時 SAM worker CUDA 段標示略過，行程不得崩潰。
 
-雲端無 GPU 的建置與測試結果寫在本段之後的驗證紀錄；CUDA 是否修好仍須在 RTX 2080 Ti 複驗。
+### 雲端無 GPU 已核對的結果
+
+這台沒有 `nvcuda.dll`。原生 CPU Release 重編成功，`build\native-cpu\Release\VzAiStudio.Native.dll` 為 1,790,464 bytes。C# 方案與 ClassWeight.Tests Release 都是 0 錯誤、0 警告。App、FlowCli、各測試輸出的 Native.dll 大小與時間都對上這份 repo 新建檔。App 輸出根目錄有 `onnxruntime.dll`，並有 `sam-worker\VzAiStudio.SamWorker.exe` 與其 DLL。
+
+- `VzAiStudio.Tests`：失敗 1、通過 932、合計 933，耗時 54 分 12 秒。失敗項是既有的 `RustLabChroma_Performance_Release_Cpu_Under5Ms`（782×582 中位數 5.37 ms，上限 5 ms）。同一項重跑三次都通過。
+- 隔離測試 `StudioUserDataIsolationTests`：通過 5
+- SAM／worker 相關（`SamAnnotationTests`、`SamWorkerProtocolTests`）：通過 26
+- `VzAiStudio.ClassWeight.Tests`：通過 8
+- `VzAiStudio.YoloTests`：通過 4
+- `VzAiStudio.HeadlessTests`：通過 20、略過 1（CUDA 比對，原因是 CPU LibTorch）
+- `VzAiStudio.CoreHostTests`：通過 7
+- `VzAiStudio.CpuShare.Tests`：通過 8
+- CpuShare.Probe net472：`physical=4`、`locked=0`、`models=1`、`applied=4`、`omp=2`、結束碼 0
+- 無 `nvcuda.dll` 時 FlowCli `--help` 與 SamWorker 用法說明都正常結束，沒有崩潰。`vz_prepare_cuda_runtime` 結束碼 0，`cudaAvailable=false`。
+- `scripts/verify_nightly2_2080ti.ps1 -SkipBuild -SkipFullTests`：cuda 通過、tests 通過、samworker 因沒有 nvcuda 略過，結束碼 0。
+
+CUDA 是否修好仍須在 RTX 2080 Ti 用上面的腳本複驗。
 
 ## stage5-cudafix2：2080 Ti 五項修正與診斷腳本
 
