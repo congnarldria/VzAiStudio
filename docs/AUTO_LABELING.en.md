@@ -2,6 +2,8 @@
 
 Languages: [繁體中文](AUTO_LABELING.md) · [English](AUTO_LABELING.en.md) · [日本語](AUTO_LABELING.ja.md)
 
+> Note (2026-12-30): For the updated license policy, candidate models, and recommended cloud models, see **2026-12 自動標註模型選型與升級規劃** in the [Traditional Chinese document](AUTO_LABELING.md#2026-12-自動標註模型選型與升級規劃). Those models are planned and not yet integrated.
+
 This document describes the automatic and assisted labeling that the current VzAiStudio code actually provides. It follows the `stage5-latency` sources. If a provider appears in the catalog and can be selected, but the pre-label path is not wired, the document says **not provided yet**.
 
 Auto labeling produces a **draft**. Segmentation pre-label does not overwrite official labels. A person must review the draft and click 「接受草稿」 (Accept draft) before it is written. Unreviewed drafts must not be used as training labels.

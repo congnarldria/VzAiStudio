@@ -11,6 +11,7 @@
 - SAM 互動標註：[`SAM_ANNOTATION.md`](SAM_ANNOTATION.md)
 - 外部標註工具（X-AnyLabeling／ISAT）：[`EXTERNAL_LABELING.md`](EXTERNAL_LABELING.md)
 - 無顯卡／CPU：[`CPU_ONLY_GUIDE.md`](CPU_ONLY_GUIDE.md)
+- 新模型選型：[2026-12 自動標註模型選型與升級規劃](#2026-12-自動標註模型選型與升級規劃)（2026-12-30，尚未接入）
 
 ## 總覽
 
@@ -445,6 +446,164 @@ X-AnyLabeling／ISAT 是資料夾來回，不是內建模型自動標註。見 [
 - VLM 若指向付費雲端：每次「推理」都可能計費。本程式沒有預算上限。
 - OpenRouter 付費預標：每次呼叫都可能計費。免付費項目仍受供應商額度規則限制。回應若提供 token 用量，結果訊息會列出。
 - 批量預標很便宜不代表標注正確。人工審閱時間才是主要成本。
+
+---
+
+## 2026-12 自動標註模型選型與升級規劃
+
+調查日期：**2026-12-30**。本節是規劃，前面各節記錄目前程式的實際行為。以下候選模型尚未接入 VzAiStudio；選型依據為公開資料，尚未在螺絲牙傷、紅鏽影像上實測。
+
+### 現有實作（維持不變）
+
+- **SAM：** 目前使用 MobileSAM、EfficientSAM（皆為 Apache-2.0），以 ONNX Runtime 執行分離的 encoder 與 decoder。預設由獨立的 `VzAiStudio.SamWorker`（CUDA 12.8）執行 encoder，失敗時退回行程內 CPU。詳見 [`SAM_ANNOTATION.md`](SAM_ANNOTATION.md)。
+- **視覺語言模型：** 「視覺語言模型候選框」可透過 `VlmOpenAiClient` 連接本機 Ollama 的 `qwen2.5vl:7b`（Apache-2.0）。分割預標目錄中的「本機 Ollama 視覺模型」仍尚未接通。
+- **隱私與標註：** 客戶影像預設不上雲。雲端預標沿用 `CloudPrelabelConsentStore`，依工程與端點分別記錄同意，變更端點會重新詢問。新模型的結果仍須人工審閱；內部標註格式不變，資料匯出沿用既有匯出功能。
+
+### 授權原則（2026-12-30 更新）
+
+VzAiStudio 以 AGPL-3.0 開源，僅於廠內自用，不商用、不對外交付。寬鬆授權、AGPL、非商用與研究授權的模型皆可評估與部署，但每個模型都必須明確記錄程式與權重的授權；日後若要對外，再重新調整。
+
+目前程式中的 `SamWeightLocator.IsCommerciallyAllowed` 仍只接受 Apache-2.0、MIT、BSD-2-Clause、BSD-3-Clause，並拒絕含非商業條款的權重。接入其他授權的 SAM 模型時，需另行修改此檢查，並保留授權紀錄。
+
+### SAM 系列
+
+首選 **SAM 2.1 Hiera Large**，次選 **HQ-SAM 2 Large**。若需要較快的互動，可改用 SAM 2.1 Base+，速度仍不足時再考慮 EdgeTAM。
+
+| 模型 | 授權（程式／權重） | 說明 |
+|---|---|---|
+| SAM 2.1 Hiera Large（首選） | Apache-2.0／Apache-2.0 | 224.4M 參數。沒有官方 ONNX，可用 [SAMExporter](https://github.com/vietanhdev/samexporter)（MIT）匯出 |
+| HQ-SAM 2 Large（次選，beta） | Apache-2.0／Apache-2.0 | 224.7M 參數，主打精細邊界；架構與 SAM 2 相同，需自行調整並匯出 |
+| SAM 3／SAM 3.1 | 自訂 [SAM License](https://github.com/facebookresearch/sam3/blob/main/LICENSE)，權重需向 Meta 申請 | SAM 3 為 848M 參數，支援文字、框、點提示；SAM 3.1 於 2026-03 發布。尚未確認能否在 RTX 2080 Ti 上執行 |
+| EdgeTAM | Apache-2.0／Apache-2.0 | 輕量版，有[社群 ONNX](https://huggingface.co/onnx-community/EdgeTAM-ONNX) |
+| EfficientTAM | Apache-2.0／Apache-2.0 | 輕量版，有 Ti、S 及 512×512 版本；未確認現成 ONNX |
+| EfficientSAM3 | Hugging Face 標示 Apache-2.0 | 由 SAM 1／2／3 蒸餾而來，衍生權重是否受 SAM License 約束尚不確定 |
+| EdgeSAM | S-Lab License 1.0（僅限非商業） | 9.6M 參數，提供官方分離式 ONNX，廠內可作為輕量候選評估 |
+
+來源：[SAM 2](https://github.com/facebookresearch/sam2)、[SAM 2.1 Large 權重](https://huggingface.co/facebook/sam2.1-hiera-large)、[HQ-SAM 2](https://github.com/SysCV/sam-hq/blob/main/sam-hq2/README.md)、[SAM 3](https://github.com/facebookresearch/sam3)、[SAM 3.1](https://huggingface.co/facebook/sam3.1)、[EdgeTAM](https://github.com/facebookresearch/EdgeTAM)、[EfficientTAM](https://github.com/yformer/EfficientTAM)、[EdgeSAM](https://github.com/chongzhou96/EdgeSAM)。
+
+整合要點：
+
+- **微小缺陷：** SAM 2 的低解析遮罩為 256×256。以 782×582 原圖估算，一個遮罩格約對應原圖 3×2 像素，5 px 的重鏽容易失真。建議將框向外擴張後做局部裁切，放大送入模型，再把遮罩映射回原圖。這是依尺寸推算，仍待實測。[SAM 2 predictor](https://github.com/facebookresearch/sam2/blob/main/sam2/sam2_image_predictor.py)
+- **C# 相容包裝：** 現有 `OnnxSamBackend.Encode` 只讀取 encoder 的第一個 float 輸出，而 SAM 2 encoder 輸出三個特徵，decoder 需要這三個輸入。建議自行匯出相容包裝，把三個特徵合併成單一張量，由 decoder 拆回，並沿用現有的輸入輸出名稱；另一種做法是讓 C# 支援多特徵。[SAMExporter 匯出程式](https://github.com/vietanhdev/samexporter/blob/main/samexporter/export_sam2.py)
+- **座標與前處理：** SAMExporter 內部會把座標加 0.5 並補 padding 點，現有 `SamEngine` 也會將點座標加 0.5，需避免重複偏移。SAM 2 應設 `keepAspectRatio: false`；牙傷的單通道灰階圖要轉成模型需要的三通道輸入。
+- **執行環境：** 沿用 ONNX Runtime 與 `VzAiStudio.SamWorker`，Python 只用在 repo 以外的環境匯出 ONNX。RTX 2080 Ti 使用 FP16 或 FP32，避開原生不支援的 BF16 與官方 [FlashAttention](https://github.com/Dao-AILab/flash-attention)。SAM 2 官方建議 Windows 使用 WSL，原生 Windows 匯出時可設 `SAM2_BUILD_CUDA=0` 略過 CUDA 擴充。[安裝說明](https://github.com/facebookresearch/sam2/blob/main/INSTALL.md)
+
+### 本機 Ollama VLM（RTX 2080 Ti 11GB）
+
+首選 **`qwen3-vl:8b-instruct`**，次選 **`qwen3.5:9b`**。下表大小是 Ollama 列出的檔案大小，實際顯示記憶體還需加上上下文、影像 token 與執行期開銷。
+
+| 模型 | 授權 | Ollama tag 與大小 | 說明 |
+|---|---|---|---|
+| Qwen2.5-VL（現用） | 7B：Apache-2.0；3B：Qwen Research | `qwen2.5vl:7b` 6.0GB | 使用絕對像素座標 |
+| Qwen3-VL（首選） | Apache-2.0（2B／4B／8B） | `qwen3-vl:8b-instruct` 6.2GB；顯示記憶體不足時用 `qwen3-vl:4b-instruct` 3.3GB | 必須明確指定 `instruct`；`qwen3-vl`（`latest`）、`4b`、`8b` 目前是 thinking 版。輸出 0–1000 相對座標，需換算成現有程式使用的像素座標 |
+| Qwen3.5（次選） | Apache-2.0（4B／9B） | `qwen3.5:9b` 6.6–7.6GB；`qwen3.5:4b` 3.3–4.0GB | 預設開啟思考模式，用於標註時需關閉 thinking |
+| Gemma 4 | Apache-2.0 | `gemma4:e2b` 4.6–7.5GB、`gemma4:e4b` 6.6–9.5GB、`gemma4:12b` 7.7–8.0GB | 支援物件檢測與指向 |
+| Gemma 3 | 自訂 Gemma 條款 | `gemma3:4b` 3.4GB、`gemma3:12b` 8.2GB | 建議改用 Gemma 4 |
+| MiniCPM-V 4.5／4.6 | Apache-2.0 | `minicpm-v4.5:8b` 6.1GB、`minicpm-v4.6:1b` 1.6GB | 4.6 模型卡未明確說明框輸出 |
+| Molmo3（2026-12） | Apache-2.0 | `molmo3:4b` 4.5GB、`molmo3:8b` 7.4GB | 原生輸出點、分割遮罩與 3D 框；尚未確認能否透過 Ollama 文字介面取得 |
+| InternVL3.5 | Apache-2.0 | Ollama 官方庫未找到，僅有社群 GGUF | 未確認社群版在 Ollama 下能否正常讀圖 |
+| Qwen3.8-27B、Qwen4-35B-A3B | Apache-2.0 | `qwen3.8:27b` 18–19GB | 太大，不適合 11GB |
+
+Qwen 系列也有自訂授權的型號（例如 Qwen3.8-Flash-Next），下載其他尺寸時需逐一確認。正式接入時，應依模型切換提示詞，並把各模型的座標換算成現有程式使用的像素座標。
+
+來源：[Ollama Qwen3-VL](https://ollama.com/library/qwen3-vl/tags)、[Qwen3-VL 模型卡](https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct)、[Qwen3-VL 座標說明](https://github.com/QwenLM/Qwen3-VL/blob/main/cookbooks/2d_grounding.ipynb)、[Ollama Qwen3.5](https://ollama.com/library/qwen3.5/tags)、[Qwen3.5 模型卡](https://huggingface.co/Qwen/Qwen3.5-9B)、[Gemma 4](https://huggingface.co/google/gemma-4-E4B-it)、[MiniCPM-V 4.5](https://huggingface.co/openbmb/MiniCPM-V-4_5)、[MiniCPM-V 4.6](https://huggingface.co/openbmb/MiniCPM-V-4.6)、[Molmo3](https://huggingface.co/allenai/Molmo3-8B)、[Ollama GPU 支援](https://docs.ollama.com/gpu)。
+
+### 開放詞彙檢測
+
+首選 **MM-Grounding-DINO**（先試 Base，必要時用 Large），次選 **YOLOE-26**。若 MM-Grounding-DINO 不易整合到 C#，改用 Grounding DINO 或 OWLv2。
+
+| 模型 | 授權 | 說明 |
+|---|---|---|
+| [MM-Grounding-DINO](https://huggingface.co/openmmlab-community/mm_grounding_dino_tiny_o365v1_goldg) Tiny／Base／Large（首選） | Apache-2.0 | 有[社群 Tiny ONNX](https://huggingface.co/eyepop-ai/mm-grounding-dino-tiny-onnx)。部分權重的訓練資料含 Objects365；Objects365 網站標示該資料集僅供學術使用，需另行記錄 |
+| [YOLOE／YOLOE-26](https://docs.ultralytics.com/models/yoloe)（次選） | [AGPL-3.0](https://github.com/ultralytics/ultralytics/blob/main/LICENSE) | 支援文字提示與視覺範例提示，直接輸出遮罩；可用已確認的牙傷、紅鏽樣本尋找相似缺陷。可將固定提示詞寫入權重後匯出 ONNX |
+| [Grounding DINO](https://huggingface.co/IDEA-Research/grounding-dino-tiny) Tiny／Base | Apache-2.0 | 可在本機執行，有[社群 ONNX](https://huggingface.co/onnx-community/grounding-dino-tiny-ONNX) |
+| [Grounding DINO 1.5／1.6](https://github.com/IDEA-Research/Grounding-DINO-1.5-API) | 雲端 API；僅範例程式為 Apache-2.0 | 需申請 API token |
+| [Florence-2](https://huggingface.co/microsoft/Florence-2-large-ft) large／large-ft | MIT | 自迴歸輸出，C# 需實作 tokenizer 與解碼迴圈 |
+| [OWLv2](https://huggingface.co/google/owlv2-base-patch16-ensemble) Base／Large | Apache-2.0 | 容易匯出的比較基準 |
+| YOLO-World | [原版](https://github.com/AILab-CVC/YOLO-World) GPL-3.0；[Ultralytics 版](https://docs.ultralytics.com/models/yolo-world) AGPL-3.0 | v2 可匯出 ONNX |
+| [LLMDet](https://github.com/iSEE-Laboratory/LLMDet) Swin-T／B／L | Apache-2.0 | 需自行匯出 ONNX |
+| [WeDetect](https://github.com/WeChatCV/WeDetect) | GPL-3.0 | 2026-06 發布官方 ONNX 部署程式 |
+| [OpusDet](https://github.com/Megvii-Algo-Team/OpusDet) | 程式 Apache-2.0；[權重](https://huggingface.co/Megvii-Algo-Team/OpusDet)在 Hugging Face 標示 other，詳情不明 | 其他候選 |
+| [Rex-Omni](https://github.com/IDEA-Research/Rex-Omni/blob/main/LICENSE)、[LocateAnything-3B](https://huggingface.co/nvidia/LocateAnything-3B) | Rex-Omni：IDEA License 1.0；兩者皆限非商業／研究使用 | 廠內可評估 |
+
+尚未找到這些模型在微小牙傷或紅鏽上可靠的公開零樣本數據，需用廠內影像確認。
+
+### 雲端建議清單（2026-12）
+
+2026-12-30 對照 [OpenRouter 公開清單](https://openrouter.ai/api/v1/models)，`src/VzAiStudio.Core/AutoLabeling/AutoLabelModels.cs` 中 `SuggestedFreeModels` 與 `SuggestedPaidModels` 的 5 個預設項目，有 4 個已不在清單上：
+
+| 目前預設項目 | OpenRouter 公開清單 |
+|---|---|
+| `google/gemma-3-27b-it:free` | 未列出 |
+| `meta-llama/llama-3.2-11b-vision-instruct:free` | 未列出 |
+| `openai/gpt-4o-mini` | 仍列出 |
+| `anthropic/claude-sonnet-4` | 未列出 |
+| `x-ai/grok-2-vision-1212` | 未列出 |
+
+建議改用以下清單。雲端首選 Gemini，次選 Claude Sonnet 5.6。本次文件更新未修改程式，設定頁目前仍顯示舊清單；實際使用前請再到 OpenRouter 確認模型名稱。
+
+| 服務 | OpenRouter／模型名稱 | 授權或條款 | 說明 |
+|---|---|---|---|
+| Google Gemini（首選） | `google/gemini-helium`（一般用途）、`google/gemini-4-carbon`（高精度） | 專有雲端服務，依供應商條款 | [官方文件](https://ai.google.dev/gemini-api/docs/image-understanding)支援框與分割多邊形，使用 0–1000 座標 |
+| Anthropic Claude（次選） | `anthropic/claude-sonnet-5.6` | 專有雲端服務，依供應商條款 | [可回傳像素框](https://platform.claude.com/docs/en/build-with-claude/vision-coordinates)；小目標建議先裁切 |
+| OpenAI | `openai/gpt-6.3-astra`、`openai/gpt-6.2-sol`（較便宜） | 專有雲端服務，依供應商條款 | 可輸入影像，但[官方指出精確空間定位較弱](https://developers.openai.com/api/docs/guides/images-vision) |
+| Grok | `x-ai/grok-4.7` | 專有雲端服務，依供應商條款 | [支援影像輸入](https://docs.x.ai/docs/models)；未確認專用定位能力 |
+| Gemma 4（免費測試） | `google/gemma-4-31b-it:free`、`google/gemma-4-26b-a4b-it:free` | 模型權重 Apache-2.0；端點依 OpenRouter 與供應商條款 | 只用合成圖或可公開的測試影像 |
+| [DINO-X API](https://github.com/IDEA-Research/DINO-X-API) | DINO-X、DINO-X Pro（DeepDataSpace） | 雲端 API，依供應商條款；範例程式 Apache-2.0 | 專用檢測 API，可回傳框與遮罩；需另寫轉接器，不能直接填入 OpenRouter 清單 |
+
+**客戶影像預設不上雲。** 只有使用者明確選擇，且經 `CloudPrelabelConsentStore` 依工程與端點同意後，雲端預標才會送出影像。免費端點的資料使用政策尚未查證，**不可將客戶影像送到免費端點**。各雲端模型回傳的座標格式不同，需換算成現有程式使用的像素座標。
+
+### 外部模型目錄配置
+
+模型、權重與 Python 環境一律放在 repo 以外，不進 git。規劃如下：
+
+```text
+D:\Models\AutoLabel\
+  README.md                    # 各模型來源、版本、程式與權重授權、SHA256
+  SAM2.1\
+    repo\
+    weights\
+    onnx\
+      base_plus\               # encoder.onnx、decoder.onnx、sam.json
+      large\                   # encoder.onnx、decoder.onnx、sam.json
+  HQ-SAM2\
+    repo\
+    weights\
+    onnx\large\
+  MM-Grounding-DINO\
+    repo\
+    weights\
+    onnx\
+  YOLOE\
+    repo\
+    weights\
+    onnx\
+  Ollama\models\               # OLLAMA_MODELS 指向此目錄
+  _envs\
+    sam2\
+    openvocab\
+  _logs\
+```
+
+Windows 上以使用者環境變數設定 Ollama。先設定環境變數，再重新啟動 Ollama，之後下載模型：
+
+```powershell
+[Environment]::SetEnvironmentVariable("OLLAMA_MODELS", "D:\Models\AutoLabel\Ollama\models", "User")
+# 結束並重新啟動 Ollama 後執行
+ollama pull qwen3-vl:8b-instruct
+```
+
+變更 `OLLAMA_MODELS` 不會自動搬移原有的 Ollama 模型。若仍需使用現有的 `qwen2.5vl:7b`，請先將原有模型複製到新目錄。[Ollama FAQ](https://docs.ollama.com/faq)
+
+SAM 目前只從一個目錄讀取模型。要讓 VzAiStudio 使用外部目錄，可將 `VZ_SAM_MODELS_DIR` 設為單一模型目錄，例如 `D:\Models\AutoLabel\SAM2.1\onnx\large`，再重新啟動 VzAiStudio。
+
+### 整合與驗證順序
+
+1. 先用同一批牙傷、紅鏽人工框，比較 SAM 2.1 Large 與 HQ-SAM 2 Large 的框轉遮罩品質和速度，分別測試整張圖與框外擴裁切，以現有 MobileSAM 為基準；其他模型先確認可執行。
+2. SAM 沿用 ONNX Runtime，涉及 `Sam/OnnxSamBackend.cs`、`Core/Segmentation/Sam/SamEngine.cs`、`SamManifest.cs`、`SamManifestReader.cs` 與 `SamRuntime.cs`。
+3. VLM 涉及 `VlmOpenAiClient.cs`、`CloudVisionPreLabelClient.cs`、`AutoLabelModels.cs` 與 `SegmentationPreLabelService.cs`；規劃將本機 Ollama 接到分割預標，再經 `ICloudBoxMaskRefiner` 轉成遮罩。
+4. 開放詞彙檢測新增後端，接到 `AutoLabelProviderCatalog` 與 `SegmentationPreLabelService.GenerateDraftAsync`；可共用 ONNX Runtime，但需另寫 tokenizer 與後處理。
+5. 所有新流程保留人工接受草稿的步驟，不改內部標註格式。
 
 ---
 
