@@ -1,5 +1,6 @@
 ﻿using System.Windows;
 using System.Windows.Media;
+using VzAiStudio.Core.Services;
 
 namespace VzAiStudio.App.Views;
 
@@ -17,6 +18,8 @@ public partial class NoticeDialog : Window
 
         if (isError)
         {
+            // 錯誤彈窗一律寫入 studio.log，之後可直接從日誌追查，不必再靠截圖。
+            StudioLogService.Default.Error("錯誤彈窗", $"{title}：{message}");
             IconGlyph.Text = "!";
             IconGlyph.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#E74C3C"));
             IconBadge.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#E74C3C"));

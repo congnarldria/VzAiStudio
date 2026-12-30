@@ -101,6 +101,7 @@ public sealed class OcrTrainingViewModel : ViewModelBase
 
     private async Task TrainAsync(bool resume)
     {
+        _session.Logs.Info("開始訓練：OCR 節點 " + _nodeId);
         var project = _session.ActiveProject;
         if (project is null) return;
         _train.TrainMode = resume ? TrainMode.Resume : TrainMode.Regular;
@@ -124,10 +125,12 @@ public sealed class OcrTrainingViewModel : ViewModelBase
         var result = await Task.Run(() => _session.OcrTraining.Train(project, _nodeId, _train, samples, () => _stopRequested));
         StatusText = result.Success ? "訓練完成。" : result.Message;
         if (!result.Success) RequestNotice?.Invoke("OCR 訓練", result.Message);
+        _session.Logs.Info("結束訓練：OCR 節點 " + _nodeId + "，狀態：" + StatusText);
     }
 
     private async Task InferAsync()
     {
+        _session.Logs.Info("開始推論：OCR 節點 " + _nodeId);
         var project = _session.ActiveProject;
         if (project is null || project.Catalog.Images.Count == 0) return;
         var img = project.Catalog.Images[0];
@@ -146,6 +149,7 @@ public sealed class OcrTrainingViewModel : ViewModelBase
         var result = lastResult ?? new NativeCallResult { Success = false, Message = "無可用視圖進行推理。" };
         StatusText = result.Success ? (targets.Any(t => t.View is not null) ? $"推理完成（已套用 {targets.Count} 個視圖）。" : "推理完成。") : result.Message;
         if (!result.Success) RequestNotice?.Invoke("OCR 推理", result.Message);
+        _session.Logs.Info("結束推論：OCR 節點 " + _nodeId + "，狀態：" + StatusText);
     }
 
     private void Mount()

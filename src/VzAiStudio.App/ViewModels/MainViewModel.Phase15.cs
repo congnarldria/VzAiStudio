@@ -82,6 +82,7 @@ public sealed partial class MainViewModel
             }
 
             SaveSplit(node, split);
+            _session.Logs.Info("設為訓練集：節點 " + node.Id + "（" + node.DisplayName + "），影像 " + ids.Count + " 張。");
             StatusMessage = $"已將 {ids.Count} 張影像加入「{node.DisplayName}」訓練集。";
         }
         catch (Exception ex)

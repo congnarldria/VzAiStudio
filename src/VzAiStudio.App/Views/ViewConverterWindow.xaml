@@ -206,7 +206,7 @@
 
                             <TextBlock Text="狀態與摘要" FontWeight="SemiBold" Margin="0,0,0,4" />
                             <TextBlock Text="{Binding RoiTemplateStatusText}" Foreground="{StaticResource AccentBlueBrush}" TextWrapping="Wrap" Margin="0,0,0,4" />
-                            <TextBox Text="{Binding RoiTemplateSummaryText}" IsReadOnly="True" TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" MinHeight="90" MaxHeight="240" />
+                            <TextBox Text="{Binding RoiTemplateSummaryText, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" MinHeight="90" MaxHeight="240" />
                         </StackPanel>
                     </ScrollViewer>
                 </TabItem>

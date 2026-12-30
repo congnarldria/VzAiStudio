@@ -1,11 +1,14 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <!-- 測試需參考 WPF 主程式，因此與主程式同樣使用 net10.0-windows。 -->
+    <TargetFramework>net10.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
+    <!-- 回歸測試需要在 STA 執行緒實際建構 WPF 視窗，確認 XAML 初始化與綁定不拋例外。 -->
+    <UseWPF>true</UseWPF>
     <RootNamespace>VzAiStudio.Tests</RootNamespace>
     <AssemblyName>VzAiStudio.Tests</AssemblyName>
   </PropertyGroup>
@@ -20,10 +23,21 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\src\VzAiStudio.App\VzAiStudio.App.csproj" />
     <ProjectReference Include="..\..\src\VzAiStudio.Core\VzAiStudio.Core.csproj" />
     <ProjectReference Include="..\..\src\VzAiStudio.Sdk\VzAiStudio.Sdk.csproj" />
     <ProjectReference Include="..\..\samples\VzAiStudio.SdkSample\VzAiStudio.SdkSample.csproj" />
     <ProjectReference Include="..\..\src\VzAiStudio.Runtime\VzAiStudio.Runtime.csproj" />
   </ItemGroup>
+
+  <!-- dotnet clean 會清掉測試輸出目錄裡手動放入的原生 DLL；建置時若找得到就自動複製回來。 -->
+  <Target Name="CopyVzAiStudioNativeDll" AfterTargets="Build">
+    <PropertyGroup>
+      <_VzNativeDll Condition="Exists('$(MSBuildThisFileDirectory)..\..\src\VzAiStudio.App\bin\$(Configuration)\net10.0-windows\VzAiStudio.Native.dll')">$(MSBuildThisFileDirectory)..\..\src\VzAiStudio.App\bin\$(Configuration)\net10.0-windows\VzAiStudio.Native.dll</_VzNativeDll>
+      <_VzNativeDll Condition="'$(_VzNativeDll)' == '' and Exists('D:\third_party\vz-native-build\Release\VzAiStudio.Native.dll')">D:\third_party\vz-native-build\Release\VzAiStudio.Native.dll</_VzNativeDll>
+      <_VzNativeDll Condition="'$(_VzNativeDll)' == '' and Exists('D:\third_party\vz-native-build\Debug\VzAiStudio.Native.dll')">D:\third_party\vz-native-build\Debug\VzAiStudio.Native.dll</_VzNativeDll>
+    </PropertyGroup>
+    <Copy SourceFiles="$(_VzNativeDll)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" Condition="'$(_VzNativeDll)' != '' and '$(OutDir)' != ''" />
+  </Target>
 
 </Project>

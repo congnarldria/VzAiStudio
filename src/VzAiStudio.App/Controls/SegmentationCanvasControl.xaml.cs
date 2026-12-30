@@ -122,7 +122,8 @@ public partial class SegmentationCanvasControl : System.Windows.Controls.UserCon
     /// <summary>貼邊點選按下時觸發，參數為影像像素座標。</summary>
     public event Action<MaskPoint>? EdgeSnapPointClicked;
 
-    public SegmentationCanvasTool Tool { get; set; } = SegmentationCanvasTool.CircleBrush;
+    /// <summary>預設為平移／檢視，避免一進入分割標注就因誤點而畫出筆刷點。</summary>
+    public SegmentationCanvasTool Tool { get; set; } = SegmentationCanvasTool.Pan;
     public double OverlayOpacity { get; set; } = 0.45;
     public OverlayVisibilityOptions LayerVisibility { get; set; } = new();
     public bool ShowLabelNames { get; set; } = true;
@@ -146,6 +147,9 @@ public partial class SegmentationCanvasControl : System.Windows.Controls.UserCon
     {
         if (!ReferenceEquals(_editor, editor))
             _edgeSnapBoxPreview = null;
+        // 切換影像時先視為滑鼠不在影像內，等下一次滑鼠移動再重新判斷。
+        if (!ReferenceEquals(_image, image))
+            _isPointerInImage = false;
         _editor = editor;
         _image = image;
         _highlight = highlight;
@@ -347,7 +351,8 @@ public partial class SegmentationCanvasControl : System.Windows.Controls.UserCon
 
     private void DrawBrushCursor(DrawingContext dc)
     {
-        if (_editor is null)
+        // 滑鼠已離開影像（例如移到工具列或切換圖片）時不畫筆刷預覽圈，避免圓圈卡在邊緣。
+        if (!_isPointerInImage || _editor is null)
             return;
         int size = _editor.BrushSize;
         BrushStampEngine.GetSquareBounds(size, out int halfLow, out int halfHigh);
