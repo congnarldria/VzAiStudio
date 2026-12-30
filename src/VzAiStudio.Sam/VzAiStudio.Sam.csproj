@@ -27,5 +27,6 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="VzAiStudio.Tests" />
+    <InternalsVisibleTo Include="VzAiStudio.SamWorker" />
   </ItemGroup>
 </Project>

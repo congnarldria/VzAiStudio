@@ -138,6 +138,102 @@ public sealed class SamCudaRuntimeProbe : ISamCudaProbe
         }
     }
 
+    /// <summary>
+    /// 獨立 SAM worker 專用：只從 sam-cuda 載入 CUDA 12.8 與 cuDNN 9，完全不碰 LibTorch。
+    /// worker 行程沒有 LibTorch，因此可以安全地把 sam-cuda 加入 DLL 搜尋。
+    /// </summary>
+    public static bool TryPrepareWorkerNativeSearchPath(SamCudaProbeResult probe, out string error)
+    {
+        error = "";
+        if (!probe.RuntimeReady || string.IsNullOrWhiteSpace(probe.Directory) || !Directory.Exists(probe.Directory))
+        {
+            error = string.IsNullOrWhiteSpace(probe.Reason) ? SamDevice.MissingRuntimeMessage : probe.Reason;
+            return false;
+        }
+
+        try
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                TryAddDllDirectory(probe.Directory);
+                foreach (var name in RequiredWindowsFiles)
+                {
+                    string path = Path.Combine(probe.Directory, name);
+                    if (!File.Exists(path))
+                        continue;
+                    try { LoadCudaDllIsolated(path); }
+                    catch (Exception ex)
+                    {
+                        error = $"無法載入 {name}：{ex.Message}";
+                        return false;
+                    }
+                }
+            }
+            else
+            {
+                PrependLdLibraryPath(probe.Directory);
+            }
+
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = "準備 worker 的 CUDA DLL 搜尋路徑失敗：" + ex.Message;
+            return false;
+        }
+    }
+
+    /// <summary>列出目前行程已載入、與 SAM CUDA／ONNX 相關的 DLL 完整路徑。</summary>
+    public static IReadOnlyList<string> ListLoadedNativeModules()
+    {
+        var names = new[]
+        {
+            "nvcuda.dll",
+            "onnxruntime.dll",
+            "onnxruntime_providers_cuda.dll",
+            "onnxruntime_providers_shared.dll",
+            "cudart64_12.dll",
+            "cublas64_12.dll",
+            "cublasLt64_12.dll",
+            "cufft64_11.dll",
+            "nvrtc64_120_0.dll",
+            "cudnn64_9.dll",
+            "cudnn_ops64_9.dll",
+            "cudnn_cnn64_9.dll",
+            "cudnn_adv64_9.dll",
+            "cudnn_graph64_9.dll",
+            "cudnn_heuristic64_9.dll",
+            "cudnn_engines_precompiled64_9.dll",
+            "cudnn_engines_runtime_compiled64_9.dll",
+            "torch_cuda.dll",
+            "c10_cuda.dll",
+            "torch_cpu.dll",
+            "c10.dll"
+        };
+        var found = new List<string>();
+        if (!OperatingSystem.IsWindows())
+            return found;
+        foreach (var name in names)
+        {
+            try
+            {
+                IntPtr handle = GetModuleHandle(name);
+                if (handle == IntPtr.Zero)
+                    continue;
+                var sb = new System.Text.StringBuilder(520);
+                uint n = GetModuleFileName(handle, sb, (uint)sb.Capacity);
+                if (n > 0)
+                    found.Add(sb.ToString());
+            }
+            catch
+            {
+                // 單一 DLL 查詢失敗時略過，不影響其餘清單。
+            }
+        }
+
+        return found;
+    }
+
     /// <summary>把相容的 CUDA／cuDNN 目錄加入 DLL 搜尋路徑，並預先載入關鍵 DLL。失敗只回傳原因。</summary>
     public static bool TryPrepareNativeSearchPath(SamCudaProbeResult probe, out string error)
     {
@@ -373,7 +469,22 @@ public sealed class SamCudaRuntimeProbe : ISamCudaProbe
 
         string baseDir = AppContext.BaseDirectory;
         if (!string.IsNullOrWhiteSpace(baseDir))
+        {
             yield return (Path.Combine(baseDir, "sam-cuda"), "程式目錄\\sam-cuda");
+            // worker 放在 App 輸出的 sam-worker 子資料夾時，也要能找到上一層的 sam-cuda。
+            string? parent = null;
+            try
+            {
+                parent = Directory.GetParent(baseDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))?.FullName;
+            }
+            catch
+            {
+                parent = null;
+            }
+
+            if (!string.IsNullOrWhiteSpace(parent))
+                yield return (Path.Combine(parent, "sam-cuda"), "程式目錄上一層\\sam-cuda");
+        }
     }
 
     private static void TryAddLibTorchDirectory()

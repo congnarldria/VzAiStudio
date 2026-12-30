@@ -37,6 +37,8 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         StudioLogService.Default.Info($"VzAiStudio 應用程式結束，結束代碼 {e.ApplicationExitCode}。");
+        try { VzAiStudio.Sam.SamRuntime.ShutdownWorkers(); }
+        catch (Exception ex) { StudioLogService.Default.Warn("結束 SAM worker 失敗：" + ex.Message); }
         base.OnExit(e);
     }
 

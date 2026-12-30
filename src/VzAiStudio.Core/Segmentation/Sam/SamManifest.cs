@@ -1,6 +1,4 @@
 using System.Security.Cryptography;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 
 namespace VzAiStudio.Core.Segmentation.Sam;
 
@@ -60,14 +58,6 @@ public static class SamWeightLocator
     public const string ManifestFileName = "sam.json";
     public const string EnvVarName = "VZ_SAM_MODELS_DIR";
 
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNameCaseInsensitive = true,
-        ReadCommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
-    };
-
     /// <summary>預設資料夾：%LOCALAPPDATA%\VzAiStudio\models\sam\。可用環境變數覆寫，方便測試。</summary>
     public static string DefaultDirectory()
     {
@@ -93,6 +83,10 @@ public static class SamWeightLocator
             manifest = ParseManifest(File.ReadAllText(manifestPath));
         }
         catch (Exception ex) when (ex is not SamException)
+        {
+            return Fail(dir, manifestPath, "無法讀取 sam.json：" + ex.Message);
+        }
+        catch (SamException ex)
         {
             return Fail(dir, manifestPath, "無法讀取 sam.json：" + ex.Message);
         }
@@ -152,109 +146,9 @@ public static class SamWeightLocator
 
     /// <summary>
     /// 同時接受舊的扁平格式（sourceUrl、encoderSha256）與巢狀 vzsam 格式
-    /// （source、encoder.file／encoder.sha256）。巢狀欄位優先。
+    /// （source、encoder.file／encoder.sha256）。實作集中在 <see cref="SamManifestReader"/>，巢狀欄位優先。
     /// </summary>
-    public static SamManifest ParseManifest(string json)
-    {
-        if (string.IsNullOrWhiteSpace(json))
-            throw new SamException("sam.json 內容是空的。");
-
-        using var doc = JsonDocument.Parse(json, new JsonDocumentOptions
-        {
-            CommentHandling = JsonCommentHandling.Skip,
-            AllowTrailingCommas = true
-        });
-        var root = doc.RootElement;
-        if (root.ValueKind != JsonValueKind.Object)
-            throw new SamException("sam.json 必須是 JSON 物件。");
-
-        SamManifest manifest;
-        try
-        {
-            manifest = JsonSerializer.Deserialize<SamManifest>(json, JsonOptions) ?? new SamManifest();
-        }
-        catch (JsonException)
-        {
-            // 巢狀 encoder／decoder 物件無法直接對應舊的字串欄位，改由下面的 JsonDocument 填入。
-            manifest = new SamManifest();
-            manifest.Name = ReadString(root, "name");
-            manifest.License = ReadString(root, "license");
-            if (root.TryGetProperty("inputSize", out var inputSize) && inputSize.TryGetInt32(out int ins))
-                manifest.InputSize = ins;
-            if (root.TryGetProperty("maskSize", out var maskSize) && maskSize.TryGetInt32(out int ms))
-                manifest.MaskSize = ms;
-            if (root.TryGetProperty("padWithNotAPoint", out var padPt) && padPt.ValueKind is JsonValueKind.True or JsonValueKind.False)
-                manifest.PadWithNotAPoint = padPt.GetBoolean();
-            if (root.TryGetProperty("hasSingleMaskOutput", out var single) && single.ValueKind is JsonValueKind.True or JsonValueKind.False)
-                manifest.HasSingleMaskOutput = single.GetBoolean();
-            if (root.TryGetProperty("padColor", out var padColor) && padColor.ValueKind == JsonValueKind.Array)
-            {
-                var colors = padColor.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Number).Select(x => x.GetSingle()).ToArray();
-                if (colors.Length == 3)
-                    manifest.PadColor = colors;
-            }
-        }
-
-        if (string.IsNullOrWhiteSpace(manifest.License))
-            manifest.License = ReadString(root, "license");
-        if (string.IsNullOrWhiteSpace(manifest.Name) || manifest.Name == "SAM")
-        {
-            string name = ReadString(root, "name");
-            if (!string.IsNullOrWhiteSpace(name))
-                manifest.Name = name;
-        }
-
-        string nestedSource = ReadString(root, "source");
-        if (!string.IsNullOrWhiteSpace(nestedSource))
-            manifest.SourceUrl = nestedSource;
-        else if (string.IsNullOrWhiteSpace(manifest.SourceUrl))
-            manifest.SourceUrl = ReadString(root, "sourceUrl");
-
-        if (root.TryGetProperty("encoder", out var encoder) && encoder.ValueKind == JsonValueKind.Object)
-        {
-            string file = ReadString(encoder, "file");
-            string sha = ReadString(encoder, "sha256");
-            if (!string.IsNullOrWhiteSpace(file))
-                manifest.EncoderFile = file;
-            if (!string.IsNullOrWhiteSpace(sha))
-                manifest.EncoderSha256 = sha;
-        }
-
-        if (root.TryGetProperty("decoder", out var decoder) && decoder.ValueKind == JsonValueKind.Object)
-        {
-            string file = ReadString(decoder, "file");
-            string sha = ReadString(decoder, "sha256");
-            if (!string.IsNullOrWhiteSpace(file))
-                manifest.DecoderFile = file;
-            if (!string.IsNullOrWhiteSpace(sha))
-                manifest.DecoderSha256 = sha;
-        }
-
-        string resize = ReadString(root, "resizeMode");
-        if (!string.IsNullOrWhiteSpace(resize))
-            manifest.KeepAspectRatio = !resize.Equals("stretch", StringComparison.OrdinalIgnoreCase);
-
-        return manifest;
-    }
-
-    private static string ReadString(JsonElement obj, string name)
-    {
-        if (!obj.TryGetProperty(name, out var el))
-        {
-            foreach (var p in obj.EnumerateObject())
-            {
-                if (p.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
-                {
-                    el = p.Value;
-                    goto Found;
-                }
-            }
-            return "";
-        }
-
-        Found:
-        return el.ValueKind == JsonValueKind.String ? (el.GetString() ?? "") : "";
-    }
+    public static SamManifest ParseManifest(string json) => SamManifestReader.Parse(json);
 
     private static bool TryMatchHash(string path, string expected, out string error)
     {

@@ -10,7 +10,7 @@ namespace VzAiStudio.App.ViewModels;
 /// <summary>分割標注工作區：SAM 智能標注（點／框提示、草稿、接受／修正／捨棄）。</summary>
 public sealed partial class SegmentationViewModel
 {
-    private SamEngine? _samEngine;
+    private ISamSession? _samSession;
     private readonly object _samGate = new();
     private bool _samReady;
     private string _samUnavailableReason = "";
@@ -77,7 +77,7 @@ public sealed partial class SegmentationViewModel
         }
         else
         {
-            SamDeviceStatus = "權重已就緒。首次點選時才載入模型。" + (string.IsNullOrWhiteSpace(_samEngine?.DeviceStatus) ? "" : " " + _samEngine.DeviceStatus);
+            SamDeviceStatus = "權重已就緒。首次點選時才載入模型。" + (string.IsNullOrWhiteSpace(_samSession?.DeviceStatus) ? "" : " " + _samSession.DeviceStatus);
             StudioLogService.Default.Info($"SAM 權重就緒：{status.Directory}｜{status.Manifest?.Name}｜{status.Manifest?.License}");
         }
 
@@ -177,28 +177,27 @@ public sealed partial class SegmentationViewModel
         try
         {
             hub.Report("正在載入 SAM 模型…", 0, 3, "步驟 1／3", force: true);
-            var engine = await Task.Run(() => EnsureSamEngine(), ct);
-            SamDeviceStatus = engine.DeviceStatus;
+            var session = await Task.Run(() => EnsureSamSession(), ct);
+            SamDeviceStatus = session.DeviceStatus;
             ct.ThrowIfCancellationRequested();
 
             var prompts = _editor.SamPrompts.Snapshot();
             hub.Report("正在計算影像特徵（encoder）…", 1, 3, "步驟 2／3", force: true);
-            StudioLogService.Default.Info($"SAM encoder 開始：{image.Width}×{image.Height}｜{engine.DeviceStatus}");
-            var embedding = await Task.Run(() => engine.GetEmbedding(image, ct), ct);
-            StudioLogService.Default.Info($"SAM encoder 完成：{embedding.EncodeMilliseconds:0} ms｜快取 {engine.CachedCount} 張");
+            StudioLogService.Default.Info($"SAM 預測開始：{image.Width}×{image.Height}｜{session.DeviceStatus}");
+            var prediction = await Task.Run(() => session.Predict(image, prompts, ct), ct);
+            StudioLogService.Default.Info($"SAM encoder 完成：{prediction.EncodeMilliseconds:0} ms｜{session.DeviceStatus}");
             ct.ThrowIfCancellationRequested();
 
             hub.Report("正在依提示產生遮罩（decoder）…", 2, 3, "步驟 3／3", force: true);
-            var prediction = await Task.Run(() => engine.Predict(embedding, prompts, ct), ct);
-            var mask = prediction.ToMask();
+            var mask = prediction.Mask;
             if (generation != _samGeneration)
                 return;
 
             _editor.SetSamPreview(mask);
             int pixels = mask.Count(v => v != 0);
-            finalStatus = $"SAM 草稿已產生：{pixels} 像素，預估分數 {prediction.Candidates[0].Score:0.000}，解碼 {prediction.DecodeMilliseconds:0} ms。可用筆刷／橡皮擦修正，Enter 接受，Esc 捨棄。";
+            finalStatus = $"SAM 草稿已產生：{pixels} 像素，預估分數 {prediction.Score:0.000}，解碼 {prediction.DecodeMilliseconds:0} ms。可用筆刷／橡皮擦修正，Enter 接受，Esc 捨棄。";
             StatusText = finalStatus;
-            StudioLogService.Default.Info($"SAM decoder 完成：{pixels} 像素｜分數 {prediction.Candidates[0].Score:0.000}｜{prediction.DecodeMilliseconds:0} ms｜{engine.DeviceStatus}");
+            StudioLogService.Default.Info($"SAM decoder 完成：{pixels} 像素｜分數 {prediction.Score:0.000}｜{prediction.DecodeMilliseconds:0} ms｜合計 {prediction.TotalMilliseconds:0} ms｜{session.DeviceStatus}");
             hub.Report(finalStatus, 3, 3, "步驟 3／3", force: true);
         }
         catch (OperationCanceledException)
@@ -224,15 +223,34 @@ public sealed partial class SegmentationViewModel
         }
     }
 
-    private SamEngine EnsureSamEngine()
+    private ISamSession EnsureSamSession()
     {
         lock (_samGate)
         {
-            if (_samEngine is not null)
-                return _samEngine;
-            _samEngine = SamRuntime.CreateEngine();
-            return _samEngine;
+            if (_samSession is not null)
+                return _samSession;
+            _samSession = SamRuntime.CreateAnnotationSession();
+            return _samSession;
         }
+    }
+
+    /// <summary>釋放 SAM 工作階段並結束 worker。切換專案或關閉主程式時呼叫，避免留下孤兒行程。</summary>
+    public void ReleaseSam()
+    {
+        lock (_samGate)
+        {
+            if (_samSession is null)
+                return;
+            try { _samSession.Dispose(); }
+            catch (Exception ex)
+            {
+                StudioLogService.Default.Warn("釋放 SAM 工作階段失敗：" + ex.Message);
+            }
+
+            _samSession = null;
+        }
+
+        SamRuntime.ShutdownWorkers();
     }
 
     private void ApplySam(bool subtract)

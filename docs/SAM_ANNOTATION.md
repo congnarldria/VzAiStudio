@@ -29,6 +29,8 @@
 
 把 `docs/sam.example.json` 複製成上述資料夾的 `sam.json`。若改用其他允許商用的匯出檔，請一併改檔名、SHA256、來源 URL 與 `encoderInput`（`normalized` 或 `raw255`）。
 
+`sam.json` 同時接受舊格式（`sourceUrl`、`encoderSha256`、`decoderSha256`）與實際格式（`format: vzsam`、`source`、`encoder.{file,sha256}`、`decoder.{file,sha256}`、`resizeMode`）。
+
 只接受 Apache-2.0、MIT、BSD-2-Clause、BSD-3-Clause。含非商業（NC）條款的權重會被拒絕。
 
 ## 操作
@@ -41,6 +43,9 @@
 
 ## 裝置
 
+- 標注預設走獨立 `VzAiStudio.SamWorker` 行程的 GPU（Auto／CUDA）。該行程只載入 ONNX Runtime 與 `sam-cuda` 的 CUDA 12.8 DLL，不載入 LibTorch，因此不會和主程式的 CUDA 12.6 搶同一份 `cudart64_12.dll`。
+- worker 啟動失敗、沒有 GPU 或沒有 `nvcuda.dll` 時，退回原本的行程內 CPU（FP32），不崩潰。狀態列顯示實際裝置與退回原因；`studio.log` 記錄 worker 啟動、裝置與每次耗時。
+- 主程式關閉或切換專案時會結束 worker，不留下孤兒行程。
 - 跟隨「設定 → 硬體選擇」的推理通道：Auto／CUDA／CPU。CPU 與回退路徑一律 FP32。
 - NuGet 參考改為 `Microsoft.ML.OnnxRuntime.Gpu` 1.32.0，不可再同時參考 CPU 版 `Microsoft.ML.OnnxRuntime`。
 - nuget.org 上的 1.32 GPU 套件是 **CUDA 13.0 + cuDNN 9** 組建。本倉庫改從 Microsoft 官方 feed `onnxruntime-cuda-12` 還原同版本的 **CUDA 12.8 + cuDNN 9** 組建，因為本機 LibTorch 是 cu126。還原需要根目錄 `nuget.config`。
