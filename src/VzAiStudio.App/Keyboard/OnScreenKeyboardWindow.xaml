@@ -19,9 +19,10 @@
             Padding="10"
             SnapsToDevicePixels="True">
         <DockPanel>
-            <Grid DockPanel.Dock="Top" Margin="0,0,0,8" MouseLeftButtonDown="OnDragBarMouseDown">
+            <Grid DockPanel.Dock="Top" Margin="0,0,0,8" Background="Transparent" MouseLeftButtonDown="OnDragBarMouseDown">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <TextBlock x:Name="TitleText"
@@ -33,8 +34,21 @@
                 <TextBlock Grid.Column="1"
                            Text="拖曳移動"
                            VerticalAlignment="Center"
+                           Margin="0,0,10,0"
                            Foreground="{StaticResource TextMutedBrush}"
                            FontSize="11" />
+                <Button x:Name="CloseButton"
+                        Grid.Column="2"
+                        Content="✕"
+                        Width="28"
+                        Height="26"
+                        Padding="0"
+                        FontSize="13"
+                        Focusable="False"
+                        IsTabStop="False"
+                        Style="{StaticResource SubtleButtonStyle}"
+                        ToolTip="關閉螢幕鍵盤"
+                        Click="OnCloseButtonClick" />
             </Grid>
             <TextBlock x:Name="HintText"
                        DockPanel.Dock="Top"

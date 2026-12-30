@@ -310,8 +310,30 @@ public partial class OnScreenKeyboardWindow : Window
 
     private void OnDragBarMouseDown(object sender, MouseButtonEventArgs e)
     {
-        if (e.ChangedButton == MouseButton.Left)
-            DragMove();
+        if (e.ChangedButton != MouseButton.Left)
+            return;
+        if (e.OriginalSource is DependencyObject dep && IsInsideButton(dep))
+            return;
+        DragMove();
+        _service.OnWindowDragged();
+    }
+
+    private void OnCloseButtonClick(object sender, RoutedEventArgs e)
+    {
+        _service.FinishAndHide();
+    }
+
+    private static bool IsInsideButton(DependencyObject node)
+    {
+        var current = node;
+        while (current is not null)
+        {
+            if (current is Button)
+                return true;
+            current = VisualTreeHelper.GetParent(current);
+        }
+
+        return false;
     }
 
     private void OnSourceInitialized(object? sender, EventArgs e)

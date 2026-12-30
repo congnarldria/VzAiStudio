@@ -25,6 +25,8 @@ public sealed class OnScreenKeyboardService
     private FrameworkElement? _target;
     private bool _suppressUntilBlur;
     private bool _started;
+    private Point? _lastAutoPosition;
+    private Point? _detachedPosition;
     private StudioPreferencesDocument _settings = new();
 
     public OnScreenKeyboardService(StudioPreferencesService preferences)
@@ -312,8 +314,45 @@ public sealed class OnScreenKeyboardService
             work.Top,
             work.Width,
             work.Height);
+        _lastAutoPosition = new Point(placed.Left, placed.Top);
+        if (_detachedPosition is { } detached)
+        {
+            var maxLeft = Math.Max(work.Left, work.Left + work.Width - fitted.Width);
+            var maxTop = Math.Max(work.Top, work.Top + work.Height - fitted.Height);
+            _window.Left = Math.Clamp(detached.X, work.Left, maxLeft);
+            _window.Top = Math.Clamp(detached.Y, work.Top, maxTop);
+            _detachedPosition = new Point(_window.Left, _window.Top);
+            return;
+        }
+
         _window.Left = placed.Left;
         _window.Top = placed.Top;
+    }
+
+    public void OnWindowDragged()
+    {
+        if (_window is null)
+            return;
+        var source = PresentationSource.FromVisual(_window);
+        var transform = source?.CompositionTarget?.TransformFromDevice ?? Matrix.Identity;
+        var work = GetTargetWorkAreaDip(transform);
+        var kbW = Math.Max(_window.ActualWidth, _window.DesiredSize.Width);
+        var kbH = Math.Max(_window.ActualHeight, _window.DesiredSize.Height);
+        var auto = _lastAutoPosition ?? new Point(_window.Left, _window.Top);
+        var resolved = OnScreenKeyboardPolicy.ResolveDraggedPosition(
+            _window.Left,
+            _window.Top,
+            auto.X,
+            auto.Y,
+            kbW,
+            kbH,
+            work.Left,
+            work.Top,
+            work.Width,
+            work.Height);
+        _window.Left = resolved.Left;
+        _window.Top = resolved.Top;
+        _detachedPosition = resolved.Detached ? new Point(resolved.Left, resolved.Top) : null;
     }
 
     /// <summary>取得輸入欄所在螢幕的工作區（DIP），涵蓋 100%／120% 縮放與多螢幕。</summary>

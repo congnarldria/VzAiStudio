@@ -267,4 +267,36 @@ public static class OnScreenKeyboardPolicy
         var chars = trimmed.Where(ch => char.IsDigit(ch) || ch is '.' or '-' or '+').ToArray();
         return chars.Length == 0 ? trimmed : new string(chars);
     }
+
+    /// <summary>拖曳後距離自動定位點超過此值（DIP）即脫離自動吸附，停在使用者放置的位置。</summary>
+    public const double DefaultSnapBackThresholdDip = 120.0;
+
+    /// <summary>
+    /// 拖曳結束後決定是否吸附回自動定位：距離小於等於門檻就黏回，超過門檻就停在使用者拖曳的位置（夾在工作區內）。
+    /// </summary>
+    public static (double Left, double Top, bool Detached) ResolveDraggedPosition(
+        double draggedLeft,
+        double draggedTop,
+        double autoLeft,
+        double autoTop,
+        double keyboardWidth,
+        double keyboardHeight,
+        double workLeft,
+        double workTop,
+        double workWidth,
+        double workHeight,
+        double snapThresholdDip = DefaultSnapBackThresholdDip)
+    {
+        var dx = draggedLeft - autoLeft;
+        var dy = draggedTop - autoTop;
+        var dist = Math.Sqrt(dx * dx + dy * dy);
+        if (dist <= snapThresholdDip)
+            return (autoLeft, autoTop, false);
+
+        var maxLeft = Math.Max(workLeft, workLeft + workWidth - keyboardWidth);
+        var maxTop = Math.Max(workTop, workTop + workHeight - keyboardHeight);
+        var clampedLeft = Math.Clamp(draggedLeft, workLeft, maxLeft);
+        var clampedTop = Math.Clamp(draggedTop, workTop, maxTop);
+        return (clampedLeft, clampedTop, true);
+    }
 }
