@@ -1,6 +1,4 @@
 using System.Security.Cryptography;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 
 namespace VzAiStudio.Core.Segmentation.Sam;
 
@@ -60,14 +58,6 @@ public static class SamWeightLocator
     public const string ManifestFileName = "sam.json";
     public const string EnvVarName = "VZ_SAM_MODELS_DIR";
 
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNameCaseInsensitive = true,
-        ReadCommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
-    };
-
     /// <summary>預設資料夾：%LOCALAPPDATA%\VzAiStudio\models\sam\。可用環境變數覆寫，方便測試。</summary>
     public static string DefaultDirectory()
     {
@@ -90,10 +80,14 @@ public static class SamWeightLocator
         SamManifest manifest;
         try
         {
-            manifest = JsonSerializer.Deserialize<SamManifest>(File.ReadAllText(manifestPath), JsonOptions)
-                       ?? throw new SamException("sam.json 內容是空的。");
+            // 同時接受舊的 sourceUrl／encoderSha256 與實際的 vzsam 巢狀 encoder／decoder 格式。
+            manifest = SamManifestReader.Parse(File.ReadAllText(manifestPath));
         }
         catch (Exception ex) when (ex is not SamException)
+        {
+            return Fail(dir, manifestPath, "無法讀取 sam.json：" + ex.Message);
+        }
+        catch (SamException ex)
         {
             return Fail(dir, manifestPath, "無法讀取 sam.json：" + ex.Message);
         }
@@ -105,7 +99,7 @@ public static class SamWeightLocator
         }
 
         if (string.IsNullOrWhiteSpace(manifest.SourceUrl))
-            return Fail(dir, manifestPath, "sam.json 必須記錄權重來源 URL（sourceUrl）。");
+            return Fail(dir, manifestPath, "sam.json 必須記錄權重來源（sourceUrl 或 source）。");
 
         string encoder = Path.Combine(dir, string.IsNullOrWhiteSpace(manifest.EncoderFile) ? "encoder.onnx" : manifest.EncoderFile);
         string decoder = Path.Combine(dir, string.IsNullOrWhiteSpace(manifest.DecoderFile) ? "decoder.onnx" : manifest.DecoderFile);

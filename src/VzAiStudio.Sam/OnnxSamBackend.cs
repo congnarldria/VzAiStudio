@@ -56,6 +56,52 @@ public sealed class OnnxSamBackend : ISamBackend
     public static OnnxSamBackend Create(SamWeightStatus status, ComputeDeviceMode requestedMode, int cpuThreads, int maxGpuCount, int gpuIndex)
         => Create(status, requestedMode, cpuThreads, maxGpuCount, gpuIndex, new SamCudaRuntimeProbe(), new OnnxSamCudaProviderFactory());
 
+    /// <summary>
+    /// 獨立 worker 專用：只載入 ONNX Runtime 與 sam-cuda 的 CUDA 12.8，不呼叫 LibTorch。
+    /// Auto／CUDA 時若無法建立 CUDA 工作階段就擲出，讓主程式改走行程內 CPU。
+    /// </summary>
+    public static OnnxSamBackend CreateForWorker(
+        SamWeightStatus status,
+        ComputeDeviceMode requestedMode,
+        int cpuThreads,
+        int gpuIndex)
+        => CreateForWorker(status, requestedMode, cpuThreads, gpuIndex, new SamCudaRuntimeProbe(), new OnnxSamCudaProviderFactory());
+
+    internal static OnnxSamBackend CreateForWorker(
+        SamWeightStatus status,
+        ComputeDeviceMode requestedMode,
+        int cpuThreads,
+        int gpuIndex,
+        ISamCudaProbe probe,
+        ISamCudaProviderFactory cudaFactory)
+    {
+        if (!status.Ready || status.Manifest is null)
+            throw new SamException(string.IsNullOrWhiteSpace(status.Reason) ? "SAM 權重尚未就緒。" : status.Reason);
+
+        var spec = status.Manifest.ToSpec();
+        int threads = ComputeDeviceSelector.ClampCpuThreads(cpuThreads);
+
+        // worker 允許用 CPU 跑協定測試；正式標注只在 CUDA 成功時才採用 worker。
+        if (requestedMode == ComputeDeviceMode.Cpu)
+        {
+            var cpuOnly = CreateSessions(status, spec, threads, useCuda: false, gpuIndex: 0, cudaFactory);
+            cpuOnly.LogReady();
+            return cpuOnly;
+        }
+
+        var plan = SamProviderSelector.Plan(requestedMode, maxGpuCount: 1, probe);
+        if (!plan.UseCuda)
+            throw new SamException(string.IsNullOrWhiteSpace(plan.Status) ? SamDevice.CudaFallbackMessage : plan.Status);
+
+        var runtime = probe.Probe();
+        if (!SamCudaRuntimeProbe.TryPrepareWorkerNativeSearchPath(runtime, out var prepareError))
+            throw new SamException(prepareError);
+
+        var created = CreateSessions(status, spec, threads, useCuda: true, gpuIndex, cudaFactory);
+        created.LogReady();
+        return created;
+    }
+
     /// <summary>測試可注入假探測與假提供者工廠，模擬 CUDA 失敗後回退 CPU。</summary>
     internal static OnnxSamBackend Create(
         SamWeightStatus status,

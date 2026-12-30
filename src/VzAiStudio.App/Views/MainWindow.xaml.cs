@@ -1889,6 +1889,7 @@ public partial class MainWindow : Window
             try
             {
                 seg.FlushPendingAnnotation();
+                seg.ReleaseSam();
             }
             catch (Exception ex)
             {

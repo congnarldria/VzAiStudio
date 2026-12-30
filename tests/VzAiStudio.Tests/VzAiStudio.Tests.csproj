@@ -26,6 +26,10 @@
     <ProjectReference Include="..\..\src\VzAiStudio.App\VzAiStudio.App.csproj" />
     <ProjectReference Include="..\..\src\VzAiStudio.Core\VzAiStudio.Core.csproj" />
     <ProjectReference Include="..\..\src\VzAiStudio.Sam\VzAiStudio.Sam.csproj" />
+    <ProjectReference Include="..\..\src\VzAiStudio.SamWorker\VzAiStudio.SamWorker.csproj">
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+      <Private>false</Private>
+    </ProjectReference>
     <ProjectReference Include="..\..\src\VzAiStudio.Sdk\VzAiStudio.Sdk.csproj" />
     <ProjectReference Include="..\..\samples\VzAiStudio.SdkSample\VzAiStudio.SdkSample.csproj" />
     <ProjectReference Include="..\..\src\VzAiStudio.Runtime\VzAiStudio.Runtime.csproj" />
@@ -43,6 +47,20 @@
       <_VzNativeDll Condition="'$(_VzNativeDll)' == '' and Exists('D:\third_party\vz-native-build\Debug\VzAiStudio.Native.dll')">D:\third_party\vz-native-build\Debug\VzAiStudio.Native.dll</_VzNativeDll>
     </PropertyGroup>
     <Copy SourceFiles="$(_VzNativeDll)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" Condition="'$(_VzNativeDll)' != '' and '$(OutDir)' != ''" />
+  </Target>
+
+  <!-- 測試輸出也要有 worker，才能驗證啟動失敗以外的行程協定。 -->
+  <Target Name="CopySamWorkerForTests" AfterTargets="Build">
+    <PropertyGroup>
+      <_SamWorkerOut>$(MSBuildThisFileDirectory)..\..\src\VzAiStudio.SamWorker\bin\$(Configuration)\net10.0-windows\</_SamWorkerOut>
+    </PropertyGroup>
+    <ItemGroup>
+      <_SamWorkerFiles Include="$(_SamWorkerOut)**\*.*" Condition="Exists('$(_SamWorkerOut)VzAiStudio.SamWorker.exe')" />
+      <_SamNativeOnnx Include="$(_SamWorkerOut)runtimes\win-x64\native\onnxruntime*.dll" Condition="Exists('$(_SamWorkerOut)runtimes\win-x64\native\onnxruntime.dll')" />
+    </ItemGroup>
+    <MakeDir Directories="$(OutDir)sam-worker" Condition="'@(_SamWorkerFiles)' != ''" />
+    <Copy SourceFiles="@(_SamWorkerFiles)" DestinationFiles="@(_SamWorkerFiles->'$(OutDir)sam-worker\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" Condition="'@(_SamWorkerFiles)' != ''" />
+    <Copy SourceFiles="@(_SamNativeOnnx)" DestinationFolder="$(OutDir)sam-worker" SkipUnchangedFiles="true" Condition="'@(_SamNativeOnnx)' != ''" />
   </Target>
 
 </Project>

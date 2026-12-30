@@ -147,6 +147,9 @@ public partial class SegmentationWorkspaceView : UserControl
     /// <summary>離開工作區前，把目前畫布的標注寫回（與切換圖像時的自動保存行為一致）。</summary>
     public void FlushPendingAnnotation() => _vm.FlushPendingAnnotation();
 
+    /// <summary>結束 SAM worker 與行程內引擎。切換專案或關閉工作區時呼叫。</summary>
+    public void ReleaseSam() => _vm.ReleaseSam();
+
     /// <summary>畫布正在畫筆劃或平移時，主視窗不應以方向鍵切換圖庫。</summary>
     public bool IsCanvasStrokeInProgress => Canvas.IsStrokeInProgress;
 
