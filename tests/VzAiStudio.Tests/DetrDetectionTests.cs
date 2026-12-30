@@ -125,6 +125,10 @@ public sealed class DetrDetectionTests
             var fallback = @"C:\cursor\stores\bot\vzaistudio-weights\detr";
             if (File.Exists(Path.Combine(fallback, "RtDetrR18.train.torchscript.pt")))
                 models = fallback;
+            // 測試隔離會把 VZ_DETR_MODELS_DIR 指到暫存空目錄；真實權重只讀取，不寫入。
+            var real = Path.Combine(StudioTestIsolation.RealModelsRoot, "detr");
+            if (File.Exists(Path.Combine(real, "RtDetrR18.train.torchscript.pt")))
+                models = real;
         }
 
         var result = bridge.RunJitDeviceGraphSelfTest(models);
@@ -137,6 +141,16 @@ public sealed class DetrDetectionTests
             Assert.Contains("\"loadedModels\":", result.Json);
             Assert.DoesNotContain("\"loadedModels\":0", result.Json);
             Assert.DoesNotContain("\"modelsBeforeRewrite\":0", result.Json);
+            // 改寫後必須真的能前向，不能只確認常數個數。
+            var compactJson = result.Json.Replace(" ", "");
+            var loadedMatch = System.Text.RegularExpressions.Regex.Match(compactJson, "\"loadedModels\":(\\d+)");
+            Assert.True(loadedMatch.Success, result.Json);
+            Assert.Contains("\"cpuForward\":" + loadedMatch.Groups[1].Value, compactJson);
+            // 有 CUDA 時每個已載入的檔都要在 CUDA 前向成功；沒有 CUDA 時原生端回傳 0。
+                if (probe.CudaAvailable)
+                    Assert.Contains("\"cudaForward\":" + loadedMatch.Groups[1].Value, compactJson);
+                else
+                    Assert.Contains("\"cudaForward\":0", compactJson);
         }
     }
 
