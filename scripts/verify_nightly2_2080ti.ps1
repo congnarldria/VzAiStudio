@@ -21,9 +21,10 @@ param(
     [int]$TimeoutMinutes = 40
 )
 
-$ErrorActionPreference = "Continue"
+$ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
+. (Join-Path $PSScriptRoot "native-build-helpers.ps1")
 
 if ([string]::IsNullOrWhiteSpace($OutputDir)) {
     $OutputDir = Join-Path $root "artifacts\nightly2-2080ti"
@@ -83,6 +84,7 @@ function Invoke-LoggedScript([string]$name, [string]$scriptPath, [string[]]$scri
     $argList = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $scriptPath) + $scriptArgs
     $output = & powershell @argList 2>&1
     $code = $LASTEXITCODE
+    if ($null -eq $code) { $code = 1 }
     $text = ($output | ForEach-Object { "$_" }) -join [Environment]::NewLine
     [IO.File]::WriteAllText($log, $text, (New-Object System.Text.UTF8Encoding $true))
     Write-Host $text
@@ -109,21 +111,38 @@ if (-not $SkipBuild -and $Segment -eq "All") {
     Write-Host ""
     Write-Host "==== 建置（只做一次） ===="
     $buildText = New-Object System.Text.StringBuilder
-    cmake -S (Join-Path $root "src\VzAiStudio.Native") -B $nativeBuildDir -G "Visual Studio 17 2022" -A x64 "-DVZ_LIBTORCH_DIR=$LibTorchDir" 2>&1 |
-        ForEach-Object { [void]$buildText.AppendLine("$_"); Write-Host $_ }
-    $cmakeCfg = $LASTEXITCODE
-    cmake --build $nativeBuildDir --config Release 2>&1 |
-        ForEach-Object { [void]$buildText.AppendLine("$_"); Write-Host $_ }
-    $cmakeBuild = $LASTEXITCODE
+    try {
+        $built = Invoke-NativeConfigureAndBuild -SourceDir (Join-Path $root "src\VzAiStudio.Native") -BuildDir $nativeBuildDir -LibTorchDir $LibTorchDir
+        [void]$buildText.AppendLine("cmake=" + $built.CMake)
+        [void]$buildText.AppendLine("generator=" + $built.Generator)
+        [void]$buildText.AppendLine("dll=" + $built.Dll)
+        $cmakeCfg = 0
+        $cmakeBuild = 0
+    } catch {
+        $cmakeCfg = 1
+        $cmakeBuild = 1
+        [void]$buildText.AppendLine("失敗：" + $_.Exception.Message)
+        Write-Host ("失敗：" + $_.Exception.Message)
+        [IO.File]::WriteAllText($buildLog, $buildText.ToString(), (New-Object System.Text.UTF8Encoding $true))
+        Add-Row "建置" "失敗" $_.Exception.Message
+        Write-Summary
+        exit 1
+    }
     dotnet build (Join-Path $root "VzAiStudio.sln") -c Release --nologo 2>&1 |
         ForEach-Object { [void]$buildText.AppendLine("$_"); Write-Host $_ }
     $sln = $LASTEXITCODE
+    if ($null -eq $sln -or $sln -ne 0) {
+        [IO.File]::WriteAllText($buildLog, $buildText.ToString(), (New-Object System.Text.UTF8Encoding $true))
+        Add-Row "建置" "失敗" ("dotnet-sln=" + $sln)
+        Write-Summary
+        exit 1
+    }
     dotnet build (Join-Path $root "tests\VzAiStudio.ClassWeight.Tests\VzAiStudio.ClassWeight.Tests.csproj") -c Release --nologo 2>&1 |
         ForEach-Object { [void]$buildText.AppendLine("$_"); Write-Host $_ }
     $cw = $LASTEXITCODE
     [IO.File]::WriteAllText($buildLog, $buildText.ToString(), (New-Object System.Text.UTF8Encoding $true))
     if ($cmakeCfg -eq 0 -and $cmakeBuild -eq 0 -and $sln -eq 0 -and $cw -eq 0) {
-        Add-Row "建置" "通過" "原生與方案 Release 建置結束碼 0"
+        Add-Row "建置" "通過" "原生與方案 Release 建置結束碼 0，且 DLL 時間戳為本次新建"
     } else {
         Add-Row "建置" "失敗" ("cmake-configure=$cmakeCfg cmake-build=$cmakeBuild sln=$sln classweight=$cw")
         Write-Summary

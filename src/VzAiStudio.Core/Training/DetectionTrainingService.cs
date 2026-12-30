@@ -566,6 +566,7 @@ public sealed class DetectionTrainingService
               "fineTuneScope": "{{(config.FineTuneHeadOnly ? "head" : "full")}}",
               "learningRate": {{(DetectionArchitectureHelper.IsDetrFamily(config.Architecture) ? (config.FineTuneHeadOnly ? 0.0002 : 0.0001) : 0.001).ToString(System.Globalization.CultureInfo.InvariantCulture)}},
               "detrWeights": "{{Escape(ResolveDetrTorchScript(config, numClasses))}}",
+              "timeoutSeconds": {{(DetectionArchitectureHelper.IsDetrFamily(config.Architecture) ? 7200 : 0)}},
               "geometry": {
                 "flipVertical": {{(g.FlipVertical ? "true" : "false")}},
                 "flipHorizontal": {{(g.FlipHorizontal ? "true" : "false")}},
