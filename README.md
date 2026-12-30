@@ -1,8 +1,14 @@
 # VzAiStudio
 
+版本 0.1.0.0
+
+語言： [繁體中文](README.md) · [English](README.en.md) · [日本語](README.ja.md)
+
+自動標註：現況與方向： [OVERVIEW.md](OVERVIEW.md) · [English](OVERVIEW.en.md) · [日本語](OVERVIEW.ja.md)
+
 VzAiStudio 是獨立開發的 Windows 工業視覺工作站，用來做螺絲等零件的缺陷檢測、標注、訓練與推論。技術棧為 C# WPF（`net10.0-windows`）、C／C++ 原生 DLL，以及 LibTorch C++。
 
-本程式並非阿丘科技官方軟體，不含官方授權鎖，也不讀寫 `.vfmodel`。模型與專案格式為 VzAiStudio 自有格式。
+本程式為獨立開發的工作站，不含外部授權鎖，也不讀寫 `.vfmodel`。模型與專案格式為 VzAiStudio 自有格式。
 
 ## 授權
 
@@ -16,17 +22,26 @@ Copyright (C) 2026 仁杰 盧 (congnarldria)
 
 請勿把現場零件影像、資料集、模型權重或 `.env` 金鑰提交進 git。相關副檔名與目錄已寫入 [`.gitignore`](.gitignore)。
 
+## 自動標註
+
+分割標注可對目前影像、指定編號或隨機抽樣產生像素級遮罩草稿，人工按「接受草稿」後才寫入標注。本地來源是本機已訓練分割模型，以及免訓練、純 CPU 的特徵貼邊；產線也可把影像送到內網 AI 標註閘道（目前主機只跑特徵貼邊）。OpenRouter 免付費與付費預標已提供：預設端點是 OpenRouter，也可改自訂 OpenAI 相容 Base URL。視覺模型只回傳缺陷框，遮罩來自 SAM 或框內特徵貼邊。未填 API 金鑰時，介面會顯示「尚未設定 API 金鑰」並引導到設定頁。每個工程第一次送圖前會要求同意。本機 Ollama 分割預標尚未提供。客戶影像請優先留在本機。完整說明見 [`docs/AUTO_LABELING.md`](docs/AUTO_LABELING.md)。
+
 ## 文件
 
+- 本機說明頁：[`docs/help/index.html`](docs/help/index.html)
+- 自動標註：現況與方向：[`OVERVIEW.md`](OVERVIEW.md)
+- 自動標註說明：[`docs/AUTO_LABELING.md`](docs/AUTO_LABELING.md)
+- SAM 互動標註：[`docs/SAM_ANNOTATION.md`](docs/SAM_ANNOTATION.md)
+- 外部標註工具（X-AnyLabeling／ISAT）：[`docs/EXTERNAL_LABELING.md`](docs/EXTERNAL_LABELING.md)
 - 專案格式：[`docs/project-format.md`](docs/project-format.md)
 - 無顯卡／CPU 執行：[`docs/CPU_ONLY_GUIDE.md`](docs/CPU_ONLY_GUIDE.md)
-- C# 二次開發：[`docs/SECONDARY_DEVELOPMENT.md`](docs/SECONDARY_DEVELOPMENT.md)
 - 多模型 CPU 執行緒：見 [`docs/CPU_ONLY_GUIDE.md`](docs/CPU_ONLY_GUIDE.md) 與 `samples/VzAiStudio.FlowCli`
-- SAM 智能標注：[`docs/SAM_ANNOTATION.md`](docs/SAM_ANNOTATION.md)
-- 外部標註工具（X-AnyLabeling／ISAT）：[`docs/EXTERNAL_LABELING.md`](docs/EXTERNAL_LABELING.md)
-- PatchCore：[`docs/PATCHCORE.md`](docs/PATCHCORE.md)
-- EfficientAD：[`docs/EFFICIENTAD.md`](docs/EFFICIENTAD.md)
-- RT-DETR／D-FINE 檢測：[`docs/DETR_DETECTION.md`](docs/DETR_DETECTION.md)
+- C# 二次開發：[`docs/SECONDARY_DEVELOPMENT.md`](docs/SECONDARY_DEVELOPMENT.md)
 - 原生 DLL：[`src/VzAiStudio.Native/README.md`](src/VzAiStudio.Native/README.md)
 - YOLO11 偵測與實例分割：[`docs/YOLO11.md`](docs/YOLO11.md)
+- RT-DETR／D-FINE 檢測：[`docs/DETR_DETECTION.md`](docs/DETR_DETECTION.md)
+- PatchCore：[`docs/PATCHCORE.md`](docs/PATCHCORE.md)
+- EfficientAD：[`docs/EFFICIENTAD.md`](docs/EFFICIENTAD.md)
+- 推論延遲：[`docs/LATENCY.md`](docs/LATENCY.md)
+- 變更紀錄：[`CHANGELOG.md`](CHANGELOG.md)
 - 授權受限資源移除指南：[`docs/授權受限資源移除指南.md`](docs/授權受限資源移除指南.md)

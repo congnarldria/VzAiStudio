@@ -8,7 +8,6 @@
     <AssemblyName>VzAiStudio.Core</AssemblyName>
     <Product>VzAiStudio</Product>
     <Description>VzAiStudio 共用核心：工作區、專案、版本、匯入、圖庫、流程圖、視圖轉換器、分割／檢測／分類／定位／幾何匹配／裝配／OCR／非監督與 EL 異常分析、綜合判定、傳統視覺工具、VLM 檢測、工廠模式、第 14 階段工具與第 15 階段二次開發所需推理基礎（無 WPF 依賴）</Description>
-    <Version>0.15.0</Version>
   </PropertyGroup>
 
   <ItemGroup>
@@ -18,6 +17,7 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.14.0" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="9.0.8" />
     <PackageReference Include="ZXing.Net" Version="0.16.10" />
   </ItemGroup>
 

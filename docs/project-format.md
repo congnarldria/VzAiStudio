@@ -1,6 +1,6 @@
 # VzAiStudio 工作區與專案資料夾格式
 
-本格式為 VzAiStudio 自有、人類可讀的資料夾結構。**不是**阿丘 AIDI 專案格式，也不讀寫 `.vfmodel` 或其他 AIDI 專用檔。
+本格式為 VzAiStudio 自有、人類可讀的資料夾結構。不讀寫 `.vfmodel`，也不讀寫其他產品的專用專案檔。
 
 所有 JSON 以 UTF-8（無 BOM）儲存，寫入時先寫同目錄暫存檔再覆蓋替換。
 
@@ -94,7 +94,7 @@ ProjectA/
       elucls.vzelucls.json     少量 OK 圖與 NG 閾值
     {nodeId}/                  EL 異常分類（第 10 階段）
       elanom.vzelanom.json     分塊空間網格、閾值與正常得分
-    {nodeId}/                  VLM 檢測（第 13 階段）
+    {nodeId}/                  視覺語言模型候選框（第 13 階段）
       palette.vzvlm.json       類別調色盤、文字提示詞、各圖狀態
       boxes/{imageId}/{viewId}.vzvlmbox.json
       masks/{imageId}/{viewId}.ignore.vzrle
@@ -205,12 +205,12 @@ ProjectA/
 規則摘要：
 
 - 每個流程固定有且只有一個 `input` 節點，不可刪除、不可停用、不可有入邊。
-- 全部 23 個演算法與工具節點都強制前置 `view-converter`，不能跳過。影像預處理、區域計算／區域建模也屬於此類。
+- 全部 23 個演算法與工具節點都強制前置 `view-converter`，不能跳過。影像預處理、區域計算也屬於此類。
 - `integration`（綜合判定）不強制前置視圖轉換器，但輸入節點固定連入且不可取消。
 - 區域計算可在已有前置視圖轉換器後匯總其他上游分支。
 - 第 2、3 階段舊專案若沒有 `flow.vzflow.json`，開啟時自動建立只含單一輸入節點的預設空流程，不報錯、不遺失既有影像與 Tag。
 
-`typeId` 必須來自統一註冊表。智能標注、AI Agent 只登記為附屬能力，不會寫成流程節點。
+`typeId` 必須來自統一註冊表。筆劃預覽標註、綜合判定規則草稿只登記為附屬能力，不會寫成流程節點。
 
 ### `views/{nodeId}.vzview.json`
 
@@ -276,7 +276,7 @@ ProjectA/
 
 第 10 階段起，非監督分割使用 `palette.vzuseg.json`，權重 `model.vzuseg.pt`，續訓另存 `optim.vzuseg.pt` 與 `resume-meta.json`。非監督分類使用 `palette.vzucls.json`，權重 `model.vzucls.pt`，續訓另存 `optim.vzucls.pt`。推理得分圖快取後，變更像素／區域／NG 閾值只重算統計，不重跑 GPU。EL 非監督分割、EL 分類、EL 非監督分類、EL 異常分類的輕量模型以 JSON 保存，無顯卡、無 LibTorch 也可建模與推理。舊專案沒有這些檔時，開啟不報錯。
 
-第 13 階段起，VLM 檢測節點使用 `palette.vzvlm.json`（格式識別 `vzvlm`）與 `boxes/{imageId}/{viewId}.vzvlmbox.json`，並可保存不學習遮罩。每個類別含文字提示詞。本機輕量視覺提示微調權重為 `model.vzvlm.pt`，續訓另存 `optim.vzvlm.pt` 與 `resume-meta.json`；繼承上次模型時另寫 `inherit-meta.json` 記錄 `inheritWeightsPath`。推理候選框快取為 `predictions/{imageId}.vzvlmprd.json`，變更分數／NMS／面積／長寬比／Top-N 只重算，不重跑 GPU 或 VLM API。OpenAI-compatible 端點的 Base URL、模型名稱、逾時與 API Key 環境變數名稱存在使用者設定目錄 `vlm-endpoint-settings.json`，金鑰本身不進專案、不進版控。舊專案沒有這些檔時，開啟不報錯。
+第 13 階段起，視覺語言模型候選框節點使用 `palette.vzvlm.json`（格式識別 `vzvlm`）與 `boxes/{imageId}/{viewId}.vzvlmbox.json`，並可保存不學習遮罩。每個類別含文字提示詞。本機輕量視覺提示微調權重為 `model.vzvlm.pt`，續訓另存 `optim.vzvlm.pt` 與 `resume-meta.json`；繼承上次模型時另寫 `inherit-meta.json` 記錄 `inheritWeightsPath`。推理候選框快取為 `predictions/{imageId}.vzvlmprd.json`，變更分數／NMS／面積／長寬比／Top-N 只重算，不重跑 GPU 或 VLM API。OpenAI-compatible 端點的 Base URL、模型名稱、逾時與 API Key 環境變數名稱存在使用者設定目錄 `vlm-endpoint-settings.json`，金鑰本身不進專案、不進版控。舊專案沒有這些檔時，開啟不報錯。
 
 ### `judgments/`
 

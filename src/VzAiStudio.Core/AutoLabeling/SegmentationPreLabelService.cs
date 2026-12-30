@@ -59,13 +59,19 @@ public sealed class SegmentationPreLabelService
 {
     private readonly SegmentationTrainingService _training;
     private readonly AiLabelGatewayClient _gatewayClient;
+    private readonly CloudVisionPreLabelClient _cloudClient;
+    private readonly ICloudBoxMaskRefiner? _cloudMaskRefiner;
 
     public SegmentationPreLabelService(
         SegmentationTrainingService? training = null,
-        AiLabelGatewayClient? gatewayClient = null)
+        AiLabelGatewayClient? gatewayClient = null,
+        CloudVisionPreLabelClient? cloudClient = null,
+        ICloudBoxMaskRefiner? cloudMaskRefiner = null)
     {
         _training = training ?? new SegmentationTrainingService();
         _gatewayClient = gatewayClient ?? new AiLabelGatewayClient();
+        _cloudClient = cloudClient ?? new CloudVisionPreLabelClient();
+        _cloudMaskRefiner = cloudMaskRefiner;
     }
 
     /// <summary>
@@ -141,10 +147,88 @@ public sealed class SegmentationPreLabelService
             return SegmentationPreLabelResult.Ok(draft, $"遠端主機已回傳不規則草稿（{remote.ForegroundPixels:N0} 像素）。");
         }
 
-        // 本機 Ollama / OpenRouter 雲端視覺大模型原生僅輸出文字／分類，不直接輸出像素級不規則遮罩。
+        if (string.Equals(providerId, AutoLabelProviderCatalog.OpenRouterFreeId, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(providerId, AutoLabelProviderCatalog.OpenRouterPaidId, StringComparison.OrdinalIgnoreCase))
+        {
+            return await GenerateFromCloudVisionAsync(
+                project, nodeId, imageId, viewId, image, providerId, displayName, gatewaySettings, ct).ConfigureAwait(false);
+        }
+
+        // 本機 Ollama 視覺模型尚未接到分割預標。
         return SegmentationPreLabelResult.Fail(
-            $"「{displayName}」屬於通用視覺／分類模型，原生不支援輸出像素級不規則遮罩。" +
-            "若要畫出貼合瑕疵邊緣的不規則形草稿，請改選「本機分割模型預標（VzAiStudio）」、「本機特徵貼邊預標」或「遠端我的主機」。");
+            $"「{displayName}」尚未接到分割預標。若要畫出貼合瑕疵邊緣的不規則形草稿，請改選本機分割模型、本機特徵貼邊、遠端我的主機，或已設定金鑰的雲端預標。");
+    }
+
+    private async Task<SegmentationPreLabelResult> GenerateFromCloudVisionAsync(
+        OpenProjectState? project,
+        string nodeId,
+        string imageId,
+        string viewId,
+        RgbImageBuffer image,
+        string providerId,
+        string displayName,
+        AiGatewaySettingsDocument? gatewaySettings,
+        CancellationToken ct)
+    {
+        var settings = gatewaySettings ?? AiGatewaySettingsStore.Load();
+        var classNames = LoadClassNames(project, nodeId);
+        var call = await _cloudClient.DetectBoxesAsync(settings, providerId, image, classNames, ct).ConfigureAwait(false);
+        if (!call.Success)
+            return SegmentationPreLabelResult.Fail(call.Message);
+
+        byte[] mask;
+        string maskNote;
+        if (_cloudMaskRefiner is not null &&
+            _cloudMaskRefiner.TryBuildMask(image, call.Boxes, ct, out var samMask, out var samNote) &&
+            samMask.Length == image.Width * image.Height)
+        {
+            mask = samMask;
+            maskNote = string.IsNullOrWhiteSpace(samNote) ? "遮罩來自 SAM 框提示" : samNote;
+        }
+        else
+        {
+            mask = CloudBoxMaskBuilder.BuildFeatureMaskInsideBoxes(image, call.Boxes);
+            maskNote = "沒有可用的 SAM 權重，已在缺陷框內用特徵貼邊產生遮罩";
+        }
+
+        int fg = CloudBoxMaskBuilder.CountForeground(mask);
+        double confidence = call.Boxes.Count == 0 ? 0 : call.Boxes.Max(b => b.Score);
+        var draft = new SegmentationPreLabelDraft
+        {
+            ImageId = imageId,
+            ViewId = viewId,
+            Width = image.Width,
+            Height = image.Height,
+            Mask = mask,
+            ForegroundPixels = fg,
+            ConfidenceScore = confidence,
+            ProviderId = providerId,
+            ProviderDisplayName = displayName,
+            Summary = $"雲端預標草稿：{call.Boxes.Count} 個框、{fg:N0} 像素。{maskNote}"
+        };
+        string message = fg > 0
+            ? $"已產生雲端預標草稿（{call.Boxes.Count} 個框，{fg:N0} 像素）。{call.Message} 請按「接受草稿」才寫入標注。"
+            : $"雲端模型已回應，但草稿沒有前景像素。{call.Message}";
+        return SegmentationPreLabelResult.Ok(draft, message);
+    }
+
+    private static IReadOnlyList<string> LoadClassNames(OpenProjectState? project, string nodeId)
+    {
+        if (project is null || string.IsNullOrWhiteSpace(nodeId))
+            return ["缺陷"];
+        try
+        {
+            var doc = new SegmentationService().LoadOrCreate(project, nodeId);
+            var names = doc.Palette?.Classes
+                .Select(c => c.Name)
+                .Where(n => !string.IsNullOrWhiteSpace(n))
+                .ToList();
+            return names is { Count: > 0 } ? names : ["缺陷"];
+        }
+        catch
+        {
+            return ["缺陷"];
+        }
     }
 
     private SegmentationPreLabelResult GenerateFromTrainedSegmentationModel(

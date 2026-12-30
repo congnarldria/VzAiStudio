@@ -12,7 +12,8 @@ namespace VzAiStudio.App.ViewModels;
 public sealed partial class SegmentationViewModel
 {
     private readonly Dictionary<string, SegmentationPreLabelDraft> _preLabelDrafts = new(StringComparer.OrdinalIgnoreCase);
-    private readonly SegmentationPreLabelService _preLabelService = new();
+    private readonly SegmentationPreLabelService _preLabelService = new(
+        cloudMaskRefiner: new VzAiStudio.App.Services.SamCloudBoxMaskRefiner());
     private bool _hasPreLabelDraft;
     private string _preLabelDraftSummary = "";
     private bool _isPreLabelBusy;

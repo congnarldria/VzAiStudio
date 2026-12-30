@@ -7,7 +7,6 @@
     <AssemblyName>VzAiStudio.Sam</AssemblyName>
     <Product>VzAiStudio</Product>
     <Description>VzAiStudio SAM 智能標注（ONNX Runtime 推論）</Description>
-    <Version>0.15.0</Version>
   </PropertyGroup>
 
   <!-- 獨立成受控組件，只有工作站參考；產線 SDK 與 Runtime 不會帶入 ONNX Runtime。 -->

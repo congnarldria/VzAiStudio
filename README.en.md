@@ -1,0 +1,47 @@
+# VzAiStudio
+
+Version 0.1.0.0
+
+Languages: [繁體中文](README.md) · [English](README.en.md) · [日本語](README.ja.md)
+
+Auto labeling: current status and direction: [OVERVIEW.md](OVERVIEW.md) · [English](OVERVIEW.en.md) · [日本語](OVERVIEW.ja.md)
+
+VzAiStudio is an independently developed Windows industrial-vision workstation for defect inspection, labeling, training, and inference on parts such as screws. The stack is C# WPF (`net10.0-windows`), C/C++ native DLLs, and LibTorch C++.
+
+This program is an independently developed workstation. It has no external license dongle and does not read or write `.vfmodel`. Model and project formats belong to VzAiStudio.
+
+## License
+
+Copyright (C) 2026 仁杰 盧 (congnarldria)
+
+This project is released under the **GNU Affero General Public License v3.0 (AGPL-3.0)**. Full text: [`LICENSE`](LICENSE).
+
+You may copy, modify, and distribute this program under AGPL-3.0. If you modify the program and let users interact with it over a network, section 13 requires you to offer those users the corresponding source.
+
+Third-party components and licenses: [`THIRD_PARTY_NOTICES`](THIRD_PARTY_NOTICES). Runtime dependencies such as LibTorch are not stored in this repository; install them yourself when building.
+
+Do not commit shop-floor part images, datasets, model weights, or `.env` keys. Those extensions and folders are listed in [`.gitignore`](.gitignore).
+
+## Auto labeling
+
+Segmentation labeling can draft a pixel-level mask for the current image, a numbered range, or a random sample. The mask is written into labels only after a person clicks 「接受草稿」 (Accept draft). Wired local sources are a segmentation model already trained in this project, and a training-free CPU edge-feature draft. A line PC can also send images to a LAN auto-label gateway; the host currently runs only the feature-mask path. OpenRouter free and paid pre-label is provided. The default endpoint is OpenRouter, and you may set another OpenAI-compatible Base URL. The vision model returns defect boxes only; the mask comes from SAM or from the edge-feature mask inside each box. If no API key is set, the UI shows 「尚未設定 API 金鑰」 and points to the settings page. Each project asks for consent before the first image is sent. Local Ollama segmentation pre-label is not provided yet. Vision-language model candidate boxes can use a local or user-filled OpenAI-compatible endpoint; those boxes are not written into annotation boxes automatically. Keep customer images on the local path when possible. Full purpose, setup, steps, and limits: [`docs/AUTO_LABELING.en.md`](docs/AUTO_LABELING.en.md).
+
+## Documents
+
+- Local help page: [`docs/help/index.html`](docs/help/index.html)
+- Auto labeling: current status and direction: [`OVERVIEW.en.md`](OVERVIEW.en.md)
+- Auto-labeling notes: [`docs/AUTO_LABELING.en.md`](docs/AUTO_LABELING.en.md)
+- SAM interactive labeling: [`docs/SAM_ANNOTATION.md`](docs/SAM_ANNOTATION.md)
+- External labeling tools (X-AnyLabeling / ISAT): [`docs/EXTERNAL_LABELING.md`](docs/EXTERNAL_LABELING.md)
+- Project format: [`docs/project-format.md`](docs/project-format.md)
+- CPU-only operation: [`docs/CPU_ONLY_GUIDE.md`](docs/CPU_ONLY_GUIDE.md)
+- Multi-model CPU threads: see [`docs/CPU_ONLY_GUIDE.md`](docs/CPU_ONLY_GUIDE.md) and `samples/VzAiStudio.FlowCli`
+- C# secondary development: [`docs/SECONDARY_DEVELOPMENT.md`](docs/SECONDARY_DEVELOPMENT.md)
+- Native DLL: [`src/VzAiStudio.Native/README.md`](src/VzAiStudio.Native/README.md)
+- YOLO11 detection and instance segmentation: [`docs/YOLO11.md`](docs/YOLO11.md)
+- RT-DETR / D-FINE detection: [`docs/DETR_DETECTION.md`](docs/DETR_DETECTION.md)
+- PatchCore: [`docs/PATCHCORE.md`](docs/PATCHCORE.md)
+- EfficientAD: [`docs/EFFICIENTAD.md`](docs/EFFICIENTAD.md)
+- Inference latency: [`docs/LATENCY.md`](docs/LATENCY.md)
+- Changelog: [`CHANGELOG.md`](CHANGELOG.md)
+- Guide for removing license-restricted assets: [`docs/授權受限資源移除指南.md`](docs/授權受限資源移除指南.md)
