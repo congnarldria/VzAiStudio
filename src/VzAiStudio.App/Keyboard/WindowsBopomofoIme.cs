@@ -12,7 +12,7 @@ namespace VzAiStudio.App.ScreenKeyboard;
 internal static class WindowsBopomofoIme
 {
     public const string MissingImeMessage =
-        "這台電腦尚未啟用 Windows 內建的微軟注音輸入法，中文模式無法使用。請到「設定 → 時間與語言 → 語言與地區」新增「中文（台灣）」，並確認輸入法為微軟注音後再試。英文與數字鍵盤仍可使用。";
+        "⚠ 這台電腦尚未啟用 Windows 內建的微軟注音輸入法，中文模式無法使用。請到「設定 → 時間與語言 → 語言與地區」新增「中文（台灣）」，並確認輸入法為微軟注音後再試。英文與數字鍵盤仍可使用。";
 
     private const string BopomofoTipClsid = "{B115690A-EA02-48D5-A231-E3578D2FDF80}";
     private const string BopomofoProfileGuid = "{B2F9C502-1742-11D4-9790-0080C882687E}";
