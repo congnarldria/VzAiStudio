@@ -108,16 +108,21 @@ public sealed class LabelColorAndClearTests
         var full = new byte[256];
         Array.Fill(full, (byte)1);
         const int p = (8 * 16 + 8) * 4;
+        // 人工標注與智能預覽仍用類別色；推論結果改為預設紅色，避免和綠色缺陷混在一起。
         foreach (var px in new[]
         {
             AnnotationOverlayComposer.ComposeBgra(canvas, palette, 0.5, null),
-            AnnotationOverlayComposer.ComposeBgra(new MaskCanvas(16, 16), palette, 0.5, null, new OverlayVisibilityOptions(), full),
             AnnotationOverlayComposer.ComposeBgra(new MaskCanvas(16, 16), palette, 0.5, full)
         })
         {
             Assert.Equal((255, 128, 0), ((int)px[p + 2], (int)px[p + 1], (int)px[p]));
             Assert.True(px[p + 3] > 0);
         }
+
+        var prediction = AnnotationOverlayComposer.ComposeBgra(
+            new MaskCanvas(16, 16), palette, 0.5, null, new OverlayVisibilityOptions(), full);
+        Assert.Equal((0xE7, 0x4C, 0x3C), ((int)prediction[p + 2], (int)prediction[p + 1], (int)prediction[p]));
+        Assert.True(prediction[p + 3] > 0);
     }
 
     [Theory]
