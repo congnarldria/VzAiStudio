@@ -872,6 +872,10 @@ torch::Tensor compute_draem_loss(
 
 }  // namespace
 
+void release_unsuper_seg_infer_cache(const std::string& weights) {
+    unsuper_seg_cache_invalidate(weights);
+}
+
 EngineResult train_unsuper_seg(
     const std::string& config_json,
     const std::string& samples_json,

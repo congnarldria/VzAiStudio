@@ -23,4 +23,7 @@ EngineResult infer(const Json& cfg, const unsigned char* image, int width, int h
 /// 改回其他架構訓練成功後，若最佳檢查點仍是舊的 PatchCore 模型就換成新權重。
 void refresh_stale_best(const std::string& weights);
 
+/// 釋放指定權重路徑的推論快取。
+void release_infer_cache(const std::string& weights);
+
 }  // namespace vz::patchcore

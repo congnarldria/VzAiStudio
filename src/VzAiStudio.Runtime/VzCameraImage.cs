@@ -17,13 +17,13 @@ namespace VzAiStudio.Runtime
         public VzCameraImage(int width, int height, int channels, byte[] pixels, int stride = 0)
         {
             if (width <= 0 || height <= 0)
-                throw new VzRuntimeException("影像寬高必須大於 0。");
+                throw new VzRuntimeException("影像寬高必須大於 0。", VzRuntimeErrorCode.InvalidImage);
             if (channels != 1 && channels != 3)
-                throw new VzRuntimeException("影像通道數僅支援 1（灰階）或 3（RGB）。");
+                throw new VzRuntimeException("影像通道數僅支援 1（灰階）或 3（RGB）。", VzRuntimeErrorCode.InvalidImage);
             if (pixels == null)
                 throw new ArgumentNullException(nameof(pixels));
             if (stride < 0)
-                throw new VzRuntimeException($"影像 stride 不可為負數（實際為 {stride}）。");
+                throw new VzRuntimeException($"影像 stride 不可為負數（實際為 {stride}）。", VzRuntimeErrorCode.InvalidImage);
 
             int tightRow = checked(width * channels);
             int aligned4Row = checked((tightRow + 3) & ~3);
@@ -36,10 +36,10 @@ namespace VzAiStudio.Runtime
             if (stride > 0)
             {
                 if (stride < tightRow)
-                    throw new VzRuntimeException($"影像 stride（{stride}）小於每列最小位元組數（{tightRow}）。");
+                    throw new VzRuntimeException($"影像 stride（{stride}）小於每列最小位元組數（{tightRow}）。", VzRuntimeErrorCode.InvalidImage);
                 long needed = (long)stride * (height - 1) + tightRow;
                 if (pixels.Length < needed)
-                    throw new VzRuntimeException($"影像緩衝長度不足：依 stride={stride} 至少需 {needed} 位元組，實際僅 {pixels.Length} 位元組。");
+                    throw new VzRuntimeException($"影像緩衝長度不足：依 stride={stride} 至少需 {needed} 位元組，實際僅 {pixels.Length} 位元組。", VzRuntimeErrorCode.InvalidImage);
                 rowBytes = stride;
                 stripPadding = stride > tightRow || pixels.Length != tightTotal;
             }
@@ -61,7 +61,8 @@ namespace VzAiStudio.Runtime
                     ? $"緊密長度 {tightTotal} 或 4-byte 對齊長度 {aligned4Total}"
                     : $"緊密長度 {tightTotal}";
                 throw new VzRuntimeException(
-                    $"影像緩衝長度（{pixels.Length}）與尺寸 {width}×{height}×{channels} 不符（預期 {expected}；自訂列距請傳入 stride）。");
+                    $"影像緩衝長度（{pixels.Length}）與尺寸 {width}×{height}×{channels} 不符（預期 {expected}；自訂列距請傳入 stride）。",
+                    VzRuntimeErrorCode.InvalidImage);
             }
 
             Width = width;
@@ -90,14 +91,14 @@ namespace VzAiStudio.Runtime
             if (scan0 == IntPtr.Zero)
                 throw new ArgumentNullException(nameof(scan0));
             if (width <= 0 || height <= 0)
-                throw new VzRuntimeException("影像寬高必須大於 0。");
+                throw new VzRuntimeException("影像寬高必須大於 0。", VzRuntimeErrorCode.InvalidImage);
             if (channels != 1 && channels != 3)
-                throw new VzRuntimeException("影像通道數僅支援 1（灰階）或 3（RGB）。");
+                throw new VzRuntimeException("影像通道數僅支援 1（灰階）或 3（RGB）。", VzRuntimeErrorCode.InvalidImage);
 
             int tightRow = checked(width * channels);
             int rowBytes = stride > 0 ? stride : tightRow;
             if (rowBytes < tightRow)
-                throw new VzRuntimeException($"影像 stride（{rowBytes}）小於每列最小位元組數（{tightRow}）。");
+                throw new VzRuntimeException($"影像 stride（{rowBytes}）小於每列最小位元組數（{tightRow}）。", VzRuntimeErrorCode.InvalidImage);
 
             var packed = new byte[checked(tightRow * height)];
             if (rowBytes == tightRow)

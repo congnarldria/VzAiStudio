@@ -555,6 +555,19 @@ torch::jit::script::Module cached_infer_module(const std::string& weights, const
 
 }  // namespace
 
+void release_detr_infer_cache(const std::string& weights) {
+    if (weights.empty()) return;
+    std::lock_guard<std::mutex> lock(g_detr_cache_mutex);
+    if (g_detr_cache_ready && g_detr_cache_key.find(weights) != std::string::npos) {
+        g_detr_cache_ready = false;
+        g_detr_cache_key.clear();
+        if (g_detr_cache_module) {
+            delete g_detr_cache_module;
+            g_detr_cache_module = nullptr;
+        }
+    }
+}
+
 bool is_detr_architecture(const std::string& architecture) {
     const std::string a = lower_copy(architecture);
     return a == "rtdetrr18" || a == "rt-detr" || a == "rtdetr" || a == "rtdetr_r18" ||

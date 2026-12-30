@@ -602,6 +602,10 @@ std::shared_ptr<Model> acquire(const std::string& path, const DeviceChoice& choi
 
 }  // namespace
 
+void release_infer_cache(const std::string& weights) {
+    invalidate(weights);
+}
+
 bool requested(const Json& cfg) { return lower(cfg.get_string("architecture")) == "efficientad"; }
 
 bool is_model_file(const std::string& path) {

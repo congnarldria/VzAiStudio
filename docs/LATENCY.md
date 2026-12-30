@@ -12,7 +12,7 @@
 | TorchScript profiling／executor | 關閉 profiling，改走 SIMPLE executor，避免依第一次看到的形狀特化後在新尺寸 bailout 再編譯。兩段式分割本身是 eager UNet，不走 TorchScript；YOLO／RT-DETR 才走 JIT。 | `VZ_JIT_PROFILING=1` |
 | Conv+BN 融合 | 開啟。載入權重時做一次，不依輸入尺寸重做。 | `VZ_DISABLE_CONV_BN_FUSION=1` |
 | RepVGG 重參數融合 | 開啟。同樣是載入時折疊，不依尺寸重編。 | `VZ_DISABLE_REPARAM_FUSION=1` |
-| 開啟模型預熱 | `VzModelSession.Open` 與工作站載入工程預設開啟。 | `runtime_config.json` 的 `EnableWarmup=false`，或 `VzModelOpenOptions.EnableWarmup=false` |
+| 開啟模型預熱 | `VzModelSession.Open` 與工作站載入工程預設開啟。 | `runtime_config.json` 的 `EnableWarmup=false`，或 `VzModelOpenOptions.EnableWarmup=false`。關閉後仍可明確呼叫 `Warmup(n)` |
 | 分桶補邊 | `CropPadMultiple=0`（不補） | 設成 32 等倍數才會補邊 |
 
 預熱不依賴真實圖片。第一段用模型訓練輸入尺寸的黑圖；第二段跳過上游，直接用代表尺寸與批次的黑圖，跑到連續兩次耗時相對差小於設定比例，或達到次數上限。黑圖在第一段找不到工件，若整條流程只跑黑圖，第二段不會執行。預熱會記錄總耗時、次數、最後一次耗時，並由 `VzModelSession.LastWarmup` 回傳。CPU 模式同樣預熱。

@@ -617,4 +617,23 @@ int vz_get_cpu_threads(int* out_intra_op, int* out_inter_op) {
     return 0;
 }
 
+int vz_release_model_cache(const char* weights_utf8) {
+    try {
+        vz::release_infer_model_cache(weights_utf8 ? weights_utf8 : "");
+        g_last_error.clear();
+        return 0;
+    } catch (const std::exception& ex) {
+        g_last_error = std::string("釋放模型快取失敗：") + ex.what();
+        return 1;
+    }
+}
+
+int vz_seg_model_cache_count(void) {
+    try {
+        return vz::seg_infer_model_cache_count();
+    } catch (...) {
+        return 0;
+    }
+}
+
 }  // extern "C"

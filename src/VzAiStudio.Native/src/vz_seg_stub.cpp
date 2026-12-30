@@ -279,4 +279,8 @@ void get_cpu_threads(int& intra_op, int& inter_op) {
     inter_op = 1;
 }
 
+void release_infer_model_cache(const std::string&) {}
+
+int seg_infer_model_cache_count() { return 0; }
+
 }  // namespace vz
