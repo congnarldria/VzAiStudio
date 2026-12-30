@@ -525,6 +525,36 @@ public partial class SegmentationWorkspaceView : UserControl
     }
 
 
+    /// <summary>改用流程列已建立的同一份訓練狀態，避免節點圖示與內嵌工作區各走一套。</summary>
+    public void UseTrainingViewModel(SegmentationTrainingViewModel vm)
+    {
+        ArgumentNullException.ThrowIfNull(vm);
+        if (_trainingVm is not null && !ReferenceEquals(_trainingVm, vm))
+        {
+            _trainingVm.RequestRefreshCurves -= DrawEmbeddedCurves;
+        }
+
+        _trainingVm = vm;
+        TrainingParamsTab.DataContext = vm;
+        InferenceParamsTab.DataContext = vm;
+        TrainingStepHeader.DataContext = vm;
+        vm.RequestOpenExternalData -= OnTrainingOpenExternalData;
+        vm.RequestOpenExternalData += OnTrainingOpenExternalData;
+        vm.RequestNotice -= OnTrainingNotice;
+        vm.RequestNotice += OnTrainingNotice;
+        vm.RequestRefreshCurves -= DrawEmbeddedCurves;
+        vm.RequestRefreshCurves += DrawEmbeddedCurves;
+        TrainingViewModelReady?.Invoke(vm);
+    }
+
+    private void OnTrainingOpenExternalData() => RequestOpenExternalData?.Invoke();
+
+    private void OnTrainingNotice(string title, string message)
+    {
+        new NoticeDialog(title, message, isError: false) { Owner = OwnerWindow() }.ShowDialog();
+        RefreshCanvas();
+    }
+
     private SegmentationTrainingViewModel EnsureTrainingViewModel()
     {
         if (_trainingVm is not null)
@@ -534,12 +564,8 @@ public partial class SegmentationWorkspaceView : UserControl
         InferenceParamsTab.DataContext = _trainingVm;
         // 「訓練」「推理」大按鈕與模型訓練助手面板也綁定同一個訓練 ViewModel。
         TrainingStepHeader.DataContext = _trainingVm;
-        _trainingVm.RequestOpenExternalData += () => RequestOpenExternalData?.Invoke();
-        _trainingVm.RequestNotice += (title, message) =>
-        {
-            new NoticeDialog(title, message, isError: false) { Owner = OwnerWindow() }.ShowDialog();
-            RefreshCanvas();
-        };
+        _trainingVm.RequestOpenExternalData += OnTrainingOpenExternalData;
+        _trainingVm.RequestNotice += OnTrainingNotice;
         _trainingVm.RequestRefreshCurves += DrawEmbeddedCurves;
         TrainingViewModelReady?.Invoke(_trainingVm);
         return _trainingVm;

@@ -351,6 +351,14 @@ public partial class MainWindow : Window
         FlowCanvas.RequestUndo += () => { FlushModuleAutoSave(); _vm.UndoFlow(); };
         FlowCanvas.RequestRedo += () => { FlushModuleAutoSave(); _vm.RedoFlow(); };
         FlowCanvas.RequestAutoLayout += () => _vm.AutoLayoutFlow();
+        FlowCanvas.RequestAddNodeOfType += typeId =>
+            _vm.AddFlowNodeOfType(typeId, _vm.FlowEditor.SelectedNodeId);
+        FlowCanvas.RequestOpenToolCatalog += OnAddFlowNode;
+        FlowCanvas.RequestOpenPreferences += () => _vm.PreferencesCommand.Execute(null);
+        FlowCanvas.RequestOpenProjectInfo += () => _vm.ProjectInfoCommand.Execute(null);
+        FlowCanvas.RequestOpenHardwareSettings += () => _vm.HardwareSettingsCommand.Execute(null);
+        FlowCanvas.RequestToggleFactoryMode += () => _vm.ToggleFactoryModeCommand.Execute(null);
+        FlowCanvas.FlowTemplateFeatureAvailable = false;
         FlowCanvas.DocumentEdited += () => _vm.HandleFlowEdited();
         FlowCanvas.StatusHint += hint => _vm.StatusMessage = hint;
 
@@ -411,6 +419,7 @@ public partial class MainWindow : Window
     {
         _flowJobs.Bind(_vm.Session);
         FlowCanvas.Bind(_vm.FlowEditor, _vm.FlowHintText);
+        FlowCanvas.ProjectSettingsAvailable = _vm.HasOpenProject;
         RefreshLongJobBar();
     }
 
