@@ -113,7 +113,7 @@ public sealed partial class MainViewModel
         var result = _flowEditor.AddNode(typeId, fromNodeId ?? _flowEditor.SelectedNodeId);
         ApplyFlowResult(result);
 
-        // 照 AIDI 成對動線：在已開啟專案的狀態下新增任何需要前置視圖轉換器的 AI 模組時，
+        // 成對動線：在已開啟專案的狀態下新增任何需要前置視圖轉換器的 AI 模組時，
         // 自動先開啟它的前置視圖轉換器，讓使用者調整或直接套用後跳進該模組工作區。
         if (result.Success &&
             _session.ActiveProject is not null &&
