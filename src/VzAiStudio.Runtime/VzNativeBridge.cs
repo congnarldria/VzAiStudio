@@ -598,6 +598,12 @@ namespace VzAiStudio.Runtime
         private static extern int vz_probe_device(out IntPtr outJson);
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern void vz_cpu_share_set_peer_models(int models);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern int vz_cpu_share_peer_model_count();
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
         private static extern int vz_set_cpu_threads(int intraOp, int interOp);
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]

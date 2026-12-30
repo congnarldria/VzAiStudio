@@ -8,6 +8,9 @@
     <AssemblyName>VzAiStudio.FlowCli</AssemblyName>
     <Product>VzAiStudio</Product>
     <Description>無頭命令列：匯出整條流程、工作站與 SDK 比對、CUDA／CPU 分段量測</Description>
+    <!-- 壓力測試會長時間配置結果物件；伺服器 GC 可降低兩模型同時被暫停的尾部尖峰。 -->
+    <ServerGarbageCollection>true</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\VzAiStudio.Core\VzAiStudio.Core.csproj" />
