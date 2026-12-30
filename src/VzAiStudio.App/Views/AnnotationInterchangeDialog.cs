@@ -15,7 +15,7 @@ public sealed class AnnotationInterchangeDialog : Window
     {
         Title = "批量標註匯入／匯出（Mask PNG／YOLO／COCO）";
         Width = 640;
-        Height = 460;
+        Height = 500;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = Phase14Ui.Bg;
         Foreground = Phase14Ui.Text;
@@ -144,6 +144,11 @@ public sealed class AnnotationInterchangeDialog : Window
         {
             new DetrTrainingPackageExportDialog(session) { Owner = this }.ShowDialog();
         }));
+        var roboflowBtn = Phase14Ui.Btn("Roboflow 雲端訓練／標註串接（規劃中，暫不可用）", (_, _) => { });
+        roboflowBtn.IsEnabled = false;
+        roboflowBtn.ToolTip = "Roboflow（規劃中，暫不可用）：預留日後串接 Roboflow API 匯出／同步標註與雲端訓練。";
+        ToolTipService.SetShowOnDisabled(roboflowBtn, true);
+        panel.Children.Add(roboflowBtn);
         Content = panel;
         Loaded += (_, _) =>
         {

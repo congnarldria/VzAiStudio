@@ -174,12 +174,20 @@
                 <MenuItem Header="從外部標註工具匯入" Command="{Binding ExternalLabelingImportCommand}" />
                 <MenuItem Header="批量標註匯入／匯出（Mask PNG／YOLO／COCO）" Command="{Binding AnnotationInterchangeCommand}" />
                 <MenuItem Header="公開資料集匯入／預訓練與授權" Click="OnOpenExternalData" />
+                <MenuItem Header="Roboflow 雲端訓練／標註串接（規劃中，暫不可用）"
+                          IsEnabled="False"
+                          ToolTipService.ShowOnDisabled="True"
+                          ToolTip="Roboflow（規劃中，暫不可用）：預留日後串接 Roboflow API 上傳資料集與雲端標註／訓練。" />
             </MenuItem>
 
             <MenuItem Header="訓練推理(_R)">
                 <MenuItem Header="訓練目前模組" Command="{Binding OpenSegmentationTrainingCommand}" />
                 <MenuItem Header="推理目前模組" Command="{Binding OpenSegmentationTrainingCommand}" />
                 <MenuItem Header="訓練任務管理（佇列）" Command="{Binding TrainingQueueCommand}" />
+                <MenuItem Header="Roboflow 雲端訓練（規劃中，暫不可用）"
+                          IsEnabled="False"
+                          ToolTipService.ShowOnDisabled="True"
+                          ToolTip="Roboflow（規劃中，暫不可用）：預留日後串接 Roboflow API 進行雲端訓練與模型同步。" />
                 <Separator />
                 <MenuItem Header="一鍵推理所有影像" Command="{Binding InferAllImagesCommand}" />
                 <MenuItem Header="一鍵推理新增影像" Command="{Binding InferNewImagesCommand}" />
