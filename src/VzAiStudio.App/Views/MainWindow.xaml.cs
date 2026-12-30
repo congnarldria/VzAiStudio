@@ -416,7 +416,22 @@ public partial class MainWindow : Window
                 _vm.LiveLogPanelHeight = LiveLogPanelRow.ActualHeight;
             LiveLogPanelHost.StopLiveUpdates();
             _vm.ShutdownAiGateway();
+            _vm.ShutdownHardwareUsage();
         };
+        _vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(MainViewModel.StatusMessage)
+                or nameof(MainViewModel.HardwareUsageRamText)
+                or nameof(MainViewModel.HardwareUsageVramText)
+                or nameof(MainViewModel.ShowCoordinates)
+                or nameof(MainViewModel.GalleryCountText)
+                or nameof(MainViewModel.HardwareUsageTabMode))
+            {
+                Dispatcher.BeginInvoke(UpdateStatusBarHardwareLayout);
+            }
+        };
+        Loaded += (_, _) => UpdateStatusBarHardwareLayout();
+        DpiChanged += (_, _) => Dispatcher.BeginInvoke(UpdateStatusBarHardwareLayout);
     }
 
     private void RefreshFlowCanvas()

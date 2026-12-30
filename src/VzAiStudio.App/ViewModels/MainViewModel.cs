@@ -195,6 +195,7 @@ public sealed partial class MainViewModel : ViewModelBase
         InitializeFlowCommands();
         InitializeJudgmentCommands();
         InitializePhase14();
+        InitializeHardwareUsage();
     }
 
     public StudioSession Session => _session;
