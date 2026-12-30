@@ -93,6 +93,28 @@ public sealed class CpuShareAllocationTests
     }
 
     [Fact]
+    public void PeerModels_CrossProcessShareUsesMachineModelCount()
+    {
+        Assert.True(TryLoadNative(), "找不到原生 VzAiStudio.Native，無法驗證跨行程模型數。");
+        if (VzCpuShare.EnvLocked)
+            return;
+        VzCpuShare.SetFixedThreads(0);
+        VzCpuShare.SetPeerModels(2);
+        int token = VzCpuShare.RegisterSession(true);
+        try
+        {
+            int applied = VzCpuShare.ApplyInferThreads();
+            int expected = VzCpuShare.ComputeIntraThreads(VzCpuShare.PhysicalCores, 2);
+            Assert.Equal(expected, applied);
+        }
+        finally
+        {
+            VzCpuShare.UnregisterSession(token, true);
+            VzCpuShare.SetPeerModels(0);
+        }
+    }
+
+    [Fact]
     public void TwoCpuSessions_ApplyAutoShareOnEachInferThread()
     {
         Assert.True(TryLoadNative(), "找不到原生 VzAiStudio.Native，無法驗證兩條推論執行緒的分配。");

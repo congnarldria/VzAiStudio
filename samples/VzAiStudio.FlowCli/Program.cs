@@ -43,7 +43,8 @@ internal static class Program
                 "export-flow" => RunExport(args.Skip(1).ToArray()),
                 "compare" => RunCompare(args.Skip(1).ToArray()),
                 "bench" => RunBench(args.Skip(1).ToArray()),
-                _ => UsageError($"未知子命令「{args[0]}」。請使用 export-flow、compare 或 bench。")
+                "stress" => MultiModelStress.Run(args.Skip(1).ToArray()),
+                _ => UsageError($"未知子命令「{args[0]}」。請使用 export-flow、compare、bench 或 stress。")
             };
         }
         catch (Exception ex)
@@ -864,6 +865,7 @@ internal static class Program
               export-flow   把工程整條流程匯出成單一 .vzmodel（與介面共用 VzFlowModelExporter）
               compare       比對工作站推論與 SDK Run 的 OK/NG、個體框、缺陷框與遮罩 IoU
               bench         在 CUDA 與 CPU 量測整條流程與各階段耗時；加上 --concurrent 可同時跑多個模型
+              stress        多模型同時推論壓力測試：可指定多個模型／工程、各自影像、CPU、執行緒策略、同行程或獨立行程
 
             使用 --help 查看各子命令的參數、結束碼與說明。
             """);

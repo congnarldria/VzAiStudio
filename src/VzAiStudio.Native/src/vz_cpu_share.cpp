@@ -40,6 +40,7 @@ using omp_get_fn = int (*)();
 std::once_flag g_init_once;
 std::atomic<int> g_physical{1};
 std::atomic<int> g_cpu_models{0};
+std::atomic<int> g_peer_models{0};
 std::atomic<int> g_fixed_threads{0};
 std::atomic<int> g_next_token{1};
 std::atomic<bool> g_env_locked{false};
@@ -289,13 +290,20 @@ int desired_intra_locked_env() {
     return std::max(1, std::min(n, 256));
 }
 
+int share_model_count() {
+    // 跨行程同時跑時，本行程可能只開 1 個模型；環境變數可告知整機模型數。
+    const int local = std::max(0, g_cpu_models.load());
+    const int peer = std::max(0, g_peer_models.load());
+    return std::max(local, peer);
+}
+
 int desired_intra() {
     if (g_env_locked.load())
         return desired_intra_locked_env();
     int fixed = g_fixed_threads.load();
     if (fixed > 0)
         return std::max(1, std::min(fixed, 256));
-    return cpu_share_compute_intra(g_physical.load(), g_cpu_models.load());
+    return cpu_share_compute_intra(g_physical.load(), share_model_count());
 }
 
 void log_allocation_if_changed() {
@@ -309,7 +317,8 @@ void log_allocation_if_changed() {
     g_last_logged_m = m;
     g_last_logged_k = k;
     char buf[256];
-    std::snprintf(buf, sizeof(buf), "CPU 分配：實體核心 %d，同時開著 %d 個 CPU 模型，每個 %d 條執行緒", n, m, k);
+    std::snprintf(buf, sizeof(buf), "CPU 分配：實體核心 %d，同時開著 %d 個 CPU 模型（整機 %d），每個 %d 條執行緒",
+                  n, m, share_model_count(), k);
     g_last_alloc_log = buf;
     // 已持有 g_log_mutex，直接寫檔，避免重入。
     try {
@@ -337,6 +346,12 @@ void init_impl() {
 
     const bool locked = original_env_locked();
     g_env_locked.store(locked);
+
+    // 跨行程 cpushare：VZ_CPU_SHARE_MODELS 表示整台機器同時要跑的 CPU 模型數。
+    const std::string peer_text = env_or_empty("VZ_CPU_SHARE_MODELS");
+    int peer = std::atoi(peer_text.c_str());
+    if (peer > 0)
+        g_peer_models.store(std::min(peer, 256));
 
     const bool topology_logged = env_is_set("VZ_CPU_SHARE_TOPOLOGY_LOGGED");
     char buf[512];
@@ -447,6 +462,16 @@ void cpu_share_set_session_cpu(int token, int is_cpu) {
 int cpu_share_cpu_model_count() {
     cpu_share_ensure_init();
     return std::max(0, g_cpu_models.load());
+}
+
+int cpu_share_peer_model_count() {
+    cpu_share_ensure_init();
+    return std::max(0, g_peer_models.load());
+}
+
+void cpu_share_set_peer_models(int models) {
+    cpu_share_ensure_init();
+    g_peer_models.store(models > 0 ? std::min(models, 256) : 0);
 }
 
 int cpu_share_compute_intra(int physical_cores, int cpu_models) {
