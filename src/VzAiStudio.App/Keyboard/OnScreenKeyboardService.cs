@@ -277,9 +277,23 @@ public sealed class OnScreenKeyboardService
             return;
         }
 
-        _target = input;
         _window ??= new OnScreenKeyboardWindow(this);
         var kind = OnScreenKeyboardPolicy.ClassifyField(Describe(input));
+
+        // 拖曳或點擊鍵盤後，焦點會回到原本的輸入欄。這不是新的輸入工作階段，
+        // 不可重設模式、Shift，也不需重新檢查或切換輸入法。
+        if (OnScreenKeyboardPolicy.ShouldPreserveInputMode(
+                _window.IsVisible,
+                IsSameTarget(_target, input),
+                _window.Kind,
+                kind))
+        {
+            PlaceNearTarget();
+            EnsureTargetFocused();
+            return;
+        }
+
+        _target = input;
         var zhuyinOk = WindowsBopomofoIme.IsAvailable();
         var mode = OnScreenKeyboardLanguages.ToInputMode(_settings.OnScreenKeyboardDefaultLanguage);
         _window.ShowFor(kind, mode, zhuyinOk, zhuyinOk ? null : WindowsBopomofoIme.MissingImeMessage);
@@ -298,6 +312,18 @@ public sealed class OnScreenKeyboardService
         if (_window is { IsVisible: true })
             _window.Hide();
         _target = null;
+    }
+
+    private static bool IsSameTarget(FrameworkElement? previous, FrameworkElement next)
+    {
+        if (previous is null)
+            return false;
+        if (ReferenceEquals(previous, next))
+            return true;
+        // 可編輯 ComboBox 輸入後，_target 會改成內部 TextBox，但焦點事件仍以外部 ComboBox 表示。
+        static FrameworkElement Normalize(FrameworkElement element) =>
+            element is TextBox && FindParentComboBox(element) is ComboBox owner ? owner : element;
+        return ReferenceEquals(Normalize(previous), Normalize(next));
     }
 
     private void PlaceNearTarget()

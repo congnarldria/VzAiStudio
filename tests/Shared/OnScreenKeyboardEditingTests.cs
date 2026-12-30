@@ -191,6 +191,76 @@ public sealed class OnScreenKeyboardEditingTests
         Assert.True(OnScreenKeyboardPolicy.ShouldHideAfterFocusChange(focus));
     }
 
+    [Theory]
+    [InlineData(OnScreenKeyboardInputMode.English, 40, false)]
+    [InlineData(OnScreenKeyboardInputMode.English, 120, false)]
+    [InlineData(OnScreenKeyboardInputMode.English, 240, true)]
+    [InlineData(OnScreenKeyboardInputMode.Symbols, 40, false)]
+    [InlineData(OnScreenKeyboardInputMode.Symbols, 120, false)]
+    [InlineData(OnScreenKeyboardInputMode.Symbols, 240, true)]
+    [InlineData(OnScreenKeyboardInputMode.ChineseZhuyin, 40, false)]
+    [InlineData(OnScreenKeyboardInputMode.ChineseZhuyin, 240, true)]
+    public void Dragging_PreservesModeWhenSameTextInputRegainsFocus(
+        OnScreenKeyboardInputMode selectedMode, double distance, bool expectedDetached)
+    {
+        var mode = selectedMode;
+        var position = OnScreenKeyboardPolicy.ResolveDraggedPosition(
+            100 + distance, 500, 100, 500, 760, 400, 0, 0, 1920, 1080);
+        Assert.Equal(expectedDetached, position.Detached);
+        Assert.Equal(expectedDetached ? 100 + distance : 100, position.Left);
+
+        // 拖曳後即使重複收到焦點事件，仍保留選定的模式。
+        for (var i = 0; i < 2; i++)
+        {
+            if (!OnScreenKeyboardPolicy.ShouldPreserveInputMode(
+                    true, true, OnScreenKeyboardKind.Full, OnScreenKeyboardKind.Full))
+                mode = OnScreenKeyboardLanguages.ToInputMode(OnScreenKeyboardLanguages.Chinese);
+        }
+        Assert.Equal(selectedMode, mode);
+    }
+
+    [Theory]
+    [InlineData(true, true, OnScreenKeyboardKind.Full, OnScreenKeyboardKind.Full, true)]
+    [InlineData(true, true, OnScreenKeyboardKind.Numeric, OnScreenKeyboardKind.Numeric, true)]
+    [InlineData(true, false, OnScreenKeyboardKind.Full, OnScreenKeyboardKind.Full, false)]
+    [InlineData(false, true, OnScreenKeyboardKind.Full, OnScreenKeyboardKind.Full, false)]
+    [InlineData(false, false, OnScreenKeyboardKind.Full, OnScreenKeyboardKind.Full, false)]
+    [InlineData(true, true, OnScreenKeyboardKind.Full, OnScreenKeyboardKind.Numeric, false)]
+    [InlineData(true, true, OnScreenKeyboardKind.Numeric, OnScreenKeyboardKind.Full, false)]
+    [InlineData(true, false, OnScreenKeyboardKind.Full, OnScreenKeyboardKind.Numeric, false)]
+    [InlineData(true, false, OnScreenKeyboardKind.Numeric, OnScreenKeyboardKind.Full, false)]
+    public void Refocus_PreservesModeOnlyForSameOpenKeyboard(
+        bool visible, bool sameTarget, OnScreenKeyboardKind current,
+        OnScreenKeyboardKind requested, bool expected)
+    {
+        Assert.Equal(expected,
+            OnScreenKeyboardPolicy.ShouldPreserveInputMode(visible, sameTarget, current, requested));
+    }
+
+    [Fact]
+    public void SameTargetRefocus_ReturnsBeforeResettingModeOrCheckingIme()
+    {
+        var service = Read("src/VzAiStudio.App/Keyboard/OnScreenKeyboardService.cs");
+        var show = Between(service, "private void ShowFor(FrameworkElement input)", "private void HideKeyboard()");
+        var preserve = show.IndexOf("OnScreenKeyboardPolicy.ShouldPreserveInputMode(", StringComparison.Ordinal);
+        Assert.True(preserve >= 0);
+        var assign = show.IndexOf("_target = input;", StringComparison.Ordinal);
+        Assert.True(preserve < assign);
+        var preserved = show[preserve..assign];
+        Assert.Contains("IsSameTarget(_target, input)", preserved);
+        Assert.Contains("_window.IsVisible", preserved);
+        Assert.Contains("return;", preserved);
+        Assert.DoesNotContain("WindowsBopomofoIme", preserved);
+        Assert.DoesNotContain("_window.ShowFor", preserved);
+        Assert.DoesNotContain("SwitchToChinese", preserved);
+        Assert.DoesNotContain("SwitchToEnglish", preserved);
+        Assert.True(assign < show.IndexOf("WindowsBopomofoIme.IsAvailable()", StringComparison.Ordinal));
+
+        var drag = Between(service, "public void OnWindowDragged()", "/// <summary>取得輸入欄所在螢幕");
+        Assert.DoesNotContain("ShowFor", drag);
+        Assert.DoesNotContain("SwitchToChinese", drag);
+    }
+
     private static string Read(string relative)
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);

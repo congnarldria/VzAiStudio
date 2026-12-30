@@ -57,6 +57,19 @@ public static class OnScreenKeyboardPolicy
         return !IsWritableInput(newFocus);
     }
 
+    /// <summary>
+    /// 鍵盤已開啟，且焦點回到同一欄位、鍵盤種類也相同時，保留使用者目前選擇的輸入模式與 Shift。
+    /// 切換欄位、切換數字／全鍵盤，或關閉後重新開啟，則使用預設模式。
+    /// </summary>
+    public static bool ShouldPreserveInputMode(
+        bool keyboardVisible,
+        bool sameTarget,
+        OnScreenKeyboardKind currentKind,
+        OnScreenKeyboardKind requestedKind)
+    {
+        return keyboardVisible && sameTarget && currentKind == requestedKind;
+    }
+
     /// <summary>單行欄位按 Enter 視為完成並收起；允許多行的欄位則保留鍵盤以便換行。</summary>
     public static bool ShouldHideOnEnter(bool acceptsReturn) => !acceptsReturn;
 
