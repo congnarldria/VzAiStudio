@@ -115,7 +115,7 @@ public static class DetrWeightCatalog
     public static readonly DetrWeightSpec RfDetrFemto = MakeRfDetr("RfDetrFemto", "femto", "rf-detr-femto.pth", "https://github.com/roboflow/rf-detr", "PML-1.0", "需 rfdetr[plus]；PML 1.0 授權，僅限廠內自用，對外散布前須移除或改授權。", 384);
     public static readonly DetrWeightSpec RfDetrPico = MakeRfDetr("RfDetrPico", "pico", "rf-detr-pico.pth", "https://github.com/roboflow/rf-detr", "PML-1.0", "需 rfdetr[plus]；PML 1.0 授權，僅限廠內自用，對外散布前須移除或改授權。", 560);
     public static readonly DetrWeightSpec RfDetrXLarge = MakeRfDetr("RfDetrXLarge", "xlarge", "rf-detr-xlarge.pth", "https://github.com/roboflow/rf-detr", "PML-1.0", "需 rfdetr[plus]；PML 1.0 授權，僅限廠內自用，對外散布前須移除或改授權。", 700);
-    public static readonly DetrWeightSpec RfDetr2XLarge = MakeRfDetr("RfDetr2XLarge", "2xlarge", "rf-detr-2xlarge.pth", "https://github.com/roboflow/rf-detr", "PML-1.0", "需 rfdetr[plus]；PML 1.0 授權，僅限廠內自用，對外散布前須移除或改授權。", 880);
+    public static readonly DetrWeightSpec RfDetr2XLarge = MakeRfDetr("RfDetr2XLarge", "2xlarge", "rf-detr-xxlarge.pth", "https://github.com/roboflow/rf-detr", "PML-1.0", "需 rfdetr[plus]；PML 1.0 授權，僅限廠內自用，對外散布前須移除或改授權。", 880);
 
     // === LW-DETR（程式碼 Apache-2.0；公開權重經 Objects365 預訓練；使用純 PyTorch deformable attention fallback）===
     public static readonly DetrWeightSpec LwDetrTiny = MakeLwDetr("LwDetrTiny", "tiny", "LWDETR_tiny_60e_coco.pth");

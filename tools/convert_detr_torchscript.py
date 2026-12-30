@@ -359,7 +359,7 @@ WEIGHTS = {
         "res": 700,
     },
     ("rfdetr", "2xlarge"): {
-        "file": "rf-detr-2xlarge.pth",
+        "file": "rf-detr-xxlarge.pth",
         "url": "https://github.com/roboflow/rf-detr",
         "sha256": "",
         "license": "PML-1.0",
@@ -1036,7 +1036,7 @@ def export_infer(family: str, model, res: int, out_path: Path, is_seg: bool = Fa
                 self.m = inner
 
             def forward(self, images):
-                mask = torch.zeros((images.shape[0], images.shape[2], images.shape[3]), dtype=torch.bool, device=images.device)
+                mask = images.new_zeros((images.shape[0], images.shape[2], images.shape[3]), dtype=torch.bool)
                 out = self.m(LwNestedTensor(images, mask))
                 return out["pred_logits"], out["pred_boxes"]
 
@@ -1088,7 +1088,7 @@ def export_train(family: str, model, res: int, out_path: Path) -> int:
                 self.m = inner
 
             def forward(self, images):
-                mask = torch.zeros((images.shape[0], images.shape[2], images.shape[3]), dtype=torch.bool, device=images.device)
+                mask = images.new_zeros((images.shape[0], images.shape[2], images.shape[3]), dtype=torch.bool)
                 out = self.m(NestedTensor(images, mask))
                 tensors = [out["pred_logits"], out["pred_boxes"]]
                 for aux in out.get("aux_outputs", []):
