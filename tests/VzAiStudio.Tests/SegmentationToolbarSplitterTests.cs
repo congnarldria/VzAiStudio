@@ -98,7 +98,10 @@ public sealed class SegmentationToolbarSplitterTests
         Assert.Contains("Cursor=\"SizeNS\"", view);
         Assert.Contains("MouseDoubleClick=\"OnToolbarSplitterDoubleClick\"", view);
         Assert.Contains("x:Name=\"ToolbarScrollViewer\"", view);
+        Assert.Contains("x:Name=\"TitleBarScroll\"", view);
+        Assert.Contains("x:Name=\"PropertyBarScroll\"", view);
         Assert.Contains("ShowDefectLayerCheck", view);
+        Assert.DoesNotContain("返回主流程", view);
 
         var code = File.ReadAllText(FindRepoFile(Path.Combine("src", "VzAiStudio.App", "Views", "SegmentationWorkspaceView.xaml.cs")));
         Assert.Contains("PersistToolbarHeight", code);

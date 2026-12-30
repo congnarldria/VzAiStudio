@@ -1,3 +1,6 @@
+using Microsoft.Win32;
+using System.Windows.Media;
+using System.Windows.Shapes;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -16,6 +19,7 @@ namespace VzAiStudio.App.Views;
 public partial class SegmentationWorkspaceView : UserControl
 {
     private readonly SegmentationViewModel _vm;
+    private SegmentationTrainingViewModel? _trainingVm;
     private readonly StudioSession _session;
     private readonly string _nodeId;
     private bool _morphPanelOpen;
@@ -28,6 +32,7 @@ public partial class SegmentationWorkspaceView : UserControl
     public event Action? RequestClose;
 
     public SegmentationViewModel ViewModel => _vm;
+    public SegmentationTrainingViewModel TrainingViewModel => EnsureTrainingViewModel();
 
     public SegmentationWorkspaceView(StudioSession session, string nodeId)
     {
@@ -35,6 +40,7 @@ public partial class SegmentationWorkspaceView : UserControl
         _session = session;
         _nodeId = nodeId;
         _vm = new SegmentationViewModel(session, nodeId);
+        // 延遲建立訓練／推理 ViewModel：切到「訓練參數」或「推理參數」分頁時才載入，避免單擊分割節點時卡住。
         DataContext = _vm;
         LoadToolbarHeightFromPreferences();
         ApplyToolbarHeight();
@@ -76,11 +82,9 @@ public partial class SegmentationWorkspaceView : UserControl
         };
         _vm.RequestOpenTraining += () =>
         {
-            // 開啟訓練前先把目前畫布寫回，確保訓練讀到最新標注。
+            // 單一主視窗內嵌：直接寫回標注並切換到右側「訓練參數」分頁，不再彈出獨立訓練視窗。
             _vm.FlushPendingAnnotation();
-            var train = new SegmentationTrainingWindow(_session, _nodeId) { Owner = OwnerWindow() };
-            train.ShowDialog();
-            RefreshCanvas();
+            SelectTrainingTab();
         };
         _vm.RequestRoiSelect += () =>
         {
@@ -131,7 +135,9 @@ public partial class SegmentationWorkspaceView : UserControl
             // 事件都接好之後才載入第一張圖，確保需要詢問時會跳出三選一對話框。
             _vm.LoadInitialImage();
             RefreshCanvas();
-            // 開啟時預設工具為「圓形筆」、預設圖層為「缺陷標注」，立即標示出來。
+            // 開啟時預設工具為「平移／檢視」，要畫時再選筆刷，避免誤點畫出缺陷點；預設圖層為「缺陷標注」。
+            Canvas.Tool = SegmentationCanvasTool.Pan;
+            _vm.CurrentToolKind = SegmentationCanvasToolKind.Pan;
             UpdateToolHighlight();
             Focus();
         };
@@ -379,6 +385,21 @@ public partial class SegmentationWorkspaceView : UserControl
         }
     }
 
+    /// <summary>
+    /// 標題列與屬性列在可用寬度足夠時拉滿，讓右側按鈕維持靠右；
+    /// 寬度不足時維持最小寬度並改橫向捲動，避免控制項被裁切或重疊。
+    /// </summary>
+    private void OnToolbarBarScrollSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (sender is not ScrollViewer scroll || scroll.Content is not FrameworkElement content)
+            return;
+        double width = Math.Max(content.MinWidth, scroll.ViewportWidth);
+        if (double.IsNaN(width) || width <= 0)
+            return;
+        if (Math.Abs(content.Width - width) > 0.5)
+            content.Width = width;
+    }
+
     /// <summary>工作區尺寸改變時，重新夾住工具區高度，避免畫布被擠到沒有。</summary>
     private void OnWorkspaceLayoutSizeChanged(object sender, SizeChangedEventArgs e)
     {
@@ -430,5 +451,113 @@ public partial class SegmentationWorkspaceView : UserControl
         PersistToolbarHeight(0);
         Canvas.InvalidateVisual();
         e.Handled = true;
+    }
+
+    private SegmentationTrainingViewModel EnsureTrainingViewModel()
+    {
+        if (_trainingVm is not null)
+            return _trainingVm;
+        _trainingVm = new SegmentationTrainingViewModel(_session, _nodeId);
+        TrainingParamsTab.DataContext = _trainingVm;
+        InferenceParamsTab.DataContext = _trainingVm;
+        _trainingVm.RequestNotice += (title, message) =>
+        {
+            new NoticeDialog(title, message, isError: false) { Owner = OwnerWindow() }.ShowDialog();
+            RefreshCanvas();
+        };
+        _trainingVm.RequestRefreshCurves += DrawEmbeddedCurves;
+        return _trainingVm;
+    }
+
+    /// <summary>切換右側分頁到「訓練參數」，並先寫回目前畫布標注。</summary>
+    public void SelectTrainingTab()
+    {
+        _vm.FlushPendingAnnotation();
+        EnsureTrainingViewModel();
+        RightSideTabControl.SelectedItem = TrainingParamsTab;
+    }
+
+    /// <summary>切換右側分頁到「推理參數」，並先寫回目前畫布標注。</summary>
+    public void SelectInferenceTab()
+    {
+        _vm.FlushPendingAnnotation();
+        EnsureTrainingViewModel();
+        RightSideTabControl.SelectedItem = InferenceParamsTab;
+    }
+
+    private void OnRightTabSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!ReferenceEquals(e.OriginalSource, RightSideTabControl))
+            return;
+        if (RightSideTabControl.SelectedItem == TrainingParamsTab || RightSideTabControl.SelectedItem == InferenceParamsTab)
+        {
+            _vm.FlushPendingAnnotation();
+            EnsureTrainingViewModel();
+            DrawEmbeddedCurves();
+        }
+    }
+
+    private void OnExportVzModelClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var project = _session.ActiveProject ?? throw new InvalidOperationException("請先開啟專案。");
+            var node = VzAiStudio.Core.Flow.FlowGraph.FindNode(project.Flow, _nodeId)
+                       ?? throw new InvalidOperationException("找不到對應的分割節點。");
+            var dlg = new SaveFileDialog
+            {
+                Title = "匯出產線 .vzmodel",
+                Filter = "VzAiStudio 產線模型 (*.vzmodel)|*.vzmodel",
+                FileName = node.DisplayName + ".vzmodel"
+            };
+            if (dlg.ShowDialog(OwnerWindow()) != true)
+                return;
+            VzAiStudio.Core.Deployment.VzModuleModelExporter.ExportNode(project, _nodeId, dlg.FileName);
+            _session.Logs.Info("已匯出分割產線模型：" + dlg.FileName);
+            new NoticeDialog("模型匯出", $"已匯出產線模型：\n{dlg.FileName}", isError: false) { Owner = OwnerWindow() }.ShowDialog();
+        }
+        catch (Exception ex)
+        {
+            _session.Logs.Error("模型匯出", "匯出 .vzmodel 失敗：" + ex.Message, ex);
+            new NoticeDialog("模型匯出", ex.Message, isError: true) { Owner = OwnerWindow() }.ShowDialog();
+        }
+    }
+
+    private void DrawEmbeddedCurves()
+    {
+        if (EmbeddedCurveCanvas is null || _trainingVm is null)
+            return;
+        EmbeddedCurveCanvas.Children.Clear();
+        var points = _trainingVm.CurvePoints.ToList();
+        if (points.Count == 0)
+            return;
+
+        double w = Math.Max(220, EmbeddedCurveCanvas.ActualWidth > 10 ? EmbeddedCurveCanvas.ActualWidth : 280);
+        double h = Math.Max(110, EmbeddedCurveCanvas.ActualHeight > 10 ? EmbeddedCurveCanvas.ActualHeight : 140);
+        double maxLoss = points.Max(p => p.Loss);
+        if (maxLoss <= 1e-9) maxLoss = 1;
+
+        DrawEmbeddedSeries(points, p => p.Loss, Brushes.OrangeRed, maxLoss, w, h);
+        DrawEmbeddedSeries(points, p => p.PixelRecall, Brushes.LimeGreen, 1, w, h);
+        DrawEmbeddedSeries(points, p => p.PixelPrecision, Brushes.DeepSkyBlue, 1, w, h);
+    }
+
+    private void DrawEmbeddedSeries(
+        List<VzAiStudio.Core.Training.TrainingCurvePoint> points,
+        Func<VzAiStudio.Core.Training.TrainingCurvePoint, double> selector,
+        Brush brush,
+        double max,
+        double w,
+        double h)
+    {
+        var poly = new Polyline { Stroke = brush, StrokeThickness = 1.6 };
+        for (int i = 0; i < points.Count; i++)
+        {
+            double x = points.Count == 1 ? w / 2 : i * (w - 8) / (points.Count - 1) + 4;
+            double y = h - 4 - Math.Clamp(selector(points[i]) / max, 0, 1) * (h - 8);
+            poly.Points.Add(new Point(x, y));
+        }
+
+        EmbeddedCurveCanvas.Children.Add(poly);
     }
 }

@@ -507,6 +507,7 @@ public sealed class VlmDetectionViewModel : ViewModelBase
 
     private void Train(bool resume)
     {
+        _session.Logs.Info("開始訓練：VLM 檢測節點 " + _nodeId);
         if (_busy)
             return;
         _busy = true;
@@ -546,6 +547,7 @@ public sealed class VlmDetectionViewModel : ViewModelBase
         {
             _busy = false;
         }
+        _session.Logs.Info("結束訓練：VLM 檢測節點 " + _nodeId + "，狀態：" + StatusText);
     }
 
     private List<VlmTrainSample> CollectTrainSamples()
