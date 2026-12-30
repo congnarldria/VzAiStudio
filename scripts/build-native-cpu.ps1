@@ -1,4 +1,4 @@
-# 在無顯卡或無 NVIDIA 驅動的 Windows 環境建置／檢查 VzAiStudio.Native.dll。
+﻿# 在無顯卡或無 NVIDIA 驅動的 Windows 環境建置／檢查 VzAiStudio.Native.dll。
 # 只產出單一原生 DLL，不啟用 CUDA 語言，不編譯 .cu。
 param(
     [string]$LibTorchDir = $env:VZ_LIBTORCH_DIR,

@@ -14,11 +14,15 @@ VzAiStudio は独自開発の Windows 産業用ビジョン作業端末です。
 
 Copyright (C) 2026 仁杰 盧 (congnarldria)
 
-本プロジェクトは **GNU Affero General Public License v3.0（AGPL-3.0）** で公開しています。全文は [`LICENSE`](LICENSE) を参照してください。
+本プロジェクトは **GNU Affero General Public License v3.0（AGPL-3.0）** で公開しています。全文は [`LICENSE`](LICENSE)、著作権表示は [`NOTICE`](NOTICE) を参照してください。
 
 AGPL-3.0 に従い、本プログラムを複製、改変、再配布できます。本プログラムを改変し、利用者がネットワーク経由で操作できるようにする場合、第13条に基づき、それらの利用者へ対応するソースコードを提供する必要があります。
 
+NVIDIA CUDA Toolkit の再配布可能な実行時コンポーネント、cuDNN、TensorRT（使用する場合）、および LibTorch／PyTorch C++ バイナリ（CUDA ビルドを含む）とのリンク、結合、同時配布に関する追加許可は [`AGPL-LINKING-EXCEPTION.md`](AGPL-LINKING-EXCEPTION.md) を参照してください。この例外は著作権が 仁杰 盧 に属するコードにのみ適用されます。
+
 第三者コンポーネントとライセンスは [`THIRD_PARTY_NOTICES`](THIRD_PARTY_NOTICES) を参照してください。LibTorch などの実行時依存は本リポジトリに含めません。ビルド時に各自で導入してください。
+
+Windows のクラウド環境や GPU のないマシンでは、[`scripts/setup-windows.ps1`](scripts/setup-windows.ps1) で .NET 10 SDK、Visual Studio 2022 Build Tools（MSVC／Windows SDK）、CPU 版 LibTorch 2.9.1 を導入し、[`scripts/build-windows.ps1`](scripts/build-windows.ps1) でネイティブ DLL とソリューションをビルドできます。ターゲットフレームワークは `net10.0-windows` のままです。
 
 現場の部品画像、データセット、モデル重み、`.env` のキーは git に入れないでください。該当する拡張子とディレクトリは [`.gitignore`](.gitignore) に書いてあります。
 

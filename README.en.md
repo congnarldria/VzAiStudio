@@ -14,11 +14,15 @@ This program is an independently developed workstation. It has no external licen
 
 Copyright (C) 2026 仁杰 盧 (congnarldria)
 
-This project is released under the **GNU Affero General Public License v3.0 (AGPL-3.0)**. Full text: [`LICENSE`](LICENSE).
+This project is released under the **GNU Affero General Public License v3.0 (AGPL-3.0)**. Full text: [`LICENSE`](LICENSE). Copyright notice: [`NOTICE`](NOTICE).
 
 You may copy, modify, and distribute this program under AGPL-3.0. If you modify the program and let users interact with it over a network, section 13 requires you to offer those users the corresponding source.
 
+Additional permission to link, combine, and convey VzAiStudio with NVIDIA CUDA Toolkit redistributable runtime components, cuDNN, TensorRT (if used), and LibTorch / PyTorch C++ binaries (including CUDA builds) is described in [`AGPL-LINKING-EXCEPTION.md`](AGPL-LINKING-EXCEPTION.md). That exception applies only to code whose copyright is held by 仁杰 盧.
+
 Third-party components and licenses: [`THIRD_PARTY_NOTICES`](THIRD_PARTY_NOTICES). Runtime dependencies such as LibTorch are not stored in this repository; install them yourself when building.
+
+On a Windows cloud or GPU-less machine, use [`scripts/setup-windows.ps1`](scripts/setup-windows.ps1) to install the .NET 10 SDK, Visual Studio 2022 Build Tools (MSVC / Windows SDK), and CPU LibTorch 2.9.1, then run [`scripts/build-windows.ps1`](scripts/build-windows.ps1) to build the native DLL and the solution. The target framework remains `net10.0-windows`.
 
 Do not commit shop-floor part images, datasets, model weights, or `.env` keys. Those extensions and folders are listed in [`.gitignore`](.gitignore).
 

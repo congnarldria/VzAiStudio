@@ -2,50 +2,99 @@
 <html lang="zh-Hant">
 <head>
   <meta charset="utf-8" />
-  <title>VzAiStudio 本機說明</title>
+  <title>VzAiStudio 本機說明 / Local Help</title>
   <style>
-    body { font-family: "Microsoft JhengHei", sans-serif; background: #1b1f24; color: #e8edf2; padding: 24px; line-height: 1.6; }
+    body { font-family: "Microsoft JhengHei", "Segoe UI", sans-serif; background: #1b1f24; color: #e8edf2; padding: 24px; line-height: 1.6; }
     h1, h2 { color: #7ec8ff; }
     a { color: #9ad0ff; }
     code { color: #f0c674; }
     img { max-width: 100%; height: auto; border: 1px solid #3a4450; }
+    nav { margin-bottom: 20px; }
+    nav a { color: #7ec8ff; margin-right: 12px; }
+    section { margin-bottom: 36px; }
+    hr { border: 0; border-top: 1px solid #3a4450; margin: 28px 0; }
   </style>
 </head>
 <body>
-  <h1>VzAiStudio 本機說明（第 15 階段）</h1>
-  <p>本頁是 VzAiStudio 自己的說明，不含外部授權鎖畫面。</p>
-  <h2>如何開啟本頁</h2>
-  <p>主選單「幫助 → 操作手冊」與歡迎首頁「使用手冊」都會開啟本頁。本頁會隨程式輸出複製到 <code>docs\help\index.html</code>。</p>
+  <nav>
+    <a href="#zh-hant">繁體中文</a>
+    <a href="#english">English</a>
+  </nav>
 
-  <h2>自動標註</h2>
-  <p>分割標注工作區可用「AI 不規則預標」產生像素級遮罩<strong>草稿</strong>。草稿必須人工看過，按「接受草稿」才寫入正式標注，才能拿去訓練。完整說明見 <a href="../AUTO_LABELING.md">docs/AUTO_LABELING.md</a>。</p>
-  <ul>
-    <li><strong>本機可用、已接通：</strong>「本機分割模型預標」（須已訓練）、「本機特徵貼邊預標」（免訓練、純 CPU）。</li>
-    <li><strong>內網：</strong>「遠端我的主機」把影像送到內網閘道。目前主機實際只跑特徵貼邊，不代轉雲端。</li>
-    <li><strong>雲端、已提供：</strong>OpenRouter 免費與付費預標。預設端點是 OpenRouter，也可改自訂 OpenAI 相容 Base URL 與模型名稱。視覺模型只回傳缺陷框，遮罩來自 SAM 或框內特徵貼邊。未填 API 金鑰時會顯示「尚未設定 API 金鑰」，並可開啟設定頁。每個工程第一次送圖前會要求同意。金鑰以 DPAPI 加密，不進工程檔。</li>
-    <li><strong>尚未提供：</strong>「本機 Ollama 視覺模型」。下拉選得到，但產生草稿會失敗，程式不會呼叫 Ollama。</li>
-    <li>SAM 互動標註是另一套依點／框產生草稿的工具，見 <a href="../SAM_ANNOTATION.md">SAM_ANNOTATION.md</a>。</li>
-    <li>視覺語言模型候選框可用本機或自填的 OpenAI-compatible 端點產生<strong>候選框</strong>，不會自動寫入標注框。雲端 URL 會把影像送出本機。</li>
-    <li>客戶影像請優先用本機供應者。不要把 API 金鑰寫進專案或 git。</li>
-  </ul>
-  <p>操作摘要：開啟分割節點 → 頂部 AI 不規則預標圖示 → 選來源與影像範圍 → 「開始產生不規則草稿」→ 逐張「接受草稿」或「放棄草稿」→ 必要時筆刷修正後保存。</p>
-  <p><img src="../images/autolabel/provider_select.png" alt="AI 不規則預標：選擇供應者" /></p>
-  <p><img src="../images/autolabel/prelabel_draft.png" alt="預標草稿顯示於畫布" /></p>
-  <p><img src="../images/autolabel/review_accept.png" alt="接受草稿或放棄草稿" /></p>
+  <section id="zh-hant" lang="zh-Hant">
+    <h1>VzAiStudio 本機說明（第 15 階段）</h1>
+    <p>本頁是 VzAiStudio 自己的說明，不含授權鎖畫面。</p>
+    <h2>如何開啟本頁</h2>
+    <p>主選單「幫助 → 操作手冊」與歡迎首頁「使用手冊」都會開啟本頁。本頁會隨程式輸出複製到 <code>docs\help\index.html</code>。</p>
+    <h2>找不到本機外部操作手冊時</h2>
+    <p>若舊路徑的外部手冊不存在，程式改開本頁。</p>
 
-  <h2>本階段可用功能</h2>
-  <ul>
-    <li>工具 → 工廠模式（驗證專用，禁止標注）</li>
-    <li>工具 → 匯出報表（HTML + CSV）</li>
-    <li>影像 → 資料包、標注互轉、Labelme／LabelImg 匯入</li>
-    <li>訓練推理佇列、一鍵推理、模型匯出（VzAiStudio 格式，與 .vfmodel 不相容）</li>
-    <li>設定 → 硬體選擇：無顯卡時 Auto 會改用 CPU</li>
-    <li>工具／幫助 → C# 二次開發推理介面（VzAiStudio.Sdk，CPU 可跑）</li>
-    <li>二次開發文件：docs/SECONDARY_DEVELOPMENT.md</li>
-    <li>自動標註：docs/AUTO_LABELING.md</li>
-    <li>SAM 互動標註：docs/SAM_ANNOTATION.md</li>
-    <li>外部標註工具：docs/EXTERNAL_LABELING.md</li>
-    <li>本 SDK 僅支援 VzAiStudio 自有格式，不讀寫 .vfmodel，也不載入其他產品的推理 DLL</li>
-  </ul>
+    <h2>自動標註</h2>
+    <p>分割標注工作區可用「AI 不規則預標」產生像素級遮罩<strong>草稿</strong>。草稿必須人工看過，按「接受草稿」才寫入正式標注，才能拿去訓練。完整說明見 <a href="../AUTO_LABELING.md">docs/AUTO_LABELING.md</a>。</p>
+    <ul>
+      <li><strong>本機可用、已接通：</strong>「本機分割模型預標」（須已訓練）、「本機特徵貼邊預標」（免訓練、純 CPU）。</li>
+      <li><strong>內網：</strong>「遠端我的主機」把影像送到內網閘道。目前主機實際只跑特徵貼邊，不代轉雲端。</li>
+      <li><strong>雲端、已提供：</strong>OpenRouter 免費與付費預標。預設端點是 OpenRouter，也可改自訂 OpenAI 相容 Base URL 與模型名稱。視覺模型只回傳缺陷框，遮罩來自 SAM 或框內特徵貼邊。未填 API 金鑰時會顯示「尚未設定 API 金鑰」，並可開啟設定頁。每個工程第一次送圖前會要求同意。金鑰以 DPAPI 加密，不進工程檔。</li>
+      <li><strong>尚未提供：</strong>「本機 Ollama 視覺模型」。下拉選得到，但產生草稿會失敗，程式不會呼叫 Ollama。</li>
+      <li>SAM 互動標註是另一套依點／框產生草稿的工具，見 <a href="../SAM_ANNOTATION.md">SAM_ANNOTATION.md</a>。</li>
+      <li>視覺語言模型候選框可用本機或自填的 OpenAI-compatible 端點產生<strong>候選框</strong>，不會自動寫入標注框。雲端 URL 會把影像送出本機。</li>
+      <li>客戶影像請優先用本機供應者。不要把 API 金鑰寫進專案或 git。</li>
+    </ul>
+    <p>操作摘要：開啟分割節點 → 頂部 AI 不規則預標圖示 → 選來源與影像範圍 → 「開始產生不規則草稿」→ 逐張「接受草稿」或「放棄草稿」→ 必要時筆刷修正後保存。</p>
+    <p><img src="../images/autolabel/provider_select.png" alt="AI 不規則預標：選擇供應者" /></p>
+    <p><img src="../images/autolabel/prelabel_draft.png" alt="預標草稿顯示於畫布" /></p>
+    <p><img src="../images/autolabel/review_accept.png" alt="接受草稿或放棄草稿" /></p>
+
+    <h2>本階段可用功能</h2>
+    <ul>
+      <li>工具 → 工廠模式（驗證專用，禁止標注）</li>
+      <li>工具 → 匯出報表（HTML + CSV）</li>
+      <li>影像 → 資料包、標注互轉、Labelme／LabelImg 匯入</li>
+      <li>訓練推理佇列、一鍵推理、模型匯出（VzAiStudio 專用格式，不能被其他軟體載入）</li>
+      <li>設定 → 硬體選擇：無顯卡時 Auto 會改用 CPU</li>
+      <li>工具／幫助 → C# 二次開發推理介面（VzAiStudio.Sdk，CPU 可跑）</li>
+      <li>二次開發文件：docs/SECONDARY_DEVELOPMENT.md</li>
+      <li>自動標註：docs/AUTO_LABELING.md</li>
+      <li>SAM 互動標註：docs/SAM_ANNOTATION.md</li>
+      <li>外部標註工具：docs/EXTERNAL_LABELING.md</li>
+      <li>本 SDK 僅支援 VzAiStudio 自有格式，不能載入其他商用軟體的模型或推理執行庫</li>
+    </ul>
+  </section>
+
+  <hr />
+
+  <section id="english" lang="en">
+    <h1>VzAiStudio Local Help (Phase 15)</h1>
+    <p>This page is VzAiStudio’s own help. It does not include a license-lock screen.</p>
+    <h2>How to open this page</h2>
+    <p>Help → User manual and the welcome-page user manual both open this page. The page is copied to <code>docs\help\index.html</code> with the application output.</p>
+    <h2>When the local external manual is unavailable</h2>
+    <p>If an older external manual path does not exist, the application opens this page.</p>
+    <h2>Auto labeling</h2>
+    <p>The segmentation workspace can draft a pixel-level mask with AI irregular pre-label. A person must review the draft and click Accept draft before it is written into labels. Full notes: <a href="../AUTO_LABELING.en.md">docs/AUTO_LABELING.en.md</a>.</p>
+    <ul>
+      <li><strong>Local, wired:</strong> local segmentation-model pre-label (requires a trained model) and local edge-feature pre-label (no training, CPU only).</li>
+      <li><strong>LAN:</strong> Remote my host sends images to the LAN gateway. The host currently runs only the feature-mask path and does not forward to the cloud.</li>
+      <li><strong>Cloud, provided:</strong> OpenRouter free and paid pre-label. The default endpoint is OpenRouter; you may set another OpenAI-compatible Base URL and model name. The vision model returns defect boxes only; the mask comes from SAM or from the edge-feature mask inside each box. If no API key is set, the UI shows that the key is missing and can open the settings page. Each project asks for consent before the first image is sent. The key is stored with DPAPI and is not written into the project.</li>
+      <li><strong>Not provided yet:</strong> local Ollama vision model. It appears in the list, but drafting fails and the program does not call Ollama.</li>
+      <li>SAM interactive labeling is a separate point/box draft tool. See <a href="../SAM_ANNOTATION.md">SAM_ANNOTATION.md</a>.</li>
+      <li>Vision-language candidate boxes can use a local or user-filled OpenAI-compatible endpoint. Those boxes are not written into annotation boxes automatically. A cloud URL sends the image off the machine.</li>
+      <li>Keep customer images on a local provider when possible. Do not write API keys into the project or git.</li>
+    </ul>
+    <h2>Features available in this phase</h2>
+    <ul>
+      <li>Tools → Factory mode (validation only; labeling is disabled)</li>
+      <li>Tools → Export report (HTML + CSV)</li>
+      <li>Images → Data packages, annotation conversion, Labelme / LabelImg import</li>
+      <li>Training/inference queue, one-click inference, and model export (VzAiStudio’s own format, which other software cannot load)</li>
+      <li>Settings → Hardware: Auto falls back to CPU when no GPU is available</li>
+      <li>Tools / Help → C# secondary-development inference API (VzAiStudio.Sdk; runs on CPU)</li>
+      <li>Secondary-development guide: docs/SECONDARY_DEVELOPMENT.md</li>
+      <li>Auto labeling: docs/AUTO_LABELING.en.md</li>
+      <li>SAM interactive labeling: docs/SAM_ANNOTATION.md</li>
+      <li>External labeling tools: docs/EXTERNAL_LABELING.md</li>
+      <li>This SDK supports only VzAiStudio’s own format and cannot load models or inference runtimes from other commercial software</li>
+    </ul>
+  </section>
 </body>
 </html>

@@ -138,7 +138,7 @@ public sealed class VzModelManifest
     /// <summary>產品名稱。</summary>
     public string Product { get; set; } = "VzAiStudio";
 
-    /// <summary>誠實聲明：與阿丘 .vfmodel 不相容。</summary>
+    /// <summary>誠實聲明：VzAiStudio 專用格式，不能被其他軟體載入。</summary>
     public string CompatibilityNote { get; set; } = VzModelPackager.CompatibilityNote;
 
     /// <summary>建立時間（UTC）。</summary>
