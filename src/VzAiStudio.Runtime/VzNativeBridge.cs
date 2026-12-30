@@ -183,6 +183,9 @@ namespace VzAiStudio.Runtime
                     EnsureDllImportResolver();
                 }
 
+                NativeDllLoadLog.WriteLoadedNativeModules();
+                NativeDllLoadLog.WriteOne(DllName);
+
                 _dllSearchInitialized = true;
             }
         }

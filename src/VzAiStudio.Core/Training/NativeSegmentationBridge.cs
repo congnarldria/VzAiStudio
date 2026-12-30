@@ -857,7 +857,10 @@ public sealed class NativeSegmentationBridge
         foreach (var path in CandidateNativePaths())
         {
             if (File.Exists(path) && NativeLibrary.TryLoad(path, out var handle))
+            {
+                VzAiStudio.Runtime.NativeDllLoadLog.WriteOne("VzAiStudio.Native.dll");
                 return handle;
+            }
         }
 
         return IntPtr.Zero;
