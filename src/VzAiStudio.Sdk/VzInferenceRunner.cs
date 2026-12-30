@@ -12,11 +12,11 @@ namespace VzAiStudio.Sdk;
 /// <summary>
 /// C# 二次開發推理執行器。流程對齊：探測硬體 → 載入專案或模型封裝 → Infer → 讀取結果。
 /// 實作 <see cref="IDisposable"/>，可重複釋放。
-/// 本 SDK 僅支援 VzAiStudio 自有格式，不能載入其他商用軟體的模型封裝或推理執行庫。
+/// 本 SDK 僅支援 VzAiStudio 自有格式，與阿丘 <c>.vfmodel</c>／<c>AIDIRunner.dll</c> 不相容。
 /// </summary>
 public sealed class VzInferenceRunner : IDisposable
 {
-    /// <summary>誠實聲明：本介面只接受 VzAiStudio 自有格式，不能被其他軟體當成相容套件使用。</summary>
+    /// <summary>誠實聲明：本介面與阿丘格式不相容。</summary>
     public const string CompatibilityHonesty =
         "本 SDK 僅支援 VzAiStudio 自有格式，與阿丘 .vfmodel／AIDIRunner.dll 不相容。";
 

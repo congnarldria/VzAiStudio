@@ -4,7 +4,7 @@ namespace VzAiStudio.Core.Viewing;
 
 /// <summary>
 /// 分割自動切分：決定性產生有序切塊，並提供 TileToImage／ImageToTile 座標互轉。
-/// 這是 VzAiStudio 自有演算法。
+/// 這是 VzAiStudio 自有演算法，不是阿丘 AIDI 內部實作。
 /// </summary>
 public static class AutoTilingEngine
 {
