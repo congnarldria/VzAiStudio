@@ -71,5 +71,6 @@ Windows 雲端／無顯卡機器可用 [`scripts/setup-windows.ps1`](scripts/set
 - PatchCore：[`docs/PATCHCORE.md`](docs/PATCHCORE.md)
 - EfficientAD：[`docs/EFFICIENTAD.md`](docs/EFFICIENTAD.md)
 - 推論延遲：[`docs/LATENCY.md`](docs/LATENCY.md)
+- 測試報告：[`docs/test-reports/README.md`](docs/test-reports/README.md)
 - 變更紀錄：[`CHANGELOG.md`](CHANGELOG.md)
 - 授權受限資源移除指南：[`docs/授權受限資源移除指南.md`](docs/授權受限資源移除指南.md)

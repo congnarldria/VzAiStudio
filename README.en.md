@@ -56,5 +56,6 @@ Segmentation labeling can draft a pixel-level mask for the current image, a numb
 - PatchCore: [`docs/PATCHCORE.md`](docs/PATCHCORE.md)
 - EfficientAD: [`docs/EFFICIENTAD.md`](docs/EFFICIENTAD.md)
 - Inference latency: [`docs/LATENCY.md`](docs/LATENCY.md)
+- Test reports: [`docs/test-reports/README.en.md`](docs/test-reports/README.en.md)
 - Changelog: [`CHANGELOG.en.md`](CHANGELOG.en.md)
 - Guide for removing license-restricted assets: [`docs/授權受限資源移除指南.md`](docs/授權受限資源移除指南.md)

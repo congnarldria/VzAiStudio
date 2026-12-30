@@ -56,5 +56,6 @@ Windows のクラウド環境や GPU のないマシンでは、[`scripts/setup-
 - PatchCore：[`docs/PATCHCORE.md`](docs/PATCHCORE.md)
 - EfficientAD：[`docs/EFFICIENTAD.md`](docs/EFFICIENTAD.md)
 - 推論レイテンシ：[`docs/LATENCY.md`](docs/LATENCY.md)
+- テスト報告：[`docs/test-reports/README.ja.md`](docs/test-reports/README.ja.md)
 - 変更記録：[`CHANGELOG.ja.md`](CHANGELOG.ja.md)
 - ライセンス制限付き資産の除去ガイド：[`docs/授權受限資源移除指南.md`](docs/授權受限資源移除指南.md)
