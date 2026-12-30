@@ -78,7 +78,7 @@ public sealed class OnnxSamBackend : ISamBackend
         {
             try
             {
-                VzAiStudio.Runtime.LibTorchCudaPin.PrepareProcessCudaRuntime();
+                VzAiStudio.Runtime.LibTorchCudaPin.EnsureCublasWorkspaceConfig();
                 var runtime = probe.Probe();
                 if (!SamCudaRuntimeProbe.TryPrepareNativeSearchPath(runtime, out var prepareError))
                     throw new SamException(prepareError);
@@ -97,7 +97,16 @@ public sealed class OnnxSamBackend : ISamBackend
 
         var cpu = CreateSessions(status, spec, threads, useCuda: false, gpuIndex: 0, cudaFactory);
         if (!string.IsNullOrWhiteSpace(plan.Status) && plan.Status != SamDevice.CpuDefaultMessage)
-            cpu = cpu.WithStatus(plan.Status);
+        {
+            string statusText = plan.Status.Trim();
+            if (statusText.IndexOf("實際裝置", StringComparison.Ordinal) < 0)
+            {
+                if (!statusText.EndsWith("。", StringComparison.Ordinal))
+                    statusText += "。";
+                statusText += "實際裝置：CPU。";
+            }
+            cpu = cpu.WithStatus(statusText);
+        }
 
         cpu.LogReady();
         return cpu;
@@ -204,7 +213,9 @@ public sealed class OnnxSamBackend : ISamBackend
             var decoderInputs = BindDecoderInputs(decoder);
             string lowRes = PickName(decoder.OutputMetadata.Keys, ["low_res_masks", "low_res_logits"], decoder.OutputMetadata.Keys.First());
             string scores = PickName(decoder.OutputMetadata.Keys, ["iou_predictions", "iou"], decoder.OutputMetadata.Keys.Skip(1).FirstOrDefault() ?? decoder.OutputMetadata.Keys.First());
-            string device = useCuda ? SamDevice.CudaSelectedMessage : SamDevice.CpuDefaultMessage;
+            string device = useCuda
+                ? SamDevice.CudaSelectedMessage + "實際裝置：CUDA 12.8。"
+                : SamDevice.CpuDefaultMessage + "實際裝置：CPU。";
             return new OnnxSamBackend(encoder, decoder, encoderOptions, decoderOptions, spec, device, useCuda,
                 encoderInput, encoderOutput, decoderInputs, lowRes, scores);
         }
