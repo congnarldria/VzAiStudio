@@ -66,13 +66,17 @@ bool is_head_param(const std::string& name) {
            n.find("bbox_head") != std::string::npos ||
            n.find("enc_score") != std::string::npos ||
            n.find("enc_bbox") != std::string::npos ||
+           n.find("class_embed") != std::string::npos ||
+           n.find("bbox_embed") != std::string::npos ||
            n.find("denoising_class_embed") != std::string::npos;
 }
 
 bool is_score_head_param(const std::string& name) {
     const std::string n = lower_copy(name);
+    if (n.find("denoising_class_embed") != std::string::npos) return false;
     return n.find("enc_score_head") != std::string::npos ||
-           n.find("dec_score_head") != std::string::npos;
+           n.find("dec_score_head") != std::string::npos ||
+           n.find("class_embed") != std::string::npos;
 }
 
 void to_gray(DetrSample& s) {
@@ -171,13 +175,20 @@ void setattr_tensor(torch::jit::Module& root, const std::string& dotted, const t
 }
 
 int score_head_classes(torch::jit::Module& module) {
+    int fallback = 0;
     for (auto p : module.named_parameters()) {
         const std::string n = lower_copy(p.name);
-        if (n.find("dec_score_head") != std::string::npos && n.find("weight") != std::string::npos && p.value.dim() == 2) {
+        if (n.find("weight") == std::string::npos || p.value.dim() != 2) continue;
+        if (n.find("dec_score_head") != std::string::npos) {
             return static_cast<int>(p.value.size(0));
         }
+        if (n.find("class_embed") != std::string::npos &&
+            n.find("denoising_class_embed") == std::string::npos &&
+            n.find("enc_out_class_embed") == std::string::npos) {
+            fallback = static_cast<int>(p.value.size(0));
+        }
     }
-    return 0;
+    return fallback;
 }
 
 void convert_first_conv_to_gray(torch::jit::Module& module) {
@@ -195,7 +206,8 @@ void convert_first_conv_to_gray(torch::jit::Module& module) {
         }
         if (p.value.size(1) == 1) {
             const std::string n = lower_copy(p.name);
-            if (n.find("stem") != std::string::npos || n.find("conv1") != std::string::npos) {
+            if (n.find("stem") != std::string::npos || n.find("conv1") != std::string::npos ||
+                n.find("patch_embed") != std::string::npos || n.find("projection") != std::string::npos) {
                 saw_stem_gray = true;
             }
         }
@@ -211,13 +223,15 @@ void rebuild_class_heads(torch::jit::Module& module, int num_classes) {
 
     for (auto p : module.named_parameters()) {
         const std::string n = lower_copy(p.name);
-        if ((n.find("enc_score_head") != std::string::npos || n.find("dec_score_head") != std::string::npos) &&
-            n.find("weight") != std::string::npos && p.value.dim() == 2) {
+        const bool is_cls_head =
+            n.find("enc_score_head") != std::string::npos ||
+            n.find("dec_score_head") != std::string::npos ||
+            (n.find("class_embed") != std::string::npos && n.find("denoising_class_embed") == std::string::npos);
+        if (is_cls_head && n.find("weight") != std::string::npos && p.value.dim() == 2) {
             auto w = torch::empty({num_classes, p.value.size(1)}, p.value.options());
             torch::nn::init::xavier_uniform_(w);
             setattr_tensor(module, p.name, w);
-        } else if ((n.find("enc_score_head") != std::string::npos || n.find("dec_score_head") != std::string::npos) &&
-                   n.find("bias") != std::string::npos && p.value.dim() == 1) {
+        } else if (is_cls_head && n.find("bias") != std::string::npos && p.value.dim() == 1) {
             auto b = torch::full({num_classes}, kScoreBias, p.value.options());
             setattr_tensor(module, p.name, b);
         } else if (n.find("denoising_class_embed") != std::string::npos && p.value.dim() == 2) {
@@ -240,7 +254,8 @@ int first_conv_in_channels(torch::jit::Module& module) {
         if (p.value.size(1) == 3) return 3;
         if (p.value.size(1) == 1) {
             const std::string n = lower_copy(p.name);
-            if (n.find("stem") != std::string::npos || n.find("conv1") != std::string::npos) {
+            if (n.find("stem") != std::string::npos || n.find("conv1") != std::string::npos ||
+                n.find("patch_embed") != std::string::npos || n.find("projection") != std::string::npos) {
                 saw_stem_gray = true;
             }
         }
@@ -562,9 +577,17 @@ void release_detr_infer_cache(const std::string& weights) {
 }
 
 bool is_detr_architecture(const std::string& architecture) {
-    const std::string a = lower_copy(architecture);
-    return a == "rtdetrr18" || a == "rt-detr" || a == "rtdetr" || a == "rtdetr_r18" ||
-           a == "dfinen" || a == "d-fine" || a == "dfine" || a == "dfine_n";
+    std::string a;
+    a.reserve(architecture.size());
+    for (char c : architecture) {
+        if (c == '-' || c == '_' || c == ' ') continue;
+        a.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+    }
+    return a.rfind("rtdetr", 0) == 0 ||
+           a.rfind("dfine", 0) == 0 ||
+           a.rfind("deim", 0) == 0 ||
+           a.rfind("rfdetr", 0) == 0 ||
+           a.rfind("lwdetr", 0) == 0;
 }
 
 EngineResult train_detr(

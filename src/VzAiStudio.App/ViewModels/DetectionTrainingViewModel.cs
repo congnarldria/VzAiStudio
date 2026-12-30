@@ -181,7 +181,7 @@ public sealed class DetectionTrainingViewModel : ViewModelBase
         get => (int)_train.Architecture;
         set
         {
-            _train.Architecture = (DetectionArchitecture)Math.Clamp(value, 0, 6);
+            _train.Architecture = (DetectionArchitecture)Math.Clamp(value, 0, ArchitectureNames.Count - 1);
             OnPropertyChanged();
             OnPropertyChanged(nameof(YoloHint));
             OnPropertyChanged(nameof(YoloHintVisible));
@@ -252,8 +252,39 @@ public sealed class DetectionTrainingViewModel : ViewModelBase
         "複雜（Complex，多尺度 FPN）",
         "YOLO11n（官方預訓練，LibTorch 微調）",
         "YOLO11s（官方預訓練，LibTorch 微調）",
-        "RT-DETR-R18（官方 COCO 預訓練，TorchScript）",
-        "D-FINE-N（官方 COCO 預訓練，TorchScript）"
+        "RT-DETR-R18（Apache-2.0，640）",
+        "D-FINE-N（Apache-2.0，640）",
+        "D-FINE-S（Apache-2.0，640）",
+        "D-FINE-M（Apache-2.0，640）",
+        "D-FINE-L（Apache-2.0，640）",
+        "D-FINE-X（Apache-2.0，640）",
+        "DEIM-N（Apache-2.0，640）",
+        "DEIM-S（Apache-2.0，640）",
+        "DEIM-M（Apache-2.0，640）",
+        "DEIM-L（Apache-2.0，640）",
+        "DEIM-X（Apache-2.0，640）",
+        "RT-DETRv2-R18（Apache-2.0，640）",
+        "RT-DETRv2-R34（Apache-2.0，640）",
+        "RT-DETRv2-R50（Apache-2.0，640）",
+        "RT-DETRv2-R101（Apache-2.0，640）",
+        "RT-DETRv4-S（程式碼 Apache-2.0／權重未明示，640）",
+        "RT-DETRv4-M（程式碼 Apache-2.0／權重未明示，640）",
+        "RT-DETRv4-L（程式碼 Apache-2.0／權重未明示，640）",
+        "RT-DETRv4-X（程式碼 Apache-2.0／權重未明示，640）",
+        "RF-DETR-Nano（Apache-2.0，384）",
+        "RF-DETR-Small（Apache-2.0，512）",
+        "RF-DETR-Medium（Apache-2.0，576）",
+        "RF-DETR-Large（Apache-2.0，704）",
+        "RF-DETR-Atto（PML-1.0，380）",
+        "RF-DETR-Femto（PML-1.0，384）",
+        "RF-DETR-Pico（PML-1.0，560）",
+        "RF-DETR-XLarge（PML-1.0，700）",
+        "RF-DETR-2XLarge（PML-1.0，880）",
+        "LW-DETR-Tiny（程式碼 Apache-2.0／O365，640）",
+        "LW-DETR-Small（程式碼 Apache-2.0／O365，640）",
+        "LW-DETR-Medium（程式碼 Apache-2.0／O365，640）",
+        "LW-DETR-Large（程式碼 Apache-2.0／O365，640）",
+        "LW-DETR-XLarge（程式碼 Apache-2.0／O365，640）"
     ];
     public IReadOnlyList<string> InferModeNames { get; } = ["快速啟動", "極速推理（高精度）", "極速推理"];
     public IReadOnlyList<string> ScopeNames { get; } = ["所有", "名稱檢索", "視圖 Tag", "圖像 Tag", "訓練集", "測試集"];
