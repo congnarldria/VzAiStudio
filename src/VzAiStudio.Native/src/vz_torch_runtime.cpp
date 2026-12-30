@@ -1,10 +1,25 @@
 #include "vz_torch_runtime.h"
 #include "vz_json.h"
+#include "vz_cpu_share.h"
+
+#include <torch/csrc/jit/runtime/graph_executor.h>
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <fstream>
+#include <mutex>
+#include <sstream>
+#include <string>
 #include <thread>
+#include <vector>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 #ifndef VZ_LIBTORCH_HAS_CUDA
 #define VZ_LIBTORCH_HAS_CUDA 0
@@ -31,7 +46,110 @@ std::string normalize_device_mode(std::string mode, bool prefer_cuda) {
     return prefer_cuda ? "auto" : "cpu";
 }
 
+#if defined(_WIN32)
+static std::wstring libtorch_lib_dir_w() {
+    wchar_t buf[MAX_PATH] = {};
+    DWORD n = GetEnvironmentVariableW(L"VZ_LIBTORCH_DIR", buf, MAX_PATH);
+    std::wstring root;
+    if (n > 0 && n < MAX_PATH) {
+        root.assign(buf, n);
+    } else if (GetFileAttributesW(L"D:\\third_party\\libtorch\\lib") != INVALID_FILE_ATTRIBUTES) {
+        return L"D:\\third_party\\libtorch\\lib";
+    } else if (GetFileAttributesW(L"C:\\third_party\\libtorch-cpu\\lib") != INVALID_FILE_ATTRIBUTES) {
+        return L"C:\\third_party\\libtorch-cpu\\lib";
+    }
+    if (root.empty()) return {};
+    if (!root.empty() && (root.back() == L'\\' || root.back() == L'/'))
+        root.pop_back();
+    std::wstring lib = root + L"\\lib";
+    if (GetFileAttributesW(lib.c_str()) != INVALID_FILE_ATTRIBUTES)
+        return lib;
+    return root;
+}
+
+static std::string wide_to_utf8(const std::wstring& w) {
+    if (w.empty()) return {};
+    int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
+    if (n <= 0) return {};
+    std::string out(static_cast<size_t>(n), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), static_cast<int>(w.size()), &out[0], n, nullptr, nullptr);
+    return out;
+}
+
+static std::wstring utf8_to_wide(const std::string& s) {
+    if (s.empty()) return {};
+    int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), static_cast<int>(s.size()), nullptr, 0);
+    if (n <= 0) return {};
+    std::wstring out(static_cast<size_t>(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), static_cast<int>(s.size()), &out[0], n);
+    return out;
+}
+
+static std::string module_path_utf8(const wchar_t* file_name) {
+    HMODULE mod = GetModuleHandleW(file_name);
+    if (!mod) return {};
+    wchar_t buf[MAX_PATH] = {};
+    DWORD n = GetModuleFileNameW(mod, buf, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) return {};
+    return wide_to_utf8(std::wstring(buf, n));
+}
+
+void ensure_cublas_workspace_config() {
+    wchar_t buf[64] = {};
+    DWORD n = GetEnvironmentVariableW(L"CUBLAS_WORKSPACE_CONFIG", buf, 64);
+    std::wstring value = L":4096:8";
+    if (n > 0 && n < 64 && buf[0])
+        value.assign(buf, n);
+    SetEnvironmentVariableW(L"CUBLAS_WORKSPACE_CONFIG", value.c_str());
+    std::string narrow = wide_to_utf8(value);
+    if (narrow.empty()) narrow = ":4096:8";
+    _putenv_s("CUBLAS_WORKSPACE_CONFIG", narrow.c_str());
+}
+
+static HMODULE load_from_libtorch_lib(const wchar_t* file_name) {
+    std::wstring dir = libtorch_lib_dir_w();
+    if (dir.empty() || !file_name) return nullptr;
+    std::wstring path = dir + L"\\" + file_name;
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) return nullptr;
+    // 以完整路徑 LoadLibraryW，不依賴 SetDefaultDllDirectories。先前 LoadLibraryEx 搜尋旗標在未呼叫該 API 時會失敗。
+    HMODULE h = LoadLibraryW(path.c_str());
+    if (h) return h;
+    return LoadLibraryExW(
+        path.c_str(),
+        nullptr,
+        LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS | LOAD_LIBRARY_SEARCH_USER_DIRS);
+}
+
+void pin_libtorch_cuda_search() {
+    ensure_cublas_workspace_config();
+    std::wstring dir = libtorch_lib_dir_w();
+    if (dir.empty()) return;
+    SetDllDirectoryW(dir.c_str());
+    AddDllDirectory(dir.c_str());
+}
+#endif
+
 #if VZ_LIBTORCH_HAS_CUDA && defined(_WIN32)
+static void preload_libtorch_cu126_runtime() {
+    // 只從 LibTorch 自己的 lib 目錄以完整路徑預載 CUDA 12.6。
+    // 絕不可預載 sam-cuda 的 CUDA 12.8：nvrtc 12.8 會找 nvrtc-builtins64_128.dll，LibTorch cu126 會失敗。
+    static const wchar_t* names[] = {
+        L"cudart64_12.dll",
+        L"cublas64_12.dll",
+        L"cublasLt64_12.dll",
+        L"cufft64_11.dll",
+        L"curand64_10.dll",
+        L"cusolver64_11.dll",
+        L"cusparse64_12.dll",
+        L"nvrtc64_120_0.dll",
+        L"nvrtc-builtins64_126.dll",
+        L"nvJitLink_120_0.dll",
+        L"cudnn64_9.dll"
+    };
+    for (const wchar_t* name : names)
+        load_from_libtorch_lib(name);
+}
+
 static bool ensure_torch_cuda_loaded() {
     static bool attempted = false;
     static bool loaded = false;
@@ -41,18 +159,41 @@ static bool ensure_torch_cuda_loaded() {
     // 注意：CUDA 版 LibTorch 在 MSVC 會 delay-load torch_cuda.dll／c10_cuda.dll。
     // 這只是延遲載入，不是錯誤；無 NVIDIA 驅動時本函式直接回傳 false，DLL 初始化期不應因此當機。
     // 無顯卡電腦仍建議部署 CPU-only LibTorch，避免行程啟動時去解析 CUDA 相依 DLL。
+    pin_libtorch_cuda_search();
     HMODULE nv = LoadLibraryA("nvcuda.dll");
     if (!nv) return false;
-    HMODULE tc = LoadLibraryA("torch_cuda.dll");
+    preload_libtorch_cu126_runtime();
+    HMODULE tc = load_from_libtorch_lib(L"torch_cuda.dll");
+    if (!tc) tc = LoadLibraryA("torch_cuda.dll");
     loaded = (tc != nullptr);
     return loaded;
 }
 #endif
 
+#if !defined(_WIN32)
+void pin_libtorch_cuda_search() {}
+void ensure_cublas_workspace_config() {
+    const char* cur = std::getenv("CUBLAS_WORKSPACE_CONFIG");
+    if (cur && cur[0]) return;
+    setenv("CUBLAS_WORKSPACE_CONFIG", ":4096:8", 0);
+}
+#endif
+
+void prepare_cuda_runtime_for_process() {
+    ensure_cublas_workspace_config();
+#ifdef _WIN32
+    pin_libtorch_cuda_search();
+#endif
+#if VZ_LIBTORCH_HAS_CUDA && defined(_WIN32)
+    ensure_torch_cuda_loaded();
+#endif
+}
+
 bool cuda_available_safe() {
 #if VZ_LIBTORCH_HAS_CUDA
     try {
 #ifdef _WIN32
+        ensure_cublas_workspace_config();
         if (!ensure_torch_cuda_loaded()) return false;
 #endif
         return torch::cuda::is_available() && torch::cuda::device_count() > 0;
@@ -64,23 +205,140 @@ bool cuda_available_safe() {
 #endif
 }
 
+std::string cuda_runtime_diagnostics_json() {
+    std::ostringstream os;
+    os << "{";
+#ifdef _WIN32
+    wchar_t win32[128] = {};
+    DWORD n = GetEnvironmentVariableW(L"CUBLAS_WORKSPACE_CONFIG", win32, 128);
+    std::string win32s = (n > 0 && n < 128) ? wide_to_utf8(std::wstring(win32, n)) : "";
+    const char* crt = std::getenv("CUBLAS_WORKSPACE_CONFIG");
+    os << "\"cublasWin32\":\"" << win32s << "\","
+       << "\"cublasCrt\":\"" << (crt ? crt : "") << "\",";
+    const bool nvcuda = GetFileAttributesW(L"C:\\Windows\\System32\\nvcuda.dll") != INVALID_FILE_ATTRIBUTES ||
+                        LoadLibraryA("nvcuda.dll") != nullptr;
+    os << "\"nvcudaPresent\":" << (nvcuda ? "true" : "false") << ",";
+    os << "\"loaded\":{";
+    const wchar_t* names[] = {
+        L"VzAiStudio.Native.dll", L"torch_cuda.dll", L"c10_cuda.dll", L"cudart64_12.dll",
+        L"cublas64_12.dll", L"cublasLt64_12.dll", L"nvrtc64_120_0.dll",
+        L"nvrtc-builtins64_126.dll", L"nvrtc-builtins64_128.dll", L"cudnn64_9.dll", L"nvcuda.dll"
+    };
+    bool first = true;
+    for (const wchar_t* name : names) {
+        std::string path = module_path_utf8(name);
+        if (path.empty()) continue;
+        if (!first) os << ",";
+        first = false;
+        std::string key = wide_to_utf8(name);
+        os << "\"" << key << "\":\"";
+        for (char c : path) {
+            if (c == '\\' || c == '"') os << '\\';
+            os << c;
+        }
+        os << "\"";
+    }
+    os << "},";
+#else
+    const char* crt = std::getenv("CUBLAS_WORKSPACE_CONFIG");
+    os << "\"cublasCrt\":\"" << (crt ? crt : "") << "\",";
+#endif
+    os << "\"cudaAvailable\":" << (cuda_available_safe() ? "true" : "false")
+       << ",\"libtorchHasCuda\":" << (VZ_LIBTORCH_HAS_CUDA ? "true" : "false")
+       << "}";
+    return os.str();
+}
+
 int default_cpu_threads() {
-    unsigned n = std::thread::hardware_concurrency();
-    return n == 0 ? 1 : static_cast<int>(n);
+    cpu_share_ensure_init();
+    return cpu_share_physical_cores();
 }
 
 void apply_cpu_threads(int threads) {
-    if (threads <= 0)
-        threads = default_cpu_threads();
+    cpu_share_ensure_init();
+    cpu_share_pin_interop_once();
+    if (cpu_share_env_locked()) {
+        cpu_share_apply_infer_threads();
+        return;
+    }
+    if (threads <= 0) {
+        cpu_share_apply_infer_threads();
+        return;
+    }
     threads = std::max(1, std::min(threads, 256));
-    if (at::get_num_threads() != threads)
-        at::set_num_threads(threads);
+    cpu_share_set_this_thread_threads(threads);
+}
+
+static bool env_flag_enabled(const char* name) {
+    std::string s;
+#ifdef _WIN32
+    char buf[64] = {0};
+    DWORD n = GetEnvironmentVariableA(name, buf, static_cast<DWORD>(sizeof(buf)));
+    if (n == 0 || n >= sizeof(buf)) return false;
+    s.assign(buf, n);
+#else
+    const char* v = std::getenv(name);
+    if (v == nullptr || *v == '\0') return false;
+    s.assign(v);
+#endif
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\r' || s.back() == '\n')) s.pop_back();
+    return s == "1" || s == "true" || s == "yes" || s == "on";
+}
+
+void configure_cudnn_runtime_once() {
+#if VZ_LIBTORCH_HAS_CUDA
+    static std::once_flag flag;
+    std::call_once(flag, []() {
+        try {
+            // 預設關閉。cudnn benchmark 會在第一次遇到新的 (N,C,H,W) 時窮舉演算法，
+            // 兩段式流程的裁切尺寸幾乎每張都不同，開啟後尾部耗時容易超過 1 秒。
+            // 需要舊行為時設 VZ_CUDNN_BENCHMARK=1。所有引擎都走這裡，不再各自開關。
+            const bool on = env_flag_enabled("VZ_CUDNN_BENCHMARK");
+            at::globalContext().setBenchmarkCuDNN(on);
+        } catch (...) {
+        }
+    });
+#endif
+}
+
+void prepare_yolo_bn_eval_cudnn() {
+#if VZ_LIBTORCH_HAS_CUDA
+    // 決定性演算法要求 CUBLAS_WORKSPACE_CONFIG。必須在 cuBLAS handle 建立前讓 CRT getenv 看得到。
+    ensure_cublas_workspace_config();
+    // BN 檢查要比的是「推論是否仍用當批統計」，不是 cuDNN 為不同 batch 挑不同核心造成的浮點差。
+    // 關閉 benchmark／TF32，並要求決定性演算法，避免把核心差異誤判成 BN 沒凍結。
+    // 這組旗標仍只在本檔設定，YOLO 檢查不再直接呼叫 globalContext。
+    try { at::globalContext().setBenchmarkCuDNN(false); } catch (...) {}
+    try { at::globalContext().setDeterministicCuDNN(true); } catch (...) {}
+    try { at::globalContext().setAllowTF32CuBLAS(false); } catch (...) {}
+    try { at::globalContext().setAllowTF32CuDNN(false); } catch (...) {}
+    try { at::globalContext().setDeterministicAlgorithms(true, false); } catch (...) {}
+#endif
+}
+
+void configure_infer_runtime_once() {
+    static std::once_flag flag;
+    std::call_once(flag, []() {
+        try {
+            // 兩段式分割是 eager UNet，不走 TorchScript。YOLO／RT-DETR 才走 JIT。
+            // profiling executor 會依第一次看到的形狀特化，新尺寸可能 bailout 再編譯。
+            // 預設改走 SIMPLE executor，並關掉 profiling。需要舊行為時設 VZ_JIT_PROFILING=1。
+            const bool profiling = env_flag_enabled("VZ_JIT_PROFILING");
+            torch::jit::getProfilingMode() = profiling;
+            torch::jit::getExecutorMode() = profiling;
+        } catch (...) {
+        }
+        configure_cudnn_runtime_once();
+    });
 }
 
 DeviceChoice resolve_device(const std::string& mode_in, bool prefer_cuda, bool want_fp16, int cpu_threads) {
+    ensure_cublas_workspace_config();
+    configure_infer_runtime_once();
     DeviceChoice c;
     c.requested = normalize_device_mode(mode_in, prefer_cuda);
-    c.cpu_threads = cpu_threads <= 0 ? default_cpu_threads() : std::max(1, std::min(cpu_threads, 256));
+    c.cpu_threads = cpu_threads <= 0 ? 0 : std::max(1, std::min(cpu_threads, 256));
     const bool cuda = cuda_available_safe();
 
     if (c.requested == "cpu") {

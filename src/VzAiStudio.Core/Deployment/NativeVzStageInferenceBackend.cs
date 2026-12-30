@@ -68,17 +68,41 @@ public sealed class NativeVzStageInferenceBackend : IVzStageInferenceBackend
         var mask = new byte[rgb.Width * rgb.Height];
         var pixelScore = new float[mask.Length];
         int plane = rgb.Width * rgb.Height;
+        // 與 Runtime SDK 相同：版本 1 預設類別機率門檻；可改成 argmax。
+        bool classThreshold = request.Config.LabelDecisionMode == VzAiStudio.Runtime.VzLabelDecisionMode.ClassProbabilityThreshold;
+        const float thresh = 0.5f;
         for (int i = 0; i < plane; i++)
         {
             int best = 0;
-            float bestScore = scores[i];
-            for (int c = 1; c < classes; c++)
+            float bestScore = 0;
+            if (classThreshold)
             {
-                float s = scores[c * plane + i];
-                if (s > bestScore)
+                for (int c = 1; c < classes; c++)
                 {
-                    bestScore = s;
-                    best = c;
+                    float s = scores[c * plane + i];
+                    if (s >= thresh && s > bestScore)
+                    {
+                        bestScore = s;
+                        best = c;
+                    }
+                }
+            }
+            else
+            {
+                bestScore = scores[i];
+                for (int c = 1; c < classes; c++)
+                {
+                    float s = scores[c * plane + i];
+                    if (s > bestScore)
+                    {
+                        bestScore = s;
+                        best = c;
+                    }
+                }
+                if (!(best > 0 && bestScore >= thresh))
+                {
+                    best = 0;
+                    bestScore = scores[i];
                 }
             }
 
@@ -143,7 +167,7 @@ public sealed class NativeVzStageInferenceBackend : IVzStageInferenceBackend
               "stableTransform": {{(request.Config.FastDecisionMode ? "false" : "true")}},
               "preferCuda": {{(cuda ? "true" : "false")}},
               "deviceMode": "{{device}}",
-              "cpuThreads": {{Math.Max(1, Environment.ProcessorCount)}},
+              "cpuThreads": {{HardwareRuntime.Current.Infer.CpuThreads}},
               "gpuIndex": {{request.Config.GpuIndex}}
             }
             """;

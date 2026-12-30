@@ -1,4 +1,6 @@
 #include "vz_json.h"
+#include "vz_patchcore.h"
+#include "vz_efficientad.h"
 #include "vz_seg_engine.h"
 #include "vz_torch_runtime.h"
 
@@ -271,6 +273,8 @@ EngineResult train_unsuper_cls(
     if (!err.empty()) { result.code = 1; result.error = "非監督分類訓練組態 JSON 無效：" + err; return result; }
     Json smj = Json::parse(samples_json, err);
     if (!err.empty()) { result.code = 1; result.error = "非監督分類樣本 JSON 無效：" + err; return result; }
+    if (patchcore::requested(cfgj)) return patchcore::train(cfgj, smj, output_dir, stop_flag, progress, user, true);
+    if (efficientad::requested(cfgj)) return efficientad::train(cfgj, smj, output_dir, stop_flag, progress, user, true);
     TrainConfig cfg = parse_train(cfgj);
     if (cfg.weights_out.empty()) cfg.weights_out = path_to_utf8(utf8_to_path(output_dir) / "model.vzucls.pt");
     if (cfg.optimizer_out.empty()) cfg.optimizer_out = path_to_utf8(utf8_to_path(output_dir) / "optim.vzucls.pt");
@@ -379,18 +383,20 @@ EngineResult train_unsuper_cls(
             write_center(path_to_utf8(utf8_to_path(output_dir) / "latent-center.json"), center);
 
             save_module(model, cfg.weights_out);
+            patchcore::refresh_stale_best(cfg.weights_out);
+            efficientad::refresh_stale_best(cfg.weights_out);
             { std::ofstream out(utf8_to_path(cfg.optimizer_out), std::ios::binary); if (!out) throw std::runtime_error(std::string("無法寫入最佳化器：") + cfg.optimizer_out); torch::save(optimizer, out); }
             std::ostringstream resume;
             resume << "{\"format\":\"vzresume\",\"completedEpochs\":" << finished << ",\"targetEpochs\":" << target
                    << ",\"seed\":" << cfg.seed << ",\"device\":\"" << json_escape(device_name(choice.device))
                    << "\",\"architecture\":\"" << json_escape(cfg.architecture)
                    << "\",\"weightsFile\":\"model.vzucls.pt\",\"optimizerFile\":\"optim.vzucls.pt\",\"curves\":" << curve.str() << "}";
-            { std::ofstream rf(utf8_to_path(output_dir) / "resume-meta.json"); rf << resume.str(); }
+            { std::ofstream rf(utf8_to_path(output_dir) / "resume-meta.json"); rf << json_finite(resume.str()); }
             std::ostringstream meta;
             meta << "{\"format\":\"vzmodel\",\"architecture\":\"" << json_escape(cfg.architecture)
                  << "\",\"inputWidth\":" << cfg.input_w << ",\"inputHeight\":" << cfg.input_h
                  << ",\"weightsFile\":\"model.vzucls.pt\",\"centerFile\":\"latent-center.json\"}";
-            { std::ofstream mf(utf8_to_path(output_dir) / "model-meta.json"); mf << meta.str(); }
+            { std::ofstream mf(utf8_to_path(output_dir) / "model-meta.json"); mf << json_finite(meta.str()); }
         }
         std::ostringstream os;
         os << "{\"ok\":true,\"stopped\":" << ((stop_flag && *stop_flag) ? "true" : "false")
@@ -421,6 +427,10 @@ EngineResult infer_unsuper_cls(
     std::string err;
     Json cfgj = Json::parse(config_json, err);
     if (!err.empty()) { result.code = 1; result.error = "非監督分類推理組態 JSON 無效：" + err; return result; }
+    if (patchcore::requested(cfgj) || patchcore::is_model_file(cfgj.get_string("weights")))
+        return patchcore::infer(cfgj, image, width, height, channels, out_score, out_score_len, true);
+    if (efficientad::requested(cfgj) || efficientad::is_model_file(cfgj.get_string("weights")))
+        return efficientad::infer(cfgj, image, width, height, channels, out_score, out_score_len, true);
     InferConfig cfg;
     cfg.weights = cfgj.get_string("weights");
     cfg.architecture = cfgj.get_string("architecture", "Simple");
@@ -458,7 +468,7 @@ EngineResult infer_unsuper_cls(
         s.image.assign(image, image + width * height * channels);
         if (cfg.channel_mode == "Gray" || cfg.channel_mode == "Grayscale") to_gray(s);
 
-        torch::NoGradGuard no_grad;
+        c10::InferenceMode infer_guard;
         auto input = sample_to_input(s, cfg.input_w, cfg.input_h).unsqueeze(0).to(choice.device);
         if (cfg.use_fp16 && choice.use_cuda) input = input.to(torch::kFloat16);
         else input = input.to(torch::kFloat32);

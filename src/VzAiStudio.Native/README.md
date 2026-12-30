@@ -17,24 +17,29 @@
 - `vz_train_segmentation`
 - `vz_infer_segmentation`
 - `vz_run_self_test`
-- `vz_train_detection`／`vz_infer_detection`／`vz_run_detection_self_test`
+- `vz_train_detection`／`vz_infer_detection`／`vz_run_detection_self_test`／`vz_run_detr_self_test`
+- 檢測組態 `"architecture":"RtDetrR18"` 或 `"DFineN"` 會走 `src/vz_detr_torch.cpp`（TorchScript 推論與微調），詳見 `docs/DETR_DETECTION.md`
 - `vz_train_classification`／`vz_infer_classification`／`vz_run_classification_self_test`
 - `vz_geom_match_find`（傳統邊緣金字塔幾何匹配，**無 LibTorch 也能跑**）
 - `vz_train_location`／`vz_infer_location`／`vz_run_location_self_test`
 - `vz_train_ocr`／`vz_infer_ocr`／`vz_run_ocr_self_test`
 - `vz_train_unsuper_seg`／`vz_infer_unsuper_seg`／`vz_run_unsuper_seg_self_test`
+- 非監督訓練組態 `"architecture":"patchcore"` 會走 `src/vz_patchcore_torch.cpp`，詳見 `docs/PATCHCORE.md`
+- 非監督訓練組態 `"architecture":"efficientad"` 會走 `src/vz_efficientad_torch.cpp`，詳見 `docs/EFFICIENTAD.md`
+- 檢測 `"architecture":"Yolo11n"`／`"Yolo11s"` 與分割 `"Yolo11nSeg"`／`"Yolo11sSeg"` 走 `src/vz_yolo_torch.cpp`，詳見 `docs/YOLO11.md`
 - `vz_train_unsuper_cls`／`vz_infer_unsuper_cls`／`vz_run_unsuper_cls_self_test`
 - `vz_train_vlm_adapter`／`vz_infer_vlm_adapter`／`vz_run_vlm_adapter_self_test`（本機輕量視覺提示微調模型，**不是**大型 Qwen／VLM 權重）
 
 ### 建置原則
 
+- Windows 上 MSVC 可能經由 `windows.h` 帶入 `near`／`far`／`min`／`max`／`ERROR`／`small` 巨集。區域變數不要用這些名稱；本專案已定義 `NOMINMAX`，`min`／`max` 請繼續用 `std::min`／`std::max`。
 - 純 C++17，**不要編譯任何 `.cu` 檔**。本機 `nvcc` 可能是 11.2，LibTorch 可能是 `cu126`；只要連結預先建好的 `torch_cuda` 即可使用 RTX 2080 Ti。
 - 以 `VZ_LIBTORCH_DIR` 或 `CMAKE_PREFIX_PATH` 尋找 LibTorch。Windows 若 `find_package(Torch)` 因找不到 CUDA 12.6 Toolkit 失敗，會改為直接匯入：
   - `include/`
   - `include/torch/csrc/api/include/`
   - `lib/torch.lib`、`torch_cpu.lib`、`torch_cuda.lib`、`c10.lib`、`c10_cuda.lib`
 - 找不到 LibTorch 時仍可建置 stub，`vz_probe_device` 會誠實回報 `hasLibTorch=false`，訓練／推理會失敗，不會產生假曲線。
-- **無顯卡／CPU 是一等公民**：訓練與推理都必須能在 CPU 以 `float32` 完成。裝置可選 `auto`／`cuda`／`cpu`。`auto` 在沒有可用 CUDA 時會顯示「未偵測到可用 CUDA 顯卡，自動改用 CPU 執行」。`cuda` 在無顯卡時誠實失敗。CPU 會停用 FP16，並可用 `cpuThreads` 設定 `at::set_num_threads`。
+- **無顯卡／CPU 是一等公民**：訓練與推理都必須能在 CPU 以 `float32` 完成。裝置可選 `auto`／`cuda`／`cpu`。`auto` 在沒有可用 CUDA 時會顯示「未偵測到可用 CUDA 顯卡，自動改用 CPU 執行」。`cuda` 在無顯卡時誠實失敗。CPU 會停用 FP16。推論的 intra-op 執行緒改在該條執行緒呼叫 `omp_set_num_threads`，自動模式為 `max(1, 實體核心÷CPU 模型數)`；不再呼叫會改寫行程共用狀態的 `at::set_num_threads`。舊的「多模型時 intra=1」已取消。
 - CMake 會偵測 `libtorch/lib` 是否有 `torch_cuda.lib`／`c10_cuda.lib`（或 Linux 對應 `.so`），定義 `VZ_LIBTORCH_HAS_CUDA`。CPU-only 套件（例如 `libtorch-win-shared-with-deps-2.9.1+cpu.zip`）不必改 CMake 就能編成同一顆 `VzAiStudio.Native.dll`。
 - CUDA 版在 MSVC 會 delay-load `torch_cuda.dll`／`c10_cuda.dll`。無 NVIDIA 驅動的電腦仍建議直接部署 CPU-only LibTorch。C# 會區分找不到 `nvcuda.dll` 與原生 DLL 載入失敗。
 - 權重存成 `model.vzseg.pt`（CPU 張量）。載入時以 `map_location` 對應目標 `torch::Device`，GPU 訓練後可拿到純 CPU 機器推理。第 8 階段檢測／分類分別使用 `model.vzdet.pt`／`model.vzcls.pt`，續訓另存 `optim.vzdet.pt`／`optim.vzcls.pt`。第 9 階段定位／OCR 使用 `model.vzloc.pt`／`model.vzocr.pt`，續訓另存 `optim.vzloc.pt`／`optim.vzocr.pt` 與 `resume-meta.json`。第 10 階段非監督分割／分類使用 `model.vzuseg.pt`／`model.vzucls.pt`，續訓另存 `optim.vzuseg.pt`／`optim.vzucls.pt`。第 13 階段本機 VLM 微調使用 `model.vzvlm.pt`，續訓另存 `optim.vzvlm.pt` 與 `resume-meta.json`，繼承上次模型走 `inheritWeightsPath`。保存時只呼叫 `model->to(torch::kCPU)`，浮點轉換只走 `convert_floating_dtype`，避免把 `BatchNorm2d::num_batches_tracked` 轉壞。

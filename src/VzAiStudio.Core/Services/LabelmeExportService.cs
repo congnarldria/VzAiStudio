@@ -1,7 +1,7 @@
-using System.Text.Encodings.Web;
 using System.Text.Json;
 using VzAiStudio.Core.Detection;
 using VzAiStudio.Core.Exceptions;
+using VzAiStudio.Core.ExternalLabeling;
 using VzAiStudio.Core.Models;
 using VzAiStudio.Core.Segmentation;
 using VzAiStudio.Core.Viewing;
@@ -28,17 +28,19 @@ public static class LabelmeExportService
 {
     public const string LabelmeVersion = "5.5.0";
 
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = true,
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
-    };
-
     public sealed class LabelmeShape
     {
         public string Label { get; set; } = "";
         public string ShapeType { get; set; } = "polygon";
         public List<(double X, double Y)> Points { get; set; } = new();
+        public int? GroupId { get; set; }
+        public string Description { get; set; } = "";
+        public bool Difficult { get; set; }
+        public Dictionary<string, bool> Flags { get; set; } = new(StringComparer.Ordinal);
+        public Dictionary<string, string> Attributes { get; set; } = new(StringComparer.Ordinal);
+        public double? Score { get; set; }
+        public double? Direction { get; set; }
+        public bool IsHole { get; set; }
     }
 
     /// <summary>匯出指定模組全部影像的 Labelme JSON 到資料夾（每張影像一個 JSON）。</summary>
@@ -195,6 +197,7 @@ public static class LabelmeExportService
         var shapes = new List<LabelmeShape>();
         int w = canvas.Width, h = canvas.Height;
         var classIds = canvas.Defect.Where(v => v != 0).Distinct().OrderBy(v => v).ToList();
+        int groupId = 1;
         foreach (var classId in classIds)
         {
             var name = palette.Classes.FirstOrDefault(c => c.Id == classId)?.Name ?? $"類別{classId}";
@@ -229,24 +232,148 @@ public static class LabelmeExportService
                         }
                     }
 
-                    var polygon = TraceOuterContour(component, canvas.Defect, classId, w, h);
-                    polygon = SimplifyCollinear(polygon);
+                    var polygon = TraceAndSimplify(component, canvas.Defect, classId, w, h);
                     if (polygon.Count == 0)
                         continue;
-                    if (polygon.Count < 3)
-                    {
-                        // 單點或兩點元件：以像素外框矩形輸出，確保匯入時能還原。
-                        int minX = component.Min(i => i % w), maxX = component.Max(i => i % w);
-                        int minY = component.Min(i => i / w), maxY = component.Max(i => i / w);
-                        polygon = [(minX, minY), (maxX + 1, minY), (maxX + 1, maxY + 1), (minX, maxY + 1)];
-                    }
 
-                    shapes.Add(new LabelmeShape { Label = name, ShapeType = "polygon", Points = AdjustForImporterFill(polygon, canvas.Defect, classId, w, h) });
+                    int gid = groupId++;
+                    shapes.Add(new LabelmeShape
+                    {
+                        Label = name,
+                        ShapeType = "polygon",
+                        GroupId = gid,
+                        Points = AdjustForImporterFill(polygon, canvas.Defect, classId, w, h)
+                    });
+
+                    foreach (var hole in FindHoleComponents(component, canvas.Defect, classId, w, h))
+                    {
+                        var holeMask = new ushort[w * h];
+                        foreach (int hi in hole)
+                            holeMask[hi] = 1;
+                        var holePoly = TraceAndSimplify(hole, holeMask, 1, w, h);
+                        if (holePoly.Count == 0)
+                            continue;
+                        var holeShape = new LabelmeShape
+                        {
+                            Label = name,
+                            ShapeType = "polygon",
+                            GroupId = gid,
+                            Description = LabelmeJsonCodec.HoleDescription,
+                            IsHole = true,
+                            Points = AdjustForImporterFill(holePoly, holeMask, 1, w, h)
+                        };
+                        holeShape.Flags[LabelmeJsonCodec.HoleFlagName] = true;
+                        shapes.Add(holeShape);
+                    }
                 }
             }
         }
 
         return shapes;
+    }
+
+    private static List<(int X, int Y)> TraceAndSimplify(List<int> component, ushort[] defect, ushort classId, int w, int h)
+    {
+        var polygon = TraceOuterContour(component, defect, classId, w, h);
+        polygon = SimplifyCollinear(polygon);
+        if (polygon.Count == 0)
+            return polygon;
+        if (polygon.Count < 3)
+        {
+            // 單點或兩點元件：以像素外框矩形輸出，確保匯入時能還原。
+            int minX = component.Min(i => i % w), maxX = component.Max(i => i % w);
+            int minY = component.Min(i => i / w), maxY = component.Max(i => i / w);
+            polygon = [(minX, minY), (maxX + 1, minY), (maxX + 1, maxY + 1), (minX, maxY + 1)];
+        }
+
+        return polygon;
+    }
+
+    /// <summary>
+    /// 找出被元件包圍的孔洞。元件採 8 連通，孔洞採 4 連通，避免對角相接被誤判成孔。
+    /// </summary>
+    private static List<List<int>> FindHoleComponents(List<int> component, ushort[] defect, ushort classId, int w, int h)
+    {
+        var inComponent = new bool[w * h];
+        foreach (int i in component)
+            inComponent[i] = true;
+
+        int minX = component.Min(i => i % w), maxX = component.Max(i => i % w);
+        int minY = component.Min(i => i / w), maxY = component.Max(i => i / w);
+        var outside = new bool[w * h];
+        var queue = new Queue<int>();
+
+        void TryEnqueue(int x, int y)
+        {
+            if ((uint)x >= (uint)w || (uint)y >= (uint)h)
+                return;
+            int i = y * w + x;
+            if (outside[i] || inComponent[i])
+                return;
+            outside[i] = true;
+            queue.Enqueue(i);
+        }
+
+        for (int x = minX; x <= maxX; x++)
+        {
+            TryEnqueue(x, minY);
+            TryEnqueue(x, maxY);
+        }
+
+        for (int y = minY; y <= maxY; y++)
+        {
+            TryEnqueue(minX, y);
+            TryEnqueue(maxX, y);
+        }
+
+        while (queue.Count > 0)
+        {
+            int cur = queue.Dequeue();
+            int cx = cur % w, cy = cur / w;
+            TryEnqueue(cx + 1, cy);
+            TryEnqueue(cx - 1, cy);
+            TryEnqueue(cx, cy + 1);
+            TryEnqueue(cx, cy - 1);
+        }
+
+        var holes = new List<List<int>>();
+        var seen = new bool[w * h];
+        for (int y = minY; y <= maxY; y++)
+        {
+            for (int x = minX; x <= maxX; x++)
+            {
+                int idx = y * w + x;
+                if (seen[idx] || inComponent[idx] || outside[idx])
+                    continue;
+                var hole = new List<int>();
+                var stack = new Stack<int>();
+                stack.Push(idx);
+                seen[idx] = true;
+                while (stack.Count > 0)
+                {
+                    int cur = stack.Pop();
+                    hole.Add(cur);
+                    int cx = cur % w, cy = cur / w;
+                    foreach (var (nx, ny) in new[] { (cx + 1, cy), (cx - 1, cy), (cx, cy + 1), (cx, cy - 1) })
+                    {
+                        if ((uint)nx >= (uint)w || (uint)ny >= (uint)h)
+                            continue;
+                        int ni = ny * w + nx;
+                        if (seen[ni] || inComponent[ni] || outside[ni])
+                            continue;
+                        seen[ni] = true;
+                        stack.Push(ni);
+                    }
+                }
+
+                if (hole.Count > 0)
+                    holes.Add(hole);
+            }
+        }
+
+        _ = defect;
+        _ = classId;
+        return holes;
     }
 
     /// <summary>
@@ -361,28 +488,37 @@ public static class LabelmeExportService
         return result;
     }
 
-    /// <summary>產生標準 Labelme JSON 文字。</summary>
+    /// <summary>產生標準 Labelme／X-AnyLabeling 相容 JSON 文字。</summary>
     public static string BuildJson(string imageFileName, int width, int height, IReadOnlyList<LabelmeShape> shapes)
     {
-        var doc = new Dictionary<string, object?>
+        var document = new LabelmeDocument
         {
-            ["version"] = LabelmeVersion,
-            ["flags"] = new Dictionary<string, bool>(),
-            ["shapes"] = shapes.Select(s => new Dictionary<string, object?>
-            {
-                ["label"] = s.Label,
-                ["points"] = s.Points.Select(p => new[] { Math.Round(p.X, 3), Math.Round(p.Y, 3) }).ToList(),
-                ["group_id"] = null,
-                ["description"] = "",
-                ["shape_type"] = s.ShapeType,
-                ["flags"] = new Dictionary<string, bool>(),
-                ["mask"] = null
-            }).ToList(),
-            ["imagePath"] = imageFileName,
-            ["imageData"] = null,
-            ["imageHeight"] = height,
-            ["imageWidth"] = width
+            Version = LabelmeVersion,
+            ImagePath = imageFileName,
+            ImageHeight = height,
+            ImageWidth = width
         };
-        return JsonSerializer.Serialize(doc, JsonOptions);
+        foreach (var s in shapes)
+        {
+            var record = new LabelmeShapeRecord
+            {
+                Label = s.IsHole ? s.Label + LabelmeJsonCodec.HoleLabelSuffix : s.Label,
+                ShapeType = s.ShapeType,
+                Points = [.. s.Points],
+                GroupId = s.GroupId,
+                Description = s.IsHole ? LabelmeJsonCodec.HoleDescription : s.Description,
+                Difficult = s.Difficult,
+                Score = s.Score,
+                Direction = s.Direction,
+                Flags = new Dictionary<string, bool>(s.Flags, StringComparer.Ordinal)
+            };
+            if (s.IsHole)
+                record.Flags[LabelmeJsonCodec.HoleFlagName] = true;
+            foreach (var attr in s.Attributes)
+                record.Attributes[attr.Key] = JsonSerializer.SerializeToElement(attr.Value);
+            document.Shapes.Add(record);
+        }
+
+        return LabelmeJsonCodec.Write(document);
     }
 }

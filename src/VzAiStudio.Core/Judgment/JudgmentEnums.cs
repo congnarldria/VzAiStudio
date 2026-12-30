@@ -87,3 +87,16 @@ public enum JudgmentAiAgentMode
     OfflineRuleGenerator = 0,
     OpenAiCompatible = 1
 }
+
+/// <summary>同一張原圖有多個個體時的合成方式。</summary>
+public enum JudgmentAggregation
+{
+    /// <summary>自動：沒有任何條件時「任一個體有缺陷即 NG」，有條件時整張圖套用條件。</summary>
+    Auto = 0,
+    /// <summary>整張圖一起套用條件。</summary>
+    WholeImage = 1,
+    /// <summary>不看條件：任一個體有缺陷或找不到個體即 NG。</summary>
+    AnyInstanceDefect = 2,
+    /// <summary>每個個體各自套用條件，任一個體成立即採用該類別。</summary>
+    PerInstanceRules = 3
+}

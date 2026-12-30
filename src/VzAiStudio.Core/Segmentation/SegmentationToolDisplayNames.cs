@@ -21,7 +21,8 @@ public static class SegmentationToolDisplayNames
         ["Eraser"] = "橡皮擦",
         ["Pan"] = "平移",
         ["EdgeSnapBox"] = "貼邊框選",
-        ["EdgeSnapPoint"] = "貼邊點選"
+        ["EdgeSnapPoint"] = "貼邊點選",
+        ["Sam"] = "SAM 智能標注"
     };
 
     /// <summary>所有已知的工具列舉名稱。</summary>

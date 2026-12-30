@@ -25,7 +25,13 @@ public enum SegmentationArchitecture
 {
     SmallDefect = 0,
     Comprehensive = 1,
-    Contrast = 2
+    Contrast = 2,
+
+    /// <summary>YOLO11n-seg：官方 COCO 實例分割預訓練，LibTorch 載入 TorchScript 後微調。</summary>
+    Yolo11nSeg = 3,
+
+    /// <summary>YOLO11s-seg：官方 COCO 實例分割預訓練，LibTorch 載入 TorchScript 後微調。</summary>
+    Yolo11sSeg = 4
 }
 
 /// <summary>精度等級模式。</summary>

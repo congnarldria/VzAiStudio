@@ -53,39 +53,11 @@ public static class SegmentationBackboneHelper
     public static string DisplayName(string? wire) => DisplayName(FromWireName(wire));
 }
 
-/// <summary>幾何增強（9 項）。</summary>
-public sealed class GeometryAugmentConfig
-{
-    public bool FlipVertical { get; set; }
-    public bool FlipHorizontal { get; set; }
-    public bool Rotate90 { get; set; }
-    public bool Rotate180 { get; set; }
-    public bool CropOverflow { get; set; }
-    public bool SlightRotate { get; set; }
-    public bool ShiftVertical { get; set; }
-    public bool ShiftHorizontal { get; set; }
-    public bool Scale { get; set; }
-    public bool Distort { get; set; }
-
-    public GeometryAugmentConfig Clone() => (GeometryAugmentConfig)MemberwiseClone();
-}
-
-/// <summary>圖像預處理增強（6 項）。</summary>
-public sealed class PreprocessAugmentConfig
-{
-    public double Lighting { get; set; }
-    public double Contrast { get; set; }
-    public double Noise { get; set; }
-    public double Sharpen { get; set; }
-    public double ColorFilter { get; set; }
-    public double LightingGradient { get; set; }
-
-    public PreprocessAugmentConfig Clone() => (PreprocessAugmentConfig)MemberwiseClone();
-}
-
 /// <summary>分割訓練參數。</summary>
 public sealed class SegmentationTrainConfig
 {
+    /// <summary>混入公開樣本的設定；null 時沿用工程 external-data.json 的節點設定。</summary>
+    public VzAiStudio.Core.ExternalData.ExternalMixSettings? ExternalMix { get; set; }
     public ChannelMode ChannelMode { get; set; } = ChannelMode.Color;
     public int Epochs { get; set; } = 20;
     public int BatchSize { get; set; } = 2;
@@ -155,6 +127,20 @@ public sealed class SegmentationTrainConfig
 
     /// <summary>P1-1：損失函數模式（預設 FocalDice＝加權 Focal 交叉熵＋前景 Soft Dice，與舊版完全相同）。</summary>
     public SegmentationLossMode LossMode { get; set; } = SegmentationLossMode.FocalDice;
+    /// <summary>類別 loss 權重模式。舊工程缺此欄位時為 Legacy，行為與舊版相同。</summary>
+    public SegmentationClassWeightMode ClassWeightMode { get; set; } = SegmentationClassWeightMode.Legacy;
+    /// <summary>每個類別（含背景，索引 0）的手動 loss 權重。缺項或空清單時視為全部 1.0。</summary>
+    public List<double> ClassWeights { get; set; } = new();
+    /// <summary>Focal 每個類別的 alpha。空清單時沿用該類別的 loss 權重。</summary>
+    public List<double> FocalAlphas { get; set; } = new();
+    /// <summary>Focal gamma（0～8，預設 2.0，與舊版相同）。</summary>
+    public double FocalGamma { get; set; } = 2.0;
+    /// <summary>自動計算類別權重的上限（1～100，預設 10）。</summary>
+    public double ClassWeightCap { get; set; } = SegmentationClassWeightCalculator.DefaultCap;
+    /// <summary>CE+Dice 或 Focal+Dice 組合時 Dice 項比例（0～1，預設 0.5）。舊版 focal_dice 不使用此欄，仍為 Focal + 1.0×Dice。</summary>
+    public double DiceMix { get; set; } = 0.5;
+    /// <summary>類別顯示名稱（索引 0 為背景），只用於記錄，不影響訓練數值。</summary>
+    public List<string> ClassNames { get; set; } = new();
     /// <summary>P1-1：Tversky Alpha（誤報 FP 懲罰權重，0.05～0.95，預設 0.3）。</summary>
     public double TverskyAlpha { get; set; } = 0.3;
     /// <summary>P1-1：Tversky Beta（漏檢 FN 懲罰權重，0.05～0.95，預設 0.7；大於 Alpha 時偏向提高召回）。</summary>
@@ -209,7 +195,14 @@ public sealed class SegmentationTrainConfig
             TverskyAlpha = TverskyAlpha,
             TverskyBeta = TverskyBeta,
             UsePixelOhem = UsePixelOhem,
-            OhemTopKRatio = OhemTopKRatio
+            OhemTopKRatio = OhemTopKRatio,
+            ClassWeightMode = SegmentationClassWeightModeHelper.ToWireName(ClassWeightMode),
+            ClassWeights = ClassWeights is { Count: > 0 } ? new List<double>(ClassWeights) : new List<double>(),
+            FocalAlphas = FocalAlphas is { Count: > 0 } ? new List<double>(FocalAlphas) : new List<double>(),
+            FocalGamma = FocalGamma,
+            ClassWeightCap = ClassWeightCap,
+            DiceMix = DiceMix,
+            ClassNames = ClassNames is { Count: > 0 } ? new List<string>(ClassNames) : new List<string>()
         };
         s.Clamp();
         return s;
@@ -279,6 +272,13 @@ public sealed class SegmentationTrainConfig
         TverskyAlpha = loss.TverskyAlpha;
         TverskyBeta = loss.TverskyBeta;
         OhemTopKRatio = loss.OhemTopKRatio;
+        ClassWeightMode = loss.WeightMode;
+        ClassWeights = loss.ClassWeights;
+        FocalAlphas = loss.FocalAlphas;
+        FocalGamma = loss.FocalGamma;
+        ClassWeightCap = loss.ClassWeightCap;
+        DiceMix = loss.DiceMix;
+        ClassNames = loss.ClassNames;
         var replay = GetReplaySettings();
         ReplayOldSampleRatio = replay.ReplayOldSampleRatio;
         ReplayMinSamples = replay.ReplayMinSamples;
@@ -358,7 +358,17 @@ public enum SegmentationLossMode
     /// <summary>標準：加權 Focal 交叉熵＋前景 Soft Dice（預設，與舊版相同）。</summary>
     FocalDice = 0,
     /// <summary>高召回：加權 Focal 交叉熵＋前景 Soft Tversky。</summary>
-    FocalTversky = 1
+    FocalTversky = 1,
+    /// <summary>加權交叉熵（CE）。</summary>
+    CrossEntropy = 2,
+    /// <summary>加權 Focal（gamma 與每類 alpha）。</summary>
+    Focal = 3,
+    /// <summary>每類加權 Soft Dice。</summary>
+    Dice = 4,
+    /// <summary>CE + Dice，比例可調。</summary>
+    CrossEntropyDice = 5,
+    /// <summary>Focal + Dice，比例可調。</summary>
+    FocalDiceMix = 6
 }
 
 /// <summary>
@@ -371,13 +381,28 @@ public sealed class SegmentationLossSettings
     public const string ProjectSettingsFileName = "loss-config.json";
     public const string FocalDiceName = "focal_dice";
     public const string FocalTverskyName = "focal_tversky";
+    public const string CrossEntropyName = "ce";
+    public const string FocalName = "focal";
+    public const string DiceName = "dice";
+    public const string CrossEntropyDiceName = "ce_dice";
+    public const string FocalDiceMixName = "focal_dice_mix";
 
-    /// <summary>損失模式字串："focal_dice" 或 "focal_tversky"。</summary>
+    /// <summary>損失模式字串。舊工程缺欄位時為 focal_dice。</summary>
     public string LossMode { get; set; } = FocalDiceName;
     public double TverskyAlpha { get; set; } = 0.3;
     public double TverskyBeta { get; set; } = 0.7;
     public bool UsePixelOhem { get; set; }
     public double OhemTopKRatio { get; set; } = 0.25;
+    /// <summary>類別權重模式。舊檔缺欄位時為 legacy。</summary>
+    public string ClassWeightMode { get; set; } = SegmentationClassWeightModeHelper.LegacyName;
+    /// <summary>每個類別（含背景）的手動權重。空清單表示全部 1.0。</summary>
+    public List<double> ClassWeights { get; set; } = new();
+    /// <summary>Focal 每類 alpha。空清單表示沿用 ClassWeights。</summary>
+    public List<double> FocalAlphas { get; set; } = new();
+    public double FocalGamma { get; set; } = 2.0;
+    public double ClassWeightCap { get; set; } = SegmentationClassWeightCalculator.DefaultCap;
+    public double DiceMix { get; set; } = 0.5;
+    public List<string> ClassNames { get; set; } = new();
 
     // ===== P1-7 續訓舊樣本回放（Incremental Replay，預設關閉，對從頭訓練與舊專案無影響） =====
 
@@ -406,25 +431,83 @@ public sealed class SegmentationLossSettings
 
     /// <summary>正規化後的列舉模式。</summary>
     [System.Text.Json.Serialization.JsonIgnore]
-    public SegmentationLossMode Mode =>
-        string.Equals(LossMode?.Trim(), FocalTverskyName, StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(LossMode?.Trim(), nameof(SegmentationLossMode.FocalTversky), StringComparison.OrdinalIgnoreCase)
-            ? SegmentationLossMode.FocalTversky
-            : SegmentationLossMode.FocalDice;
+    public SegmentationLossMode Mode => ParseMode(LossMode);
 
-    public static string ToNativeName(SegmentationLossMode mode) =>
-        mode == SegmentationLossMode.FocalTversky ? FocalTverskyName : FocalDiceName;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public SegmentationClassWeightMode WeightMode => SegmentationClassWeightModeHelper.FromWireName(ClassWeightMode);
+
+    public static SegmentationLossMode ParseMode(string? wire)
+    {
+        if (string.IsNullOrWhiteSpace(wire))
+            return SegmentationLossMode.FocalDice;
+        string s = wire.Trim();
+        if (s.Equals(FocalTverskyName, StringComparison.OrdinalIgnoreCase) ||
+            s.Equals(nameof(SegmentationLossMode.FocalTversky), StringComparison.OrdinalIgnoreCase))
+            return SegmentationLossMode.FocalTversky;
+        if (s.Equals(CrossEntropyName, StringComparison.OrdinalIgnoreCase) ||
+            s.Equals("cross_entropy", StringComparison.OrdinalIgnoreCase) ||
+            s.Equals(nameof(SegmentationLossMode.CrossEntropy), StringComparison.OrdinalIgnoreCase))
+            return SegmentationLossMode.CrossEntropy;
+        if (s.Equals(FocalName, StringComparison.OrdinalIgnoreCase) ||
+            s.Equals(nameof(SegmentationLossMode.Focal), StringComparison.OrdinalIgnoreCase))
+            return SegmentationLossMode.Focal;
+        if (s.Equals(DiceName, StringComparison.OrdinalIgnoreCase) ||
+            s.Equals(nameof(SegmentationLossMode.Dice), StringComparison.OrdinalIgnoreCase))
+            return SegmentationLossMode.Dice;
+        if (s.Equals(CrossEntropyDiceName, StringComparison.OrdinalIgnoreCase) ||
+            s.Equals(nameof(SegmentationLossMode.CrossEntropyDice), StringComparison.OrdinalIgnoreCase))
+            return SegmentationLossMode.CrossEntropyDice;
+        if (s.Equals(FocalDiceMixName, StringComparison.OrdinalIgnoreCase) ||
+            s.Equals(nameof(SegmentationLossMode.FocalDiceMix), StringComparison.OrdinalIgnoreCase))
+            return SegmentationLossMode.FocalDiceMix;
+        return SegmentationLossMode.FocalDice;
+    }
+
+    public static string ToNativeName(SegmentationLossMode mode) => mode switch
+    {
+        SegmentationLossMode.FocalTversky => FocalTverskyName,
+        SegmentationLossMode.CrossEntropy => CrossEntropyName,
+        SegmentationLossMode.Focal => FocalName,
+        SegmentationLossMode.Dice => DiceName,
+        SegmentationLossMode.CrossEntropyDice => CrossEntropyDiceName,
+        SegmentationLossMode.FocalDiceMix => FocalDiceMixName,
+        _ => FocalDiceName
+    };
+
+    public static string DisplayName(SegmentationLossMode mode) => mode switch
+    {
+        SegmentationLossMode.FocalTversky => "高召回 Focal + Tversky",
+        SegmentationLossMode.CrossEntropy => "加權交叉熵（CE）",
+        SegmentationLossMode.Focal => "Focal（可調 gamma 與每類 alpha）",
+        SegmentationLossMode.Dice => "Dice（每類加權）",
+        SegmentationLossMode.CrossEntropyDice => "CE + Dice（比例可調）",
+        SegmentationLossMode.FocalDiceMix => "Focal + Dice（比例可調）",
+        _ => "舊版 Focal + Dice（預設）"
+    };
 
     /// <summary>未知模式回退 focal_dice；NaN／Inf 回退預設；其餘夾限到合法範圍。</summary>
     public void Clamp()
     {
         LossMode = ToNativeName(Mode);
+        ClassWeightMode = SegmentationClassWeightModeHelper.ToWireName(WeightMode);
         if (double.IsNaN(TverskyAlpha) || double.IsInfinity(TverskyAlpha)) TverskyAlpha = 0.3;
         if (double.IsNaN(TverskyBeta) || double.IsInfinity(TverskyBeta)) TverskyBeta = 0.7;
         if (double.IsNaN(OhemTopKRatio) || double.IsInfinity(OhemTopKRatio)) OhemTopKRatio = 0.25;
         TverskyAlpha = Math.Clamp(TverskyAlpha, 0.05, 0.95);
         TverskyBeta = Math.Clamp(TverskyBeta, 0.05, 0.95);
         OhemTopKRatio = Math.Clamp(OhemTopKRatio, 0.05, 1.0);
+        if (double.IsNaN(FocalGamma) || double.IsInfinity(FocalGamma)) FocalGamma = 2.0;
+        FocalGamma = Math.Clamp(FocalGamma, 0.0, 8.0);
+        ClassWeightCap = SegmentationClassWeightCalculator.ClampCap(ClassWeightCap);
+        if (double.IsNaN(DiceMix) || double.IsInfinity(DiceMix)) DiceMix = 0.5;
+        DiceMix = Math.Clamp(DiceMix, 0.0, 1.0);
+        ClassWeights ??= new List<double>();
+        FocalAlphas ??= new List<double>();
+        ClassNames ??= new List<string>();
+        for (int i = 0; i < ClassWeights.Count; i++)
+            ClassWeights[i] = SegmentationClassWeightCalculator.ClampWeight(ClassWeights[i]);
+        for (int i = 0; i < FocalAlphas.Count; i++)
+            FocalAlphas[i] = SegmentationClassWeightCalculator.ClampWeight(FocalAlphas[i]);
     }
 
     public SegmentationLossSettings Clone() => new()
@@ -433,7 +516,18 @@ public sealed class SegmentationLossSettings
         TverskyAlpha = TverskyAlpha,
         TverskyBeta = TverskyBeta,
         UsePixelOhem = UsePixelOhem,
-        OhemTopKRatio = OhemTopKRatio
+        OhemTopKRatio = OhemTopKRatio,
+        ClassWeightMode = ClassWeightMode,
+        ClassWeights = ClassWeights is { Count: > 0 } ? new List<double>(ClassWeights) : new List<double>(),
+        FocalAlphas = FocalAlphas is { Count: > 0 } ? new List<double>(FocalAlphas) : new List<double>(),
+        FocalGamma = FocalGamma,
+        ClassWeightCap = ClassWeightCap,
+        DiceMix = DiceMix,
+        ClassNames = ClassNames is { Count: > 0 } ? new List<string>(ClassNames) : new List<string>(),
+        EnableReplayOnResume = EnableReplayOnResume,
+        ReplayOldSampleRatio = ReplayOldSampleRatio,
+        ReplayMinSamples = ReplayMinSamples,
+        ReplaySeed = ReplaySeed
     };
 
     /// <summary>讀取節點專案設定檔；不存在或損毀時回傳 null。</summary>
@@ -458,109 +552,6 @@ public sealed class SegmentationLossSettings
     }
 }
 
-/// <summary>單一類別的特徵閾值。</summary>
-public sealed class ClassFeatureThreshold
-{
-    public byte ClassId { get; set; }
-    public bool Enabled { get; set; }
-    public int MinArea { get; set; }
-    public int MaxArea { get; set; } = int.MaxValue;
-    public double MinLongSide { get; set; }
-    public double MaxLongSide { get; set; } = double.MaxValue;
-    public double MinShortSide { get; set; }
-    public double MaxShortSide { get; set; } = double.MaxValue;
-}
-
-/// <summary>測試／推理與閾值參數。</summary>
-public sealed class SegmentationInferConfig
-{
-    public int BatchSize { get; set; } = 1;
-    public InferMode InferMode { get; set; } = InferMode.FastStart;
-    public double PixelThreshold { get; set; } = 0.5;
-    public double RegionThreshold { get; set; } = 0.5;
-    public ComputeDeviceMode DeviceMode { get; set; } = ComputeDeviceMode.Auto;
-    public int CpuThreads { get; set; }
-    public bool PreferCuda { get; set; } = true;
-    public bool StableTransform { get; set; }
-    public List<ClassFeatureThreshold> FeatureThresholds { get; set; } = new();
-
-    // ===== P0-1 連通域後處理與缺陷過濾（預設全部不啟用，舊專案行為不變） =====
-
-    /// <summary>連通域前的形態學運算（預設 None）。</summary>
-    public SegmentationMorphologyOperation MorphologyOperation { get; set; } = SegmentationMorphologyOperation.None;
-
-    /// <summary>形態學結構元素半徑（像素），0 代表不套用。</summary>
-    public int MorphologyRadius { get; set; }
-
-    /// <summary>全域最小面積（像素），0 代表不限。</summary>
-    public int MinArea { get; set; }
-
-    /// <summary>全域最大面積（像素），0 代表不限。</summary>
-    public int MaxArea { get; set; }
-
-    /// <summary>連通域內平均信心下限，0 代表不限。</summary>
-    public double MinMeanConfidence { get; set; }
-
-    /// <summary>長寬比（長邊／短邊）下限，0 代表不限。</summary>
-    public double MinAspectRatio { get; set; }
-
-    /// <summary>長寬比（長邊／短邊）上限，0 代表不限。</summary>
-    public double MaxAspectRatio { get; set; }
-
-    /// <summary>區域與周圍背景環平均灰階差下限，0 代表不限；未提供原圖灰階時略過。</summary>
-    public double MinBackgroundGrayDiff { get; set; }
-
-    /// <summary>是否在疊圖與清單上顯示「已過濾」區域（只影響顯示，不影響判定）。</summary>
-    public bool ShowFilteredRegions { get; set; } = true;
-    public AutoSplitSettings AutoSplit { get; set; } = new();
-
-    public void Clamp()
-    {
-        BatchSize = Math.Clamp(BatchSize, 1, 512);
-        PixelThreshold = Math.Clamp(PixelThreshold, 0, 1);
-        RegionThreshold = Math.Clamp(RegionThreshold, 0, 1);
-        FeatureThresholds ??= new List<ClassFeatureThreshold>();
-        if (!Enum.IsDefined(MorphologyOperation))
-            MorphologyOperation = SegmentationMorphologyOperation.None;
-        MorphologyRadius = Math.Clamp(MorphologyRadius, 0, 64);
-        MinArea = Math.Max(0, MinArea);
-        MaxArea = Math.Max(0, MaxArea);
-        MinMeanConfidence = double.IsNaN(MinMeanConfidence) ? 0 : Math.Clamp(MinMeanConfidence, 0, 1);
-        MinAspectRatio = double.IsNaN(MinAspectRatio) ? 0 : Math.Max(0, MinAspectRatio);
-        MaxAspectRatio = double.IsNaN(MaxAspectRatio) ? 0 : Math.Max(0, MaxAspectRatio);
-        MinBackgroundGrayDiff = double.IsNaN(MinBackgroundGrayDiff) ? 0 : Math.Clamp(MinBackgroundGrayDiff, 0, 255);
-        AutoSplit ??= new AutoSplitSettings();
-        if (InferMode == InferMode.FastStart)
-            BatchSize = Math.Max(1, BatchSize);
-        CpuThreads = CpuThreads <= 0 ? 0 : Math.Clamp(CpuThreads, 1, 256);
-        if (!PreferCuda && DeviceMode == ComputeDeviceMode.Auto)
-            DeviceMode = ComputeDeviceMode.Cpu;
-    }
-
-    /// <summary>推論數值精度模式（Default 沿用 InferMode；Auto/Fp16 在 CUDA 啟用 FP16，CPU 一律回退 FP32）。</summary>
-    public InferencePrecisionMode PrecisionMode { get; set; } = InferencePrecisionMode.Default;
-
-    /// <summary>極速判定模式：僅於裝置端計算 OK/NG、缺陷面積與外接框，不拷貝整張 float32 機率熱圖回主記憶體。</summary>
-    public bool FastDecisionMode { get; set; }
-
-    /// <summary>極速判定模式下視為 NG 的最小缺陷像素總面積（預設 1）。</summary>
-    public int MinDefectArea { get; set; } = 1;
-
-    /// <summary>切片／多段推論時是否啟用批次一次前向（預設 true，大幅壓低多塊推論延遲）。</summary>
-    public bool UseBatchedTileInference { get; set; } = true;
-
-    /// <summary>是否請求 FP16；實際是否啟用由裝置決策決定，CPU 一律關閉。</summary>
-    public bool UseFp16 => PrecisionMode switch
-    {
-        InferencePrecisionMode.Fp32 => false,
-        InferencePrecisionMode.Auto or InferencePrecisionMode.Fp16 => true,
-        _ => InferMode == InferMode.UltraFast
-    };
-
-    public string InferModeHonestyNote =>
-        "未連結 TensorRT。快速啟動＝批次 1／FP32；極速推理（高精度）＝較大批次／FP32；極速推理＝較大批次，且僅 CUDA 才用 FP16。CPU 一律 float32。";
-}
-
 /// <summary>資料劃分文件。</summary>
 public sealed class DatasetSplitDocument
 {
@@ -577,22 +568,6 @@ public sealed class DatasetSplitDocument
     public string ModelFingerprint { get; set; } = "";
 }
 
-/// <summary>單輪訓練曲線點。</summary>
-public sealed class TrainingCurvePoint
-{
-    public int Epoch { get; set; }
-    public double Loss { get; set; }
-    public double PixelRecall { get; set; }
-    public double PixelPrecision { get; set; }
-    public double ElapsedMs { get; set; }
-    /// <summary>該輪驗證集損失（無驗證集時為 null）。</summary>
-    public double? ValLoss { get; set; }
-    /// <summary>該輪驗證集前景 Dice（無驗證集時為 null）。</summary>
-    public double? ValDice { get; set; }
-    /// <summary>該輪實際套用的學習率（舊曲線無此欄位時為 null）。</summary>
-    public double? LearningRate { get; set; }
-}
-
 /// <summary>訓練曲線文件。</summary>
 public sealed class TrainingCurveDocument
 {
@@ -605,6 +580,8 @@ public sealed class TrainingCurveDocument
 /// <summary>模型中繼資料。</summary>
 public sealed class ModelMetaDocument
 {
+    /// <summary>訓練資料來源與授權等級。</summary>
+    public VzAiStudio.Runtime.VzTrainingProvenance? TrainingData { get; set; }
     public string Format { get; set; } = "vzmodel";
     public int FormatVersion { get; set; } = 1;
     public string NodeId { get; set; } = "";
@@ -674,6 +651,15 @@ public sealed class ModelMetaDocument
     public bool UsePixelOhem { get; set; }
     /// <summary>P1-1：困難背景保留比例。</summary>
     public double OhemTopKRatio { get; set; } = 0.25;
+    /// <summary>訓練時實際使用的類別權重模式。</summary>
+    public string ClassWeightMode { get; set; } = SegmentationClassWeightModeHelper.LegacyName;
+    /// <summary>訓練時實際使用的每類 loss 權重（含背景）。</summary>
+    public List<double> ClassWeights { get; set; } = new();
+    /// <summary>訓練時實際使用的 Focal 每類 alpha。</summary>
+    public List<double> FocalAlphas { get; set; } = new();
+    public double FocalGamma { get; set; } = 2.0;
+    public double ClassWeightCap { get; set; } = SegmentationClassWeightCalculator.DefaultCap;
+    public double DiceMix { get; set; } = 0.5;
 
     // ===== P1-7 續訓舊樣本回放（Incremental Replay，預設關閉，對從頭訓練與舊專案無影響） =====
 
@@ -722,6 +708,9 @@ public sealed class ModelMetaDocument
     public int WarmupEpochs { get; set; }
     /// <summary>餘弦退火最低學習率比例（預設 0.05）。</summary>
     public double MinLrRatio { get; set; } = 0.05;
+
+    /// <summary>部分載入時未載入或已轉換的層，繁中說明。</summary>
+    public string? PartialLoadNote { get; set; }
 
     /// <summary>P0-3：取出切片設定（已夾限）。</summary>
     public VzAiStudio.Core.Segmentation.SegmentationTileSettings GetTileSettings()
@@ -814,6 +803,8 @@ public sealed class ConfusionMatrixResult
 /// <summary>完整評估報告。</summary>
 public sealed class EvaluationReport
 {
+    /// <summary>自家資料與各公開來源分開計算的評估；沒有公開資料時為 null。</summary>
+    public List<VzAiStudio.Core.ExternalData.SourceEvaluationGroup>? BySource { get; set; }
     public string Format { get; set; } = "vzeval";
     public int FormatVersion { get; set; } = 1;
     public string NodeId { get; set; } = "";
@@ -846,46 +837,6 @@ public sealed class EvaluationImageSample
     public byte[]? Gray { get; set; }
 }
 
-/// <summary>閾值後的區域。</summary>
-public sealed class PredictedRegion
-{
-    public byte ClassId { get; set; }
-    public int Area { get; set; }
-    public double LongSide { get; set; }
-    public double ShortSide { get; set; }
-    public double Score { get; set; }
-    public int MinX { get; set; }
-    public int MinY { get; set; }
-    public int MaxX { get; set; }
-    public int MaxY { get; set; }
-    public List<int> PixelIndices { get; set; } = new();
-
-    /// <summary>長寬比＝外接框長邊／短邊。</summary>
-    public double AspectRatio { get; set; } = 1;
-
-    /// <summary>區域平均灰階（未提供原圖灰階時為 -1）。</summary>
-    public double MeanGray { get; set; } = -1;
-
-    /// <summary>與周圍背景環的平均灰階差絕對值（未計算時為 -1）。</summary>
-    public double BackgroundGrayDiff { get; set; } = -1;
-
-    /// <summary>被過濾的繁體中文原因（有效區域為空字串）。</summary>
-    public string FilterReason { get; set; } = "";
-}
-
-/// <summary>閾值引擎輸出。</summary>
-public sealed class ThresholdApplyResult
-{
-    public ushort[] Mask { get; set; } = [];
-    public List<PredictedRegion> Regions { get; set; } = new();
-
-    /// <summary>被後處理過濾掉的區域（含繁體中文 FilterReason），供 UI 如實顯示「已過濾」。</summary>
-    public List<PredictedRegion> FilteredRegions { get; set; } = new();
-
-    /// <summary>啟用背景灰階差但未取得原圖灰階而略過該條件時為 true。</summary>
-    public bool BackgroundGrayDiffSkipped { get; set; }
-}
-
 /// <summary>原生裝置探測結果。</summary>
 public sealed class NativeDeviceProbe
 {
@@ -900,34 +851,16 @@ public sealed class NativeDeviceProbe
     public bool DllLoaded { get; set; }
     public bool NvCudaPresent { get; set; }
     public bool LibTorchHasCuda { get; set; }
+    /// <summary>原生 DLL 是否內建 PatchCore；舊版 DLL 不會回報此欄位。</summary>
+    public bool SupportsPatchCore { get; set; }
+    /// <summary>原生 DLL 是否內建 EfficientAD；舊版 DLL 不會回報此欄位。</summary>
+    public bool SupportsEfficientAd { get; set; }
     public string LoadFailureKind { get; set; } = "";
     public string ResolvedDevice { get; set; } = "";
-}
-
-/// <summary>訓練樣本（已解碼緩衝）。</summary>
-public sealed class SegmentationTrainSample
-{
-    public string ImageId { get; set; } = "";
-    public int Width { get; set; }
-    public int Height { get; set; }
-    public int Channels { get; set; } = 3;
-    public byte[] Image { get; set; } = [];
-    public ushort[] Label { get; set; } = [];
-    public byte[] Focus { get; set; } = [];
-    public byte[] Ignore { get; set; } = [];
-    public byte[]? ReferenceImage { get; set; }
-}
-
-/// <summary>機率圖。</summary>
-public sealed class ProbabilityMap
-{
-    public int Width { get; set; }
-    public int Height { get; set; }
-    public int NumClasses { get; set; }
-    public float[] Scores { get; set; } = []; // [c, y, x]
-    public double ElapsedMs { get; set; }
-
-    public float At(int c, int x, int y) => Scores[(c * Height + y) * Width + x];
+    /// <summary>實際載入的 VzAiStudio.Native.dll 完整路徑；尚未載入時為空。</summary>
+    public string NativePath { get; set; } = "";
+    /// <summary>實際載入的原生 DLL 位元組數；找不到檔案時為 0。</summary>
+    public long NativeBytes { get; set; }
 }
 
 /// <summary>原生呼叫結果。</summary>
@@ -936,21 +869,6 @@ public sealed class NativeCallResult
     public bool Success { get; init; }
     public string Message { get; init; } = "";
     public string Json { get; init; } = "";
-}
-
-/// <summary>P0-1 分割後處理形態學運算種類。</summary>
-public enum SegmentationMorphologyOperation
-{
-    /// <summary>不套用。</summary>
-    None = 0,
-    /// <summary>開運算（先腐蝕再膨脹），去除孤立雜點。</summary>
-    Open = 1,
-    /// <summary>閉運算（先膨脹再腐蝕），補齊細縫。</summary>
-    Close = 2,
-    /// <summary>先開後閉。</summary>
-    OpenThenClose = 3,
-    /// <summary>先閉後開。</summary>
-    CloseThenOpen = 4
 }
 
 /// <summary>極速判定模式中單一前景類別的缺陷統計。</summary>

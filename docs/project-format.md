@@ -236,6 +236,8 @@ ProjectA/
 
 各視圖欄位：`viewId`、`transformGroupId`、中心 `cx`／`cy`、`width`、`height`、`angleDeg`、`erodeDilate`、來源 `Default / Manual / Split / AutoTile / Merged`、`viewTagIds`。
 
+- `dynamicCrop`：依上游結果動態裁切。欄位 `enabled`（省略＝自動）、`padding`、`enableRotation`、`minComponentArea`、`maxComponents`、`fixedWidth`、`fixedHeight`、`classId`。產生的視圖來源為 `DynamicCrop`。
+
 舊專案若沒有 `views/` 目錄，開啟時不報錯；第一次載入該視圖轉換器時，會為每張影像自動產生覆蓋整張圖的預設視圖。
 
 刪除流程中的視圖轉換器節點時，對應檔會移到 `temp/deleted-views/`。若復原刪除，檔案會還原。
@@ -351,6 +353,17 @@ ProjectA/
 - `versions/` 版本快照與 blob
 - `views/` 視圖轉換器設定
 - `project.vzproj.json`、`tags.json`、`flow.vzflow.json`、`thumbnail.png`
+
+## 兩段式流程新增欄位
+
+以下欄位都可省略，舊工程不必轉換即可開啟。
+
+- `flow.vzflow.json` 節點 `role`：`Defect` 或 `LocateTarget`，省略為自動。
+- `flow.vzflow.json` 節點 `imageScope`：`tagId`、`fileNamePrefix`、`excludePrefix`、`imageIds`；省略為跟隨上游，空物件為整個圖庫。
+- 視圖轉換文件 `dynamicCrop`：`enabled`、`classId`、`padding`、`enableRotation`、`minComponentArea`、`maxComponents`、`fixedWidth`、`fixedHeight`。
+- 綜合判定文件 `aggregation`：`Auto`、`WholeImage`、`AnyInstanceDefect`、`PerInstanceRules`。
+- 推理快取中的 `{影像id}.instances.json` 記錄該次推理使用的個體，各個體機率圖以 `{影像id}__dyn_{n}` 保存。
+- 非監督訓練設定新增 PatchCore（`modelMode: PatchCore`、`patchCore`），模型檔格式見 `docs/PATCHCORE.md`。
 
 ---
 
@@ -701,3 +714,14 @@ If an older Phase 2–6 version has no `models/` snapshot, reopening after rollb
 - Version snapshots and blobs in `versions/`
 - View-converter settings in `views/`
 - `project.vzproj.json`, `tags.json`, `flow.vzflow.json`, `thumbnail.png`
+
+### Two-stage flow fields
+
+These fields are optional. Older projects open without conversion.
+
+- `flow.vzflow.json` node `role`: `Defect` or `LocateTarget`; omitted means automatic.
+- `flow.vzflow.json` node `imageScope`: `tagId`, `fileNamePrefix`, `excludePrefix`, `imageIds`; omitted means follow upstream, empty object means the whole gallery.
+- View-converter document `dynamicCrop`: `enabled`, `classId`, `padding`, `enableRotation`, `minComponentArea`, `maxComponents`, `fixedWidth`, `fixedHeight`.
+- Integrated-judgment document `aggregation`: `Auto`, `WholeImage`, `AnyInstanceDefect`, `PerInstanceRules`.
+- Inference cache `{imageId}.instances.json` records the instances used for that inference; per-instance probability maps are stored as `{imageId}__dyn_{n}`.
+- Unsupervised training settings add PatchCore (`modelMode: PatchCore`, `patchCore`); model file format is in `docs/PATCHCORE.md`.

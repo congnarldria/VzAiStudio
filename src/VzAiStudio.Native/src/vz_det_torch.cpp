@@ -2,6 +2,8 @@
 #include "vz_seg_engine.h"
 #include "vz_torch_runtime.h"
 #include "vz_conv_bn_fusion.h"
+#include "vz_yolo_torch.h"
+#include "vz_detr_torch.h"
 
 #include <torch/torch.h>
 
@@ -745,6 +747,12 @@ EngineResult train_detection(
     std::string err;
     Json cfgj = Json::parse(config_json, err);
     if (!err.empty()) { result.code = 1; result.error = "檢測訓練組態 JSON 無效：" + err; return result; }
+    if (is_yolo_architecture(cfgj.get_string("architecture", "Simple"))) {
+        return train_yolo_detect(config_json, samples_json, output_dir, stop_flag, progress, user);
+    }
+    if (is_detr_architecture(cfgj.get_string("architecture", "Simple"))) {
+        return train_detr(config_json, samples_json, output_dir, stop_flag, progress, user);
+    }
     Json smpj = Json::parse(samples_json, err);
     if (!err.empty()) { result.code = 1; result.error = "檢測樣本清單 JSON 無效：" + err; return result; }
     TrainConfig cfg = parse_train(cfgj);
@@ -938,7 +946,7 @@ EngineResult train_detection(
                  << ",\"numClasses\":" << cfg.num_classes
                  << ",\"inputWidth\":" << cfg.input_w << ",\"inputHeight\":" << cfg.input_h
                  << ",\"weightsFile\":\"model.vzdet.pt\"}";
-            { std::ofstream mf(utf8_to_path(output_dir) / "model-meta.json"); mf << meta.str(); }
+            { std::ofstream mf(utf8_to_path(output_dir) / "model-meta.json"); mf << json_finite(meta.str()); }
 
             std::ostringstream resume;
             resume << "{\"format\":\"vzresume\",\"completedEpochs\":" << finished
@@ -949,7 +957,7 @@ EngineResult train_detection(
                    << "\",\"architecture\":\"" << json_escape(cfg.architecture)
                    << "\",\"speedPreset\":\"" << json_escape(cfg.speed_preset)
                    << "\",\"weightsFile\":\"model.vzdet.pt\",\"optimizerFile\":\"optim.vzdet.pt\",\"curves\":" << curve.str() << "}";
-            { std::ofstream rf(utf8_to_path(output_dir) / "resume-meta.json"); rf << resume.str(); }
+            { std::ofstream rf(utf8_to_path(output_dir) / "resume-meta.json"); rf << json_finite(resume.str()); }
         }
 
         std::ostringstream os;
@@ -984,6 +992,12 @@ EngineResult infer_detection(
     std::string err;
     Json cfgj = Json::parse(config_json, err);
     if (!err.empty()) { result.code = 1; result.error = "檢測推理組態 JSON 無效：" + err; return result; }
+    if (is_yolo_architecture(cfgj.get_string("architecture", "Simple"))) {
+        return infer_yolo_detect(config_json, image, width, height, channels);
+    }
+    if (is_detr_architecture(cfgj.get_string("architecture", "Simple"))) {
+        return infer_detr(config_json, image, width, height, channels);
+    }
     InferConfig cfg;
     cfg.weights = cfgj.get_string("weights");
     cfg.architecture = cfgj.get_string("architecture", "Simple");
@@ -1021,7 +1035,7 @@ EngineResult infer_detection(
         s.ignore.assign(width * height, 0);
         if (cfg.channel_mode == "Gray" || cfg.channel_mode == "Grayscale") to_gray(s);
 
-        torch::NoGradGuard no_grad;
+        c10::InferenceMode infer_guard;
         auto input = sample_to_input(s, cfg.input_w, cfg.input_h).unsqueeze(0).to(choice.device);
         if (cfg.use_fp16 && choice.use_cuda) input = input.to(torch::kFloat16);
         else input = input.to(torch::kFloat32);
@@ -1097,6 +1111,9 @@ EngineResult run_detection_self_test(const std::string& work_dir_or_json) {
             if (!perr.empty()) { result.code = 1; result.error = "檢測自我測試 JSON 無效：" + perr; return result; }
             work_dir = js.get_string("workDir");
             device_mode = js.get_string("device", "auto");
+            if (js.get_bool("yolo", false) || is_yolo_architecture(js.get_string("architecture"))) {
+                return run_yolo_self_test(work_dir_or_json);
+            }
         }
         if (work_dir.empty()) { result.code = 1; result.error = "檢測自我測試工作目錄不可為空。"; return result; }
         auto choice = resolve_device(device_mode, device_mode != "cpu", false, 0);
@@ -1202,6 +1219,12 @@ EngineResult benchmark_detection_speed(const std::string& config_json) {
         }
 
         const std::string arch = js.get_string("architecture", "Simple");
+        if (is_yolo_architecture(arch)) {
+            return benchmark_yolo_speed(config_json);
+        }
+        if (is_detr_architecture(arch)) {
+            return benchmark_detr_speed(config_json);
+        }
         const std::string raw_preset = js.has("speedPreset")
             ? js.get_string("speedPreset", "balanced")
             : js.get_string("preset", "balanced");
@@ -1277,7 +1300,7 @@ EngineResult benchmark_detection_speed(const std::string& config_json) {
         if (dc.use_fp16)
             convert_floating_dtype(*model, torch::kFloat16);
 
-        torch::NoGradGuard nograd;
+        c10::InferenceMode infer_guard;
         auto opts = torch::TensorOptions()
             .dtype(dc.use_fp16 ? torch::kFloat16 : torch::kFloat32)
             .device(dc.device);
