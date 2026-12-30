@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using VzAiStudio.Core.Hardware;
 
 namespace VzAiStudio.Core.Training;
 
@@ -120,6 +121,7 @@ public sealed class NativeSegmentationBridge
         if (!ready.Success)
             return ready;
 
+        using var hwJob = HardwareUsageMonitor.Shared.BeginTrainJob("分割訓練");
         var stop = new int[1];
         if (shouldStop?.Invoke() == true)
             stop[0] = 1;
@@ -173,6 +175,7 @@ public sealed class NativeSegmentationBridge
         var ready = EnsureReadyForCompute();
         if (!ready.Success)
             return ready;
+        HardwareUsageMonitor.Shared.NoteInferenceStarting();
         try
         {
             int rc = Native.vz_infer_segmentation(configJson, image, width, height, channels, outProb, outProb.Length, out var ptr);
@@ -185,6 +188,10 @@ public sealed class NativeSegmentationBridge
         {
             return new NativeCallResult { Success = false, Message = "呼叫原生推理失敗：" + ex.Message };
         }
+        finally
+        {
+            HardwareUsageMonitor.Shared.NoteInferenceFinished();
+        }
     }
 
     /// <summary>
@@ -196,6 +203,7 @@ public sealed class NativeSegmentationBridge
         var ready = EnsureReadyForCompute();
         if (!ready.Success)
             return ready;
+        HardwareUsageMonitor.Shared.NoteInferenceStarting();
         try
         {
             int rc = Native.vz_infer_segmentation_batch(
@@ -217,6 +225,10 @@ public sealed class NativeSegmentationBridge
         {
             return new NativeCallResult { Success = false, Message = "呼叫原生批次推理失敗：" + ex.Message };
         }
+        finally
+        {
+            HardwareUsageMonitor.Shared.NoteInferenceFinished();
+        }
     }
 
     /// <summary>
@@ -227,6 +239,7 @@ public sealed class NativeSegmentationBridge
         var ready = EnsureReadyForCompute();
         if (!ready.Success)
             return ready;
+        HardwareUsageMonitor.Shared.NoteInferenceStarting();
         try
         {
             int rc = Native.vz_infer_segmentation_fast(configJson, image, width, height, channels, out var ptr);
@@ -239,6 +252,10 @@ public sealed class NativeSegmentationBridge
         {
             return new NativeCallResult { Success = false, Message = "呼叫原生極速判定推理失敗：" + ex.Message };
         }
+        finally
+        {
+            HardwareUsageMonitor.Shared.NoteInferenceFinished();
+        }
     }
 
     public NativeCallResult RunSelfTest(string workDir, string deviceMode = "auto")
@@ -246,6 +263,7 @@ public sealed class NativeSegmentationBridge
         var ready = EnsureReadyForCompute();
         if (!ready.Success)
             return ready;
+        using var hwJob = HardwareUsageMonitor.Shared.BeginTrainJob("分割自我測試");
         try
         {
             var payload = "{\"workDir\":\"" + workDir.Replace("\\", "\\\\").Replace("\"", "\\\"") +
@@ -311,6 +329,7 @@ public sealed class NativeSegmentationBridge
         var ready = EnsureReadyForCompute();
         if (!ready.Success)
             return ready;
+        HardwareUsageMonitor.Shared.NoteInferenceStarting();
         try
         {
             int rc = Native.vz_infer_detection(configJson, image, width, height, channels, out var ptr);
@@ -322,6 +341,10 @@ public sealed class NativeSegmentationBridge
         catch (Exception ex)
         {
             return new NativeCallResult { Success = false, Message = "呼叫原生檢測推理失敗：" + ex.Message };
+        }
+        finally
+        {
+            HardwareUsageMonitor.Shared.NoteInferenceFinished();
         }
     }
 
@@ -341,6 +364,7 @@ public sealed class NativeSegmentationBridge
         var ready = EnsureReadyForCompute();
         if (!ready.Success)
             return ready;
+        HardwareUsageMonitor.Shared.NoteInferenceStarting();
         try
         {
             int rc = Native.vz_infer_classification(configJson, image, width, height, channels, cam, cam.Length, out var ptr);
@@ -352,6 +376,10 @@ public sealed class NativeSegmentationBridge
         catch (Exception ex)
         {
             return new NativeCallResult { Success = false, Message = "呼叫原生分類推理失敗：" + ex.Message };
+        }
+        finally
+        {
+            HardwareUsageMonitor.Shared.NoteInferenceFinished();
         }
     }
 
@@ -385,6 +413,7 @@ public sealed class NativeSegmentationBridge
         var ready = EnsureReadyForCompute();
         if (!ready.Success)
             return ready;
+        HardwareUsageMonitor.Shared.NoteInferenceStarting();
         try
         {
             int rc = Native.vz_infer_location(configJson, image, width, height, channels, out var ptr);
@@ -396,6 +425,10 @@ public sealed class NativeSegmentationBridge
         catch (Exception ex)
         {
             return new NativeCallResult { Success = false, Message = "呼叫原生定位推理失敗：" + ex.Message };
+        }
+        finally
+        {
+            HardwareUsageMonitor.Shared.NoteInferenceFinished();
         }
     }
 
@@ -410,6 +443,7 @@ public sealed class NativeSegmentationBridge
         var ready = EnsureReadyForCompute();
         if (!ready.Success)
             return ready;
+        HardwareUsageMonitor.Shared.NoteInferenceStarting();
         try
         {
             int rc = Native.vz_infer_ocr(configJson, image, width, height, channels, out var ptr);
@@ -421,6 +455,10 @@ public sealed class NativeSegmentationBridge
         catch (Exception ex)
         {
             return new NativeCallResult { Success = false, Message = "呼叫原生 OCR 推理失敗：" + ex.Message };
+        }
+        finally
+        {
+            HardwareUsageMonitor.Shared.NoteInferenceFinished();
         }
     }
 
@@ -435,6 +473,7 @@ public sealed class NativeSegmentationBridge
         var ready = EnsureReadyForCompute();
         if (!ready.Success)
             return ready;
+        HardwareUsageMonitor.Shared.NoteInferenceStarting();
         try
         {
             int rc = Native.vz_infer_unsuper_seg(configJson, image, width, height, channels, scores, scores.Length, out var ptr);
@@ -446,6 +485,10 @@ public sealed class NativeSegmentationBridge
         catch (Exception ex)
         {
             return new NativeCallResult { Success = false, Message = "呼叫原生非監督分割推理失敗：" + ex.Message };
+        }
+        finally
+        {
+            HardwareUsageMonitor.Shared.NoteInferenceFinished();
         }
     }
 
@@ -460,6 +503,7 @@ public sealed class NativeSegmentationBridge
         var ready = EnsureReadyForCompute();
         if (!ready.Success)
             return ready;
+        HardwareUsageMonitor.Shared.NoteInferenceStarting();
         try
         {
             var buf = scores ?? [];
@@ -472,6 +516,10 @@ public sealed class NativeSegmentationBridge
         catch (Exception ex)
         {
             return new NativeCallResult { Success = false, Message = "呼叫原生非監督分類推理失敗：" + ex.Message };
+        }
+        finally
+        {
+            HardwareUsageMonitor.Shared.NoteInferenceFinished();
         }
     }
 
@@ -491,6 +539,7 @@ public sealed class NativeSegmentationBridge
         var ready = EnsureReadyForCompute();
         if (!ready.Success)
             return ready;
+        HardwareUsageMonitor.Shared.NoteInferenceStarting();
         try
         {
             int rc = Native.vz_infer_vlm_adapter(configJson, image, width, height, channels, out var ptr);
@@ -502,6 +551,10 @@ public sealed class NativeSegmentationBridge
         catch (Exception ex)
         {
             return new NativeCallResult { Success = false, Message = "呼叫原生 VLM 微調推理失敗：" + ex.Message };
+        }
+        finally
+        {
+            HardwareUsageMonitor.Shared.NoteInferenceFinished();
         }
     }
 
@@ -559,6 +612,7 @@ public sealed class NativeSegmentationBridge
         if (!ready.Success)
             return ready;
 
+        using var hwJob = HardwareUsageMonitor.Shared.BeginTrainJob(role);
         var stop = new int[1];
         if (shouldStop?.Invoke() == true)
             stop[0] = 1;
@@ -612,6 +666,7 @@ public sealed class NativeSegmentationBridge
         var ready = EnsureReadyForCompute();
         if (!ready.Success)
             return ready;
+        using var hwJob = HardwareUsageMonitor.Shared.BeginTrainJob(role);
         try
         {
             var payload = "{\"workDir\":\"" + workDir.Replace("\\", "\\\\").Replace("\"", "\\\"") +

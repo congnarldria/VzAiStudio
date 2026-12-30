@@ -260,7 +260,21 @@ public partial class MainWindow : Window
         {
             _embeddedSegmentation?.FlushPendingAnnotation();
             _vm.ShutdownAiGateway();
+            _vm.ShutdownHardwareUsage();
         };
+        _vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(MainViewModel.StatusMessage)
+                or nameof(MainViewModel.HardwareUsageRamText)
+                or nameof(MainViewModel.HardwareUsageVramText)
+                or nameof(MainViewModel.ShowCoordinates)
+                or nameof(MainViewModel.GalleryCountText)
+                or nameof(MainViewModel.HardwareUsageTabMode))
+            {
+                Dispatcher.BeginInvoke(UpdateStatusBarHardwareLayout);
+            }
+        };
+        Loaded += (_, _) => UpdateStatusBarHardwareLayout();
     }
 
     private void RefreshFlowCanvas()

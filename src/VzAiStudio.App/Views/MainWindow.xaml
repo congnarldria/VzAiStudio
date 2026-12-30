@@ -835,66 +835,153 @@
         </Grid>
 
         <!-- ==================== 4. 底部狀態列 ==================== -->
-        <Border Grid.Row="3"
+        <Border x:Name="MainStatusBar"
+                Grid.Row="3"
                 Background="{StaticResource BgPanelBrush}"
                 BorderBrush="{StaticResource BorderSubtleBrush}"
                 BorderThickness="0,1,0,0"
-                Padding="10,0">
+                Padding="10,0"
+                SizeChanged="OnMainStatusBarSizeChanged">
             <DockPanel VerticalAlignment="Center">
-                <!-- 右側：座標、像素值、縮放與圖庫數 -->
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                    <StackPanel Orientation="Horizontal"
-                                Visibility="{Binding ShowCoordinates, Converter={StaticResource BoolToVis}}">
-                        <TextBlock Text="{Binding CursorCoordsText}"
-                                   FontFamily="Consolas"
-                                   FontSize="11.5"
-                                   Foreground="{StaticResource AccentBlueBrush}"
-                                   MinWidth="128"
-                                   VerticalAlignment="Center" />
-                        <TextBlock Text="{Binding CursorPixelValueText}"
-                                   FontFamily="Consolas"
-                                   FontSize="11.5"
-                                   Foreground="{StaticResource TextPrimaryBrush}"
-                                   MinWidth="150"
-                                   Margin="8,0,0,0"
-                                   VerticalAlignment="Center" />
-                        <Border Width="1" Height="13" Background="{StaticResource BorderSubtleBrush}" Margin="10,0" />
-                    </StackPanel>
-
-                    <TextBlock Text="{Binding ZoomPercentText}"
-                               FontFamily="Consolas"
-                               FontSize="11.5"
-                               Foreground="{StaticResource TextSecondaryBrush}"
-                               MinWidth="46"
-                               TextAlignment="Right"
-                               VerticalAlignment="Center" />
-                    <Border Width="1" Height="13" Background="{StaticResource BorderSubtleBrush}" Margin="10,0" />
-                    <TextBlock Text="{Binding GalleryCountText, StringFormat=圖庫：{0}}"
-                               FontSize="11.5"
-                               Foreground="{StaticResource TextSecondaryBrush}"
-                               VerticalAlignment="Center" />
-                    <Border Width="1" Height="13" Background="{StaticResource BorderSubtleBrush}" Margin="10,0" />
-                    <Button x:Name="AiGatewayStatusBadgeButton"
-                            Content="{Binding AiGatewayBadgeText}"
-                            ToolTip="{Binding AiGatewayBadgeTooltip}"
-                            Command="{Binding OpenAiGatewaySettingsCommand}"
+                <!-- 空間不夠時：狀態｜硬體使用狀態。預設停在狀態頁籤。 -->
+                <StackPanel DockPanel.Dock="Left"
+                            Orientation="Horizontal"
+                            VerticalAlignment="Center"
+                            Visibility="{Binding HardwareUsageTabMode, Converter={StaticResource BoolToVis}}">
+                    <Button Content="狀態"
+                            Command="{Binding ShowStatusBarStatusTabCommand}"
                             Style="{StaticResource SubtleButtonStyle}"
                             FontSize="11"
-                            Height="22"
+                            Height="20"
                             Padding="8,0"
-                            VerticalAlignment="Center"
+                            Margin="0,0,2,0"
+                            ToolTip="狀態列原有訊息、座標與圖庫資訊" />
+                    <TextBlock Text="｜"
+                               FontSize="11.5"
+                               Foreground="{StaticResource TextMutedBrush}"
+                               VerticalAlignment="Center"
+                               Margin="2,0" />
+                    <Button Content="硬體使用狀態"
+                            Command="{Binding ShowStatusBarHardwareTabCommand}"
+                            Style="{StaticResource SubtleButtonStyle}"
+                            FontSize="11"
+                            Height="20"
+                            Padding="8,0"
+                            ToolTip="{Binding HardwareUsageTooltip}"
                             ToolTipService.InitialShowDelay="150"
-                            ToolTipService.ShowDuration="10000" />
+                            ToolTipService.ShowDuration="20000" />
+                    <Border Width="1" Height="13" Background="{StaticResource BorderSubtleBrush}" Margin="10,0" />
                 </StackPanel>
 
-                <!-- 左側：即時狀態訊息與流程摘要 -->
-                <StackPanel>
-                    <TextBlock Text="{Binding StatusMessage}"
+                <!-- 空間夠時：硬體使用狀態固定在狀態列最右側，不佔用原有文字位置。 -->
+                <Border x:Name="StatusBarHardwareWide"
+                        DockPanel.Dock="Right"
+                        Padding="8,0,0,0"
+                        VerticalAlignment="Center"
+                        Visibility="{Binding ShowStatusBarWideHardware, Converter={StaticResource BoolToVis}}"
+                        ToolTip="{Binding HardwareUsageTooltip}"
+                        ToolTipService.InitialShowDelay="150"
+                        ToolTipService.ShowDuration="20000">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Border Width="1" Height="13" Background="{StaticResource BorderSubtleBrush}" Margin="0,0,10,0" />
+                        <TextBlock Text="{Binding HardwareUsageRamText}"
+                                   FontFamily="Consolas"
+                                   FontSize="11.5"
+                                   Foreground="{Binding HardwareUsageRamBrush}"
+                                   VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding HardwareUsageVramText}"
+                                   FontFamily="Consolas"
+                                   FontSize="11.5"
+                                   Foreground="{Binding HardwareUsageVramBrush}"
+                                   Margin="10,0,0,0"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                </Border>
+
+                <!-- 窄視窗且點選「硬體使用狀態」頁籤時，只顯示用量，不覆蓋原狀態文字。 -->
+                <StackPanel Orientation="Horizontal"
+                            VerticalAlignment="Center"
+                            Visibility="{Binding ShowStatusBarHardwareTabContent, Converter={StaticResource BoolToVis}}"
+                            ToolTip="{Binding HardwareUsageTooltip}"
+                            ToolTipService.InitialShowDelay="150"
+                            ToolTipService.ShowDuration="20000">
+                    <TextBlock Text="硬體使用狀態"
                                FontSize="11.5"
-                               Foreground="{StaticResource TextSecondaryBrush}"
-                               TextTrimming="CharacterEllipsis"
+                               Foreground="{StaticResource TextMutedBrush}"
+                               Margin="0,0,10,0"
+                               VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding HardwareUsageRamText}"
+                               FontFamily="Consolas"
+                               FontSize="11.5"
+                               Foreground="{Binding HardwareUsageRamBrush}"
+                               VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding HardwareUsageVramText}"
+                               FontFamily="Consolas"
+                               FontSize="11.5"
+                               Foreground="{Binding HardwareUsageVramBrush}"
+                               Margin="10,0,0,0"
                                VerticalAlignment="Center" />
                 </StackPanel>
+
+                <!-- 原有狀態列：左側訊息與右側座標／縮放／圖庫／閘道，內容與相對位置不變。 -->
+                <DockPanel Visibility="{Binding ShowStatusBarOriginalContent, Converter={StaticResource BoolToVis}}">
+                    <StackPanel x:Name="StatusBarOriginalRight"
+                                DockPanel.Dock="Right"
+                                Orientation="Horizontal"
+                                VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal"
+                                    Visibility="{Binding ShowCoordinates, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="{Binding CursorCoordsText}"
+                                       FontFamily="Consolas"
+                                       FontSize="11.5"
+                                       Foreground="{StaticResource AccentBlueBrush}"
+                                       MinWidth="128"
+                                       VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding CursorPixelValueText}"
+                                       FontFamily="Consolas"
+                                       FontSize="11.5"
+                                       Foreground="{StaticResource TextPrimaryBrush}"
+                                       MinWidth="150"
+                                       Margin="8,0,0,0"
+                                       VerticalAlignment="Center" />
+                            <Border Width="1" Height="13" Background="{StaticResource BorderSubtleBrush}" Margin="10,0" />
+                        </StackPanel>
+
+                        <TextBlock Text="{Binding ZoomPercentText}"
+                                   FontFamily="Consolas"
+                                   FontSize="11.5"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   MinWidth="46"
+                                   TextAlignment="Right"
+                                   VerticalAlignment="Center" />
+                        <Border Width="1" Height="13" Background="{StaticResource BorderSubtleBrush}" Margin="10,0" />
+                        <TextBlock Text="{Binding GalleryCountText, StringFormat=圖庫：{0}}"
+                                   FontSize="11.5"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   VerticalAlignment="Center" />
+                        <Border Width="1" Height="13" Background="{StaticResource BorderSubtleBrush}" Margin="10,0" />
+                        <Button x:Name="AiGatewayStatusBadgeButton"
+                                Content="{Binding AiGatewayBadgeText}"
+                                ToolTip="{Binding AiGatewayBadgeTooltip}"
+                                Command="{Binding OpenAiGatewaySettingsCommand}"
+                                Style="{StaticResource SubtleButtonStyle}"
+                                FontSize="11"
+                                Height="22"
+                                Padding="8,0"
+                                VerticalAlignment="Center"
+                                ToolTipService.InitialShowDelay="150"
+                                ToolTipService.ShowDuration="10000" />
+                    </StackPanel>
+
+                    <StackPanel>
+                        <TextBlock x:Name="StatusBarStatusMessage"
+                                   Text="{Binding StatusMessage}"
+                                   FontSize="11.5"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                </DockPanel>
             </DockPanel>
         </Border>
         <!-- ==================== 6. 內嵌分割標注工作區（單一主視窗內切換，不再另開視窗） ==================== -->
