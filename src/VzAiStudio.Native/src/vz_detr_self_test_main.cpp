@@ -111,7 +111,7 @@ int main(int argc, char** argv) {
         // Windows 路徑含反斜線，寫進 JSON 前必須跳脫，否則 \t 會被當成定位字元。
         payload = "{\"workDir\":\"" + json_escape(work) + "\",\"device\":\"" + json_escape(device) + "\"";
         if (!models.empty()) payload += ",\"modelsDir\":\"" + json_escape(models) + "\"";
-        payload += "}";
+        payload += ",\"timeoutSeconds\":900}";
     }
     char* json = nullptr;
     const int rc = vz_run_detr_self_test(payload.c_str(), &json);

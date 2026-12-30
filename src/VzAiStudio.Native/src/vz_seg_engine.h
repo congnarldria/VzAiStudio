@@ -45,6 +45,7 @@ EngineResult infer_detection(
     int channels);
 EngineResult run_detection_self_test(const std::string& work_dir);
 EngineResult run_detr_self_test(const std::string& work_dir);
+EngineResult run_jit_device_graph_self_test_engine(const std::string& json);
 
 EngineResult train_classification(
     const std::string& config_json,

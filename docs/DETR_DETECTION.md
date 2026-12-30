@@ -5,7 +5,7 @@
 - **RT-DETR-R18**（官方倉庫 [lyuwenyu/RT-DETR](https://github.com/lyuwenyu/RT-DETR)，Apache-2.0）
 - **D-FINE-N**（官方倉庫 [Peterande/D-FINE](https://github.com/Peterande/D-FINE)，Apache-2.0）
 
-產品執行時只用 C# 與 LibTorch C++。一次性權重轉換可用 Python，腳本在 `tools/convert_detr_torchscript.py`，產品不依賴它。
+產品執行時只用 C# 與 LibTorch C++。一次性權重轉換可用 Python，腳本在 `tools/convert_detr_torchscript.py`，產品不依賴它。轉檔在 CPU 上描跡時，encoder／decoder 子模組圖會寫進 `device="cpu"`。載入時由 `move_script_module_to_device` 走訪所有子模組方法圖，把寫死的 Device 常數改成參照輸入張量的 `prim::device`。只搬 named attribute 或只改根模組 forward 不夠。
 
 既有 Simple／Medium／Complex CenterNet 路徑不變。
 
@@ -54,7 +54,28 @@ python tools/convert_detr_torchscript.py --family rtdetr --variant r18vd
 - 載入訓練用模組後會先做一次無梯度前向，避免 D-FINE TorchScript 在連續反向傳播時尺寸不符。
 - 可選只微調偵測頭，或微調全網。產品預設學習率為全網 `0.0001`、只微調頭 `0.0002`，骨幹為全網學習率的 `0.1` 倍，前兩輪 warmup。損失依官方做法對 focal／L1／GIoU 按 GT 數歸一。官方完整訓練流程（多尺度、denoising、EMA 等）尚未移植。
 - 灰階檢查點若收到 3 通道影像，推論會先轉成灰階再跑。
-- Linux 與 Windows 都可執行原生測試：建置 `vz_detr_self_test`（內部呼叫 `vz_run_detr_self_test`），或執行 `python tools/run_detr_self_test.py`。需提供 `modelsDir` 或 `VZ_DETR_MODELS_DIR`。它會對 RT-DETR／D-FINE 的彩色與灰階各跑 gradCheck、產品預設 20 epoch／batch 4 合成資料收斂，並檢查訓練後檢查點 batch 1／batch 2 logits 差小於 `1e-3` 且 `running_mean` 不變。
+- Linux 與 Windows 都可執行原生測試：建置 `vz_detr_self_test`（內部呼叫 `vz_run_detr_self_test`），或執行 `python tools/run_detr_self_test.py`。需提供 `modelsDir` 或 `VZ_DETR_MODELS_DIR`。它會對 RT-DETR／D-FINE 的彩色與灰階各跑 gradCheck、產品預設 20 epoch／batch 4 合成資料收斂，並檢查訓練後檢查點 batch 1／batch 2 logits 差小於 `1e-3` 且 `running_mean` 不變。微調與自我測試都有逾時與取消，不可無限等待。
+- CPU 上可跑 `vz_run_jit_device_graph_self_test`：先產生含 `device="cpu"` 的小模組，確認掃描抓得到寫死常數；載入後改寫子模組圖，若仍有 Device 常數就失敗。有官方 TorchScript 時會一併檢查 RT-DETR／D-FINE。
+
+## 載入時的裝置常數
+
+官方 TorchScript 是在 CPU 描跡的。實際圖裡會出現：
+
+```
+%pos_embed.1 : Tensor = aten::to(..., device=cpu)
+```
+
+`torch::jit::load(..., map_location=cuda)` 只搬得動參數與部分常數張量，搬不動這種寫死的 Device。上一輪只搬 named attributes，所以 2080 Ti 仍會在微調時出現 `cuda:0 and cpu`。
+
+載入後會：
+
+1. `jit::load` 搭配 `map_location` 載到目標裝置
+2. 搬參數、buffer、named attributes、圖內張量常數
+3. 遞迴改寫所有子模組方法圖，把 Device 常數換成輸入張量的裝置
+4. 再掃描一次，若還有寫死的 Device 常數就以繁中失敗
+
+不必為了裝置常數重轉權重。若第 4 步仍失敗，才需要重轉。Windows 上不用 Python 檢查圖的方式：建置本倉庫的 `VzAiStudio.Native`（CMake，只編 C++，不編 `.cu`），然後呼叫 `vz_run_jit_device_graph_self_test`，JSON 帶 `modelsDir`。產品執行時不呼叫 Python。
+
 - 輸出框與分數走既有檢測結果顯示、NMS、mAP／檢出／過殺評估、`.vzmodel` 整條流程匯出，以及 SDK `Run` 回傳的每個框 `rect`。
 - CPU 使用 FP32。Auto 在沒有 CUDA 時回退 CPU。
 
