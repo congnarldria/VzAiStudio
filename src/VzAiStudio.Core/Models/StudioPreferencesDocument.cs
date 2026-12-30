@@ -22,6 +22,12 @@ public sealed class StudioPreferencesDocument
     /// </summary>
     public double AnnotationFillOpacity { get; set; } = Segmentation.AnnotationOverlayComposer.DefaultFillOpacity;
 
+    /// <summary>
+    /// 分割標注工作區上方工具區高度（像素）。
+    /// 0 或舊版設定檔沒有這個欄位時，開啟工作區會使用預設高度。
+    /// </summary>
+    public double SegmentationToolbarHeight { get; set; }
+
     public void Clamp()
     {
         if (string.IsNullOrWhiteSpace(ThemeName))
@@ -31,6 +37,7 @@ public sealed class StudioPreferencesDocument
         DefaultWorkspaceFolder ??= "";
         DefaultProjectFolder ??= "";
         AnnotationFillOpacity = Segmentation.AnnotationOverlayComposer.ClampOpacity(AnnotationFillOpacity);
+        SegmentationToolbarHeight = Segmentation.SegmentationToolbarLayout.ClampStored(SegmentationToolbarHeight);
     }
 }
 

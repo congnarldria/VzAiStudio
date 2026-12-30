@@ -100,8 +100,31 @@
         </Style>
     </UserControl.Resources>
     <DockPanel>
+        <!-- ==================== 底部狀態列 ==================== -->
+        <Border DockPanel.Dock="Bottom"
+                Background="{StaticResource BgPanelBrush}"
+                BorderBrush="{StaticResource BorderSubtleBrush}"
+                BorderThickness="0,1,0,0"
+                Padding="10,4">
+            <TextBlock Text="{Binding StatusText}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11.5" />
+        </Border>
+
+        <!-- 上方工具區可調高度：標題列、屬性列、圖層顯示列；下緣分隔線可上下拖曳。 -->
+        <Grid x:Name="WorkspaceLayoutGrid" SizeChanged="OnWorkspaceLayoutSizeChanged">
+            <Grid.RowDefinitions>
+                <RowDefinition x:Name="ToolbarRow" Height="112" MinHeight="42" />
+                <RowDefinition Height="6" />
+                <RowDefinition Height="*" MinHeight="200" />
+            </Grid.RowDefinitions>
+
+            <Border Grid.Row="0" Background="{StaticResource BgPanelBrush}">
+                <ScrollViewer x:Name="ToolbarScrollViewer"
+                              VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled"
+                              Focusable="False">
+                    <StackPanel x:Name="ToolbarContentPanel">
         <!-- ==================== 頂部單行標題與動作列（42px） ==================== -->
-        <Border DockPanel.Dock="Top" Height="42"
+        <Border Height="42"
                 Background="{StaticResource BgPanelBrush}"
                 BorderBrush="{StaticResource BorderSubtleBrush}"
                 BorderThickness="0,0,0,1"
@@ -217,18 +240,8 @@
             </DockPanel>
         </Border>
 
-        <!-- ==================== 底部狀態列 ==================== -->
-        <Border DockPanel.Dock="Bottom"
-                Background="{StaticResource BgPanelBrush}"
-                BorderBrush="{StaticResource BorderSubtleBrush}"
-                BorderThickness="0,1,0,0"
-                Padding="10,4">
-            <TextBlock Text="{Binding StatusText}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11.5" />
-        </Border>
-
         <!-- 單行動態屬性列：橫跨整個工作區寬度，確保 1280 寬螢幕下所有控制項都不被裁切 -->
-        <DockPanel>
-                    <Border DockPanel.Dock="Top" Height="38"
+                    <Border Height="38"
                             Background="{StaticResource BgElevatedBrush}"
                             BorderBrush="{StaticResource BorderSubtleBrush}"
                             BorderThickness="0,0,0,1"
@@ -318,7 +331,60 @@
                             </Grid>
                         </DockPanel>
                     </Border>
-        <Grid>
+
+                <!-- 頂部圖層顯示勾選列（6 項即時開關），與標題列、屬性列同屬上方工具區 -->
+                <Border Background="{StaticResource BgPanelBrush}"
+                        BorderBrush="{StaticResource BorderSubtleBrush}"
+                        BorderThickness="0,0,0,1"
+                        Padding="10,4">
+                    <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="圖層顯示：" VerticalAlignment="Center" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,0" />
+                        <CheckBox x:Name="ShowDefectLayerCheck" Content="缺陷標註" IsChecked="{Binding ShowDefectLayer}" VerticalAlignment="Center" Margin="0,0,12,0" FontSize="12" ToolTip="顯示／隱藏人工缺陷標註（GT）遮罩" />
+                        <CheckBox x:Name="ShowIgnoreLayerCheck" Content="不學習區域" IsChecked="{Binding ShowIgnoreLayer}" VerticalAlignment="Center" Margin="0,0,12,0" FontSize="12" ToolTip="顯示／隱藏不學習（Ignore）遮罩區域" />
+                        <CheckBox x:Name="ShowPredictionLayerCheck" Content="測試推論結果" IsChecked="{Binding ShowPredictionLayer}" VerticalAlignment="Center" Margin="0,0,12,0" FontSize="12" ToolTip="顯示／隱藏模型測試推論預測遮罩，可與缺陷標註疊加比對" />
+                        <CheckBox x:Name="ShowFocusLayerCheck" Content="重點學習區域" IsChecked="{Binding ShowFocusLayer}" VerticalAlignment="Center" Margin="0,0,12,0" FontSize="12" ToolTip="顯示／隱藏重點學習權重區域" />
+                        <CheckBox x:Name="ShowLabelNamesCheck" Content="標籤名稱" IsChecked="{Binding ShowLabelNames}" VerticalAlignment="Center" Margin="0,0,12,0" FontSize="12" ToolTip="在缺陷區塊旁顯示類別標籤名稱" />
+                        <CheckBox x:Name="ShowDefectScoresCheck" Content="缺陷得分" IsChecked="{Binding ShowDefectScores}" VerticalAlignment="Center" Margin="0,0,4,0" FontSize="12" ToolTip="在推論預測區塊旁顯示置信度分數" />
+                    </WrapPanel>
+                </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+
+            <!-- 工具區與下方工作區之間的水平分隔線：上下拖曳調整高度，雙擊恢復預設。 -->
+            <GridSplitter x:Name="ToolbarSplitter"
+                          Grid.Row="1"
+                          Height="6"
+                          HorizontalAlignment="Stretch"
+                          VerticalAlignment="Stretch"
+                          ResizeDirection="Rows"
+                          ResizeBehavior="PreviousAndNext"
+                          ShowsPreview="False"
+                          Cursor="SizeNS"
+                          Background="Transparent"
+                          ToolTip="上下拖曳調整工具區高度；雙擊恢復預設高度"
+                          DragCompleted="OnToolbarSplitterDragCompleted"
+                          MouseDoubleClick="OnToolbarSplitterDoubleClick">
+                <GridSplitter.Template>
+                    <ControlTemplate TargetType="GridSplitter">
+                        <Border Background="Transparent" Cursor="SizeNS">
+                            <Grid>
+                                <Border Height="1"
+                                        VerticalAlignment="Center"
+                                        Background="{StaticResource BorderSubtleBrush}" />
+                                <Border Width="36"
+                                        Height="3"
+                                        CornerRadius="1.5"
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Center"
+                                        Background="{StaticResource BorderStrongBrush}" />
+                            </Grid>
+                        </Border>
+                    </ControlTemplate>
+                </GridSplitter.Template>
+            </GridSplitter>
+
+        <Grid Grid.Row="2">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="230" MinWidth="180" />
                 <ColumnDefinition Width="4" />
@@ -459,7 +525,7 @@
                 </ScrollViewer>
             </Border>
 
-            <!-- ==================== 畫布區：單行動態屬性列 + 影像畫布 ==================== -->
+            <!-- ==================== 畫布區：草稿列 + 影像畫布 ==================== -->
             <DockPanel Grid.Column="3" Margin="0">
                 <Border DockPanel.Dock="Top"
                         Background="{StaticResource BgElevatedBrush}"
@@ -474,22 +540,6 @@
                         </StackPanel>
                         <TextBlock Text="{Binding PreLabelDraftSummary}" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" Margin="0,0,10,0" />
                     </DockPanel>
-                </Border>
-                <!-- 頂部圖層顯示勾選列（6 項即時開關） -->
-                <Border DockPanel.Dock="Top"
-                        Background="{StaticResource BgPanelBrush}"
-                        BorderBrush="{StaticResource BorderSubtleBrush}"
-                        BorderThickness="0,0,0,1"
-                        Padding="10,4">
-                    <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock Text="圖層顯示：" VerticalAlignment="Center" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,0" />
-                        <CheckBox x:Name="ShowDefectLayerCheck" Content="缺陷標註" IsChecked="{Binding ShowDefectLayer}" VerticalAlignment="Center" Margin="0,0,12,0" FontSize="12" ToolTip="顯示／隱藏人工缺陷標註（GT）遮罩" />
-                        <CheckBox x:Name="ShowIgnoreLayerCheck" Content="不學習區域" IsChecked="{Binding ShowIgnoreLayer}" VerticalAlignment="Center" Margin="0,0,12,0" FontSize="12" ToolTip="顯示／隱藏不學習（Ignore）遮罩區域" />
-                        <CheckBox x:Name="ShowPredictionLayerCheck" Content="測試推論結果" IsChecked="{Binding ShowPredictionLayer}" VerticalAlignment="Center" Margin="0,0,12,0" FontSize="12" ToolTip="顯示／隱藏模型測試推論預測遮罩，可與缺陷標註疊加比對" />
-                        <CheckBox x:Name="ShowFocusLayerCheck" Content="重點學習區域" IsChecked="{Binding ShowFocusLayer}" VerticalAlignment="Center" Margin="0,0,12,0" FontSize="12" ToolTip="顯示／隱藏重點學習權重區域" />
-                        <CheckBox x:Name="ShowLabelNamesCheck" Content="標籤名稱" IsChecked="{Binding ShowLabelNames}" VerticalAlignment="Center" Margin="0,0,12,0" FontSize="12" ToolTip="在缺陷區塊旁顯示類別標籤名稱" />
-                        <CheckBox x:Name="ShowDefectScoresCheck" Content="缺陷得分" IsChecked="{Binding ShowDefectScores}" VerticalAlignment="Center" Margin="0,0,4,0" FontSize="12" ToolTip="在推論預測區塊旁顯示置信度分數" />
-                    </WrapPanel>
                 </Border>
 
                 <!-- 畫布區與浮動資訊／角標疊加層 -->
@@ -823,6 +873,6 @@
                 </TabItem>
             </TabControl>
         </Grid>
-        </DockPanel>
+        </Grid>
     </DockPanel>
 </UserControl>
