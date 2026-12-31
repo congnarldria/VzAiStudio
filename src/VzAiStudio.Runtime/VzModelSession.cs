@@ -32,6 +32,7 @@ namespace VzAiStudio.Runtime
         private int _cpuIntraThreads;
         private int _cpuShareToken;
         private bool _cpuShareIsCpu;
+        private bool _gcLatencyHeld;
         private bool _disposed;
         private string _manifestText = "";
         private volatile Pipeline.VzFlowEngine? _engine;
@@ -127,6 +128,7 @@ namespace VzAiStudio.Runtime
                 throw new VzRuntimeException($"找不到 .vzmodel 檔案：{vzModelPath}", VzRuntimeErrorCode.ModelNotFound);
 
             string extractDir = VzNativeBridge.CreateAsciiTempDirectory("vzmodel");
+            VzModelSession? session = null;
             try
             {
                 VzModelManifest manifest;
@@ -195,7 +197,7 @@ namespace VzAiStudio.Runtime
                 }
 
                 var (resolved, fp16, statusMsg) = backend != null ? (VzDeviceMode.Cpu, false, "測試後端（CPU）。") : ResolveDevice(config);
-                var session = new VzModelSession(
+                session = new VzModelSession(
                     Path.GetFullPath(vzModelPath),
                     extractDir,
                     weightPaths,
@@ -209,6 +211,8 @@ namespace VzAiStudio.Runtime
                 session._backend = backend;
                 session._cpuShareIsCpu = resolved != VzDeviceMode.Cuda;
                 session._cpuShareToken = VzCpuShare.RegisterSession(session._cpuShareIsCpu);
+                VzInferGcLatency.Enter();
+                session._gcLatencyHeld = true;
                 if (threads > 0)
                     VzCpuShare.SetFixedThreads(threads);
                 if (manifest.IsFlowPackage)
@@ -238,6 +242,7 @@ namespace VzAiStudio.Runtime
             }
             catch
             {
+                try { session?.Dispose(); } catch { }
                 TryDeleteDirectory(extractDir);
                 throw;
             }
@@ -1101,6 +1106,11 @@ namespace VzAiStudio.Runtime
                 _disposed = true;
                 VzCpuShare.UnregisterSession(_cpuShareToken, _cpuShareIsCpu);
                 _cpuShareToken = 0;
+                if (_gcLatencyHeld)
+                {
+                    VzInferGcLatency.Leave();
+                    _gcLatencyHeld = false;
+                }
                 foreach (var path in _weightPaths.Values)
                     VzNativeBridge.ReleaseModelCache(path);
                 _engine = null;

@@ -26,6 +26,8 @@
   <ItemGroup>
     <InternalsVisibleTo Include="VzAiStudio.Tests" />
     <InternalsVisibleTo Include="VzAiStudio.Core" />
+    <InternalsVisibleTo Include="VzAiStudio.HeadlessTests" />
+    <InternalsVisibleTo Include="VzAiStudio.CoreHostTests" />
   </ItemGroup>
 
   <Import Project="SharedCore.targets" />

@@ -619,9 +619,17 @@ namespace VzAiStudio.Runtime
             while (Marshal.ReadByte(ptr, len) != 0)
                 len++;
             if (len == 0) return "";
-            byte[] bytes = new byte[len];
-            Marshal.Copy(ptr, bytes, 0, len);
-            return Encoding.UTF8.GetString(bytes);
+            // 推論 JSON 每張都會配置；走執行緒池可降低大型物件堆積壓力。
+            byte[] bytes = VzInferBufferPool.RentBytes(len);
+            try
+            {
+                Marshal.Copy(ptr, bytes, 0, len);
+                return Encoding.UTF8.GetString(bytes, 0, len);
+            }
+            finally
+            {
+                VzInferBufferPool.ReturnBytes(bytes);
+            }
         }
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]

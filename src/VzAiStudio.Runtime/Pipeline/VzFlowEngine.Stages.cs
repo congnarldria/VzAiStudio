@@ -199,10 +199,12 @@ namespace VzAiStudio.Runtime.Pipeline
             {
                 ctx.Token.ThrowIfCancellationRequested();
                 var preSw = Stopwatch.StartNew();
-                var px = ModelInput(st, o.Views[i].F!, out int ch);
+                var srcPx = ModelInput(st, o.Views[i].F!, out int ch);
+                ctx.TrackBytes(srcPx, o.Views[i].F!.Data);
                 int w = o.Views[i].T.Width, h = o.Views[i].T.Height;
-                px = SegmentationColorPreprocess.Apply(px, w, h, ch, st.Preprocess);
-                if (st.Preprocess != SegmentationColorPreprocessMode.StandardRgb && px.Length == checked(w * h * 3)) ch = 3;
+                var px = SegmentationColorPreprocess.Apply(srcPx, w, h, ch, st.Preprocess);
+                ctx.TrackBytes(px, srcPx);
+                if (st.Preprocess != SegmentationColorPreprocessMode.StandardRgb && px.Length >= checked(w * h * 3)) ch = 3;
                 // 分桶補邊預設關閉。若開啟，只在右下補 0，不改變原像素，推論後再裁回。
                 if (_config.CropPadMultiple > 1)
                 {
@@ -281,7 +283,7 @@ namespace VzAiStudio.Runtime.Pipeline
                 int y0 = Math.Max(0, Math.Min(f.Height - 1, (int)Math.Round(t.Y)));
                 int tw = Math.Max(1, Math.Min(f.Width - x0, (int)Math.Round(t.Width)));
                 int th = Math.Max(1, Math.Min(f.Height - y0, (int)Math.Round(t.Height)));
-                var d = VzImageOps.Extract(f, VzViewTransform.Identity(f.Width, f.Height).Translate(x0, y0, tw, th)).Data;
+                var d = VzImageOps.Extract(f, VzViewTransform.Identity(f.Width, f.Height).Translate(x0, y0, tw, th), ctx.RentBytes).Data;
                 return (Tile: t, Data: d, W: tw, H: th);
             });
             var list = new List<TileProbabilityStitcher.TilePrediction>();
@@ -307,10 +309,12 @@ namespace VzAiStudio.Runtime.Pipeline
                 byte[] packed = imgs[off];
                 if (n > 1)
                 {
-                    packed = new byte[checked(n * one)];
+                    packed = ctx.RentBytes(checked(n * one));
                     for (int i = 0; i < n; i++) Buffer.BlockCopy(imgs[off + i], 0, packed, i * one, one);
                 }
-                var probs = new float[n * oneP];
+                // 機率圖改走執行緒區域池，避免每張圖都配置大型物件堆積。
+                int probNeed = n * oneP;
+                var probs = ctx.RentFloats(probNeed);
                 var root = ParseNative(_backend.Segment(json, packed, n, w, h, ch, probs), st, ctx);
                 ctx.AnyCall = true;
                 var hit = root["modelCacheHit"];
@@ -318,7 +322,11 @@ namespace VzAiStudio.Runtime.Pipeline
                 for (int i = 0; i < n; i++)
                 {
                     var s = probs;
-                    if (n > 1) { s = new float[oneP]; Buffer.BlockCopy(probs, i * oneP * 4, s, 0, oneP * 4); }
+                    if (n > 1)
+                    {
+                        s = ctx.RentFloats(oneP);
+                        Buffer.BlockCopy(probs, i * oneP * 4, s, 0, oneP * 4);
+                    }
                     maps.Add(new ProbabilityMap { Width = w, Height = h, NumClasses = st.Classes, Scores = s });
                 }
             }

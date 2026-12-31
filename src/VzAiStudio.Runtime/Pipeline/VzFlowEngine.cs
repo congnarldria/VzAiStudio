@@ -76,6 +76,40 @@ namespace VzAiStudio.Runtime.Pipeline
             public bool AnyCall, AllCached = true;
             public double PreprocessMs, InferMs, PostprocessMs;
             public Dictionary<string, List<string>> RawByStage = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+            public List<byte[]> RentedBytes = new List<byte[]>();
+            public List<float[]> RentedFloats = new List<float[]>();
+
+            public byte[] RentBytes(int length)
+            {
+                var buf = VzInferBufferPool.RentBytes(length);
+                RentedBytes.Add(buf);
+                return buf;
+            }
+
+            public float[] RentFloats(int length)
+            {
+                var buf = VzInferBufferPool.RentFloats(length);
+                RentedFloats.Add(buf);
+                return buf;
+            }
+
+            public void TrackBytes(byte[]? buf, byte[]? keep)
+            {
+                if (buf == null || buf.Length == 0) return;
+                if (keep != null && ReferenceEquals(buf, keep)) return;
+                if (!RentedBytes.Contains(buf))
+                    RentedBytes.Add(buf);
+            }
+
+            public void ReleaseBuffers()
+            {
+                for (int i = 0; i < RentedBytes.Count; i++)
+                    VzInferBufferPool.ReturnBytes(RentedBytes[i]);
+                for (int i = 0; i < RentedFloats.Count; i++)
+                    VzInferBufferPool.ReturnFloats(RentedFloats[i]);
+                RentedBytes.Clear();
+                RentedFloats.Clear();
+            }
         }
 
         private readonly List<Stage> _stages = new List<Stage>();
@@ -283,6 +317,8 @@ namespace VzAiStudio.Runtime.Pipeline
             var total = Stopwatch.StartNew();
             bool keepRaw = _config.KeepRawNativeJson && (options?.KeepRawNativeJson ?? true);
             var ctx = new Ctx { Image = VzImageOps.FromImage(image), Masks = options?.ReturnMasks ?? false, KeepRaw = keepRaw, Token = options?.CancellationToken ?? default };
+            try
+            {
             ctx.Token.ThrowIfCancellationRequested();
 
             int W = ctx.Image.Width, H = ctx.Image.Height;
@@ -361,7 +397,7 @@ namespace VzAiStudio.Runtime.Pipeline
                         output.Views = input;
                         viewCount = input.Count;
                         var extractSw = Stopwatch.StartNew();
-                        foreach (var v in input) v.F ??= VzImageOps.Extract(ctx.Image, v.T);
+                        foreach (var v in input) v.F ??= VzImageOps.Extract(ctx.Image, v.T, ctx.RentBytes);
                         ctx.PreprocessMs += extractSw.Elapsed.TotalMilliseconds;
                         RunModel(st, output, st.NativeJson.Replace("\"cpuThreads\":\"__vz_cpu__\"", "\"cpuThreads\":" + cpu), ctx);
                     }
@@ -419,6 +455,11 @@ namespace VzAiStudio.Runtime.Pipeline
             else
                 ctx.R.RawNativeJson = "";
             return ctx.R;
+            }
+            finally
+            {
+                ctx.ReleaseBuffers();
+            }
         }
 
         /// <summary>找出決定此階段個體歸屬的動態裁切階段。</summary>

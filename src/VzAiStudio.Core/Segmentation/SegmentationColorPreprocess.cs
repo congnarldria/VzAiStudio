@@ -148,10 +148,12 @@ public static class SegmentationColorPreprocess
     public static byte[] ApplyRustLabChroma(byte[] image, int width, int height, int channels)
     {
         int n = width * height;
-        var lStar = new byte[n];      // L*（0～100）映射到 0～255
-        var aStar = channels == 3 ? new short[n] : Array.Empty<short>();
-        var bStar = channels == 3 ? new short[n] : Array.Empty<short>();
-        var dark = new byte[n];
+        // 暫存改走陣列池，避免每次推論都把大型緩衝丟進 LOH 觸發完整 GC。
+        var lStar = System.Buffers.ArrayPool<byte>.Shared.Rent(n);      // L*（0～100）映射到 0～255
+        var aStar = channels == 3 ? System.Buffers.ArrayPool<short>.Shared.Rent(n) : Array.Empty<short>();
+        var bStar = channels == 3 ? System.Buffers.ArrayPool<short>.Shared.Rent(n) : Array.Empty<short>();
+        var dark = System.Buffers.ArrayPool<byte>.Shared.Rent(n);
+        byte[]? localMean = null;
 
         if (channels == 3)
         {
@@ -180,9 +182,11 @@ public static class SegmentationColorPreprocess
             }
         }
 
+        try
+        {
         // 局部平均：可分離盒濾波，半徑約為短邊的 1/16（至少 8）。
         int radius = Math.Max(8, Math.Min(width, height) / 16);
-        var localMean = BoxMean(lStar, width, height, radius);
+        localMean = BoxMean(lStar, width, height, radius);
 
         var output = new byte[n * 3];
         ParallelRows(height, (y0, y1) =>
@@ -213,6 +217,19 @@ public static class SegmentationColorPreprocess
         });
 
         return output;
+        }
+        finally
+        {
+            System.Buffers.ArrayPool<byte>.Shared.Return(lStar);
+            System.Buffers.ArrayPool<byte>.Shared.Return(dark);
+            if (channels == 3)
+            {
+                System.Buffers.ArrayPool<short>.Shared.Return(aStar);
+                System.Buffers.ArrayPool<short>.Shared.Return(bStar);
+            }
+            if (localMean != null)
+                System.Buffers.ArrayPool<byte>.Shared.Return(localMean);
+        }
     }
 
     /// <summary>把列範圍切給少量工作執行緒平行處理（小圖或單核時直接序列執行，避免執行緒排程成本）。</summary>
@@ -246,7 +263,8 @@ public static class SegmentationColorPreprocess
     /// <summary>可分離盒濾波局部平均（邊界以實際涵蓋像素數正規化；內部使用固定倒數乘法避免逐像素除法）。</summary>
     private static byte[] BoxMean(byte[] src, int width, int height, int radius)
     {
-        var tmp = new ushort[src.Length];
+        int n = width * height;
+        var tmp = System.Buffers.ArrayPool<ushort>.Shared.Rent(n);
         int win = 2 * radius + 1;
         // 倒數：(sum * recip) >> 16 ≈ sum / win，對 sum ≤ 255*win 足夠精確（加上小偏移避免截斷誤差）。
         int recip = (1 << 16) / win + 1;
@@ -279,8 +297,11 @@ public static class SegmentationColorPreprocess
         }
         });
 
-        var dst = new byte[src.Length];
-        var colSum = new int[width];
+        var dst = System.Buffers.ArrayPool<byte>.Shared.Rent(n);
+        var colSum = System.Buffers.ArrayPool<int>.Shared.Rent(width);
+        Array.Clear(colSum, 0, width);
+        try
+        {
         int initV = Math.Min(radius, height - 1);
         for (int y = 0; y <= initV; y++)
         {
@@ -324,6 +345,12 @@ public static class SegmentationColorPreprocess
         }
 
         return dst;
+        }
+        finally
+        {
+            System.Buffers.ArrayPool<ushort>.Shared.Return(tmp);
+            System.Buffers.ArrayPool<int>.Shared.Return(colSum);
+        }
     }
 
     /// <summary>對訓練樣本套用前處理（回傳新樣本，不修改原樣本；參考圖同步處理）。標準 RGB 直接回傳原清單。</summary>
@@ -394,8 +421,8 @@ public static class SegmentationColorPreprocess
     private static (byte[] Gray, byte[] Foreground) ToGrayAndForeground(byte[] image, int width, int height, int channels)
     {
         int n = width * height;
-        var gray = new byte[n];
-        var fg = new byte[n];
+        var gray = System.Buffers.ArrayPool<byte>.Shared.Rent(n);
+        var fg = System.Buffers.ArrayPool<byte>.Shared.Rent(n);
         if (channels == 3)
         {
             ParallelRows(height, (y0, y1) =>
@@ -431,7 +458,15 @@ public static class SegmentationColorPreprocess
         if (width <= 0 || height <= 0 || (channels != 1 && channels != 3) || image.Length < width * height * channels)
             return new ThreadPeriodEstimate(ThreadPeriodAxis.None, 0, 0, 0, 0);
         var (gray, fg) = ToGrayAndForeground(image, width, height, channels);
-        return EstimateThreadPeriodFromGray(gray, fg, width, height);
+        try
+        {
+            return EstimateThreadPeriodFromGray(gray, fg, width, height);
+        }
+        finally
+        {
+            System.Buffers.ArrayPool<byte>.Shared.Return(gray);
+            System.Buffers.ArrayPool<byte>.Shared.Return(fg);
+        }
     }
 
     private static ThreadPeriodEstimate EstimateThreadPeriodFromGray(byte[] gray, byte[] fg, int width, int height)
@@ -573,12 +608,16 @@ public static class SegmentationColorPreprocess
             return output;
 
         var (gray, fg) = ToGrayAndForeground(image, width, height, channels);
+        byte[]? fallbackMean = null;
+        byte[]? localMean = null;
+        try
+        {
         var est = EstimateThreadPeriodFromGray(gray, fg, width, height);
 
         // 無明顯週期時回退：以小半徑盒濾波局部平均的高頻殘差取代週期差分。
-        byte[]? fallbackMean = est.HasPeriod ? null : BoxMean(gray, width, height, 3);
+        fallbackMean = est.HasPeriod ? null : BoxMean(gray, width, height, 3);
         // 通道 2：局部對比（半徑約短邊 1/32，至少 4）。
-        var localMean = BoxMean(gray, width, height, Math.Max(4, Math.Min(width, height) / 32));
+        localMean = BoxMean(gray, width, height, Math.Max(4, Math.Min(width, height) / 32));
 
         bool alongX = est.Axis == ThreadPeriodAxis.AlongX;
         int pitch = est.Pitch;
@@ -631,6 +670,16 @@ public static class SegmentationColorPreprocess
         });
 
         return output;
+        }
+        finally
+        {
+            System.Buffers.ArrayPool<byte>.Shared.Return(gray);
+            System.Buffers.ArrayPool<byte>.Shared.Return(fg);
+            if (fallbackMean != null)
+                System.Buffers.ArrayPool<byte>.Shared.Return(fallbackMean);
+            if (localMean != null)
+                System.Buffers.ArrayPool<byte>.Shared.Return(localMean);
+        }
     }
 
     /// <summary>專案設定檔內容。</summary>

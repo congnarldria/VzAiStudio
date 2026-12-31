@@ -103,8 +103,9 @@ namespace VzAiStudio.Runtime.Pipeline
             {
                 if (Channels == 1) return Data;
                 if (_gray != null) return _gray;
-                var g = new byte[Width * Height];
-                for (int i = 0, p = 0; i < g.Length; i++, p += 3)
+                int n = Width * Height;
+                var g = VzInferBufferPool.RentBytes(n);
+                for (int i = 0, p = 0; i < n; i++, p += 3)
                     g[i] = (byte)((Data[p] * 77 + Data[p + 1] * 150 + Data[p + 2] * 29) >> 8);
                 return _gray = g;
             }
@@ -113,7 +114,7 @@ namespace VzAiStudio.Runtime.Pipeline
             {
                 if (Channels == 3) return Data;
                 if (_rgb != null) return _rgb;
-                var r = new byte[checked(Width * Height * 3)];
+                var r = VzInferBufferPool.RentBytes(checked(Width * Height * 3));
                 for (int i = 0, p = 0; i < Width * Height; i++, p += 3)
                     r[p] = r[p + 1] = r[p + 2] = Data[i];
                 return _rgb = r;
@@ -125,14 +126,18 @@ namespace VzAiStudio.Runtime.Pipeline
         internal static VzCameraImage ToImage(Frame f) => new VzCameraImage(f.Width, f.Height, f.Channels, f.Data);
 
         /// <summary>從原圖取出 transform 所描述的視圖；超出原圖的部分補 0。</summary>
-        internal static Frame Extract(Frame src, VzViewTransform t)
+        internal static Frame Extract(Frame src, VzViewTransform t) => Extract(src, t, null);
+
+        internal static Frame Extract(Frame src, VzViewTransform t, System.Func<int, byte[]>? rent)
         {
             int w = t.Width, h = t.Height, c = src.Channels;
             if (t.IsAxisAligned)
             {
                 int ox = t.OffsetX, oy = t.OffsetY;
                 if (ox == 0 && oy == 0 && w == src.Width && h == src.Height) return src;
-                var dst = new byte[checked(w * h * c)];
+                int need = checked(w * h * c);
+                var dst = rent != null ? rent(need) : new byte[need];
+                if (rent != null) System.Array.Clear(dst, 0, need);
                 int x0 = Math.Max(0, -ox), x1 = Math.Min(w, src.Width - ox);
                 if (x1 > x0)
                     for (int y = Math.Max(0, -oy); y < h && y + oy < src.Height; y++)
@@ -141,7 +146,10 @@ namespace VzAiStudio.Runtime.Pipeline
             }
 
             // 與工作站 ViewImageCropper 相同的雙線性取樣。
-            var outBuf = new byte[checked(w * h * c)];
+            int outNeed = checked(w * h * c);
+            var outBuf = rent != null ? rent(outNeed) : new byte[outNeed];
+            if (outBuf.Length > outNeed) System.Array.Clear(outBuf, 0, outNeed);
+            else if (rent != null) System.Array.Clear(outBuf, 0, outNeed);
             int sw = src.Width, sh = src.Height;
             var s = src.Data;
             for (int y = 0; y < h; y++)
