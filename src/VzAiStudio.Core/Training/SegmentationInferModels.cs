@@ -244,6 +244,21 @@ public sealed class SegmentationTrainSample
     public byte[]? ReferenceImage { get; set; }
 }
 
+/// <summary>單一實例分割結果：類別、分數、原圖框與二值遮罩。</summary>
+public sealed class SegmentationInstanceMask
+{
+    public int ClassId { get; set; }
+    public float Score { get; set; }
+    public float X { get; set; }
+    public float Y { get; set; }
+    public float Width { get; set; }
+    public float Height { get; set; }
+    public int MaskWidth { get; set; }
+    public int MaskHeight { get; set; }
+    public int MaskArea { get; set; }
+    public byte[] Mask { get; set; } = [];
+}
+
 /// <summary>機率圖。</summary>
 public sealed class ProbabilityMap
 {
@@ -252,6 +267,9 @@ public sealed class ProbabilityMap
     public int NumClasses { get; set; }
     public float[] Scores { get; set; } = []; // [c, y, x]
     public double ElapsedMs { get; set; }
+
+    /// <summary>實例分割的逐缺陷遮罩。語意分割路徑維持空清單。</summary>
+    public List<SegmentationInstanceMask> Instances { get; set; } = [];
 
     public float At(int c, int x, int y) => Scores[(c * Height + y) * Width + x];
 }

@@ -92,6 +92,14 @@ public sealed class AutoLabelingAndGatewayTests
         });
         Assert.True(spec.Success);
         Assert.Equal(new[] { 2, 3, 4, 9 }, spec.SelectedOneBasedIndices);
+
+        var list = AutoLabelBatchSelection.Select(candidates, new AutoLabelBatchSelectionRequest
+        {
+            Mode = AutoLabelBatchMode.SelectedImages,
+            SelectedImageIds = ["id-8", "id-1"]
+        });
+        Assert.True(list.Success);
+        Assert.Equal(new[] { "id-1", "id-8" }, list.Selected.Select(x => x.ImageId));
     }
 
     [Fact]

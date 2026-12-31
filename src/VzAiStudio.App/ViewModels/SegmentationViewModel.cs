@@ -148,6 +148,8 @@ public sealed partial class SegmentationViewModel : ViewModelBase
     }
     public event Action? RequestClose;
     public event Func<string, string, bool>? RequestConfirm;
+    /// <summary>破壞性操作的確認框：預設按鈕為取消。</summary>
+    public event Func<string, string, bool>? RequestConfirmDefaultCancel;
     /// <summary>遮罩尺寸不符或上游視圖幾何改變時，請使用者三選一。</summary>
     public event Func<string, string, MaskConflictChoice>? RequestMaskChoice;
     public event Action<string, string>? RequestNotice;
@@ -833,7 +835,8 @@ public sealed partial class SegmentationViewModel : ViewModelBase
                 return;
             }
 
-            if (_editor.Undo()) { StatusText = "已復原。"; RequestRefresh?.Invoke(); }
+            if (_editor.Undo()) { StatusText = "已復原。"; RequestRefresh?.Invoke(); return; }
+            TryUndoClearSelectedAnnotations();
         });
         RedoCommand = new RelayCommand(() => { if (_editor.Redo()) { StatusText = "已重做。"; RequestRefresh?.Invoke(); } });
         InvertCommand = new RelayCommand(() => { _editor.Invert(); StatusText = "已反選目前圖層。"; RequestRefresh?.Invoke(); });
@@ -904,6 +907,7 @@ public sealed partial class SegmentationViewModel : ViewModelBase
         var project = _session.ActiveProject;
         if (project is null) return;
         var keepId = keepSelection ? SelectedImage?.ImageId : null;
+        var keepListIds = keepSelection ? ListSelectedImageIds.ToList() : [];
         var keepTag = SelectedImageTagId;
         _isLocateTarget = FlowNodeRoles.IsLocateTarget(project, _nodeId);
         _suppressListReload = true;
@@ -941,6 +945,23 @@ public sealed partial class SegmentationViewModel : ViewModelBase
             SelectedImageTagId = keepTag;
         if (keepId is not null)
             SelectedImage = Images.FirstOrDefault(i => i.ImageId == keepId) ?? Images.FirstOrDefault();
+        if (keepSelection)
+        {
+            var restored = keepListIds
+                .Select(id => Images.FirstOrDefault(i => string.Equals(i.ImageId, id, StringComparison.OrdinalIgnoreCase)))
+                .Where(i => i is not null)
+                .Cast<SegmentationImageItem>()
+                .ToList();
+            if (restored.Count == 0 && SelectedImage is not null)
+                restored.Add(SelectedImage);
+            SetListSelectedImages(restored);
+            RequestRestoreImageListSelection?.Invoke();
+        }
+        else if (SelectedImage is not null)
+        {
+            SetListSelectedImages([SelectedImage]);
+            RequestRestoreImageListSelection?.Invoke();
+        }
         _suppressListReload = false;
     }
 

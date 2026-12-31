@@ -59,6 +59,7 @@
     <None Include="..\..\docs\help\index.html" Link="docs\help\index.html" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\docs\AUTO_LABELING.md" Link="docs\AUTO_LABELING.md" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\docs\SAM_ANNOTATION.md" Link="docs\SAM_ANNOTATION.md" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\docs\DEFECT_SYNTH.md" Link="docs\DEFECT_SYNTH.md" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\docs\images\autolabel\*.png" Link="docs\images\autolabel\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\THIRD_PARTY_NOTICES" Link="THIRD_PARTY_NOTICES" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\LICENSE" Link="LICENSE" CopyToOutputDirectory="PreserveNewest" />

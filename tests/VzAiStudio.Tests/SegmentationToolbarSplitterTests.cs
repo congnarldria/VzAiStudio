@@ -158,7 +158,10 @@ public sealed class SegmentationToolbarSplitterTests
                     AssertVisibleInside(view, "PropertyBarScroll");
                     AssertVisibleInside(view, "ShowDefectLayerCheck");
                     AssertVisibleInside(view, "OpenTrainingButton");
+                    AssertVisibleInside(view, "AiPreLabelIconButton");
                     AssertVisibleInside(view, "Canvas");
+                    var preLabel = (System.Windows.Controls.Button)view.FindName("AiPreLabelIconButton")!;
+                    Assert.True(preLabel.ActualWidth > 30, "AI 預標按鈕應顯示文字，寬度需大於純圖示。");
 
                     var canvas = (FrameworkElement)view.FindName("Canvas")!;
                     Assert.True(canvas.ActualHeight >= 180, $"畫布高度不足：{size.Width}×{size.Height} → {canvas.ActualHeight}");

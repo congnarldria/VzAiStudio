@@ -14,7 +14,10 @@ public enum AutoLabelBatchMode
     SpecificIndices = 1,
 
     /// <summary>隨機抽 N 張（可過濾未標註並優先挑疑似有缺陷的圖）。</summary>
-    RandomCount = 2
+    RandomCount = 2,
+
+    /// <summary>左側圖像清單目前已選的影像（以 ImageId 指定）。</summary>
+    SelectedImages = 3
 }
 
 /// <summary>
@@ -47,6 +50,9 @@ public sealed class AutoLabelBatchSelectionRequest
     public bool UnlabeledOnly { get; set; } = true;
     public bool PrioritizeDefective { get; set; } = true;
     public int? RandomSeed { get; set; }
+
+    /// <summary>「清單中已選」模式要預標的影像識別碼。順序不拘，選圖時依清單編號排序。</summary>
+    public IReadOnlyList<string> SelectedImageIds { get; set; } = Array.Empty<string>();
 }
 
 /// <summary>
@@ -101,7 +107,7 @@ public sealed class AutoLabelBatchSelectionResult
 }
 
 /// <summary>
-/// AI 自動預標批量選圖引擎：支援「目前這張」、「指定編號範圍」與「隨機抽 N 張（未標註過濾＋疑似缺陷優先）」。
+/// AI 自動預標批量選圖引擎：支援「目前這張」、「指定編號範圍」、「隨機抽 N 張（未標註過濾＋疑似缺陷優先）」與「清單中已選」。
 /// </summary>
 public static class AutoLabelBatchSelection
 {
@@ -235,6 +241,28 @@ public static class AutoLabelBatchSelection
                 return AutoLabelBatchSelectionResult.Ok(
                     selected,
                     $"已依指定範圍選取 {selected.Count} 張影像。");
+            }
+
+            case AutoLabelBatchMode.SelectedImages:
+            {
+                var ids = (request.SelectedImageIds ?? Array.Empty<string>())
+                    .Where(id => !string.IsNullOrWhiteSpace(id))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                if (ids.Count == 0)
+                    return AutoLabelBatchSelectionResult.Fail("清單中沒有已選影像，請先在左側清單選取要預標的影像。");
+
+                var idSet = new HashSet<string>(ids, StringComparer.OrdinalIgnoreCase);
+                var selected = normalized
+                    .Where(c => idSet.Contains(c.ImageId))
+                    .OrderBy(c => c.OneBasedIndex)
+                    .ToList();
+                if (selected.Count == 0)
+                    return AutoLabelBatchSelectionResult.Fail("在目前圖庫清單中找不到已選影像。");
+
+                return AutoLabelBatchSelectionResult.Ok(
+                    selected,
+                    $"已依清單選取 {selected.Count} 張影像。");
             }
 
             case AutoLabelBatchMode.RandomCount:

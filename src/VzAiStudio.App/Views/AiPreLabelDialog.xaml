@@ -3,9 +3,9 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="AI 像素級不規則預標（支援批量選圖）"
         Width="640"
-        Height="520"
+        Height="580"
         MinWidth="560"
-        MinHeight="460"
+        MinHeight="500"
         WindowStartupLocation="CenterOwner"
         Background="{StaticResource BgDeepBrush}"
         Foreground="{StaticResource TextPrimaryBrush}">
@@ -33,10 +33,12 @@
                     </StackPanel>
                 </Border>
 
-                <!-- 二、三種批量選圖模式 -->
+                <!-- 二、批量選圖模式 -->
                 <TextBlock Text="二、選擇要預標的影像" FontWeight="SemiBold" FontSize="13" Margin="0,0,0,8" />
 
                 <RadioButton x:Name="ModeCurrentRadio" Content="1. 目前這張影像（單張即時產生不規則草稿）" IsChecked="True" Margin="0,0,0,8" />
+
+                <RadioButton x:Name="ModeListSelectedRadio" Content="清單中已選的 0 張" Margin="0,0,0,8" />
 
                 <RadioButton x:Name="ModeRangeRadio" Content="2. 指定哪幾張（1-based 編號或範圍）" Margin="0,0,0,4" />
                 <StackPanel Margin="22,0,0,10">
@@ -60,7 +62,7 @@
         </ScrollViewer>
 
         <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
-            <Button Content="開始產生不規則草稿" Style="{StaticResource PrimaryButtonStyle}" Padding="16,6" Margin="0,0,8,0" Click="OnConfirmClick" />
+            <Button x:Name="ConfirmButton" Content="開始產生不規則草稿" Style="{StaticResource PrimaryButtonStyle}" Padding="16,6" Margin="0,0,8,0" Click="OnConfirmClick" />
             <Button Content="取消" Style="{StaticResource SubtleButtonStyle}" Padding="16,6" IsCancel="True" />
         </StackPanel>
     </Grid>

@@ -6,22 +6,35 @@ using VzAiStudio.Core.AutoLabeling;
 namespace VzAiStudio.App.Views;
 
 /// <summary>
-/// AI 像素級不規則預標對話框：清楚說明每個 AI 來源用途，並提供三種批量選圖模式。
+/// AI 像素級不規則預標對話框：清楚說明每個 AI 來源用途，並提供批量選圖模式。
 /// </summary>
 public partial class AiPreLabelDialog : Window
 {
     private readonly int _totalImages;
+    private readonly IReadOnlyList<string> _listSelectedImageIds;
 
     public AutoLabelBatchSelectionRequest SelectionRequest { get; private set; } = new();
     public string SelectedProviderId { get; private set; } = AutoLabelProviderCatalog.LocalSegmentationModelId;
     public bool OpenSettingsRequested { get; private set; }
 
-    public AiPreLabelDialog(int totalImages, string? defaultProviderId = null)
+    public AiPreLabelDialog(
+        int totalImages,
+        string? defaultProviderId = null,
+        IReadOnlyList<string>? listSelectedImageIds = null,
+        bool preferListSelectedMode = false)
     {
         InitializeComponent();
         _totalImages = totalImages;
+        _listSelectedImageIds = (listSelectedImageIds ?? Array.Empty<string>())
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
         TotalImagesHintText.Text = $"（目前圖庫共 {totalImages} 張影像）";
         RangeHintText.Text = $"格式範例：1-10, 15, 22（目前共 {totalImages} 張，合法範圍 1～{Math.Max(1, totalImages)}）";
+        ModeListSelectedRadio.Content = $"清單中已選的 {_listSelectedImageIds.Count} 張";
+        ModeListSelectedRadio.IsEnabled = _listSelectedImageIds.Count > 0;
+        if (preferListSelectedMode && _listSelectedImageIds.Count > 0)
+            ModeListSelectedRadio.IsChecked = true;
 
         var providers = AutoLabelProviderCatalog.GetDefaultProviders();
         ProviderCombo.ItemsSource = providers;
@@ -30,6 +43,9 @@ public partial class AiPreLabelDialog : Window
         ProviderCombo.SelectedItem = initial;
         UpdateProviderInfo(initial);
     }
+
+    /// <summary>對話框目前帶入的清單已選影像識別碼，供測試核對。</summary>
+    public IReadOnlyList<string> ListSelectedImageIds => _listSelectedImageIds;
 
     private void OnProviderChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -90,23 +106,34 @@ public partial class AiPreLabelDialog : Window
     private void OnRangeBoxFocus(object sender, RoutedEventArgs e) => ModeRangeRadio.IsChecked = true;
     private void OnRandomBoxFocus(object sender, RoutedEventArgs e) => ModeRandomRadio.IsChecked = true;
 
-    private void OnConfirmClick(object sender, RoutedEventArgs e)
+    /// <summary>驗證目前選項並寫入 <see cref="SelectionRequest"/>。失敗時把原因寫在對話框上。</summary>
+    public bool TryAcceptSelection()
     {
         ValidationErrorText.Text = "";
         if (ProviderCombo.SelectedItem is not AutoLabelProviderDescriptor provider)
         {
             ValidationErrorText.Text = "請先選擇一個 AI 來源。";
-            return;
+            return false;
         }
 
         var req = new AutoLabelBatchSelectionRequest();
-        if (ModeRangeRadio.IsChecked == true)
+        if (ModeListSelectedRadio.IsChecked == true)
+        {
+            if (_listSelectedImageIds.Count == 0)
+            {
+                ValidationErrorText.Text = "清單中沒有已選影像，請先在左側清單選取要預標的影像。";
+                return false;
+            }
+            req.Mode = AutoLabelBatchMode.SelectedImages;
+            req.SelectedImageIds = _listSelectedImageIds.ToList();
+        }
+        else if (ModeRangeRadio.IsChecked == true)
         {
             var check = AutoLabelBatchSelection.ParseOneBasedRanges(RangeInputBox.Text, _totalImages);
             if (!check.Success)
             {
                 ValidationErrorText.Text = check.Message;
-                return;
+                return false;
             }
             req.Mode = AutoLabelBatchMode.SpecificIndices;
             req.RangeExpression = RangeInputBox.Text.Trim();
@@ -116,7 +143,7 @@ public partial class AiPreLabelDialog : Window
             if (!int.TryParse(RandomCountBox.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int n) || n <= 0)
             {
                 ValidationErrorText.Text = "請輸入大於 0 的隨機抽取張數。";
-                return;
+                return false;
             }
             req.Mode = AutoLabelBatchMode.RandomCount;
             req.RandomCount = n;
@@ -134,18 +161,24 @@ public partial class AiPreLabelDialog : Window
             if (!CloudVisionKeyStore.HasKey() && string.IsNullOrWhiteSpace(settings.OpenRouterApiKey))
             {
                 ValidationErrorText.Text = "尚未設定 API 金鑰。請按「開啟設定頁」填入後再產生草稿。";
-                return;
+                return false;
             }
 
             if (string.IsNullOrWhiteSpace(settings.ResolveCloudModel(provider.Id)))
             {
                 ValidationErrorText.Text = "尚未填寫模型名稱。請按「開啟設定頁」填入實際模型名稱。";
-                return;
+                return false;
             }
         }
 
         SelectionRequest = req;
         SelectedProviderId = provider.Id;
-        DialogResult = true;
+        return true;
+    }
+
+    private void OnConfirmClick(object sender, RoutedEventArgs e)
+    {
+        if (TryAcceptSelection())
+            DialogResult = true;
     }
 }

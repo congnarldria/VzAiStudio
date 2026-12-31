@@ -387,6 +387,7 @@ public partial class MainWindow : Window
         _vm.RequestOpenViewConverterAfterAdd += vcId => Dispatcher.BeginInvoke(() => OnOpenViewConverter(vcId));
         _vm.RequestOpenSegmentationTraining += OnOpenSegmentationTraining;
         _vm.RequestOpenJudgmentWorkbench += () => OnOpenJudgmentWorkbench(null);
+        _vm.RequestOpenDefectSynth += OnOpenDefectSynth;
         _vm.RequestOpenJudgmentLibrary += OnOpenJudgmentLibrary;
         PreviewKeyDown += OnMainPreviewKeyDown;
         _vm.RequestSyncGallerySelection += SyncGallerySelectionFromViewModel;
@@ -2395,5 +2396,13 @@ public partial class MainWindow : Window
             return;
         FlowCanvasHostBorder.Height = DefaultFlowCanvasHeight;
         e.Handled = true;
+    }
+
+    /// <summary>開啟缺陷圖生成獨立視窗。不改既有分割標注工作區。</summary>
+    private void OnOpenDefectSynth()
+    {
+        var vm = new DefectSynthViewModel(_vm.Session);
+        var win = new DefectSynthWindow(vm) { Owner = this };
+        win.Show();
     }
 }

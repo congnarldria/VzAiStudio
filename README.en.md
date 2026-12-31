@@ -8,7 +8,7 @@ Auto labeling: current status and direction: [OVERVIEW.md](OVERVIEW.md) · [Engl
 
 VzAiStudio is an independently developed Windows industrial-vision workstation for defect inspection, labeling, training, and inference on parts such as screws. The stack is C# WPF (`net10.0-windows`), C/C++ native DLLs, and LibTorch C++.
 
-This program is an independently developed workstation. It has no external license dongle and does not read or write `.vfmodel`. Model and project formats belong to VzAiStudio.
+This program is an independently developed workstation. It has no external license dongle. Model and project formats belong to VzAiStudio and cannot be loaded by other software.
 
 ## Development
 

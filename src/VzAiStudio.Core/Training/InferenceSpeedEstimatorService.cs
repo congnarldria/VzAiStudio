@@ -131,6 +131,11 @@ public sealed class InferenceSpeedEstimatorService
             channels *= 2;
         if (YoloArchitectureHelper.IsYoloSeg(config.Architecture))
             inputSize = (640, 640);
+        if (RfDetrSegArchitectureHelper.IsRfDetrSeg(config.Architecture))
+        {
+            int edge = RfDetrSegArchitectureHelper.DefaultInputSize(config.Architecture);
+            inputSize = (edge, edge);
+        }
         string yoloWeights = "";
         if (YoloArchitectureHelper.IsYoloSeg(config.Architecture))
         {

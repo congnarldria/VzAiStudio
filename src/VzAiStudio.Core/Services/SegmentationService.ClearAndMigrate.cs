@@ -103,10 +103,7 @@ public sealed partial class SegmentationService
         SaveDocument(projectRoot, document);
 
         var source = NodeDir(projectRoot, nodeId);
-        var baseName = Path.Combine(projectRoot, BackupFolderName, $"labels-{nodeId}-{DateTime.Now:yyyyMMdd-HHmmss}");
-        var backup = baseName;
-        for (int i = 2; Directory.Exists(backup); i++)
-            backup = $"{baseName}-{i}";
+        var backup = AllocateBackupDirectory(projectRoot, nodeId);
 
         CopyAndVerify(source, backup);
 
@@ -140,6 +137,152 @@ public sealed partial class SegmentationService
 
         log?.Info($"清空全部標注：工程 {projectRoot}，節點 {nodeId}，共清空 {count} 張影像的標注。備份位置：{backup}");
         return new ClearAllAnnotationsResult { ClearedImageCount = count, BackupDirectory = backup };
+    }
+
+    /// <summary>
+    /// 先把整個 labels/{節點} 備份到 {工程}/backup/labels-{節點}-{時間}/（與清空全部相同機制與位置），
+    /// 確認備份完整後才清除指定影像的標注。未列入的影像保持不變。
+    /// </summary>
+    public ClearAllAnnotationsResult ClearSelectedAnnotations(
+        string projectRoot,
+        SegmentationAnnotationDocument document,
+        IReadOnlyList<string> imageIds,
+        StudioLogService? log = null)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(imageIds);
+        var nodeId = ValidateId(document.NodeId, "分割節點識別碼");
+        var ids = imageIds
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Select(id => ValidateId(id, "影像識別碼"))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (ids.Count == 0)
+            throw new StudioException("沒有選取任何影像，無法清除標注。");
+
+        SaveDocument(projectRoot, document);
+        var source = NodeDir(projectRoot, nodeId);
+        var backup = AllocateBackupDirectory(projectRoot, nodeId);
+        CopyAndVerify(source, backup);
+
+        try
+        {
+            foreach (var imageId in ids)
+                ClearOneImageAnnotations(projectRoot, document, imageId);
+            SaveDocument(projectRoot, document);
+        }
+        catch (Exception ex)
+        {
+            log?.Error("清除選中圖片標注", $"節點 {nodeId} 清除時發生錯誤，清除前的備份在 {backup}", ex);
+            throw new StudioException($"清除選中圖片標注時發生錯誤：{ex.Message}。清除前的備份在 {backup}");
+        }
+
+        log?.Info($"清除選中圖片標注：工程 {projectRoot}，節點 {nodeId}，共清除 {ids.Count} 張影像的標注。備份位置：{backup}");
+        return new ClearAllAnnotationsResult { ClearedImageCount = ids.Count, BackupDirectory = backup };
+    }
+
+    /// <summary>從清除前的 backup 資料夾還原指定影像的標注與遮罩。其他影像不改動。</summary>
+    public void RestoreSelectedAnnotationsFromBackup(
+        string projectRoot,
+        SegmentationAnnotationDocument document,
+        string backupDirectory,
+        IReadOnlyList<string> imageIds,
+        StudioLogService? log = null)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(imageIds);
+        if (string.IsNullOrWhiteSpace(backupDirectory) || !Directory.Exists(backupDirectory))
+            throw new StudioException("找不到清除前的標注備份，無法還原。");
+
+        var backupDocPath = Path.Combine(backupDirectory, StudioFormat.SegmentationDocumentFileName);
+        if (!File.Exists(backupDocPath))
+            throw new StudioException("備份資料夾缺少分割標注檔，無法還原。");
+
+        var backupDoc = JsonFileStore.Read<SegmentationAnnotationDocument>(backupDocPath, "備份分割標注檔");
+        ValidateFormat(backupDoc, backupDocPath);
+
+        foreach (var rawId in imageIds.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            var imageId = ValidateId(rawId, "影像識別碼");
+            var liveMaskDir = Path.Combine(NodeDir(projectRoot, document.NodeId), "masks", imageId);
+            var backupMaskDir = Path.Combine(backupDirectory, "masks", imageId);
+            if (Directory.Exists(liveMaskDir))
+                Directory.Delete(liveMaskDir, recursive: true);
+            if (Directory.Exists(backupMaskDir))
+            {
+                Directory.CreateDirectory(liveMaskDir);
+                foreach (var file in Directory.GetFiles(backupMaskDir))
+                    File.Copy(file, Path.Combine(liveMaskDir, Path.GetFileName(file)), overwrite: true);
+            }
+
+            if (backupDoc.Images.TryGetValue(imageId, out var backupImage))
+                document.Images[imageId] = CloneImageRecord(backupImage);
+            else
+                document.Images.Remove(imageId);
+        }
+
+        SaveDocument(projectRoot, document);
+        log?.Info($"已從備份還原 {imageIds.Count} 張影像的標注。備份位置：{backupDirectory}");
+    }
+
+    private string AllocateBackupDirectory(string projectRoot, string nodeId)
+    {
+        var baseName = Path.Combine(projectRoot, BackupFolderName, $"labels-{nodeId}-{DateTime.Now:yyyyMMdd-HHmmss}");
+        var backup = baseName;
+        for (int i = 2; Directory.Exists(backup); i++)
+            backup = $"{baseName}-{i}";
+        return backup;
+    }
+
+    private void ClearOneImageAnnotations(string projectRoot, SegmentationAnnotationDocument document, string imageId)
+    {
+        var maskDir = Path.Combine(NodeDir(projectRoot, document.NodeId), "masks", imageId);
+        if (Directory.Exists(maskDir))
+        {
+            foreach (var file in Directory.GetFiles(maskDir))
+            {
+                if (IsMaskFile(file))
+                    File.Delete(file);
+            }
+            if (!Directory.EnumerateFileSystemEntries(maskDir).Any())
+                Directory.Delete(maskDir);
+        }
+
+        if (!document.Images.TryGetValue(imageId, out var image))
+            return;
+        image.Status = SegmentationImageStatus.Unlabeled;
+        image.HasFocusLearning = false;
+        image.HasIgnore = false;
+        image.Views.Clear();
+    }
+
+    private static SegmentationImageRecord CloneImageRecord(SegmentationImageRecord source)
+    {
+        var clone = new SegmentationImageRecord
+        {
+            ImageId = source.ImageId,
+            Status = source.Status,
+            HasFocusLearning = source.HasFocusLearning,
+            HasIgnore = source.HasIgnore
+        };
+        foreach (var (viewId, view) in source.Views)
+        {
+            clone.Views[viewId] = new SegmentationViewRecord
+            {
+                ViewId = view.ViewId,
+                Width = view.Width,
+                Height = view.Height,
+                HasDefect = view.HasDefect,
+                HasFocusLearning = view.HasFocusLearning,
+                HasIgnore = view.HasIgnore,
+                ViewCx = view.ViewCx,
+                ViewCy = view.ViewCy,
+                ViewWidth = view.ViewWidth,
+                ViewHeight = view.ViewHeight,
+                ViewAngleDeg = view.ViewAngleDeg
+            };
+        }
+        return clone;
     }
 
     private static bool IsMaskFile(string file) =>

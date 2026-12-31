@@ -12,7 +12,8 @@
         SizeToContent="WidthAndHeight"
         Focusable="False"
         FontFamily="{StaticResource AppFontFamily}">
-    <Border Background="{StaticResource BgPanelBrush}"
+    <Border x:Name="RootBorder"
+            Background="{StaticResource BgPanelBrush}"
             BorderBrush="{StaticResource BorderStrongBrush}"
             BorderThickness="1"
             CornerRadius="10"

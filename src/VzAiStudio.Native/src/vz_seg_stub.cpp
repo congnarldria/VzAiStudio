@@ -86,6 +86,10 @@ EngineResult run_detr_self_test(const std::string&) {
     return no_torch("執行 DETR LibTorch 自我測試");
 }
 
+EngineResult run_rfdetr_seg_self_test(const std::string&) {
+    return no_torch("執行 RF-DETR-Seg LibTorch 自我測試");
+}
+
 EngineResult run_jit_device_graph_self_test_engine(const std::string&) {
     return no_torch("執行 TorchScript 圖裝置自我測試");
 }

@@ -31,6 +31,9 @@ Thumbs.db
 !.env.example
 .secrets/
 
+# 僅忽略誤放到倉庫根目錄的外部模型資料夾；原始碼目錄 src/.../DefectSynth 必須進版控
+/DefectSynth/
+
 # 模型權重與訓練產物（不要把現場訓練出的權重推進 git）
 *.pt
 *.pth
