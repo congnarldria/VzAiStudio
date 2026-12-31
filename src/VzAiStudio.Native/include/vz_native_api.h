@@ -370,6 +370,12 @@ VZ_NATIVE_API int vz_clone_from_blob(
     unsigned char* out,
     int out_len);
 
+/// 重設目前執行緒的原生推論診斷累計。兩段式流程在一次 Run 內會呼叫多次。
+VZ_NATIVE_API void vz_infer_diag_reset_thread(void);
+
+/// 讀取目前執行緒最近一次與累計的原生推論診斷 JSON。成功回傳 0，*out_json 須以 vz_free_string 釋放。
+VZ_NATIVE_API int vz_infer_diag_thread_json(char** out_json);
+
 #ifdef __cplusplus
 }
 #endif

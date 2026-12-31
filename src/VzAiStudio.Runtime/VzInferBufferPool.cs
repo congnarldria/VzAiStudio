@@ -4,8 +4,8 @@ using System.Collections.Generic;
 namespace VzAiStudio.Runtime
 {
     /// <summary>
-    /// 推論熱路徑的執行緒區域緩衝池。兩段式分割每次都會配置機率圖、裁切圖與前處理輸出，
-    /// 這些陣列多半落在大型物件堆積；反覆配置會迫使 GC 做完整回收，造成同行程多模型一起停頓。
+    /// 推論熱路徑的執行緒區域緩衝池。兩段式分割每次都會配置機率圖、裁切圖與前處理輸出。
+    /// 重用這些陣列可降低配置速率；它不是今晚超過 1 秒尖峰的已證實修正。
     /// 只在單一推論執行緒內重用，不跨模型共用，也不包住原生推論。
     /// </summary>
     internal static class VzInferBufferPool

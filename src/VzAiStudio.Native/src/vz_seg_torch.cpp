@@ -8,6 +8,7 @@
 #include "vz_yolo_torch.h"
 #include "vz_detr_seg_torch.h"
 #include "vz_cpu_share.h"
+#include "vz_infer_diag.h"
 
 #include <torch/torch.h>
 
@@ -1056,7 +1057,8 @@ void update_ema_module(UNet& ema, UNet& src, double decay, int64_t step) {
 // 作為快取鍵，最多保留 kSegModelCacheCapacity 個已載入且設為 eval() 的模型（LRU 淘汰）。
 // 權重檔被重訓覆寫時，修改時間或檔案大小會改變，快取鍵自然不同而自動失效；
 // 另外 train_segmentation 成功存檔後也會主動清除同一路徑的舊條目（雙重保險）。
-// 整個快取與同一個快取模型的 forward 都由 g_seg_model_cache_mutex 保護，避免多執行緒競態。
+// 快取結構由 g_seg_model_cache_mutex 保護。權重路徑正規化與檔案戳記必須在鎖外完成，
+// 避免兩個模型在熱路徑上互相等待磁碟或防毒掃描。取得 eval 模型後立刻放鎖，forward 不持鎖。
 // ---------------------------------------------------------------------------
 constexpr size_t kSegModelCacheCapacity = 32;
 
@@ -1142,6 +1144,10 @@ void seg_model_cache_invalidate(const std::string& weights) {
 // 回傳的模型已移到目標裝置並設為 eval()。呼叫端須已持有 g_seg_model_cache_mutex。
 UNet seg_model_cache_acquire_locked(
     const std::string& weights,
+    const std::string& key,
+    bool stamped,
+    long long mtime,
+    std::uintmax_t size,
     const std::string& arch,
     const std::string& backbone_in,
     const std::string& channel_mode,
@@ -1159,10 +1165,6 @@ UNet seg_model_cache_acquire_locked(
     // CPU 嚴格維持 float32，絕不啟用 FP16。
     const bool want_fp16 = want_fp16_in && device.is_cuda();
 
-    std::string key = seg_weights_path_key(weights);
-    long long mtime = 0;
-    std::uintmax_t size = 0;
-    bool stamped = seg_weights_stamp(weights, mtime, size);
     int in_ch = input_channels_of(arch, channel_mode);
     int base_ch = base_channels_of(arch, backbone, width_multiplier);
     int dev_index = device.has_index() ? device.index() : -1;
@@ -3044,18 +3046,45 @@ EngineResult infer_segmentation_batch(
         }
 
         // 常駐模型快取：命中時免重載權重且權重已位於目標精度（FP16 或 FP32），零轉型開銷。
-        std::unique_lock<std::mutex> cache_lock(g_seg_model_cache_mutex);
-        bool model_cache_hit = false;
+        // 路徑正規化與檔案戳記放在鎖外，避免熱路徑把兩個模型綁在同一把鎖上做磁碟 I/O。
+        InferDiagConcurrentGuard concurrent_guard;
+        const double thread_cpu0 = infer_diag_thread_cpu_ms();
+        const auto stamp_t0 = std::chrono::steady_clock::now();
+        const std::string path_key = seg_weights_path_key(cfg.weights);
+        long long stamp_mtime = 0;
+        std::uintmax_t stamp_size = 0;
+        const bool stamped = seg_weights_stamp(cfg.weights, stamp_mtime, stamp_size);
+        const auto stamp_t1 = std::chrono::steady_clock::now();
+        const double stamp_ms = std::chrono::duration<double, std::milli>(stamp_t1 - stamp_t0).count();
+
         const std::string resolved_backbone = resolve_infer_backbone(cfg);
         double effective_wm = cfg.width_multiplier;
         if (resolved_backbone == "repvgg_narrow" && std::abs(effective_wm - 1.0) < 1e-6)
             effective_wm = 0.5;
+
+        const auto lock_t0 = std::chrono::steady_clock::now();
+        std::unique_lock<std::mutex> cache_lock(g_seg_model_cache_mutex);
+        const auto lock_t1 = std::chrono::steady_clock::now();
+        const double cache_lock_wait_ms = std::chrono::duration<double, std::milli>(lock_t1 - lock_t0).count();
+        bool model_cache_hit = false;
         auto model = seg_model_cache_acquire_locked(
-            cfg.weights, cfg.architecture, resolved_backbone, cfg.channel_mode, cfg.num_classes,
+            cfg.weights, path_key, stamped, stamp_mtime, stamp_size,
+            cfg.architecture, resolved_backbone, cfg.channel_mode, cfg.num_classes,
             choice.resolved, device, actual_fp16, effective_wm, model_cache_hit);
         // 取得已融合且唯讀的 eval() 模型指標後立即釋放快取鎖，讓多模型／多相機可無鎖真正並發推論。
         cache_lock.unlock();
 
+        const int concurrent_now = infer_diag_concurrent();
+        const int omp_threads = cpu_share_this_thread_threads();
+        int aten_threads = omp_threads;
+        int intra_threads = omp_threads;
+#ifdef VZ_WITH_LIBTORCH
+        try {
+            aten_threads = at::get_num_threads();
+        } catch (...) {
+        }
+#endif
+        const auto forward_t0 = std::chrono::steady_clock::now();
         c10::InferenceMode infer_guard;
         torch::Tensor input;
         if (cfg.architecture == "Contrast") {
@@ -3104,6 +3133,18 @@ EngineResult infer_segmentation_batch(
 
         auto t1 = std::chrono::steady_clock::now();
         double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+        InferDiagSample diag;
+        diag.native_wall_ms = ms;
+        diag.thread_cpu_ms = std::max(0.0, infer_diag_thread_cpu_ms() - thread_cpu0);
+        diag.cache_lock_wait_ms = cache_lock_wait_ms;
+        diag.stamp_ms = stamp_ms;
+        diag.forward_wall_ms = std::chrono::duration<double, std::milli>(t1 - forward_t0).count();
+        diag.intra_threads = intra_threads;
+        diag.aten_threads = aten_threads;
+        diag.omp_threads = omp_threads;
+        diag.concurrent = concurrent_now;
+        diag.calls = 1;
+        infer_diag_record(diag);
         std::ostringstream os;
         os << "{"
            << "\"ok\":true,"
@@ -3125,7 +3166,16 @@ EngineResult infer_segmentation_batch(
            << "\"backbone\":\"" << json_escape(resolved_backbone) << "\","
            << "\"widthMultiplier\":" << effective_wm << ","
            << "\"reparamFused\":" << ((is_repvgg_backbone(resolved_backbone) && model->is_reparam_fused()) ? "true" : "false") << ","
-           << "\"modelCacheHit\":" << (model_cache_hit ? "true" : "false") << ",";
+           << "\"modelCacheHit\":" << (model_cache_hit ? "true" : "false") << ","
+           << "\"nativeWallMs\":" << diag.native_wall_ms << ","
+           << "\"threadCpuMs\":" << diag.thread_cpu_ms << ","
+           << "\"cacheLockWaitMs\":" << diag.cache_lock_wait_ms << ","
+           << "\"stampMs\":" << diag.stamp_ms << ","
+           << "\"forwardWallMs\":" << diag.forward_wall_ms << ","
+           << "\"intraThreads\":" << diag.intra_threads << ","
+           << "\"atenThreads\":" << diag.aten_threads << ","
+           << "\"ompThreads\":" << diag.omp_threads << ","
+           << "\"concurrentInfer\":" << diag.concurrent << ",";
         if (fast_only) {
             os << "\"items\":" << fast_items_json << ",";
         }

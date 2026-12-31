@@ -108,6 +108,7 @@ set(_vz_native_sources
   src/vz_native_api.cpp
   src/vz_geom_match.cpp
   src/vz_cpu_share.cpp
+  src/vz_infer_diag.cpp
 )
 if(WIN32)
   enable_language(RC)

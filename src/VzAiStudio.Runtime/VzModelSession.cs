@@ -32,7 +32,6 @@ namespace VzAiStudio.Runtime
         private int _cpuIntraThreads;
         private int _cpuShareToken;
         private bool _cpuShareIsCpu;
-        private bool _gcLatencyHeld;
         private bool _disposed;
         private string _manifestText = "";
         private volatile Pipeline.VzFlowEngine? _engine;
@@ -211,8 +210,6 @@ namespace VzAiStudio.Runtime
                 session._backend = backend;
                 session._cpuShareIsCpu = resolved != VzDeviceMode.Cuda;
                 session._cpuShareToken = VzCpuShare.RegisterSession(session._cpuShareIsCpu);
-                VzInferGcLatency.Enter();
-                session._gcLatencyHeld = true;
                 if (threads > 0)
                     VzCpuShare.SetFixedThreads(threads);
                 if (manifest.IsFlowPackage)
@@ -474,6 +471,7 @@ namespace VzAiStudio.Runtime
             }
             if (device != VzDeviceMode.Cuda)
                 VzCpuShare.ApplyInferThreads();
+            VzNativeBridge.ResetInferDiag();
             var r = engine.Run(image, options, EffectiveCpuThreads());
             r.ResolvedDevice = device; r.UsedFp16 = fp16; r.DeviceStatusMessage = status;
             if (!keepRaw) r.RawNativeJson = "";
@@ -490,6 +488,7 @@ namespace VzAiStudio.Runtime
             if (image == null) throw new ArgumentNullException(nameof(image));
             if (_resolvedDevice != VzDeviceMode.Cuda)
                 VzCpuShare.ApplyInferThreads();
+            VzNativeBridge.ResetInferDiag();
             if (_engine != null) return Run(image);
             var results = InspectBatch(new[] { image });
             return results[0];
@@ -1106,11 +1105,6 @@ namespace VzAiStudio.Runtime
                 _disposed = true;
                 VzCpuShare.UnregisterSession(_cpuShareToken, _cpuShareIsCpu);
                 _cpuShareToken = 0;
-                if (_gcLatencyHeld)
-                {
-                    VzInferGcLatency.Leave();
-                    _gcLatencyHeld = false;
-                }
                 foreach (var path in _weightPaths.Values)
                     VzNativeBridge.ReleaseModelCache(path);
                 _engine = null;

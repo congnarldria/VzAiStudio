@@ -300,6 +300,44 @@ namespace VzAiStudio.Runtime
             return (intra, inter);
         }
 
+        /// <summary>重設目前執行緒的原生推論診斷累計。舊版 DLL 沒有此匯出時略過。</summary>
+        public static void ResetInferDiag()
+        {
+            try
+            {
+                EnsureNativeLoaded();
+                vz_infer_diag_reset_thread();
+            }
+            catch (EntryPointNotFoundException)
+            {
+            }
+            catch (DllNotFoundException)
+            {
+            }
+        }
+
+        /// <summary>讀取目前執行緒最近一次與累計的原生推論診斷 JSON。失敗時回傳空物件。</summary>
+        public static string ReadInferDiagJson()
+        {
+            try
+            {
+                EnsureNativeLoaded();
+                int rc = vz_infer_diag_thread_json(out IntPtr ptr);
+                string json = PtrToUtf8StringAndFree(ptr);
+                if (rc != 0 || string.IsNullOrWhiteSpace(json))
+                    return "{}";
+                return json;
+            }
+            catch (EntryPointNotFoundException)
+            {
+                return "{}";
+            }
+            catch (DllNotFoundException)
+            {
+                return "{}";
+            }
+        }
+
         /// <summary>呼叫原生批次分割推論（支援 fastDecision=true 免複製機率圖或完整 float32 機率圖）。</summary>
         public static string InferSegmentationBatch(
             string configJson,
@@ -667,6 +705,12 @@ namespace VzAiStudio.Runtime
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
         private static extern int vz_seg_model_cache_count();
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern void vz_infer_diag_reset_thread();
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int vz_infer_diag_thread_json(out IntPtr outJson);
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
         private static extern int vz_benchmark_inference_speed(IntPtr configJson, out IntPtr outJson);

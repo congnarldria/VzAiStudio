@@ -8,6 +8,10 @@
 
 ## 2026-12-31
 
+### 修正
+
+- 同行程雙模型 CPU 尖峰：12/31 逐筆資料證明超過 1 秒時 GC delta 可為 0，撤掉未證實的 GC 延遲模式；權重戳記改到分割模型快取鎖外；壓測寫入原生牆鐘、執行緒 CPU、等鎖與執行緒數；`cpu_stress_2080ti.ps1` 把失敗結束碼交回呼叫端。說明見 `docs/CPU_INPROC_SPIKE.md`。
+
 ### 新增
 
 - 缺陷圖生成工具：以本機 Ollama 看圖、SD 1.5 inpainting 與 LoRA，從 OK 螺絲圖產生牙傷／紅鏽合成 NG 圖與遮罩；提供挑圖視窗，只有保留的圖會匯入或匯出。模型與 venv 放在 `D:\Models\DefectSynth`。說明見 `docs/DEFECT_SYNTH.md`。

@@ -17,6 +17,7 @@ public sealed class StressRuntimeSample
     public int ThreadCount { get; init; }
     public long HeapBytes { get; init; }
     public long PrivateBytes { get; init; }
+    public string NativeDiagJson { get; init; } = "";
 }
 
 /// <summary>把超過硬性上限的推論寫成可獨立判讀的文字。</summary>
@@ -48,12 +49,13 @@ public static class StressSpikeLog
         sb.Append("heap_bytes=").AppendLine(sample.HeapBytes.ToString(CultureInfo.InvariantCulture));
         sb.Append("private_bytes=").AppendLine(sample.PrivateBytes.ToString(CultureInfo.InvariantCulture));
         sb.Append("gc_memory=").AppendLine(gcMemory ?? "");
+        sb.Append("native_diag=").AppendLine(string.IsNullOrWhiteSpace(sample.NativeDiagJson) ? "{}" : sample.NativeDiagJson);
         if (sample.PauseDeltaMs >= 200 || sample.Gc2Delta > 0)
-            sb.AppendLine("判讀：這次推論期間發生完整 GC 或長暫停，符合行程層級停頓。");
+            sb.AppendLine("判讀：這次推論期間觀察到 gen2 或長 GC 暫停；仍須對照 native_diag 的牆鐘、CPU 時間與等鎖時間，不能只憑 GC 下結論。");
         else if (sample.Gc0Delta > 0 || sample.Gc1Delta > 0)
-            sb.AppendLine("判讀：這次推論期間有 gen0／gen1 回收，但沒有 gen2；請再對照暫停時間。");
+            sb.AppendLine("判讀：這次推論期間有 gen0／gen1 回收，但沒有 gen2；請再對照 native_diag。");
         else
-            sb.AppendLine("判讀：這次推論期間沒有觀察到 GC 次數增加；請再對執行緒數、原生鎖與裝置記錄。");
+            sb.AppendLine("判讀：這次推論期間沒有觀察到 GC 次數增加；請看 native_diag 的原生牆鐘、執行緒 CPU 時間、快取鎖等待、檔案戳記與並發數。");
         return sb.ToString();
     }
 }

@@ -329,7 +329,7 @@ internal static class MultiModelStress
         string isolation)
     {
         var csv = new StringBuilder();
-        csv.AppendLine("seq,elapsed_sec,utc,model,device,image,image_w,image_h,total_ms,preprocess_ms,seg1_ms,crop_ms,seg2_ms,post_ms,judge_ms,instances,defects,decision,over_150,over_1000,stages,gc0,gc1,gc2,gc0_delta,gc1_delta,gc2_delta,gc_pause_ms,gc_pause_delta_ms,threads,heap_bytes");
+        csv.AppendLine("seq,elapsed_sec,utc,model,device,image,image_w,image_h,total_ms,preprocess_ms,seg1_ms,crop_ms,seg2_ms,post_ms,judge_ms,instances,defects,decision,over_150,over_1000,stages,gc0,gc1,gc2,gc0_delta,gc1_delta,gc2_delta,gc_pause_ms,gc_pause_delta_ms,threads,heap_bytes,native_wall_ms,thread_cpu_ms,cache_lock_wait_ms,stamp_ms,forward_wall_ms,intra_threads,aten_threads,omp_threads,concurrent_infer,native_calls");
         var report = new Dictionary<string, object?>();
         int over1000 = 0;
         var summaries = new List<MultiModelTimingSummary>();
@@ -436,6 +436,7 @@ internal static class MultiModelStress
             var result = session.Run(img.Image, new VzRunOptions { ReturnMasks = false, KeepRawNativeJson = false });
             sw.Stop();
             var after = CaptureRuntime();
+            var native = NativeDiagSnap.Parse(VzNativeBridge.ReadInferDiagJson());
             double ms = result.TotalElapsedMs > 0 ? result.TotalElapsedMs : sw.Elapsed.TotalMilliseconds;
             var stages = SplitStages(result);
             var row = new InferRow
@@ -468,7 +469,18 @@ internal static class MultiModelStress
                 PauseMs = after.PauseMs,
                 PauseDeltaMs = Math.Max(0, after.PauseMs - before.PauseMs),
                 ThreadCount = after.ThreadCount,
-                HeapBytes = after.HeapBytes
+                HeapBytes = after.HeapBytes,
+                NativeWallMs = native.NativeWallMs,
+                ThreadCpuMs = native.ThreadCpuMs,
+                CacheLockWaitMs = native.CacheLockWaitMs,
+                StampMs = native.StampMs,
+                ForwardWallMs = native.ForwardWallMs,
+                IntraThreads = native.IntraThreads,
+                AtenThreads = native.AtenThreads,
+                OmpThreads = native.OmpThreads,
+                ConcurrentInfer = native.Concurrent,
+                NativeCalls = native.Calls,
+                NativeDiagJson = native.RawJson
             };
             lock (rows)
                 rows.Add(row);
@@ -489,7 +501,8 @@ internal static class MultiModelStress
                     PauseDeltaMs = row.PauseDeltaMs,
                     ThreadCount = row.ThreadCount,
                     HeapBytes = row.HeapBytes,
-                    PrivateBytes = after.PrivateBytes
+                    PrivateBytes = after.PrivateBytes,
+                    NativeDiagJson = row.NativeDiagJson
                 };
                 string dump = StressSpikeLog.Format(started, slot.Name, img.Name, ms, stages.Text, sample, after.GcMemory);
                 Console.WriteLine("超過 1000 ms：時間=" + started.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss.fff") +
@@ -732,7 +745,7 @@ internal static class MultiModelStress
     private static void WriteInferCsv(string path, List<InferRow> rows)
     {
         var sb = new StringBuilder();
-        sb.AppendLine("seq,elapsed_sec,utc,model,device,image,image_w,image_h,total_ms,preprocess_ms,seg1_ms,crop_ms,seg2_ms,post_ms,judge_ms,instances,defects,decision,over_150,over_1000,stages,gc0,gc1,gc2,gc0_delta,gc1_delta,gc2_delta,gc_pause_ms,gc_pause_delta_ms,threads,heap_bytes");
+        sb.AppendLine("seq,elapsed_sec,utc,model,device,image,image_w,image_h,total_ms,preprocess_ms,seg1_ms,crop_ms,seg2_ms,post_ms,judge_ms,instances,defects,decision,over_150,over_1000,stages,gc0,gc1,gc2,gc0_delta,gc1_delta,gc2_delta,gc_pause_ms,gc_pause_delta_ms,threads,heap_bytes,native_wall_ms,thread_cpu_ms,cache_lock_wait_ms,stamp_ms,forward_wall_ms,intra_threads,aten_threads,omp_threads,concurrent_infer,native_calls");
         foreach (var row in rows)
             sb.AppendLine(row.ToCsv());
         File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
@@ -1005,6 +1018,17 @@ internal static class MultiModelStress
         public double PauseDeltaMs { get; init; }
         public int ThreadCount { get; init; }
         public long HeapBytes { get; init; }
+        public double NativeWallMs { get; init; }
+        public double ThreadCpuMs { get; init; }
+        public double CacheLockWaitMs { get; init; }
+        public double StampMs { get; init; }
+        public double ForwardWallMs { get; init; }
+        public int IntraThreads { get; init; }
+        public int AtenThreads { get; init; }
+        public int OmpThreads { get; init; }
+        public int ConcurrentInfer { get; init; }
+        public int NativeCalls { get; init; }
+        public string NativeDiagJson { get; init; } = "";
 
         public string ToCsv() => string.Join(",",
             Seq,
@@ -1037,7 +1061,69 @@ internal static class MultiModelStress
             PauseMs.ToString("0.###", CultureInfo.InvariantCulture),
             PauseDeltaMs.ToString("0.###", CultureInfo.InvariantCulture),
             ThreadCount,
-            HeapBytes);
+            HeapBytes,
+            NativeWallMs.ToString("0.###", CultureInfo.InvariantCulture),
+            ThreadCpuMs.ToString("0.###", CultureInfo.InvariantCulture),
+            CacheLockWaitMs.ToString("0.###", CultureInfo.InvariantCulture),
+            StampMs.ToString("0.###", CultureInfo.InvariantCulture),
+            ForwardWallMs.ToString("0.###", CultureInfo.InvariantCulture),
+            IntraThreads,
+            AtenThreads,
+            OmpThreads,
+            ConcurrentInfer,
+            NativeCalls);
+    }
+
+    private sealed class NativeDiagSnap
+    {
+        public double NativeWallMs { get; init; }
+        public double ThreadCpuMs { get; init; }
+        public double CacheLockWaitMs { get; init; }
+        public double StampMs { get; init; }
+        public double ForwardWallMs { get; init; }
+        public int IntraThreads { get; init; }
+        public int AtenThreads { get; init; }
+        public int OmpThreads { get; init; }
+        public int Concurrent { get; init; }
+        public int Calls { get; init; }
+        public string RawJson { get; init; } = "";
+
+        public static NativeDiagSnap Parse(string json)
+        {
+            var snap = new NativeDiagSnap { RawJson = json ?? "" };
+            if (string.IsNullOrWhiteSpace(json))
+                return snap;
+            try
+            {
+                using var doc = JsonDocument.Parse(json);
+                if (!doc.RootElement.TryGetProperty("accum", out var accum))
+                    return snap;
+                return new NativeDiagSnap
+                {
+                    RawJson = json,
+                    NativeWallMs = ReadDouble(accum, "nativeWallMs"),
+                    ThreadCpuMs = ReadDouble(accum, "threadCpuMs"),
+                    CacheLockWaitMs = ReadDouble(accum, "cacheLockWaitMs"),
+                    StampMs = ReadDouble(accum, "stampMs"),
+                    ForwardWallMs = ReadDouble(accum, "forwardWallMs"),
+                    IntraThreads = ReadInt(accum, "intraThreads"),
+                    AtenThreads = ReadInt(accum, "atenThreads"),
+                    OmpThreads = ReadInt(accum, "ompThreads"),
+                    Concurrent = ReadInt(accum, "concurrent"),
+                    Calls = ReadInt(accum, "calls")
+                };
+            }
+            catch
+            {
+                return snap;
+            }
+        }
+
+        private static double ReadDouble(JsonElement obj, string name) =>
+            obj.TryGetProperty(name, out var v) && v.TryGetDouble(out var d) ? d : 0;
+
+        private static int ReadInt(JsonElement obj, string name) =>
+            obj.TryGetProperty(name, out var v) && v.TryGetInt32(out var n) ? n : 0;
     }
 
     private sealed class ResourceSampler : IDisposable

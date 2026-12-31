@@ -1,56 +1,112 @@
-# 同行程多模型 CPU 推論超過 1 秒：根因與修正
+# 同行程多模型 CPU 推論超過 1 秒：證據、修正與複驗
 
-日期：2026-12-30 壓測證據，2026-12-31 修正。
+日期：2026-12-30 與 2026-12-31 壓測證據。2026-12-31 依今晚逐筆資料重寫結論。
 
 ## 現象
 
-在 i7-9700（8 核）／Win10 上跑 `main` `9f00d13` 的 CPU 壓力測試，六種設定裡只有 **auto-inproc** 失敗：
+在 i7-9700（8 核）／Win10 上跑 CPU 壓力測試，硬性規定是任何一次超過 1000 ms 都不接受。
 
-- 17:37:05.173 牙傷 `ThreadDamage_2Stage` 總耗時 1526.95 ms，其中 segment-2 infer 1391.98 ms
-- 90 ms 後 17:37:05.263 紅鏽 `RedRust_2Stage` 總耗時 1433.94 ms，segment-2 infer 1355.94 ms
+### 2026-12-30，`main` `9f00d13`，auto-inproc，35 分鐘
 
-其他設定最大值都在 260–512 ms。沒有崩潰，一致性 0 筆不符。
+- 17:37:05.173 牙傷總耗時 1526.95 ms，segment-2 infer 1391.98 ms
+- 約 90 ms 後紅鏽總耗時 1433.94 ms，segment-2 infer 1355.94 ms
+- 兩個模型結束時間只差 2.86 ms
+- 當時沒有逐筆 GC 欄位。其他設定最大值在 260–512 ms
 
-## 根因（依證據，不是猜測）
+### 2026-12-31，`abcbc45`（`stage5-spikefix` 合併 `main` `a52c00d`），auto-inproc，30 分鐘
 
-這是**行程層級的停止全世界停頓**，發生在兩個模型都進入第二段推論的時候。證據如下。
+- 牙傷 9181 筆，平均 183.20、P99 266.86、最大 780.40 ms
+- 紅鏽 13278 筆，平均 121.12、P99 210.53、最大 1055.56 ms
+- 18:08:42.937（UTC 10:08:42.937）紅鏽 1055.556 ms：segment-1 infer 697.524 ms、segment-2 infer 353.969 ms
+- 該筆 GC0／1／2 的 delta 都是 0，`gc_pause_delta_ms=0`
+- 預熱後兩個模型各 intra=4。`OMP_WAIT_POLICY` 與 `KMP_BLOCKTIME` 皆未設定
+- 報告結束碼欄已是整數 4，但腳本行程本身仍可能回傳 0
 
-1. **兩個模型幾乎同時結束。**  
-   牙傷開始於 `2026-12-30T09:37:05.1736549Z`，耗時 1526.954 ms，結束於 09:37:06.700。  
-   紅鏽開始於 `09:37:05.2637931Z`，耗時 1433.939 ms，結束於 09:37:06.697。  
-   結束時間只差 **2.86 ms**。若是單一模型重編或單張裁切尺寸異常，不會兩個模型對齊到同一個毫秒。
+昨晚 auto-inproc 平均為牙傷 177.49、紅鏽 112.66。今晚平均與 P99 都比較高，而且第 10–22 分鐘兩個模型吞吐量一起下降。
 
-2. **停頓當下 CPU 崩潰、私有記憶體下降。**  
-   `resource.csv` 在 concurrent 經過 203.281 秒時，CPU 從約 81% 掉到 **14.179%**，私有記憶體從 2842.5 MB 降到 **2815.5 MB**。工作集被作業系統修剪不會讓私有位元組下降；這比較像 GC 回收後把記憶體還給堆積。
+## 已證實
 
-3. **同一行程、同樣 intra=4 的後續設定沒有這次停頓。**  
-   cpushare-inproc 同樣是兩個模型、每個 4 條執行緒，CPU 最低仍有 62%，最大 353 ms。因此不是「兩個模型各開 4 執行緒」本身必然超過 1 秒。
+1. **今晚這次超過 1 秒的尖峰不是 .NET GC。**  
+   1055.556 ms 那一筆發生時，GC 次數與暫停增量都是 0。整個 30 分鐘裡，`gc_pause_delta_ms` 最大只有 4.368 ms，沒有任何一筆超過 10 ms。38 筆超過 400 ms 的樣本中，只有 4 筆期間出現過 GC，而且那些 GC 暫停都不到 1 ms。有 GC 的樣本平均 153.98 ms，沒有 GC 的樣本最大反而到 1055.56 ms。
 
-4. **可以排除的項目。**  
-   - 兩段式分割是 eager UNet，不走 TorchScript。`vz_torch_runtime.cpp` 預設關閉 JIT profiling。裁切尺寸在視窗內本來就會變，其他張沒有秒級尖峰。  
-   - `vz_jit_device.cpp` 的 `setGraphExecutorOptimize(false)` 只在 DETR 載入路徑呼叫。這次壓測沒有載入 DETR。  
-   - 分割模型快取鎖在取得 eval 模型後立刻釋放，兩個不同模型可以並發前向。  
-   - 尖峰圖的尺寸（牙傷 112×552、紅鏽 658×492）在該視窗其他樣本也出現，那些樣本仍是一百多毫秒。
+2. **大型延遲落在原生 infer，而且兩個模型常常一起變慢。**  
+   超過 400 ms 的 38 筆，時間幾乎都在 `segment-1` 或 `segment-2` 的 infer，前處理與後處理仍是數毫秒。多起事件裡，牙傷與紅鏽在數十毫秒內一起結束，例如：
+   - elapsed 996.161／996.169：675.72 ms 與 681.01 ms，結束差 8 ms，當時 CPU 掉到 24.8%
+   - elapsed 1321.054／1321.053：530.62 ms 與 889.52 ms，結束差 1 ms，當時 CPU 掉到 21.3%
+   - elapsed 1430.593／1430.589：481.12 ms 與 463.97 ms，結束差 4 ms
+   - 1055.56 ms 那一筆結束時，牙傷也剛以 780.40 ms 結束，兩者差 55 ms
 
-原始壓測沒有記錄 GC 次數與暫停時間，所以無法從舊 CSV 直接讀出 gen2 計數。但「兩模型同一毫秒結束 + CPU 掉到 14% + 私有記憶體下降」與 blocking GC 停頓一致。修正後的 `FlowCli stress` 會把這些量測寫進每一筆，超過 1 秒再寫 `spike-*.log`。若下次仍超過 1 秒，可直接看 `gc2_delta` 與 `gc_pause_delta_ms` 判斷是不是 GC。
+3. **尖峰當下行程 CPU 下降，私有記憶體沒有像 12/30 那樣一起掉下去。**  
+   1055 ms 前後數秒，CPU 從約 46% 降到 21–23%。私有記憶體仍在 2729–2795 MB 之間起伏。12/30 那次則是 CPU 掉到 14.179%，私有記憶體從 2842.5 MB 降到 2815.5 MB。兩晚都出現「雙模型對齊結束 + CPU 下降」，但今晚已能排除 .NET GC。
 
-推論熱路徑每次都會配置機率圖、裁切圖、色彩前處理暫存，這些陣列多半進入大型物件堆積。配置速率高時，即使 FlowCli 已開伺服器 GC 與並行 GC，仍可能出現一次超過 1 秒的完整停頓。兩個模型的 `InferMs` 把這段停頓算進去，所以看起來像 segment-2 突然變成 1.3 秒。
+4. **第 10–22 分鐘是整段變慢，不是單張圖尺寸異常。**  
+   0–10 分鐘：牙傷平均 171.57 ms、紅鏽 110.07 ms，CPU 平均 90.5%。  
+   10–22 分鐘：牙傷平均 197.69 ms、紅鏽 136.31 ms，CPU 平均 78.0%。  
+   22–30 分鐘：牙傷平均 178.64 ms、紅鏽 116.05 ms，CPU 平均 86.5%。  
+   牙傷只有 112×552 與 782×582，紅鏽只有 112×112 與 658×492。同一尺寸在尖峰以外仍是一百多毫秒。
 
-本機 Windows VM（4 邏輯處理器、CPU-only LibTorch）合成雙模型 auto-inproc 短壓測 60 秒：灰階 3431 筆、平均 16.74 ms、最大 38.33 ms；彩色 2698 筆、平均 21.49 ms、最大 46.45 ms；超過 1000 ms 為 0。期間 `gc2_delta>0` 出現 269 次，但單次 GC 暫停最大只有 1.52 ms。
+5. **12/30 把尖峰寫成 .NET GC，是推測，不是已證實結論。**  
+   當時沒有逐筆 GC 計數。今晚補上量測後，同樣型態的超過 1 秒事件可以在 GC 完全沒跑的情況下出現。
 
-## 修正
+6. **壓測腳本結束碼沒有交回呼叫端。**  
+   `exitcode.txt` 已寫 4，但腳本在寫完 `REPORT.md` 後沒有 `exit`，所以呼叫端看到的 `LASTEXITCODE` 可以是 0。
 
-- 推論執行緒重用位元組／float 緩衝，減少 LOH 配置。
-- 色彩前處理暫存改走陣列池。
-- 開啟 `.vzmodel` 工作階段期間使用 `GCLatencyMode.SustainedLowLatency`，避免推論期間做 blocking 完整回收；最後一個工作階段釋放後恢復。
-- `FlowCli stress` 每筆記錄 GC 次數、暫停毫秒、執行緒數；超過 1000 ms 寫詳細 log。
-- 壓測腳本只匯出一次模型，結束碼只寫整數。
+## 尚未證實，需要今晚在 8 核機器上用診斷欄分辨
 
-沒有把門檻調高，也沒有改 DETR／RF-DETR 檔案。
+下列項目與今晚資料相容，但雲端 4 邏輯處理器無法重現 8 核雙模型 30 分鐘尖峰，因此還不能寫成根因。
 
-## 2080 Ti 電腦複驗（只跑 auto-inproc，約 30 分鐘）
+1. **原生推論期間的行程級等待。**  
+   CPU 下降而牆鐘上升，代表執行緒比較像在等，而不是在算。可能來源包括：LibTorch／MKL／OpenMP 行程級執行緒池互相等待、配置器鎖、防毒或磁碟讓權重檔戳記變慢、或其他行程搶核。舊版熱路徑會在 `g_seg_model_cache_mutex` 裡呼叫 `weakly_canonical`、`last_write_time` 與 `file_size`。這把鎖是行程共用的，兩個模型會互相等待。今晚 CSV 沒有等鎖時間與戳記時間，所以這只能列為候選，不能當成已證實根因。
+
+2. **OpenMP／ATen 執行緒數不一致。**  
+   推論時只在目前執行緒呼叫 `omp_set_num_threads`，沒有改行程共用的 `at::set_num_threads`。預熱回報 intra=4，但今晚沒有逐筆記錄 `at::get_num_threads()`。若 ATen 實際仍用另一個數字，兩個模型同時 forward 時可能過度訂閱或互相卡住。
+
+3. **前一版 GC 延遲模式與今晚變慢的關係。**  
+   `SustainedLowLatency` 沒有阻止 gen2（今晚仍有 185 次 `gc2_delta>0`），也沒有消除尖峰。它沒有造成超過 10 ms 的 GC 暫停。今晚整體變慢，也可能來自合併後的 `main`、機器當下負載，或上述原生等待。雲端無法把這些因素拆開。因此撤掉這個沒有效果的 GC 延遲模式，避免之後再把它當成修正。
+
+4. **12/30 兩個模型在 2.86 ms 內一起結束。**  
+   這仍比較像行程級或機器級停頓，而不是單張裁切尺寸。在沒有 GC 欄位與原生診斷的情況下，不能再把它寫成 blocking GC。
+
+可以排除或降低嫌疑的項目：
+
+- 兩段式分割是 eager UNet，不走 TorchScript。裁切尺寸在視窗內本來就會變。
+- 壓測影像在開始前已載入；`stress.csv` 在整段結束後才寫出。尖峰當下的 infer 時間不含事後寫 CSV。
+- 分割模型快取鎖在取得 eval 模型後會釋放，forward 本身不持有這把鎖。問題若在鎖，比較可能是取模型前的等待，而不是 forward 期間握鎖。
+- RF-DETR-Seg 不是這次牙傷／紅鏽兩段式專案的推論路徑。
+
+## 這次程式修正
+
+- 撤掉 `GCLatencyMode.SustainedLowLatency`。12/31 已證明尖峰可以在 GC delta=0 時發生。
+- 保留推論緩衝池，但文件不再把它寫成尖峰修正。
+- 權重路徑正規化與檔案戳記改到快取鎖外面做，縮短持鎖時間。
+- 原生推論增加低開銷診斷：牆鐘、執行緒 CPU 時間、快取鎖等待、檔案戳記、forward 牆鐘、intra／ATen／OpenMP 執行緒數、同行程並發推論數。
+- `FlowCli stress` 把上述欄位寫進 `stress.csv`；超過 1000 ms 的 `spike-*.log` 也寫入 `native_diag`。
+- 壓測腳本在結束時把最差結束碼交回呼叫端。
+- 保留只匯出一次模型、結束碼欄只寫整數、以及 GC 量測。
+
+沒有把門檻調高。RF-DETR-Seg 路徑保留。
+
+## 2080 Ti 電腦複驗（總時間控制在 60 分鐘內）
 
 在已建置的 `stage5-spikefix` 工作樹執行：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\cpu_spike_diag_2080ti.ps1 `
+  -OutputDir D:\VzAiStudio_runs\cpu_spike_diag_20261231 `
+  -ThreadProject D:\VzAiStudio\Projects\ThreadDamage_2Stage_20261229 `
+  -RustProject D:\VzAiStudio\Projects\RedRust_2Stage_20261229 `
+  -LibTorchDir D:\third_party\libtorch `
+  -Warmup 3
+```
+
+這支腳本會依序跑：
+
+1. auto-inproc 12 分鐘
+2. cpushare-inproc 12 分鐘
+3. fixed4-inproc 12 分鐘
+4. auto-inproc，並設定 `OMP_WAIT_POLICY=PASSIVE`、`KMP_BLOCKTIME=0`，再跑 12 分鐘
+
+若只要重跑原本的 30 分鐘 auto-inproc：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\cpu_stress_2080ti.ps1 `
@@ -63,6 +119,13 @@ powershell -ExecutionPolicy Bypass -File .\scripts\cpu_stress_2080ti.ps1 `
   -RustProject D:\VzAiStudio\Projects\RedRust_2Stage_20261229 `
   -LibTorchDir D:\third_party\libtorch `
   -Warmup 3
+echo LASTEXITCODE=$LASTEXITCODE
 ```
 
-通過條件：兩個模型的最大 ms 都低於 1000，結束碼為 0。若仍有超過 1000 ms，打開該段的 `spike-*.log` 與 `stress.csv` 的 `gc2_delta`、`gc_pause_delta_ms`。
+通過條件：兩個模型的最大 ms 都低於 1000，而且腳本行程結束碼為 0。若仍有超過 1000 ms，打開該段的 `spike-*.log`，對照：
+
+- `gc2_delta`、`gc_pause_delta_ms`：排除或確認 .NET GC
+- `native_diag` 的 `cacheLockWaitMs`、`stampMs`：看是不是卡在快取鎖或權重檔戳記
+- `threadCpuMs` 與 `nativeWallMs`：牆鐘遠大於 CPU 時間代表在等
+- `atenThreads`、`ompThreads`、`intraThreads`、`concurrentInfer`：看執行緒池是否不一致或重疊
+- 同一秒附近另一個模型是否也變慢，以及 `resource.csv` 的 CPU 是否下降

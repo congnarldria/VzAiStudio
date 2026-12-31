@@ -3,6 +3,7 @@
 #include "vz_pixel_load.h"
 #include "vz_seg_engine.h"
 #include "vz_cpu_share.h"
+#include "vz_infer_diag.h"
 
 #include <cstdlib>
 #include <cstring>
@@ -677,6 +678,30 @@ int vz_seg_model_cache_count(void) {
         return vz::seg_infer_model_cache_count();
     } catch (...) {
         return 0;
+    }
+}
+
+void vz_infer_diag_reset_thread(void) {
+    vz::infer_diag_reset_thread();
+}
+
+int vz_infer_diag_thread_json(char** out_json) {
+    if (out_json)
+        *out_json = nullptr;
+    try {
+        const std::string json = vz::infer_diag_thread_json();
+        if (out_json) {
+            *out_json = dup_utf8(json.empty() ? "{}" : json);
+            if (!*out_json) {
+                g_last_error = "無法配置推論診斷 JSON。";
+                return 2;
+            }
+        }
+        g_last_error.clear();
+        return 0;
+    } catch (const std::exception& ex) {
+        g_last_error = std::string("讀取推論診斷失敗：") + ex.what();
+        return 1;
     }
 }
 

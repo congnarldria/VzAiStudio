@@ -184,6 +184,7 @@ if ($Segment -ne "Report") {
     $durationSec = [Math]::Max(1, $DurationMinutes) * 60
     $modelCache = Join-Path $OutputDir "_model_cache"
     Export-SharedModels $modelCache $ThreadProject $RustProject
+    $script:WorstExit = 0
     foreach ($cfg in $configs) {
         foreach ($iso in $isolations) {
             $runDir = Join-Path $OutputDir ($cfg.Name + "-" + $iso)
@@ -207,6 +208,11 @@ if ($Segment -ne "Report") {
             $codeText = ([int]$code).ToString()
             [IO.File]::WriteAllText((Join-Path $runDir "exitcode.txt"), $codeText, (New-Object System.Text.UTF8Encoding $false))
             Write-Host ("結束碼=" + $codeText)
+            if ([int]$code -ne 0) {
+                if ($script:WorstExit -eq 0 -or [int]$code -gt $script:WorstExit) {
+                    $script:WorstExit = [int]$code
+                }
+            }
         }
     }
 }
@@ -292,3 +298,22 @@ $lines.Add("共用模型快取在 _model_cache；原專案只讀，不會被寫�
 
 [IO.File]::WriteAllLines($report, $lines, (New-Object System.Text.UTF8Encoding $true))
 Write-Host ("總表已寫入 " + $report)
+
+# 報告寫完後仍須把最差結束碼交回呼叫端。先前只寫 exitcode.txt，腳本本身卻以 0 結束。
+$finalExit = 0
+if (Get-Variable -Name WorstExit -Scope Script -ErrorAction SilentlyContinue) {
+    $finalExit = [int]$script:WorstExit
+}
+if ($finalExit -eq 0) {
+    Get-ChildItem $OutputDir -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+        $exitPath = Join-Path $_.FullName "exitcode.txt"
+        if (-not (Test-Path $exitPath)) { return }
+        $raw = (Get-Content $exitPath -Raw).Trim()
+        if ($raw -match '(-?\d+)\s*$') {
+            $c = [int]$Matches[1]
+            if ($c -ne 0 -and ($finalExit -eq 0 -or $c -gt $finalExit)) { $finalExit = $c }
+        }
+    }
+}
+Write-Host ("腳本結束碼=" + $finalExit)
+exit $finalExit

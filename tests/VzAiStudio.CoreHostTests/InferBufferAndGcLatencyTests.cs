@@ -3,7 +3,7 @@ using Xunit;
 
 namespace VzAiStudio.CoreHostTests;
 
-/// <summary>推論緩衝池與低延遲 GC 的單元測試。</summary>
+/// <summary>推論緩衝池單元測試。GC 延遲模式已撤掉，不再當作尖峰修正。</summary>
 public sealed class InferBufferAndGcLatencyTests
 {
     [Fact]
@@ -21,18 +21,5 @@ public sealed class InferBufferAndGcLatencyTests
         var again = VzInferBufferPool.RentBytes(1024);
         Assert.Same(bytes, again);
         VzInferBufferPool.ReturnBytes(again);
-    }
-
-    [Fact]
-    public void GcLatency_EnterLeave_IsReferenceCounted()
-    {
-        int before = VzInferGcLatency.DebugRefCount;
-        VzInferGcLatency.Enter();
-        VzInferGcLatency.Enter();
-        Assert.Equal(before + 2, VzInferGcLatency.DebugRefCount);
-        VzInferGcLatency.Leave();
-        Assert.Equal(before + 1, VzInferGcLatency.DebugRefCount);
-        VzInferGcLatency.Leave();
-        Assert.Equal(before, VzInferGcLatency.DebugRefCount);
     }
 }

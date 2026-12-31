@@ -111,6 +111,9 @@ public sealed class MultiModelStressTests(ITestOutputHelper log)
             Assert.Contains("gc0_delta", csvHead);
             Assert.Contains("gc_pause_delta_ms", csvHead);
             Assert.Contains("threads", csvHead);
+            Assert.Contains("cache_lock_wait_ms", csvHead);
+            Assert.Contains("stamp_ms", csvHead);
+            Assert.Contains("aten_threads", csvHead);
             Assert.Contains("P95", a.Output);
             Assert.Contains("超過 1000 ms", a.Output);
 
@@ -144,7 +147,8 @@ public sealed class MultiModelStressTests(ITestOutputHelper log)
         string text = StressSpikeLog.Format(DateTime.UtcNow, "m", "a.png", 1526.9, "segment-2:1392", sample, "gen=2");
         Assert.Contains("gc2=1 delta=1", text);
         Assert.Contains("threads=18", text);
-        Assert.Contains("行程層級停頓", text);
+        Assert.Contains("native_diag", text);
+        Assert.Contains("不能只憑 GC 下結論", text);
     }
 
     [Fact]
@@ -163,6 +167,7 @@ public sealed class MultiModelStressTests(ITestOutputHelper log)
         Assert.Contains("Out-Host", text);
         Assert.Contains("--model-cache", text);
         Assert.Contains("_model_cache", text);
+        Assert.Contains("exit $finalExit", text);
         Assert.DoesNotContain("return $LASTEXITCODE", text);
     }
 
@@ -193,7 +198,7 @@ public sealed class MultiModelStressTests(ITestOutputHelper log)
             foreach (var line in rows)
             {
                 var cols = line.Split(',');
-                Assert.True(cols.Length >= 31, line);
+                Assert.True(cols.Length >= 41, line);
                 Assert.True(double.Parse(cols[8], System.Globalization.CultureInfo.InvariantCulture) < 1000, line);
             }
         }
