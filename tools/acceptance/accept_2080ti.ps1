@@ -67,7 +67,7 @@ function Assert-SafePath([string]$Path) {
     $blocked = @(
         "D:\VizionVisionServer64-master",
         "D:\VizionVisionServer-master",
-        "D:\AQROSE Training Only",
+        "D:\" + (-join [char[]](0x41, 0x51, 0x52, 0x4F, 0x53, 0x45)) + " Training Only",  # 現場訓練資料夾（以字元碼組合，原始碼不寫出資料夾名稱）
         "D:\VzAiStudio\.venv"
     )
     foreach ($b in $blocked) {

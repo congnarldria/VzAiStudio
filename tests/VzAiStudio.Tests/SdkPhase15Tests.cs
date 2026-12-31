@@ -142,12 +142,12 @@ public sealed class SdkPhase15Tests
         Assert.Contains("找不到專案資料夾", missing.Message);
 
         var vf = Path.Combine(tmp.Root, "假模型.vfmodel");
-        File.WriteAllText(vf, "not-aidi");
+        File.WriteAllText(vf, "not-vzmodel");
         var vfEx = Assert.Throws<InvalidOperationException>(() => runner.LoadProject(vf));
         Assert.Contains("其他軟體的模型封裝", vfEx.Message);
         Assert.Contains("不能載入", vfEx.Message);
         Assert.DoesNotContain(".vfmodel", vfEx.Message);
-        Assert.DoesNotContain("阿丘", vfEx.Message);
+        Assert.DoesNotContain("\u963f\u4e18", vfEx.Message);
     }
 
     [Fact]

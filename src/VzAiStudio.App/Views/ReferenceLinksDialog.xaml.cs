@@ -5,7 +5,7 @@ using System.Windows.Navigation;
 namespace VzAiStudio.App.Views;
 
 /// <summary>
-/// 列出 BOT交接計劃.md 中的 7 筆公開官方參考連結。
+/// 列出 VzAiStudio 公開文件的參考連結。
 /// </summary>
 public partial class ReferenceLinksDialog : Window
 {
@@ -16,13 +16,13 @@ public partial class ReferenceLinksDialog : Window
         InitializeComponent();
         LinksList.ItemsSource = new[]
         {
-            new ReferenceLinkItem("AIDI 3.2 發布", "https://cn.aqrose.com/id48358475.html", "算法畫布、CPU 推理、良品學習"),
-            new ReferenceLinkItem("AIDI 3.3 發布", "https://cn.aqrose.com/id45769575.html", "三重檢測網路、EL 非監督分割、幾何匹配、智能標注、區域建模"),
-            new ReferenceLinkItem("AIDI 3.4 發布", "https://cn.aqrose.com/id01782145.html", "智能標注重構、AI Agent、VLM 檢測、EL 異常分類、分割自動切分視圖"),
-            new ReferenceLinkItem("官網下載頁", "https://cn.aqrose.com/dc224548.html", "確認最新安裝包仍是 3.4.1"),
-            new ReferenceLinkItem("VisionFlow 0.13 工具清單", "https://aidi-sdk.cn-bj.ufileos.com/v0.13.0-release/auto_docs/tools.html", "最新 SDK 工具名稱"),
-            new ReferenceLinkItem("VisionFlow 0.13 工具說明", "https://aidi-sdk.cn-bj.ufileos.com/v0.13.0-release/tool_introduction/index.html", "幾何匹配、EL、VLM、測量、斑點、自訂區域"),
-            new ReferenceLinkItem("VisionFlow 0.13 更新", "https://aidi-sdk.cn-bj.ufileos.com/v0.13.0-release/relnotes.html", "中斷續訓、EL 分類、VLM 續訓"),
+            new ReferenceLinkItem("自動標註說明", "https://github.com/congnarldria/VzAiStudio/blob/main/docs/AUTO_LABELING.md", "自動標註現況、模型選型與授權"),
+            new ReferenceLinkItem("SAM 互動標註", "https://github.com/congnarldria/VzAiStudio/blob/main/docs/SAM_ANNOTATION.md", "SAM 權重放置與互動標註"),
+            new ReferenceLinkItem("外部標註工具", "https://github.com/congnarldria/VzAiStudio/blob/main/docs/EXTERNAL_LABELING.md", "透過交換資料夾與外部標註工具往返"),
+            new ReferenceLinkItem("專案格式", "https://github.com/congnarldria/VzAiStudio/blob/main/docs/project-format.md", "VzAiStudio 自有專案資料夾格式"),
+            new ReferenceLinkItem("無顯卡／CPU 執行", "https://github.com/congnarldria/VzAiStudio/blob/main/docs/CPU_ONLY_GUIDE.md", "CPU-only 與多模型執行緒"),
+            new ReferenceLinkItem("C# 二次開發", "https://github.com/congnarldria/VzAiStudio/blob/main/docs/SECONDARY_DEVELOPMENT.md", "VzAiStudio.Sdk 推理介面"),
+            new ReferenceLinkItem("測試報告總索引", "https://github.com/congnarldria/VzAiStudio/blob/main/docs/test-reports/README.md", "中、英、日三語測試報告"),
         };
     }
 

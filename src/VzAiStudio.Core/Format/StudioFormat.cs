@@ -1,7 +1,7 @@
 namespace VzAiStudio.Core.Format;
 
 /// <summary>
-/// VzAiStudio 自有資料夾格式常數。刻意不使用任何第三方或阿丘 AIDI 專案格式。
+/// VzAiStudio 自有資料夾格式常數。刻意不使用任何第三方工業視覺軟體的專案格式。
 /// </summary>
 public static class StudioFormat
 {

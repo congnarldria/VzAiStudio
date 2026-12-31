@@ -74,4 +74,4 @@ vz_run_vlm_adapter_self_test("{\"workDir\":\"D:/tmp/vz-vlm\",\"device\":\"cpu\"}
 vz_run_vlm_adapter_self_test("{\"workDir\":\"D:/tmp/vz-vlm\",\"device\":\"cuda\"}")
 ```
 
-請勿在此目錄放入阿丘 AIDI 的執行檔、DLL 或模型。
+請勿在此目錄放入其他工業視覺軟體的執行檔、DLL 或模型。

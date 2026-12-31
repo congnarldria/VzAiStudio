@@ -24,7 +24,7 @@
 - 不刪除任何檔案。
 - 不 `git reset`、不丟棄未提交修改、不 force push、不 push。
 - 不切換或改寫 `main`。
-- 不碰 `D:\VizionVisionServer64-master`、`D:\VizionVisionServer-master`、`D:\AQROSE Training Only`、`D:\VzAiStudio\.venv`、`recent-projects.json`。
+- 不碰 `D:\VizionVisionServer64-master`、`D:\VizionVisionServer-master`、現場訓練資料夾、`D:\VzAiStudio\.venv`、`recent-projects.json`。
 - 不安裝整套 CUDA Toolkit，不改系統 PATH，不動既有的 cu126 與 `D:\third_party\libtorch`。
 - Git 固定使用 `C:\Program Files\Git\cmd\git.exe`，並設定 `GIT_TERMINAL_PROMPT=0`、`GCM_INTERACTIVE=never`。
 

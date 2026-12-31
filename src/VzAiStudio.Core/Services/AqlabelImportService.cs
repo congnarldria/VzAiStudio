@@ -15,7 +15,7 @@ using VzAiStudio.Core.VlmDetection;
 
 namespace VzAiStudio.Core.Services;
 
-/// <summary>舊版 aqlabel 目錄匯入選項。</summary>
+/// <summary>舊版標註目錄匯入選項。</summary>
 public sealed class AqlabelImportOptions
 {
     /// <summary>含 source 與 label 同層資料夾的根目錄（也可直接選 source 或 label 資料夾，會自動找同層）。</summary>
@@ -35,7 +35,7 @@ public sealed class AqlabelImportItem
     public string Reason { get; set; } = "";
 }
 
-/// <summary>舊版 aqlabel 目錄匯入摘要。</summary>
+/// <summary>舊版標註目錄匯入摘要。</summary>
 public sealed class AqlabelImportResult
 {
     public string TargetNodeId { get; set; } = "";
@@ -79,10 +79,10 @@ public sealed class AqlabelImportResult
 }
 
 /// <summary>
-/// 舊版 aqlabel 目錄匯入：依 BOT交接計劃.md 文字規格，source 與 label 為同層資料夾，
+/// 舊版標註目錄匯入：依 BOT交接計劃.md 文字規格，source 與 label 為同層資料夾，
 /// 影像匯入專案圖庫，標注寫入輸入節點後的第一個模組，並可經前置視圖轉換器套用預設視圖。
 /// 只支援標準影像與常見公開標注格式（遮罩 PNG／BMP、Labelme 或多邊形／框 JSON、LabelImg XML、簡單文字標注）；
-/// 不讀取、不解析阿丘專有二進位格式（例如 .aqlabel），遇到時誠實略過並記錄原因。
+/// 不讀取、不解析其他軟體的專有二進位格式（例如舊版標註副檔名），遇到時誠實略過並記錄原因。
 /// </summary>
 public sealed class AqlabelImportService
 {

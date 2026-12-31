@@ -1,7 +1,7 @@
 ﻿<Window x:Class="VzAiStudio.App.Views.ReferenceLinksDialog"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="最新版公開參考連結（BOT交接計劃.md）"
+        Title="公開參考資料"
         Width="680"
         Height="430"
         ResizeMode="CanResizeWithGrip"
@@ -16,8 +16,8 @@
         </Grid.RowDefinitions>
 
         <StackPanel Grid.Row="0" Margin="0,0,0,12">
-            <TextBlock Text="最新版公開資料參考連結" FontSize="15" FontWeight="SemiBold" />
-            <TextBlock Text="以下 7 筆公開官方連結取自 D:\VzAiStudio\BOT交接計劃.md，點擊連結會以預設瀏覽器開啟。"
+            <TextBlock Text="VzAiStudio 公開文件參考連結" FontSize="15" FontWeight="SemiBold" />
+            <TextBlock Text="以下 7 筆連結指向 VzAiStudio 公開文件，點擊連結會以預設瀏覽器開啟。"
                        Foreground="{StaticResource TextSecondaryBrush}"
                        FontSize="12"
                        Margin="0,4,0,0" />

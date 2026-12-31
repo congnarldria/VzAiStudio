@@ -292,7 +292,7 @@ public partial class MainWindow : Window
             }
         }
 
-        new NoticeDialog("範例專案", "本機尚未安裝範例專案。VzAiStudio 不會假裝已內建阿丘範例工程。", isError: false) { Owner = this }.ShowDialog();
+        new NoticeDialog("範例專案", "本機尚未安裝範例專案。VzAiStudio 不會假裝已內建其他軟體的範例工程。", isError: false) { Owner = this }.ShowDialog();
     }
 
     private static string? FindLocalHelpPage()

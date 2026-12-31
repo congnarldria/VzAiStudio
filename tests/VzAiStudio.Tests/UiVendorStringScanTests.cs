@@ -9,26 +9,19 @@ namespace VzAiStudio.Tests;
 
 /// <summary>
 /// 掃描 UI 字串與會輸出給使用者的檔案，確認不含指定廠商字樣。
-/// 「關於」對話框、說明選單實作與參考資料視窗由另一團隊處理，本測試先排除那些檔案。
+/// 包含「關於」對話框、說明選單實作與參考資料視窗，不再排除任何檔案。
 /// </summary>
 public sealed class UiVendorStringScanTests
 {
     private static readonly string[] Forbidden =
     [
-        "阿丘", "Aqrose", "AQROSE", "aqrose",
-        "AIDI", "aidi", "VisionFlow", "visionflow",
+        // 以 Unicode 逸出寫出，避免測試原始碼本身出現這些字樣。
+        "\u963f\u4e18",
+        "\u0041\u0071\u0072\u006f\u0073\u0065", "\u0041\u0051\u0052\u004f\u0053\u0045", "\u0061\u0071\u0072\u006f\u0073\u0065",
+        "\u0041\u0049\u0044\u0049", "\u0061\u0069\u0064\u0069",
+        "\u0056\u0069\u0073\u0069\u006f\u006e\u0046\u006c\u006f\u0077", "\u0076\u0069\u0073\u0069\u006f\u006e\u0066\u006c\u006f\u0077",
         "aqlabel", "Aqlabel", "AqLabel", "vfmodel"
     ];
-
-    private static readonly HashSet<string> ReservedForOtherTeam = new(StringComparer.OrdinalIgnoreCase)
-    {
-        Path.Combine("src", "VzAiStudio.App", "Views", "AboutDialog.xaml"),
-        Path.Combine("src", "VzAiStudio.App", "Views", "AboutDialog.xaml.cs"),
-        Path.Combine("src", "VzAiStudio.App", "Views", "ReferenceLinksDialog.xaml"),
-        Path.Combine("src", "VzAiStudio.App", "Views", "ReferenceLinksDialog.xaml.cs"),
-        Path.Combine("src", "VzAiStudio.App", "Views", "MainWindow.xaml.cs"),
-        Path.Combine("docs", "help", "index.html")
-    };
 
     [Fact]
     public void UiAndUserFacingFiles_DoNotContainVendorMarks()
@@ -38,9 +31,6 @@ public sealed class UiVendorStringScanTests
         foreach (var file in EnumerateScanFiles(repo))
         {
             var relative = Path.GetRelativePath(repo, file);
-            if (ReservedForOtherTeam.Contains(relative))
-                continue;
-
             var text = File.ReadAllText(file);
             if (file.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
                 text = ExtractCsUserFacingText(text);

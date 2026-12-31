@@ -12,7 +12,7 @@ using VzAiStudio.Tests.TestSupport;
 
 namespace VzAiStudio.Tests;
 
-/// <summary>模組資料包真實渲染圖、Labelme 匯出往返、舊版 aqlabel 目錄匯入的測試。</summary>
+/// <summary>模組資料包真實渲染圖、Labelme 匯出往返、舊版標註目錄匯入的測試。</summary>
 public sealed class PackageRenderLabelmeAqlabelTests
 {
     private static string WritePng(string path, int w, int h, byte r, byte g, byte b)

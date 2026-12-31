@@ -31,10 +31,10 @@
                         本程式為獨立開發之 Windows 工業視覺工作站，技術棧為純 .NET 10 WPF + 單一 VzAiStudio.Native.dll + LibTorch C++。
                     </TextBlock>
                     <TextBlock TextWrapping="Wrap" Foreground="{StaticResource TextSecondaryBrush}" LineHeight="20" Margin="0,8,0,0">
-                        • 本程式並非阿丘科技官方軟體，不含任何官方授權鎖或假授權畫面。
+                        • 本程式為獨立開發的軟體，不含任何外部授權鎖或假授權畫面。
                         • 未複製任何外部軟體之執行檔、DLL、模型權重、圖示或說明書圖片。
-                        • 模型匯出為 VzAiStudio 格式，與阿丘 .vfmodel 不相容。
-                        • 本階段已實作 C# 二次開發推理介面（VzAiStudio.Sdk）、範例程式、二次開發文件，以及無顯卡純 CPU 推理。模型封裝與 SDK 僅支援 VzAiStudio 自有格式，與阿丘 .vfmodel 不相容。
+                        • 模型匯出為 VzAiStudio 格式，不能被其他軟體載入。
+                        • 本階段已實作 C# 二次開發推理介面（VzAiStudio.Sdk）、範例程式、二次開發文件，以及無顯卡純 CPU 推理。模型封裝與 SDK 僅支援 VzAiStudio 自有格式，不能被其他軟體載入。
                     </TextBlock>
                 </StackPanel>
             </Border>
