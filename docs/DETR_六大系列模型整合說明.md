@@ -18,7 +18,7 @@
 | **RF-DETR（檢測）** | `RfDetrNano` / `Small` / `Medium` / `Large` | 384 / 512 / 576 / 704 | **Apache-2.0**（輸入為 32 的倍數） | `RF-DETR\venv` |
 | **RF-DETR（PML 檢測）** | `RfDetrAtto` / `Femto` / `Pico` / `XLarge` / `2XLarge` | 380 / 384 / 560 / 700 / 880 | **PML-1.0**（需 `rfdetr[plus]`；僅限廠內自用，對外散布前須移除或改授權） | `RF-DETR\venv` |
 | **LW-DETR** | `LwDetrTiny` / `Small` / `Medium` / `Large` / `XLarge` | 640×640 | 程式碼 Apache-2.0／**公開權重經 Objects365 預訓練**；走純 PyTorch fallback，無須編譯 CUDA 擴充 | `LW-DETR\venv` |
-| **RF-DETR-Seg（分割）** | `RfDetrSegNano` / `Small` / `Medium` / `Large` / `XLarge` / `2XLarge` | 312 / 384 / 432 / 504 / 624 / 768 | **Apache-2.0**（已完成轉檔腳本與目錄；分割 C++ 路徑見第五節） | `RF-DETR\venv` |
+| **RF-DETR-Seg（分割）** | `RfDetrSegNano` / `Small` / `Medium` / `Large` / `XLarge` / `2XLarge` | 312 / 384 / 432 / 504 / 624 / 768 | **Apache-2.0**（推論 C++ 路徑已接入分割模組；微調缺口見第五節） | `RF-DETR\venv` |
 
 ---
 
@@ -90,8 +90,50 @@ python toolsun_detr_self_test.py --models-dir $OUT --device cuda
 
 ---
 
-## 五、RF-DETR-Seg 接入分割模組的後續項目
+## 五、RF-DETR-Seg 實例分割推論
 
-目前 VzAiStudio 分割模組（`vz_seg_torch.cpp`）僅有語意分割（UNet 系）與 YOLO11-seg 專屬路徑（`vz_yolo_torch.cpp`），尚未實作 DETR 實例遮罩 C++ 路徑。本次已先完成 RF-DETR-Seg 全部六個尺寸的目錄定義與 TorchScript 推論轉檔（輸出 `pred_logits, pred_boxes, pred_masks`），後續若要在分割模組直接訓練／推論 RF-DETR-Seg，需補齊：
-1. `SegmentationArchitecture` 新增 `RfDetrSegNano`～`RfDetrSeg2XLarge` 列舉與 `SegmentationTrainingViewModel` 選項。
-2. 原生 C++ 新增 `vz_detr_seg` 路徑（比照 `train_yolo_seg`／`infer_yolo_seg_batch`）：訓練時將語意遮罩連通元件轉成實例框＋遮罩計算 BCE＋Dice 損失；推論時將 `(pred_logits, pred_boxes, pred_masks)` 依分數門檻融合回分割模組使用的逐類別機率圖。
+分割訓練視窗的「模型架構」可選 `RfDetrSegNano`～`RfDetrSeg2XLarge`。原生路徑在 `vz_detr_seg_torch.cpp`：載入 `<Arch>.infer.torchscript.pt`，輸出 `(logits, boxes, masks)`，再解碼成每個實例的類別、分數、原圖框與二值遮罩。
+
+- 彩色輸入維持 3 通道；1 通道灰階會複製成 3 通道後再送進模型。
+- RF-DETR 以正方形拉伸對齊原圖，正規化 `cxcywh` 與低解析度遮罩會還原到原圖寬高。
+- 實例遮罩會寫入既有分割機率圖，下游 OK/NG、缺陷面積與個體框沿用原流程；JSON 另含每個實例的 `maskRle`。
+- 選取 RF-DETR-Seg 後按訓練，目前會安裝預訓練推論權重到節點，**不會**用分割標註做微調。
+- 推論會依權重路徑、修改時間、檔案大小與裝置快取模型，CPU 與 CUDA 可同時常駐。快取命中不再重跑裝置改寫。
+- 首次載入會先做一次假輸入暖機。JSON 分開記錄 `loadMs`、`warmupMs`、`preprocessMs`、`modelForwardMs`、`decodeMs`；`elapsedMs`／`forwardMs` 是暖機後的單張前向與解碼時間。
+- 預訓練權重若 logits 通道數大於產品前景類別數，會掃完全部通道；微調後通道數相符時才照產品類別解碼。通道數不足時誠實失敗，不默默截斷。
+- 測試可用環境變數 `VZ_RFDETR_SEG_MODELS_DIR` 指定真正的權重目錄。找不到官方 TorchScript 時，自我測試會標示「略過」。
+- **交件前必須用官方權重跑過 CPU 路徑**，不可只靠合成模型。`optimize_for_inference` 會讓 RF-DETR-Seg 子模組找不到 `forward`，不可套用。
+- 有官方權重時，再用 COCO 範例圖確認有非空實例：
+
+```powershell
+$env:VZ_RFDETR_SEG_MODELS_DIR = "$env:LOCALAPPDATA\VzAiStudio\models\detr"
+$env:VZ_RFDETR_SEG_SAMPLE_IMAGE = "D:\path\to\coco-sample.jpg"
+dotnet test tests\VzAiStudio.Tests\VzAiStudio.Tests.csproj -c Release --filter RfDetrSegNativeTests
+```
+
+### 2080 Ti 實測與已知限制
+
+實測條件：`571e82c`、Nano、`numClasses=2`、快取命中、先暖機 3 次再跑 20 次。數字格式是「平均／最大」，單位 ms。測試圖是 COCO 640×480 和合成圖。
+
+- CUDA：wall 平均 23.5～43.0。200 次裡有 199 次 ≤50，最大一次 59.07（合成灰階 112×112）。
+- CPU：wall 平均 198～237，最大 324，沒有達到 150 ms 的目標。瓶頸在模型前向（約 197～232），解碼只占 0.07～17.65。
+- 首次呼叫（含載入與暖機）：CPU 約 0.95～1.12 s，CUDA 約 1.19～1.31 s，會超過 1 秒上限。補救方法是在開始檢測前先預載／暖機。尚未做的是「開始檢測時自動預載」，列為後續待辦。
+- COCO 圖在 CPU 與 CUDA、彩色與灰階下都輸出 8～10 個非空且各自獨立的遮罩，尺寸等於原圖。
+- 定位：可選的實驗架構，不影響現有的產線模型。後續待辦有三項：CPU 加速（例如降低輸入解析度、改用 ONNX Runtime 或 OpenVINO）、自動預載、微調訓練。
+- 授權：RF-DETR-Seg Nano 是 Apache-2.0。
+
+### 微調仍缺的項目
+
+1. `tools/convert_detr_torchscript.py` 對 `rfdetr-seg` 目前只匯出 infer TorchScript，沒有可反向傳播的 train 圖。
+2. 原生端尚未實作：語意 Mask PNG 連通元件轉實例框＋遮罩、Hungarian 匹配、分類／框／mask 的 BCE＋Dice 損失。
+3. 尚未依分割節點類別數重建 RF-DETR-Seg 分類頭。
+4. COCO 預訓練類別與產線缺陷類別尚未對齊；未微調前，分數與類別只適合作推論通路驗證。
+
+Windows 驗證指令：
+
+```powershell
+dotnet test tests\VzAiStudio.CoreHostTests\VzAiStudio.CoreHostTests.csproj -c Release --filter RfDetrSeg
+$env:VZ_RFDETR_SEG_MODELS_DIR = "$env:LOCALAPPDATA\VzAiStudio\models\detr"
+dotnet test tests\VzAiStudio.Tests\VzAiStudio.Tests.csproj -c Release --filter RfDetrSegNativeTests
+```
+

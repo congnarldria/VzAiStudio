@@ -31,7 +31,25 @@ public enum SegmentationArchitecture
     Yolo11nSeg = 3,
 
     /// <summary>YOLO11s-seg：官方 COCO 實例分割預訓練，LibTorch 載入 TorchScript 後微調。</summary>
-    Yolo11sSeg = 4
+    Yolo11sSeg = 4,
+
+    /// <summary>RF-DETR-Seg Nano：實例分割，輸入 312。</summary>
+    RfDetrSegNano = 5,
+
+    /// <summary>RF-DETR-Seg Small：實例分割，輸入 384。</summary>
+    RfDetrSegSmall = 6,
+
+    /// <summary>RF-DETR-Seg Medium：實例分割，輸入 432。</summary>
+    RfDetrSegMedium = 7,
+
+    /// <summary>RF-DETR-Seg Large：實例分割，輸入 504。</summary>
+    RfDetrSegLarge = 8,
+
+    /// <summary>RF-DETR-Seg XLarge：實例分割，輸入 624。</summary>
+    RfDetrSegXLarge = 9,
+
+    /// <summary>RF-DETR-Seg 2XLarge：實例分割，輸入 768。</summary>
+    RfDetrSeg2XLarge = 10
 }
 
 /// <summary>精度等級模式。</summary>

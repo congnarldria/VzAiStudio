@@ -148,6 +148,7 @@ if(VZ_LIBTORCH_FOUND)
     src/vz_torch_runtime.cpp
     src/vz_det_torch.cpp
     src/vz_detr_torch.cpp
+    src/vz_detr_seg_torch.cpp
     src/vz_cls_torch.cpp
     src/vz_loc_torch.cpp
     src/vz_ocr_torch.cpp

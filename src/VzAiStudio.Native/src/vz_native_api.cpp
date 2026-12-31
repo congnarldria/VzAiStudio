@@ -225,6 +225,14 @@ int vz_run_detr_self_test(const char* work_dir, char** out_json) {
     return finish(vz::run_detr_self_test(work_dir), out_json);
 }
 
+int vz_run_rfdetr_seg_self_test(const char* work_dir, char** out_json) {
+    if (!work_dir) {
+        g_last_error = "RF-DETR-Seg 自我測試工作目錄不可為空。";
+        return 1;
+    }
+    return finish(vz::run_rfdetr_seg_self_test(work_dir), out_json);
+}
+
 int vz_run_jit_device_graph_self_test(const char* json, char** out_json) {
     return finish(vz::run_jit_device_graph_self_test_engine(json ? json : "{}"), out_json);
 }
