@@ -8,6 +8,9 @@
 #include <torch/script.h>
 #include <torch/torch.h>
 #include <torch/csrc/jit/frontend/tracer.h>
+#if VZ_LIBTORCH_HAS_CUDA
+#include <torch/cuda.h>
+#endif
 
 #ifndef VZ_LIBTORCH_HAS_CUDA
 #define VZ_LIBTORCH_HAS_CUDA 0
@@ -117,11 +120,18 @@ void save_module(torch::jit::script::Module& module, const std::string& path) {
 }
 
 std::mutex g_rfseg_cache_mutex;
-std::string g_rfseg_cache_key;
-// 行程生命期常駐，避免 Windows 結束時靜態解構 CUDA Module。
-torch::jit::script::Module* g_rfseg_cache_module = nullptr;
-bool g_rfseg_cache_ready = false;
-int g_rfseg_hardcoded_after = -1;
+
+struct RfSegCacheEntry {
+    std::string key;
+    // 行程生命期常駐，避免 Windows 結束時靜態解構 CUDA Module。
+    torch::jit::script::Module* module = nullptr;
+    int hardcoded_after = -1;
+};
+
+std::vector<RfSegCacheEntry>& rfseg_cache_storage() {
+    static auto* cache = new std::vector<RfSegCacheEntry>();
+    return *cache;
+}
 
 std::string rfseg_cache_key(const std::string& weights, const torch::Device& device) {
     std::error_code ec;
@@ -137,47 +147,74 @@ struct CachedSegModule {
     torch::jit::script::Module module;
     bool cache_hit = false;
     double load_ms = 0;
+    double warmup_ms = 0;
     int hardcoded_after = -1;
 };
 
-CachedSegModule acquire_cached_module(const std::string& weights, const torch::Device& device) {
+void warmup_module(torch::jit::script::Module& module, const torch::Device& device, int input_w, int input_h) {
+    c10::InferenceMode guard;
+    auto dummy = torch::zeros({1, 3, std::max(32, input_h), std::max(32, input_w)},
+                              torch::TensorOptions().dtype(torch::kFloat32).device(device));
+    module.forward({dummy});
+#if VZ_LIBTORCH_HAS_CUDA
+    if (device.is_cuda()) torch::cuda::synchronize();
+#endif
+}
+
+CachedSegModule acquire_cached_module(
+    const std::string& weights,
+    const torch::Device& device,
+    int input_w,
+    int input_h) {
     CachedSegModule out;
     const auto t0 = std::chrono::steady_clock::now();
     const std::string key = rfseg_cache_key(weights, device);
     std::lock_guard<std::mutex> lock(g_rfseg_cache_mutex);
-    if (g_rfseg_cache_ready && g_rfseg_cache_module && g_rfseg_cache_key == key) {
-        move_script_module_to_device(*g_rfseg_cache_module, device);
-        out.module = *g_rfseg_cache_module;
-        out.cache_hit = true;
-        out.hardcoded_after = g_rfseg_hardcoded_after;
-        out.load_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-        return out;
+    auto& cache = rfseg_cache_storage();
+    for (auto& entry : cache) {
+        if (entry.module && entry.key == key) {
+            // 快取命中時模型已在目標裝置，不再重跑整圖裝置改寫。
+            out.module = *entry.module;
+            out.cache_hit = true;
+            out.hardcoded_after = entry.hardcoded_after;
+            out.load_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            return out;
+        }
     }
+    const auto t_load0 = std::chrono::steady_clock::now();
     auto module = load_module(weights, device);
     const int leftover = count_hardcoded_device_constants(module);
     if (leftover != 0) {
         throw std::runtime_error("RF-DETR-Seg 載入後仍有 " + std::to_string(leftover) +
                                  " 處寫死的 device 常數，已拒絕推論。");
     }
-    if (!g_rfseg_cache_module)
-        g_rfseg_cache_module = new torch::jit::script::Module(std::move(module));
-    else
-        *g_rfseg_cache_module = std::move(module);
-    g_rfseg_cache_key = key;
-    g_rfseg_cache_ready = true;
-    g_rfseg_hardcoded_after = leftover;
-    out.module = *g_rfseg_cache_module;
+    try {
+        module = torch::jit::optimize_for_inference(module);
+        module.eval();
+    } catch (...) {
+        module.eval();
+    }
+    out.load_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_load0).count();
+    const auto t_warm0 = std::chrono::steady_clock::now();
+    warmup_module(module, device, input_w, input_h);
+    out.warmup_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_warm0).count();
+
+    RfSegCacheEntry entry;
+    entry.key = key;
+    entry.module = new torch::jit::script::Module(std::move(module));
+    entry.hardcoded_after = leftover;
+    cache.push_back(entry);
+    // 同時保留 CPU 與 CUDA；超過 4 份時淘汰最舊的一份，但不在這裡解構 CUDA 模組。
+    if (cache.size() > 4) cache.erase(cache.begin());
+    out.module = *entry.module;
     out.cache_hit = false;
     out.hardcoded_after = leftover;
-    out.load_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     return out;
 }
 
 void invalidate_rfseg_cache() {
     std::lock_guard<std::mutex> lock(g_rfseg_cache_mutex);
-    g_rfseg_cache_ready = false;
-    g_rfseg_cache_key.clear();
-    g_rfseg_hardcoded_after = -1;
+    rfseg_cache_storage().clear();
 }
 
 std::string resolve_infer_weights(const Json& cfgj, const std::string& architecture) {
@@ -356,7 +393,13 @@ std::vector<SegInstance> decode_instances(
     auto scores = logits.sigmoid();
     auto sa = scores.accessor<float, 3>();
     auto ba = boxes.accessor<float, 3>();
-    std::vector<SegInstance> preds;
+    struct Selected {
+        int q = 0;
+        int class_id = 1;
+        float score = 0;
+        float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+    };
+    std::vector<Selected> selected;
     for (int q = 0; q < queries; ++q) {
         int best_c = 0;
         float best = sa[0][q][0];
@@ -367,18 +410,53 @@ std::vector<SegInstance> decode_instances(
             }
         }
         if (!std::isfinite(best) || best < score_floor) continue;
-        float x0, y0, x1, y1;
-        map_box_to_image(ba[0][q][0], ba[0][q][1], ba[0][q][2], ba[0][q][3], width, height, x0, y0, x1, y1);
+        Selected s;
+        s.q = q;
+        s.class_id = best_c + 1;
+        s.score = best;
+        map_box_to_image(ba[0][q][0], ba[0][q][1], ba[0][q][2], ba[0][q][3], width, height, s.x0, s.y0, s.x1, s.y1);
+        selected.push_back(s);
+    }
+    std::vector<SegInstance> preds;
+    if (selected.empty()) return preds;
+
+    // 先篩選實例，再一次把少數遮罩放大回原圖，避免每個 query 各自 interpolate。
+    std::vector<torch::Tensor> picked;
+    picked.reserve(selected.size());
+    for (const auto& s : selected) picked.push_back(masks[0][s.q]);
+    auto stacked = torch::stack(picked).unsqueeze(1).to(torch::kFloat32);
+    if (stacked.size(2) != height || stacked.size(3) != width) {
+        stacked = torch::nn::functional::interpolate(
+            stacked,
+            torch::nn::functional::InterpolateFuncOptions()
+                .size(std::vector<int64_t>{height, width})
+                .mode(torch::kBilinear)
+                .align_corners(false));
+    }
+    auto prob = stacked.sigmoid().contiguous();
+    auto acc = prob.accessor<float, 4>();
+    for (size_t i = 0; i < selected.size(); ++i) {
+        const auto& s = selected[i];
         SegInstance inst;
-        inst.class_id = best_c + 1;
-        inst.score = best;
-        inst.x = x0;
-        inst.y = y0;
-        inst.w = x1 - x0;
-        inst.h = y1 - y0;
+        inst.class_id = s.class_id;
+        inst.score = s.score;
+        inst.x = s.x0;
+        inst.y = s.y0;
+        inst.w = s.x1 - s.x0;
+        inst.h = s.y1 - s.y0;
         inst.mask_w = width;
         inst.mask_h = height;
-        decode_mask_to_image(masks[0][q], width, height, x0, y0, x1, y1, inst.mask);
+        inst.mask.assign(static_cast<size_t>(width) * height, 0);
+        const int ix0 = std::clamp(static_cast<int>(std::floor(s.x0)), 0, width - 1);
+        const int iy0 = std::clamp(static_cast<int>(std::floor(s.y0)), 0, height - 1);
+        const int ix1 = std::clamp(static_cast<int>(std::ceil(s.x1)), ix0 + 1, width);
+        const int iy1 = std::clamp(static_cast<int>(std::ceil(s.y1)), iy0 + 1, height);
+        for (int y = iy0; y < iy1; ++y) {
+            for (int x = ix0; x < ix1; ++x) {
+                if (acc[static_cast<int64_t>(i)][0][y][x] >= 0.5f)
+                    inst.mask[static_cast<size_t>(y) * width + x] = 1;
+            }
+        }
         preds.push_back(std::move(inst));
     }
     return preds;
@@ -695,9 +773,9 @@ EngineResult infer_rfdetr_seg_batch(
             result.error = choice.error;
             return result;
         }
-        auto cached = acquire_cached_module(weights, choice.device);
+        auto cached = acquire_cached_module(weights, choice.device, input_w, input_h);
         auto module = cached.module;
-        torch::NoGradGuard no_grad;
+        c10::InferenceMode infer_guard;
         auto t_fwd0 = std::chrono::steady_clock::now();
         std::ostringstream inst_all;
         inst_all << "[";
@@ -706,19 +784,28 @@ EngineResult infer_rfdetr_seg_batch(
         std::string output_device = device_name(choice.device);
         int logit_channels = 0;
         int decode_channels = 0;
+        double preprocess_ms = 0, model_ms = 0, decode_ms = 0;
         for (int b = 0; b < batch_count; ++b) {
+            auto t_pre0 = std::chrono::steady_clock::now();
             std::vector<uint8_t> rgb;
             prepare_rgb(
                 images + static_cast<size_t>(b) * width * height * channels,
                 width, height, channels, channel_mode, rgb);
             auto input = rgb_to_nchw(rgb, width, height, input_w, input_h).to(choice.device).to(torch::kFloat32);
+            preprocess_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_pre0).count();
+            auto t_model0 = std::chrono::steady_clock::now();
             auto outs = forward_seg(module, input);
+#if VZ_LIBTORCH_HAS_CUDA
+            if (choice.device.is_cuda()) torch::cuda::synchronize();
+#endif
+            model_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_model0).count();
             output_device = outs.logits.device().str();
             if (choice.device.is_cuda() && !outs.logits.device().is_cuda()) {
                 throw std::runtime_error("RF-DETR-Seg 要求 CUDA，但輸出張量不在 GPU 上：" + output_device);
             }
             logit_channels = static_cast<int>(outs.logits.size(2));
             decode_channels = resolve_decode_classes(logit_channels, fg_classes);
+            auto t_dec0 = std::chrono::steady_clock::now();
             auto preds = decode_instances(outs, fg_classes, width, height, score_floor);
             if (!fast_only) {
                 fuse_instances_to_probs(
@@ -727,6 +814,7 @@ EngineResult infer_rfdetr_seg_batch(
             }
             if (b) inst_all << ",";
             inst_all << instances_json(preds);
+            decode_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_dec0).count();
             batch_preds.push_back(std::move(preds));
         }
         inst_all << "]";
@@ -736,7 +824,11 @@ EngineResult infer_rfdetr_seg_batch(
         std::ostringstream os;
         os << "{\"ok\":true,\"elapsedMs\":" << fwd_ms
            << ",\"forwardMs\":" << fwd_ms
+           << ",\"preprocessMs\":" << preprocess_ms
+           << ",\"modelForwardMs\":" << model_ms
+           << ",\"decodeMs\":" << decode_ms
            << ",\"loadMs\":" << cached.load_ms
+           << ",\"warmupMs\":" << cached.warmup_ms
            << ",\"totalMs\":" << total_ms
            << ",\"cacheHit\":" << (cached.cache_hit ? "true" : "false")
            << ",\"hardcodedDeviceConstants\":" << cached.hardcoded_after
@@ -877,6 +969,16 @@ EngineResult run_rfdetr_seg_self_test(const std::string& work_dir_or_json) {
             result.error = "RF-DETR-Seg 第二次推論沒有命中模型快取。";
             result.json = inf3b.json;
             return result;
+        }
+        {
+            std::string err;
+            Json cached = Json::parse(inf3b.json, err);
+            if (err.empty() && cached.get_number("loadMs", 99.0) > 5.0) {
+                result.code = 4;
+                result.error = "RF-DETR-Seg 快取命中後 loadMs 仍偏高，裝置改寫可能還在重跑。";
+                result.json = inf3b.json;
+                return result;
+            }
         }
 
         std::string cuda_json = "{\"ok\":false,\"skipped\":true,\"reason\":\"要求 CPU 或本機沒有 CUDA\"}";

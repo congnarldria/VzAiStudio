@@ -58,6 +58,8 @@ public sealed class RfDetrSegNativeTests
             Assert.True(root.GetProperty("infer3").GetProperty("ok").GetBoolean());
             Assert.True(root.GetProperty("infer1").GetProperty("ok").GetBoolean());
             Assert.True(root.GetProperty("infer3Cached").GetProperty("cacheHit").GetBoolean());
+            Assert.True(root.GetProperty("infer3Cached").GetProperty("loadMs").GetDouble() < 5.0);
+            Assert.True(root.GetProperty("infer3").GetProperty("warmupMs").GetDouble() >= 0);
             Assert.Contains("maskRle", result.Json);
             if (!RfDetrSegArchitectureHelper.HasOfficialInferWeights(models) &&
                 !File.Exists(Path.Combine(models, "RfDetrSegNano.infer.torchscript.pt")))

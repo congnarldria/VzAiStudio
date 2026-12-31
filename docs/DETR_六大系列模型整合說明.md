@@ -98,7 +98,8 @@ python toolsun_detr_self_test.py --models-dir $OUT --device cuda
 - RF-DETR 以正方形拉伸對齊原圖，正規化 `cxcywh` 與低解析度遮罩會還原到原圖寬高。
 - 實例遮罩會寫入既有分割機率圖，下游 OK/NG、缺陷面積與個體框沿用原流程；JSON 另含每個實例的 `maskRle`。
 - 選取 RF-DETR-Seg 後按訓練，目前會安裝預訓練推論權重到節點，**不會**用分割標註做微調。
-- 推論會依權重路徑、修改時間、檔案大小與裝置快取模型；JSON 的 `elapsedMs`／`forwardMs` 只計前向與解碼，`loadMs` 另計載入。
+- 推論會依權重路徑、修改時間、檔案大小與裝置快取模型，CPU 與 CUDA 可同時常駐。快取命中不再重跑裝置改寫。
+- 首次載入會先做一次假輸入暖機。JSON 分開記錄 `loadMs`、`warmupMs`、`preprocessMs`、`modelForwardMs`、`decodeMs`；`elapsedMs`／`forwardMs` 是暖機後的單張前向與解碼時間。
 - 預訓練權重若 logits 通道數大於產品前景類別數，會掃完全部通道；微調後通道數相符時才照產品類別解碼。通道數不足時誠實失敗，不默默截斷。
 - 測試可用環境變數 `VZ_RFDETR_SEG_MODELS_DIR` 指定真正的權重目錄。找不到官方 TorchScript 時，自我測試會標示「略過」。
 
