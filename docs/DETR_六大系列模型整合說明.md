@@ -111,6 +111,17 @@ $env:VZ_RFDETR_SEG_SAMPLE_IMAGE = "D:\path\to\coco-sample.jpg"
 dotnet test tests\VzAiStudio.Tests\VzAiStudio.Tests.csproj -c Release --filter RfDetrSegNativeTests
 ```
 
+### 2080 Ti 實測與已知限制
+
+實測條件：`571e82c`、Nano、`numClasses=2`、快取命中、先暖機 3 次再跑 20 次。數字格式是「平均／最大」，單位 ms。測試圖是 COCO 640×480 和合成圖。
+
+- CUDA：wall 平均 23.5～43.0。200 次裡有 199 次 ≤50，最大一次 59.07（合成灰階 112×112）。
+- CPU：wall 平均 198～237，最大 324，沒有達到 150 ms 的目標。瓶頸在模型前向（約 197～232），解碼只占 0.07～17.65。
+- 首次呼叫（含載入與暖機）：CPU 約 0.95～1.12 s，CUDA 約 1.19～1.31 s，會超過 1 秒上限。補救方法是在開始檢測前先預載／暖機。尚未做的是「開始檢測時自動預載」，列為後續待辦。
+- COCO 圖在 CPU 與 CUDA、彩色與灰階下都輸出 8～10 個非空且各自獨立的遮罩，尺寸等於原圖。
+- 定位：可選的實驗架構，不影響現有的產線模型。後續待辦有三項：CPU 加速（例如降低輸入解析度、改用 ONNX Runtime 或 OpenVINO）、自動預載、微調訓練。
+- 授權：RF-DETR-Seg Nano 是 Apache-2.0。
+
 ### 微調仍缺的項目
 
 1. `tools/convert_detr_torchscript.py` 對 `rfdetr-seg` 目前只匯出 infer TorchScript，沒有可反向傳播的 train 圖。
