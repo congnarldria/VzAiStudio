@@ -59,6 +59,11 @@ public partial class SegmentationWorkspaceView : UserControl
             var dlg = new ConfirmDialog(title, message) { Owner = OwnerWindow() };
             return dlg.ShowDialog() == true;
         };
+        _vm.RequestConfirmDefaultCancel += (title, message) =>
+        {
+            var dlg = new ConfirmDialog(title, message, defaultCancel: true) { Owner = OwnerWindow() };
+            return dlg.ShowDialog() == true;
+        };
         _vm.RequestMaskChoice += (title, message) =>
         {
             // 尺寸不符時「保留舊遮罩」與「僅先檢視」都會保留原檔；幾何改變時保留舊遮罩可繼續編輯。
@@ -71,10 +76,16 @@ public partial class SegmentationWorkspaceView : UserControl
             new NoticeDialog(title, message, isError: false) { Owner = OwnerWindow() }.ShowDialog();
         };
         _vm.RequestFocusComponent += info => Canvas.FocusComponent(info);
-        _vm.RequestOpenAiPreLabelDialog += async () =>
+        _vm.RequestRestoreImageListSelection += RestoreImageListSelection;
+        _vm.PropertyChanged += OnViewModelPropertyChanged;
+        _vm.RequestOpenAiPreLabelDialog += async options =>
         {
             var settings = VzAiStudio.Core.AutoLabeling.AiGatewaySettingsStore.Load();
-            var dlg = new AiPreLabelDialog(_vm.Images.Count, settings.SelectedProviderId) { Owner = OwnerWindow() };
+            var dlg = new AiPreLabelDialog(
+                _vm.Images.Count,
+                settings.SelectedProviderId,
+                options.SelectedImageIds,
+                options.PreferListSelectedMode) { Owner = OwnerWindow() };
             var accepted = dlg.ShowDialog() == true;
             if (dlg.OpenSettingsRequested)
             {
@@ -214,7 +225,155 @@ public partial class SegmentationWorkspaceView : UserControl
     /// <summary>關閉工作區時釋放目前畫面的影像租約。</summary>
     public void ReleaseDisplayLease() => _vm.ReleaseDisplayLease();
 
-    private void OnImageListLoaded(object sender, RoutedEventArgs e) => UpdateImageListVisibleRange();
+    private bool _syncingImageListSelection;
+
+    private void OnImageListLoaded(object sender, RoutedEventArgs e)
+    {
+        RestoreImageListSelection();
+        UpdateImageListVisibleRange();
+    }
+
+    private void OnImageListSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingImageListSelection)
+            return;
+        _vm.SetListSelectedImages(ImageListBox.SelectedItems.OfType<SegmentationImageItem>());
+        if (ImageListBox.SelectedItem is SegmentationImageItem focused &&
+            !ReferenceEquals(_vm.SelectedImage, focused))
+        {
+            _vm.SelectedImage = focused;
+        }
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(SegmentationViewModel.SelectedImage) || _syncingImageListSelection)
+            return;
+        if (_vm.SelectedImage is null)
+            return;
+        // 鍵盤或指令切換目前影像時，若該張已在多選集合中就只改焦點；否則改為只選這一張。
+        if (ImageListBox.SelectedItems.Contains(_vm.SelectedImage))
+        {
+            if (!ReferenceEquals(ImageListBox.SelectedItem, _vm.SelectedImage))
+            {
+                _syncingImageListSelection = true;
+                try
+                {
+                    var snapshot = ImageListBox.SelectedItems.Cast<object>().ToList();
+                    ImageListBox.SelectedItem = _vm.SelectedImage;
+                    foreach (var item in snapshot)
+                    {
+                        if (!ImageListBox.SelectedItems.Contains(item))
+                            ImageListBox.SelectedItems.Add(item);
+                    }
+                }
+                finally
+                {
+                    _syncingImageListSelection = false;
+                }
+            }
+            return;
+        }
+
+        _syncingImageListSelection = true;
+        try
+        {
+            ImageListBox.SelectedItems.Clear();
+            ImageListBox.SelectedItem = _vm.SelectedImage;
+        }
+        finally
+        {
+            _syncingImageListSelection = false;
+        }
+        _vm.SetListSelectedImages([_vm.SelectedImage]);
+    }
+
+    /// <summary>右鍵點在未選取項目上時，先只選該張，再開啟內容選單。</summary>
+    private void OnImageListPreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        var item = FindAncestor<ListBoxItem>(e.OriginalSource as DependencyObject);
+        if (item?.DataContext is not SegmentationImageItem image)
+            return;
+        if (ImageListBox.SelectedItems.Contains(image))
+            return;
+
+        _syncingImageListSelection = true;
+        try
+        {
+            ImageListBox.SelectedItems.Clear();
+            ImageListBox.SelectedItem = image;
+        }
+        finally
+        {
+            _syncingImageListSelection = false;
+        }
+        _vm.SetListSelectedImages([image]);
+        if (!ReferenceEquals(_vm.SelectedImage, image))
+            _vm.SelectedImage = image;
+    }
+
+    private void RestoreImageListSelection()
+    {
+        if (ImageListBox is null)
+            return;
+        _syncingImageListSelection = true;
+        try
+        {
+            ImageListBox.SelectedItems.Clear();
+            foreach (var id in _vm.ListSelectedImageIds)
+            {
+                var match = _vm.Images.FirstOrDefault(i => string.Equals(i.ImageId, id, StringComparison.OrdinalIgnoreCase));
+                if (match is not null)
+                    ImageListBox.SelectedItems.Add(match);
+            }
+
+            if (_vm.SelectedImage is not null && !ImageListBox.SelectedItems.Contains(_vm.SelectedImage))
+                ImageListBox.SelectedItems.Add(_vm.SelectedImage);
+            if (_vm.SelectedImage is not null)
+            {
+                var snapshot = ImageListBox.SelectedItems.Cast<object>().ToList();
+                ImageListBox.SelectedItem = _vm.SelectedImage;
+                foreach (var item in snapshot)
+                {
+                    if (!ImageListBox.SelectedItems.Contains(item))
+                        ImageListBox.SelectedItems.Add(item);
+                }
+            }
+        }
+        finally
+        {
+            _syncingImageListSelection = false;
+        }
+        _vm.SetListSelectedImages(ImageListBox.SelectedItems.OfType<SegmentationImageItem>());
+    }
+
+    private void OnImageListAiPreLabelClick(object sender, RoutedEventArgs e) =>
+        _vm.OpenAiPreLabelFromListCommand.Execute(null);
+
+    private void OnImageListClearSelectedClick(object sender, RoutedEventArgs e) =>
+        _vm.ClearSelectedImagesCommand.Execute(null);
+
+    private void OnImageListPreviousClick(object sender, RoutedEventArgs e) =>
+        _vm.PreviousImageCommand.Execute(null);
+
+    private void OnImageListNextClick(object sender, RoutedEventArgs e) =>
+        _vm.NextImageCommand.Execute(null);
+
+    private void OnImageListSaveClick(object sender, RoutedEventArgs e) =>
+        _vm.SaveCommand.Execute(null);
+
+    private static T? FindAncestor<T>(DependencyObject? current) where T : DependencyObject
+    {
+        while (current is not null)
+        {
+            if (current is T match)
+                return match;
+            current = current is System.Windows.Media.Visual or System.Windows.Media.Media3D.Visual3D
+                ? System.Windows.Media.VisualTreeHelper.GetParent(current)
+                : LogicalTreeHelper.GetParent(current);
+        }
+        return null;
+    }
 
     private void OnImageListScrollChanged(object sender, System.Windows.Controls.ScrollChangedEventArgs e) =>
         UpdateImageListVisibleRange();

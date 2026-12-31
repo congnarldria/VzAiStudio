@@ -19,11 +19,20 @@ public sealed partial class SegmentationViewModel
     private string _preLabelDraftSummary = "";
     private bool _isPreLabelBusy;
 
-    public event Action? RequestOpenAiPreLabelDialog;
+    public event Action<AiPreLabelDialogOpenOptions>? RequestOpenAiPreLabelDialog;
+    public event Action? RequestRestoreImageListSelection;
 
     public ICommand OpenAiPreLabelCommand { get; private set; } = null!;
+    public ICommand OpenAiPreLabelFromListCommand { get; private set; } = null!;
     public ICommand AcceptPreLabelDraftCommand { get; private set; } = null!;
     public ICommand DiscardPreLabelDraftCommand { get; private set; } = null!;
+
+    private readonly List<string> _listSelectedImageIds = [];
+
+    /// <summary>左側清單目前已選影像的識別碼，依清單順序。</summary>
+    public IReadOnlyList<string> ListSelectedImageIds => _listSelectedImageIds;
+
+    public int ListSelectedCount => _listSelectedImageIds.Count;
 
     public bool HasPreLabelDraft
     {
@@ -45,9 +54,48 @@ public sealed partial class SegmentationViewModel
 
     private void BindAiPreLabelCommands()
     {
-        OpenAiPreLabelCommand = new RelayCommand(() => RequestOpenAiPreLabelDialog?.Invoke());
+        OpenAiPreLabelCommand = new RelayCommand(() => RequestOpenAiPreLabelDialog?.Invoke(BuildAiPreLabelDialogOpenOptions(fromImageListContextMenu: false)));
+        OpenAiPreLabelFromListCommand = new RelayCommand(() => RequestOpenAiPreLabelDialog?.Invoke(BuildAiPreLabelDialogOpenOptions(fromImageListContextMenu: true)));
         AcceptPreLabelDraftCommand = new RelayCommand(AcceptCurrentPreLabelDraft);
         DiscardPreLabelDraftCommand = new RelayCommand(DiscardCurrentPreLabelDraft);
+    }
+
+    /// <summary>由清單 SelectionChanged 同步已選影像。畫布仍只顯示焦點那一張。</summary>
+    public void SetListSelectedImages(IEnumerable<SegmentationImageItem> items)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        var ids = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var image in Images)
+        {
+            if (items.Any(i => string.Equals(i.ImageId, image.ImageId, StringComparison.OrdinalIgnoreCase)) &&
+                seen.Add(image.ImageId))
+            {
+                ids.Add(image.ImageId);
+            }
+        }
+
+        _listSelectedImageIds.Clear();
+        _listSelectedImageIds.AddRange(ids);
+        OnPropertyChanged(nameof(ListSelectedImageIds));
+        OnPropertyChanged(nameof(ListSelectedCount));
+    }
+
+    /// <summary>
+    /// 工具列開啟時：已選超過 1 張才預設「清單中已選」；右鍵選單開啟時一律預設該模式。
+    /// </summary>
+    public AiPreLabelDialogOpenOptions BuildAiPreLabelDialogOpenOptions(bool fromImageListContextMenu)
+    {
+        var ids = ListSelectedImageIds.Count > 0
+            ? ListSelectedImageIds.ToList()
+            : SelectedImage is null ? [] : new List<string> { SelectedImage.ImageId };
+        bool preferList = fromImageListContextMenu || ids.Count > 1;
+        return new AiPreLabelDialogOpenOptions
+        {
+            FromImageListContextMenu = fromImageListContextMenu,
+            PreferListSelectedMode = preferList,
+            SelectedImageIds = ids
+        };
     }
 
     /// <summary>建立目前圖庫候選清單（含 1-based 編號、是否已標註與疑似缺陷分數），供三種批量選圖模式使用。</summary>
@@ -314,4 +362,12 @@ public sealed partial class SegmentationViewModel
         StatusText = "已放棄本張 AI 不規則預標草稿，未更動原有標注。";
         RequestRefresh?.Invoke();
     }
+}
+
+/// <summary>開啟 AI 預標對話框時帶入的清單選取與預設模式。</summary>
+public sealed class AiPreLabelDialogOpenOptions
+{
+    public bool FromImageListContextMenu { get; init; }
+    public bool PreferListSelectedMode { get; init; }
+    public IReadOnlyList<string> SelectedImageIds { get; init; } = Array.Empty<string>();
 }

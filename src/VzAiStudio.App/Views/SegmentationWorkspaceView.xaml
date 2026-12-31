@@ -57,6 +57,14 @@
             <Setter Property="ToolTipService.InitialShowDelay" Value="150" />
             <Setter Property="ToolTipService.ShowDuration" Value="8000" />
         </Style>
+        <!-- 頂部「AI 預標」：圖示加可見文字，方便一眼找到。 -->
+        <Style x:Key="SegTopLabeledButtonStyle" TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
+            <Setter Property="Height" Value="30" />
+            <Setter Property="Padding" Value="8,0" />
+            <Setter Property="Margin" Value="2,0" />
+            <Setter Property="ToolTipService.InitialShowDelay" Value="150" />
+            <Setter Property="ToolTipService.ShowDuration" Value="8000" />
+        </Style>
 
         <!-- 頂部模式切換膠囊（缺陷／重點學習／不學習）。 -->
         <Style x:Key="SegModePillStyle" TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
@@ -203,7 +211,7 @@
                           VerticalScrollBarVisibility="Disabled"
                           Focusable="False"
                           SizeChanged="OnToolbarBarScrollSizeChanged">
-            <DockPanel x:Name="TitleBarDock" MinWidth="1180">
+            <DockPanel x:Name="TitleBarDock" MinWidth="1260">
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button x:Name="UndoIconButton" Style="{StaticResource SegTopIconButtonStyle}" Command="{Binding UndoCommand}"
                             ToolTip="復原 — 復原上一步標注編輯（Ctrl+Z）">
@@ -247,12 +255,15 @@
                             <Path Style="{StaticResource SegIconPath}" Data="M6.5,6.5 H11.5 V11.5 H6.5 Z" />
                         </Grid>
                     </Button>
-                    <Button x:Name="AiPreLabelIconButton" Style="{StaticResource SegTopIconButtonStyle}" Command="{Binding OpenAiPreLabelCommand}"
+                    <Button x:Name="AiPreLabelIconButton" Style="{StaticResource SegTopLabeledButtonStyle}" Command="{Binding OpenAiPreLabelCommand}"
                             ToolTip="AI 不規則預標（支援批量選圖）— 使用分割模型或自動像素標記產生像素級不規則遮罩草稿，支援目前這張、指定編號範圍與隨機抽 N 張">
-                        <Grid Width="18" Height="18">
-                            <Path Style="{StaticResource SegIconPath}" Data="M3,12 C4,6 8,4 12,5 C15,6 16,10 13,13 C10,16 4,15 3,12 Z" />
-                            <Path Style="{StaticResource SegIconPath}" Data="M9,2 V5 M9,13 V16 M2,9 H5 M13,9 H16" />
-                        </Grid>
+                        <StackPanel Orientation="Horizontal">
+                            <Grid Width="18" Height="18">
+                                <Path Style="{StaticResource SegIconPath}" Data="M3,12 C4,6 8,4 12,5 C15,6 16,10 13,13 C10,16 4,15 3,12 Z" />
+                                <Path Style="{StaticResource SegIconPath}" Data="M9,2 V5 M9,13 V16 M2,9 H5 M13,9 H16" />
+                            </Grid>
+                            <TextBlock x:Name="AiPreLabelButtonText" Text="AI 預標" Margin="6,0,0,0" VerticalAlignment="Center" FontSize="12" FontWeight="SemiBold" />
+                        </StackPanel>
                     </Button>
                     <Border Width="1" Background="{StaticResource BorderSubtleBrush}" Margin="6,10" />
                     <Button x:Name="SaveIconButton" Style="{StaticResource SegTopIconButtonStyle}" Command="{Binding SaveCommand}"
@@ -492,7 +503,9 @@
                 <ComboBox DockPanel.Dock="Top" Margin="0,0,0,6" ItemsSource="{Binding Views}" DisplayMemberPath="DisplayText" SelectedItem="{Binding SelectedView}" ToolTip="整張圖或第 5 階段視圖" />
                 <ListBox x:Name="ImageListBox"
                          ItemsSource="{Binding Images}"
-                         SelectedItem="{Binding SelectedImage}"
+                         SelectionMode="Extended"
+                         SelectionChanged="OnImageListSelectionChanged"
+                         PreviewMouseRightButtonDown="OnImageListPreviewMouseRightButtonDown"
                          HorizontalContentAlignment="Stretch"
                          ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                          VirtualizingPanel.IsVirtualizing="True"
@@ -501,6 +514,16 @@
                          ScrollViewer.CanContentScroll="True"
                          Loaded="OnImageListLoaded"
                          ScrollViewer.ScrollChanged="OnImageListScrollChanged">
+                    <ListBox.ContextMenu>
+                        <ContextMenu>
+                            <MenuItem x:Name="ImageListAiPreLabelMenuItem" Header="AI 預標" Click="OnImageListAiPreLabelClick" />
+                            <MenuItem x:Name="ImageListClearSelectedMenuItem" Header="清除選中圖片的標註" Click="OnImageListClearSelectedClick" />
+                            <Separator />
+                            <MenuItem Header="上一張" Click="OnImageListPreviousClick" />
+                            <MenuItem Header="下一張" Click="OnImageListNextClick" />
+                            <MenuItem Header="保存" Click="OnImageListSaveClick" />
+                        </ContextMenu>
+                    </ListBox.ContextMenu>
                     <ListBox.ItemTemplate>
                         <DataTemplate>
                             <Grid ToolTip="{Binding DisplayText}">

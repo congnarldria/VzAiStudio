@@ -20,7 +20,7 @@ Related documents:
 
 | Path | Entry | Output | Written into official labels? |
 |---|---|---|---|
-| Segmentation AI irregular pre-label | Top 「AI 不規則預標」 icon in the segmentation workspace | Pixel-level mask draft | Only after 「接受草稿」 |
+| Segmentation AI irregular pre-label | Top 「AI 預標」 button (icon + text) in the segmentation workspace, or 「AI 預標」 on the left-list context menu | Pixel-level mask draft | Only after 「接受草稿」 |
 | SAM interactive labeling | Left SAM button in the segmentation workspace | Mask draft from positive points, negative points, or a box | Only after 「接受草稿」 |
 | Stroke-preview labeling / edge snap | Matching tools on the left | Preview mask | Only after applying the preview, or Enter |
 | Vision-language model candidate boxes | 「推理」 in that workspace | Candidate boxes on the canvas and in the 「推理與過濾」 list | **Not** written into annotation boxes automatically; draw official boxes with 「自由框」 |
@@ -337,10 +337,11 @@ The flow matches the free item. Fill in the paid model name on the settings page
 Applies only to segmentation 「AI 不規則預標」.
 
 1. Open the segmentation workspace.
-2. Click the top AI irregular pre-label icon to open 「AI 像素級不規則預標（支援批量選圖）」.
+2. Click the top 「AI 預標」 button, or multi-select in the left list and choose 「AI 預標」 from the context menu, to open 「AI 像素級不規則預標（支援批量選圖）」. The list supports Ctrl-toggle and Shift-range selection; a plain click still selects one image and shows it on the canvas. The context menu also has 「清除選中圖片的標註」: the confirmation states how many images will be cleared, and Cancel is the default button. After confirmation the node annotations are backed up to the project `backup` folder (same location as 「清空此節點全部標注」), then only the selected images are cleared. Ctrl+Z restores that clear from the backup.
 3. Choose an AI source. The dialog shows whether the source supports a pixel-level irregular mask, plus the purpose text.
-4. Choose an image range, one of:
+4. Choose an image range:
    - **1. 目前這張影像（單張即時產生不規則草稿）**
+   - **清單中已選的 N 張** (N is the current list selection count). This mode is the default when the dialog is opened from the context menu. From the toolbar it is the default only when more than one image is selected.
    - **2. 指定哪幾張（1-based 編號或範圍）**  
      Example: `1-10, 15, 22`. Chinese commas, enumeration commas, and tildes are accepted. Numbering starts at 1 and matches gallery order. Out-of-range or bad format shows red text and does not start.
    - **3. 隨機抽 N 張**  
