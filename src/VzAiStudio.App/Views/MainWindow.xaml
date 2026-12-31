@@ -239,6 +239,7 @@
                 <MenuItem Header="快捷鍵資訊" Command="{Binding ShowShortcutsCommand}" />
                 <MenuItem Header="C# 二次開發推理介面" Command="{Binding SecondaryDevCommand}" />
                 <Separator />
+                <MenuItem Header="授權條款 (AGPL-3.0)..." Command="{Binding ShowAboutCommand}" />
                 <MenuItem Header="關於 VzAiStudio..." Command="{Binding ShowAboutCommand}" />
             </MenuItem>
         </Menu>

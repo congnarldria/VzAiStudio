@@ -18,7 +18,7 @@ namespace VzAiStudio.Tests;
 
 /// <summary>
 /// P1-5：幾何匹配（Shape Match）／定位（Location）串聯視圖轉換器自動轉正對齊後送分割的完整測試（全程純 CPU）。
-/// 涵蓋多角度轉正與反投影精度、端到端串聯推論、工廠模式、多目標／無目標邊界，以及真實螺絲圖唯讀記憶體轉正實測。
+/// 涵蓋多角度轉正與反投影精度、端到端串聯推論、工廠模式、多目標／無目標邊界，以及可選的本機真實圖唯讀記憶體轉正實測。
 /// </summary>
 [Collection("NativeSeed")]
 public sealed class LocationAlignedSegmentationTests
@@ -700,10 +700,10 @@ public sealed class LocationAlignedSegmentationTests
     [Fact]
     public void RealScrewImage_ReadOnly_InMemoryRotationAndRealignment()
     {
-        string samplePath = Path.Combine(@"D:\AQROSE Training Only", "04", "image_All", "1.png");
-        if (!File.Exists(samplePath))
+        string? samplePath = Environment.GetEnvironmentVariable("VZ_REAL_SCREW_SAMPLE");
+        if (string.IsNullOrWhiteSpace(samplePath) || !File.Exists(samplePath))
         {
-            _output.WriteLine($"略過真實圖唯讀驗證（找不到範例檔）：{samplePath}");
+            _output.WriteLine("略過真實圖唯讀驗證（未設定環境變數 VZ_REAL_SCREW_SAMPLE，或該檔不存在）。");
             return;
         }
 

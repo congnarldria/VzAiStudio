@@ -47,7 +47,7 @@ cmake -S src/VzAiStudio.Native -B /tmp/vz-native-build -DVZ_WITH_LIBTORCH=OFF
 cmake --build /tmp/vz-native-build
 ```
 
-## Windows（DESKTOP-VBD690S，LibTorch 在專案外）
+## Windows（LibTorch 在專案外）
 
 ```bat
 cmake -S src/VzAiStudio.Native -B build/native -G "Visual Studio 18 2026" -A x64 -DVZ_LIBTORCH_DIR=D:/third_party/libtorch
@@ -56,7 +56,7 @@ cmake --build build/native --config Release
 
 若產生器名稱不同，改用本機 Visual Studio 18 對應的 CMake 產生器。執行時請把 `D:\third_party\libtorch\lib` 加入 PATH，或設定環境變數 `VZ_LIBTORCH_DIR=D:\third_party\libtorch`。
 
-本機 `DESKTOP-VBD690S` 已解壓官方 `libtorch-win-shared-with-deps-2.9.1+cu126.zip` 到 `D:\third_party\libtorch`。無顯卡電腦請改放 CPU-only 套件到同一路徑或另設 `VZ_LIBTORCH_DIR`。
+請把官方 `libtorch-win-shared-with-deps-2.9.1+cu126.zip` 解壓到專案外目錄（例如 `D:\third_party\libtorch`），或設定 `VZ_LIBTORCH_DIR`。無顯卡電腦請改放 CPU-only 套件。
 
 自我測試可指定裝置：
 
