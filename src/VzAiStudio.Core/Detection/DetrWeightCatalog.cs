@@ -189,6 +189,46 @@ public static class DetrWeightCatalog
         _ => null
     };
 
+    /// <summary>探測 RF-DETR-Seg 推論 TorchScript。分割變體目前只需 infer 檔即可推論。</summary>
+    public static DetrWeightStatus ProbeSeg(string architecture, string? directory = null)
+    {
+        var spec = SpecFor(architecture);
+        if (spec is null || !spec.IsSegmentation)
+        {
+            return new DetrWeightStatus
+            {
+                Ready = false,
+                Directory = directory ?? DefaultDirectory(),
+                Message = "目前架構不是 RF-DETR-Seg。"
+            };
+        }
+
+        string dir = string.IsNullOrWhiteSpace(directory) ? DefaultDirectory() : Path.GetFullPath(directory);
+        Directory.CreateDirectory(dir);
+        string official = Path.Combine(dir, spec.FileName);
+        string trainTs = Path.Combine(dir, TrainTorchScriptFileName(spec.Architecture));
+        string inferTs = Path.Combine(dir, InferTorchScriptFileName(spec.Architecture));
+        string convertHint =
+            $"請自行下載官方權重到：{dir}\n  {spec.FileName}\n  來源：{spec.Url}\n  授權：{spec.License}\n" +
+            $"再用一次性腳本轉換：\n  python tools/convert_detr_torchscript.py --family {spec.Family} --variant {spec.Variant}\n" +
+            $"轉換後應出現：{Path.GetFileName(inferTs)}";
+        if (!File.Exists(inferTs))
+        {
+            return Fail(dir, spec, official, trainTs, inferTs,
+                $"尚未找到 {spec.Architecture} 推論 TorchScript，已停用。\n{convertHint}");
+        }
+        return new DetrWeightStatus
+        {
+            Ready = true,
+            Directory = dir,
+            OfficialWeightsPath = File.Exists(official) ? official : null,
+            TorchScriptPath = File.Exists(trainTs) ? trainTs : inferTs,
+            InferTorchScriptPath = inferTs,
+            Spec = spec,
+            Message = $"{spec.Architecture}（授權：{spec.License}，輸入 {spec.DefaultInputSize}×{spec.DefaultInputSize}）推論 TorchScript 已就緒。目前可安裝預訓練權重做分割推論；以分割標註微調仍待補齊訓練圖與遮罩損失。"
+        };
+    }
+
     public static DetrWeightSpec? SpecFor(string? architecture)
     {
         if (string.IsNullOrWhiteSpace(architecture))
@@ -282,7 +322,9 @@ public static class DetrWeightCatalog
             $"  {spec.FileName}\n  來源：{spec.Url}\n{licenseLine}\n{shaLine}\n" +
             $"再用一次性腳本轉換（產品執行時不呼叫 Python；不必依類別數或灰階重複轉檔）：\n" +
             $"  python tools/convert_detr_torchscript.py --family {spec.Family} --variant {spec.Variant}\n" +
-            $"轉換後應出現：{Path.GetFileName(trainTs)} 與 {Path.GetFileName(inferTs)}";
+            (spec.IsSegmentation
+                ? $"轉換後應出現：{Path.GetFileName(inferTs)}"
+                : $"轉換後應出現：{Path.GetFileName(trainTs)} 與 {Path.GetFileName(inferTs)}");
 
         if (!File.Exists(official) && !File.Exists(trainTs) && !File.Exists(inferTs))
         {
@@ -300,7 +342,15 @@ public static class DetrWeightCatalog
             }
         }
 
-        if (!File.Exists(trainTs) || !File.Exists(inferTs))
+        if (spec.IsSegmentation)
+        {
+            if (!File.Exists(inferTs))
+            {
+                return Fail(dir, spec, official, trainTs, inferTs,
+                    $"已找到官方權重，但尚未轉成 RF-DETR-Seg 推論用 TorchScript，已停用推論。\n{convertHint}");
+            }
+        }
+        else if (!File.Exists(trainTs) || !File.Exists(inferTs))
         {
             return Fail(dir, spec, official, trainTs, inferTs,
                 $"已找到官方權重，但尚未轉成訓練用與推論用 TorchScript，已停用訓練／推理。\n{convertHint}");
@@ -409,7 +459,7 @@ public static class DetrWeightCatalog
         FileName = fileName,
         Url = url,
         License = "Apache-2.0",
-        LicenseNotes = "實例分割模型（輸出 pred_logits、pred_boxes、pred_masks）；目前供轉檔與後續分割路徑整合。",
+        LicenseNotes = "實例分割模型（輸出 logits、boxes、masks）；推論走分割模組的實例遮罩路徑。",
         Repo = "https://github.com/roboflow/rf-detr",
         DefaultInputSize = inputSize,
         ExternalFamilyFolder = "RF-DETR",

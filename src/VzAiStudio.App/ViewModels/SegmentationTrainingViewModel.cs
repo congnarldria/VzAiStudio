@@ -371,17 +371,19 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
     public int ArchitectureIndex
     {
         get => (int)_train.Architecture;
-        set { _train.Architecture = (SegmentationArchitecture)Math.Clamp(value, 0, 4); OnPropertyChanged(); OnPropertyChanged(nameof(YoloHint)); OnPropertyChanged(nameof(YoloHintVisible)); NotifyModelUiChanged(); }
+        set { _train.Architecture = (SegmentationArchitecture)Math.Clamp(value, 0, ArchitectureNames.Count - 1); OnPropertyChanged(); OnPropertyChanged(nameof(YoloHint)); OnPropertyChanged(nameof(YoloHintVisible)); NotifyModelUiChanged(); }
     }
 
-    public bool YoloHintVisible => YoloArchitectureHelper.IsYoloSeg(_train.Architecture);
+    public bool YoloHintVisible => YoloArchitectureHelper.IsYoloSeg(_train.Architecture) || RfDetrSegArchitectureHelper.IsRfDetrSeg(_train.Architecture);
     public string YoloHint
     {
         get
         {
-            if (!YoloArchitectureHelper.IsYoloSeg(_train.Architecture))
-                return "";
-            return YoloWeightCatalog.Probe(_train.Architecture).Message;
+            if (YoloArchitectureHelper.IsYoloSeg(_train.Architecture))
+                return YoloWeightCatalog.Probe(_train.Architecture).Message;
+            if (RfDetrSegArchitectureHelper.IsRfDetrSeg(_train.Architecture))
+                return DetrWeightCatalog.ProbeSeg(_train.Architecture.ToString()).Message;
+            return "";
         }
     }
 
@@ -627,7 +629,13 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
         "綜合模型（Comprehensive）",
         "對比模型（Contrast，需雙圖）",
         "YOLO11n-seg（官方預訓練，LibTorch 微調）",
-        "YOLO11s-seg（官方預訓練，LibTorch 微調）"
+        "YOLO11s-seg（官方預訓練，LibTorch 微調）",
+        "RF-DETR-Seg Nano（實例分割，輸入 312）",
+        "RF-DETR-Seg Small（實例分割，輸入 384）",
+        "RF-DETR-Seg Medium（實例分割，輸入 432）",
+        "RF-DETR-Seg Large（實例分割，輸入 504）",
+        "RF-DETR-Seg XLarge（實例分割，輸入 624）",
+        "RF-DETR-Seg 2XLarge（實例分割，輸入 768）"
     ];
     public IReadOnlyList<string> BackboneNames { get; } = ["標準 UNet（預設）", "可重參數化 RepVGG（推論單卷積融合）", "輕量窄版 RepVGG（0.5×，產線極速）"];
     public IReadOnlyList<string> LrScheduleModeNames { get; } = ["餘弦退火（Cosine Annealing）", "固定學習率（Constant）"];
@@ -1659,9 +1667,11 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
     {
         if (_busy)
             return false;
-        if (!YoloArchitectureHelper.IsYoloSeg(_train.Architecture))
-            return true;
-        return YoloWeightCatalog.Probe(_train.Architecture).Ready;
+        if (YoloArchitectureHelper.IsYoloSeg(_train.Architecture))
+            return YoloWeightCatalog.Probe(_train.Architecture).Ready;
+        if (RfDetrSegArchitectureHelper.IsRfDetrSeg(_train.Architecture))
+            return DetrWeightCatalog.ProbeSeg(_train.Architecture.ToString()).Ready;
+        return true;
     }
 
     private void NotifyModelUiChanged()
