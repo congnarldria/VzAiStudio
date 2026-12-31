@@ -24,7 +24,11 @@ public sealed class DefectSynthPipeline
         string? ollamaEndpoint = null,
         string? ollamaModel = null,
         IProgress<string>? progress = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? donorMaskDirectory = null,
+        string? subtypeCsvPath = null,
+        DefectSynthThreadSubtype subtype = DefectSynthThreadSubtype.Generic,
+        string? prompt = null)
     {
         if (okImagePaths is null || okImagePaths.Count == 0)
             return new DefectSynthGenerateResult { Success = false, Message = "請先選擇至少一張 OK 圖。" };
@@ -46,7 +50,8 @@ public sealed class DefectSynthPipeline
             {
                 var sample = await GenerateOneAsync(
                     okPath, outputDirectory, requestedKind, locateMaskDirectory,
-                    ollamaEndpoint, ollamaModel, index, ct).ConfigureAwait(false);
+                    ollamaEndpoint, ollamaModel, index, ct,
+                    donorMaskDirectory, subtypeCsvPath, subtype, prompt).ConfigureAwait(false);
                 session.Samples.Add(sample);
             }
             catch (Exception ex)
@@ -116,7 +121,11 @@ public sealed class DefectSynthPipeline
         string? ollamaEndpoint,
         string? ollamaModel,
         int index,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? donorMaskDirectory,
+        string? subtypeCsvPath,
+        DefectSynthThreadSubtype subtype,
+        string? prompt)
     {
         var decoded = StudioImageCodec.DecodeFile(okPath);
         var image = decoded.Buffer;
@@ -124,6 +133,8 @@ public sealed class DefectSynthPipeline
         var kind = requestedKind == DefectSynthKind.Auto ? advice.SuggestedKind : requestedKind;
         if (kind == DefectSynthKind.Auto)
             kind = image.IsGrayscale ? DefectSynthKind.ThreadDamage : DefectSynthKind.Rust;
+        if (kind == DefectSynthKind.Rust)
+            subtype = DefectSynthThreadSubtype.Generic;
 
         byte[]? locate = null;
         if (!string.IsNullOrWhiteSpace(locateMaskDirectory))
@@ -143,12 +154,47 @@ public sealed class DefectSynthPipeline
             }
         }
 
-        var planned = DefectSynthMaskPlanner.Plan(image, advice, kind, locate, seed: index * 17 + 3);
-        var generated = _inpainter.Inpaint(image, planned, kind, seed: index * 31 + 7);
+        byte[] planned;
+        var ollamaUnavailable = advice.Message.Contains("啟發式", StringComparison.Ordinal) ||
+                                advice.Message.Contains("無法", StringComparison.Ordinal) ||
+                                advice.Message.Contains("Ollama", StringComparison.Ordinal);
+        var donorDir = !string.IsNullOrWhiteSpace(donorMaskDirectory) ? donorMaskDirectory : null;
+        if (!string.IsNullOrWhiteSpace(donorDir) && (ollamaUnavailable || Directory.Exists(donorDir)))
+        {
+            var csv = subtypeCsvPath;
+            if (string.IsNullOrWhiteSpace(csv))
+            {
+                var beside = Path.Combine(donorDir!, "subtypes.csv");
+                if (File.Exists(beside))
+                    csv = beside;
+            }
+
+            var donors = DefectSynthMaskBorrower.LoadDonors(donorDir!, DefectSynthPrompts.LoadSubtypeCsv(csv));
+            planned = donors.Count > 0
+                ? DefectSynthMaskBorrower.Place(image, donors, kind, subtype, seed: index * 17 + 3)
+                : DefectSynthMaskPlanner.Plan(image, advice, kind, locate, seed: index * 17 + 3);
+        }
+        else
+        {
+            planned = DefectSynthMaskPlanner.Plan(image, advice, kind, locate, seed: index * 17 + 3);
+        }
+
+        if (locate is not null && locate.Length >= planned.Length)
+        {
+            for (int i = 0; i < planned.Length; i++)
+            {
+                if (locate[i] == 0)
+                    planned[i] = 0;
+            }
+        }
+
+        var usedPrompt = DefectSynthPrompts.EnsureTrigger(prompt, kind, subtype);
+        var generated = _inpainter.Inpaint(image, planned, kind, seed: index * 31 + 7, usedPrompt);
         if (image.IsGrayscale)
             generated = ToGray(generated);
 
-        var refined = DefectSynthMaskPlanner.RefineAfterGenerate(image, generated, planned, kind);
+        // 輸出遮罩就是實際貼上去的規劃區域，不再依像素差縮小。
+        var refined = planned;
         var className = kind == DefectSynthKind.Rust ? "紅鏽" : "牙傷";
         var id = $"s{index:0000}";
         var fileStem = DefectSynthPaths.SyntheticFilePrefix + Path.GetFileNameWithoutExtension(okPath) + "_" + id;
@@ -170,6 +216,8 @@ public sealed class DefectSynthPipeline
             ClassName = className,
             SourceOkFileName = Path.GetFileName(okPath),
             AdviceRegion = advice.RegionName,
+            Subtype = kind == DefectSynthKind.Rust ? "rust" : subtype.ToString(),
+            Prompt = usedPrompt,
             CreatedUtc = DateTimeOffset.UtcNow
         };
         JsonFileStore.Write(metaPath, meta);

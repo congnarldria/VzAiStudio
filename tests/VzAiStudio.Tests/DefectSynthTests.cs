@@ -203,6 +203,58 @@ public sealed class DefectSynthTests
     }
 
     [Fact]
+    public void Prompt_EnsureTrigger_DoesNotRequireUserToTypeTrigger()
+    {
+        var custom = DefectSynthPrompts.EnsureTrigger("flattened crest close-up", DefectSynthKind.ThreadDamage, DefectSynthThreadSubtype.Dent);
+        Assert.StartsWith("vzthreaddent,", custom);
+        var already = DefectSynthPrompts.EnsureTrigger(DefectSynthPrompts.ThreadBreak, DefectSynthKind.ThreadDamage, DefectSynthThreadSubtype.Break);
+        Assert.Equal(DefectSynthPrompts.ThreadBreak, already);
+        Assert.Contains("vzthreadbreak", DefectSynthPrompts.ThreadBreak);
+        Assert.Contains("black and white", DefectSynthPrompts.ThreadDent);
+    }
+
+    [Fact]
+    public void PromptStore_SavesCustomPrompt_ForNextSelection()
+    {
+        using var tmp = new TempWorkspace();
+        var store = new DefectSynthPromptStore(tmp.Root);
+        store.Save("custom dent prompt");
+        var again = new DefectSynthPromptStore(tmp.Root);
+        Assert.Contains("custom dent prompt", again.Load());
+    }
+
+    [Fact]
+    public void MaskBorrower_PlacesLargestComponent_OnCrestRow()
+    {
+        using var tmp = new TempWorkspace();
+        var dir = Path.Combine(tmp.Root, "donors");
+        Directory.CreateDirectory(dir);
+        var mask = new byte[40 * 40];
+        for (int y = 16; y < 22; y++)
+        {
+            for (int x = 10; x < 28; x++)
+            {
+                if (y == 16 && x > 22)
+                    continue;
+                mask[y * 40 + x] = 255;
+            }
+        }
+
+        GrayPngCodec.Write(Path.Combine(dir, "donor.mask.png"), 40, 40, mask);
+        File.WriteAllText(Path.Combine(dir, "subtypes.csv"), "檔名,子類型\ndonor.png,dent\n");
+        var donors = DefectSynthMaskBorrower.LoadDonors(dir, DefectSynthPrompts.LoadSubtypeCsv(Path.Combine(dir, "subtypes.csv")));
+        Assert.Single(donors);
+        Assert.Equal(DefectSynthThreadSubtype.Dent, donors[0].Subtype);
+
+        var image = MakeGrayScrew(80, 120);
+        var placed = DefectSynthMaskBorrower.Place(image, donors, DefectSynthKind.ThreadDamage, DefectSynthThreadSubtype.Dent, 4);
+        Assert.Contains(placed, b => b != 0);
+        Assert.False(DefectSynthMaskPlanner.IsAxisAlignedRectangle(placed, image.Width, image.Height));
+        var crests = DefectSynthMaskBorrower.FindCrestRows(image);
+        Assert.NotEmpty(crests);
+    }
+
+    [Fact]
     public void DefectSynthWindow_Initializes()
     {
         WpfTestHost.Run(() =>

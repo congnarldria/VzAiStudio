@@ -81,6 +81,8 @@ public sealed class DefectSynthMetadata
     public string InpaintModel { get; set; } = "stable-diffusion-v1-5/stable-diffusion-inpainting";
     public string? LoraPath { get; set; }
     public string AdviceRegion { get; set; } = "";
+    public string Subtype { get; set; } = "";
+    public string Prompt { get; set; } = "";
     public DateTimeOffset CreatedUtc { get; set; } = DateTimeOffset.UtcNow;
 }
 

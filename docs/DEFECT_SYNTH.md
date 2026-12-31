@@ -82,7 +82,7 @@ D:\Models\DefectSynth\
 ## 資料準備
 
 1. 一批 OK 圖：牙傷用 1 通道灰階（約 782×582），紅鏽用 RGB（約 658×492）。
-2. 10～30 張已標好的真實缺陷圖。每張影像旁放同名遮罩：`檔名.mask.png`（非 0 為缺陷）、或 `masks\檔名.png`、或 `.defect.vzrle`。
+2. 10～30 張已標好的真實缺陷圖。每張影像旁放同名遮罩：`檔名.mask.png`（非 0 為缺陷）、或 `masks\檔名.png`、或 `.defect.vzrle`。牙傷子類型可選：在缺陷資料夾放 `subtypes.csv`，欄位為 `檔名,子類型`，子類型寫 `dent`／`壓傷` 或 `break`／`斷裂`。沒寫到的樣本使用通用牙傷提示詞。
 3. 標註慣例：
    - 紅鏽只塗深褐色中間層，不要標淺黃高光或灰金屬。
    - 牙傷不標牙頂均勻反光。
@@ -99,7 +99,7 @@ $env:VZ_DEFECT_SYNTH_ROOT = "D:\Models\DefectSynth"
 $py = "D:\Models\DefectSynth\venv\Scripts\python.exe"
 
 # 牙傷
-& $py .\tools\defect_synth\train_lora.py --dataset "D:\Data\thread_ng" --kind thread --root $env:VZ_DEFECT_SYNTH_ROOT --steps 800 --fp16
+& $py .\tools\defect_synth\train_lora.py --dataset "D:\Data\thread_ng" --kind thread --root $env:VZ_DEFECT_SYNTH_ROOT --steps 1000 --rank 8 --lr 0.0001 --resolution 512 --fp16
 
 # 紅鏽
 & $py .\tools\defect_synth\train_lora.py --dataset "D:\Data\rust_ng" --kind rust --root $env:VZ_DEFECT_SYNTH_ROOT --steps 800 --fp16
@@ -120,8 +120,8 @@ python .\tools\defect_synth\smoke_test.py
 3. 選 OK 圖資料夾、輸出資料夾；缺陷種類可選自動／牙傷／紅鏽。
 4. 正式生成請取消「使用 mock 修補」。沒有 GPU 或只做流程測試時可保持勾選。
 5. 按「開始生成」。每張 OK 圖會：
-   - 呼叫 `http://localhost:11434` 的 `qwen3-vl:8b-instruct`（失敗則改本機啟發式區域）；
-   - 把建議框轉成不規則實心遮罩；
+   - 呼叫 `http://localhost:11434` 的 `qwen3-vl:8b-instruct`；看圖模型不能用時，改從真實缺陷遮罩借用單一連通區域，對齊牙頂亮帶；
+   - 介面可選「牙傷－壓傷」「牙傷－斷裂」「牙傷－通用」「紅鏽」，也可輸入並儲存自訂提示詞。觸發詞由程式自動補上；
    - 用 inpainting 畫缺陷；
    - 寫出 `synth_*.bmp`、`.mask.png`、`.defect.vzrle`、`.overlay.bmp`、`.synth.json`。
 6. 右側並排原圖、生成圖、遮罩疊圖。逐張「保留」或「剔除」。

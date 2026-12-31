@@ -6,7 +6,9 @@ import argparse
 import os
 from pathlib import Path
 
-from PIL import Image, ImageFilter
+from PIL import Image
+
+from square_crop import crop_square
 
 
 def parse_args() -> argparse.Namespace:
@@ -23,6 +25,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--require-lora", action="store_true")
     p.add_argument("--mock", action="store_true")
     p.add_argument("--cpu", action="store_true")
+    p.add_argument("--prompt", default="", help="生成提示詞。觸發詞若缺少，由呼叫端補上。")
     return p.parse_args()
 
 
@@ -74,29 +77,31 @@ def real_inpaint(args: argparse.Namespace, image: Image.Image, mask: Image.Image
     if lora_dir.exists():
         pipe.load_lora_weights(str(lora_dir))
     pipe = pipe.to(device)
-    prompt = (
-        "photo of a metal screw with thread damage, missing and crushed threads, industrial inspection"
+    prompt = args.prompt.strip() or (
+        "vzthreaddamage, grayscale industrial camera close-up of a metal screw thread, local thread damage, black and white inspection photo"
         if args.kind == "thread"
-        else "photo of metal with dark brown rust stain, rust water mark, industrial inspection"
+        else "vzrustrain, color industrial camera close-up of a metal part, dark brown rust stain on the middle layer, inspection photo"
     )
     generator = torch.Generator(device=device).manual_seed(args.seed)
-    # 小圖先放到 512 再貼回，符合 SD1.5 訓練解析度。
-    src_size = image.size
     resolution = max(64, args.resolution - (args.resolution % 8))
-    image_512 = image.resize((resolution, resolution), Image.BICUBIC)
-    mask_512 = mask.resize((resolution, resolution), Image.NEAREST)
+    crop_img, crop_mask, box = crop_square(image, mask)
+    crop_size = crop_img.size
+    image_sq = crop_img.resize((resolution, resolution), Image.BICUBIC)
+    mask_sq = crop_mask.resize((resolution, resolution), Image.NEAREST)
     result = pipe(
         prompt=prompt,
-        image=image_512,
-        mask_image=mask_512,
+        image=image_sq,
+        mask_image=mask_sq,
         num_inference_steps=args.steps,
         guidance_scale=7.0,
         generator=generator,
     ).images[0]
-    result = result.resize(src_size, Image.BICUBIC)
-    # 只把遮罩內像素貼回，避免整圖被重畫。
+    result = result.resize(crop_size, Image.BICUBIC)
+    # 只把規劃遮罩內的像素貼回原圖，輸出遮罩即這塊實際貼上的區域。
     blended = image.copy()
-    blended.paste(result, mask=mask.filter(ImageFilter.MaxFilter(3)))
+    patch = blended.crop(box)
+    patch.paste(result, mask=crop_mask)
+    blended.paste(patch, box)
     return blended
 
 

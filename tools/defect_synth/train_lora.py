@@ -14,14 +14,18 @@ from pathlib import Path
 
 from PIL import Image
 
+from square_crop import crop_square
+
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description="缺陷圖生成 LoRA 訓練")
     p.add_argument("--dataset", required=True, help="已標註缺陷資料夾")
     p.add_argument("--kind", choices=["thread", "rust"], required=True)
     p.add_argument("--root", default=os.environ.get("VZ_DEFECT_SYNTH_ROOT", r"D:\Models\DefectSynth"))
-    p.add_argument("--steps", type=int, default=800)
+    p.add_argument("--steps", type=int, default=1000)
     p.add_argument("--rank", type=int, default=8)
+    p.add_argument("--lr", type=float, default=1e-4)
+    p.add_argument("--subtypes", default="", help="可選 CSV：檔名,子類型。沒寫到的樣本用通用牙傷提示詞。")
     p.add_argument("--fp16", action="store_true", default=True)
     p.add_argument("--smoke", action="store_true")
     p.add_argument("--mock", action="store_true")
@@ -60,9 +64,49 @@ def load_rgb(path: Path) -> Image.Image:
     return im
 
 
-def load_mask(path: Path, size: tuple[int, int]) -> Image.Image:
-    m = Image.open(path).convert("L").resize(size, Image.NEAREST)
+def load_mask(path: Path, size: tuple[int, int] | None = None) -> Image.Image:
+    m = Image.open(path).convert("L")
+    if size is not None:
+        m = m.resize(size, Image.NEAREST)
     return m.point(lambda v: 255 if v > 0 else 0)
+
+
+PROMPTS = {
+    "dent": "vzthreaddent, grayscale industrial camera close-up of a metal screw thread, crushed and flattened thread crest, deformed metal and changed highlight, black and white inspection photo",
+    "break": "vzthreadbreak, grayscale industrial camera close-up of a metal screw thread, broken thread with a missing segment, interrupted crest, black and white inspection photo",
+    "generic": "vzthreaddamage, grayscale industrial camera close-up of a metal screw thread, local thread damage, black and white inspection photo",
+    "rust": "vzrustrain, color industrial camera close-up of a metal part, dark brown rust stain on the middle layer, inspection photo",
+}
+
+
+def load_subtypes(dataset: Path, explicit: str) -> dict[str, str]:
+    path = Path(explicit) if explicit else dataset / "subtypes.csv"
+    mapping: dict[str, str] = {}
+    if not path.exists():
+        return mapping
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or line.lower().startswith("filename") or line.startswith("檔名"):
+            continue
+        parts = [p.strip() for p in line.split(",")]
+        if len(parts) < 2:
+            continue
+        name = Path(parts[0]).name
+        mapping[name] = parts[1]
+        mapping[Path(name).stem] = parts[1]
+    return mapping
+
+
+def prompt_for(kind: str, image: Path, subtypes: dict[str, str]) -> str:
+    if kind == "rust":
+        return PROMPTS["rust"]
+    label = subtypes.get(image.name) or subtypes.get(image.stem) or "generic"
+    key = label.strip().lower()
+    if key in ("壓傷", "dent", "vzthreaddent"):
+        return PROMPTS["dent"]
+    if key in ("斷牙", "斷裂", "break", "vzthreadbreak"):
+        return PROMPTS["break"]
+    return PROMPTS["generic"]
 
 
 def prepare_preview(pairs, out_dir: Path, kind: str) -> None:
@@ -136,13 +180,20 @@ def real_train(args: argparse.Namespace, pairs) -> None:
     vae.to(device, dtype=dtype)
     text_encoder.to(device, dtype=dtype)
     params = [p for p in unet.parameters() if p.requires_grad]
-    opt = torch.optim.AdamW(params, lr=1e-4)
+    opt = torch.optim.AdamW(params, lr=args.lr)
     scaler = torch.amp.GradScaler("cuda") if use_cuda else None
+    subtypes = load_subtypes(Path(args.dataset), args.subtypes)
+    embed_cache: dict[str, object] = {}
 
-    prompt = "gray metal screw thread damage defect" if args.kind == "thread" else "dark brown rust stain defect on metal"
-    tokens = tokenizer(prompt, padding="max_length", max_length=tokenizer.model_max_length, truncation=True, return_tensors="pt")
-    with torch.no_grad():
-        prompt_embeds = text_encoder(tokens.input_ids.to(device))[0]
+    def embeds_for(prompt: str):
+        cached = embed_cache.get(prompt)
+        if cached is not None:
+            return cached
+        tokens = tokenizer(prompt, padding="max_length", max_length=tokenizer.model_max_length, truncation=True, return_tensors="pt")
+        with torch.no_grad():
+            value = text_encoder(tokens.input_ids.to(device))[0]
+        embed_cache[prompt] = value
+        return value
 
     rng = random.Random(args.seed)
     torch.manual_seed(args.seed)
@@ -151,8 +202,14 @@ def real_train(args: argparse.Namespace, pairs) -> None:
     loss_log = []
     for step in range(steps):
         img_path, mask_path = pairs[rng.randrange(len(pairs))]
-        image = load_rgb(img_path).resize((resolution, resolution), Image.BICUBIC)
-        mask = load_mask(mask_path, (resolution, resolution))
+        prompt_embeds = embeds_for(prompt_for(args.kind, img_path, subtypes))
+        full = load_rgb(img_path)
+        full_mask = load_mask(mask_path)
+        if full_mask.size != full.size:
+            full_mask = full_mask.resize(full.size, Image.NEAREST)
+        image, mask, _ = crop_square(full, full_mask)
+        image = image.resize((resolution, resolution), Image.BICUBIC)
+        mask = mask.resize((resolution, resolution), Image.NEAREST)
         img_t = torch.from_numpy(__import__("numpy").array(image)).permute(2, 0, 1).float() / 127.5 - 1.0
         mask_t = torch.from_numpy(__import__("numpy").array(mask)).float() / 255.0
         img_t = img_t.unsqueeze(0).to(device, dtype=dtype)
@@ -207,6 +264,8 @@ def real_train(args: argparse.Namespace, pairs) -> None:
             "fp16": bool(use_cuda),
             "device": str(device),
             "resolution": resolution,
+            "lr": args.lr,
+            "square_crop": True,
             "last_loss": loss_log[-1],
             "files": [p.name for p in saved],
         }, indent=2),

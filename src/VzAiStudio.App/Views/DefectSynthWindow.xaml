@@ -49,6 +49,11 @@
                     <Button Content="從目前專案定位節點讀取遮罩" Margin="0,0,0,8" Click="OnFillLocate" />
                     <TextBlock Text="缺陷種類" />
                     <ComboBox ItemsSource="{Binding KindOptions}" SelectedItem="{Binding KindText}" Margin="0,0,0,6" />
+                    <TextBlock Text="提示詞" />
+                    <ComboBox ItemsSource="{Binding PromptOptions}" SelectedItem="{Binding PromptChoice}" Margin="0,0,0,6" />
+                    <TextBox Text="{Binding CustomPrompt, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,4"
+                             ToolTip="自訂提示詞。觸發詞由程式自動補上，不必手打。" />
+                    <Button Content="儲存自訂提示詞" Margin="0,0,0,6" Click="OnSavePrompt" />
                     <TextBlock Text="本機 Ollama 端點" />
                     <TextBox Text="{Binding OllamaEndpoint, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6" />
                     <CheckBox Content="使用 mock 修補（無模型／測試）" IsChecked="{Binding UseMock}" Margin="0,0,0,8" />

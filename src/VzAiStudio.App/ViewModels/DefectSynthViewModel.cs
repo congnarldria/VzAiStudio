@@ -18,7 +18,10 @@ public sealed class DefectSynthViewModel : ViewModelBase
     private string _ollamaEndpoint = DefectSynthPaths.DefaultOllamaEndpoint;
     private string _status = "請選擇 OK 圖資料夾與已標註缺陷樣本。";
     private string _kindText = "自動";
+    private string _promptChoice = "牙傷－壓傷";
+    private string _customPrompt = "";
     private bool _useMock = true;
+    private readonly DefectSynthPromptStore _promptStore;
     private int _reviewIndex;
     private BitmapSource? _originalBitmap;
     private BitmapSource? _generatedBitmap;
@@ -32,9 +35,12 @@ public sealed class DefectSynthViewModel : ViewModelBase
         var root = Path.Combine(Path.GetTempPath(), "VzAiStudio", "defect-synth");
         _outputFolder = Path.Combine(root, DateTime.Now.ToString("yyyyMMdd_HHmmss"));
         ExternalRoot = DefectSynthPaths.ResolveExternalRoot();
+        _promptStore = new DefectSynthPromptStore(session?.UserSettingsDirectory);
+        ReloadPromptOptions();
     }
 
     public ObservableCollection<string> KindOptions { get; } = ["自動", "牙傷", "紅鏽"];
+    public ObservableCollection<string> PromptOptions { get; } = [];
 
     public string ExternalRoot { get; }
 
@@ -45,6 +51,8 @@ public sealed class DefectSynthViewModel : ViewModelBase
     public string OllamaEndpoint { get => _ollamaEndpoint; set => SetProperty(ref _ollamaEndpoint, value); }
     public string Status { get => _status; set => SetProperty(ref _status, value); }
     public string KindText { get => _kindText; set => SetProperty(ref _kindText, value); }
+    public string PromptChoice { get => _promptChoice; set => SetProperty(ref _promptChoice, value); }
+    public string CustomPrompt { get => _customPrompt; set => SetProperty(ref _customPrompt, value); }
     public bool UseMock { get => _useMock; set => SetProperty(ref _useMock, value); }
     public BitmapSource? OriginalBitmap { get => _originalBitmap; private set => SetProperty(ref _originalBitmap, value); }
     public BitmapSource? GeneratedBitmap { get => _generatedBitmap; private set => SetProperty(ref _generatedBitmap, value); }
@@ -74,10 +82,20 @@ public sealed class DefectSynthViewModel : ViewModelBase
 
         var pipeline = new DefectSynthPipeline(new DefectSynthOllamaClient(), inpainter);
         Status = "正在生成…";
+        var subtype = SelectedSubtype;
+        var kind = SelectedKind;
+        if (PromptChoice == "紅鏽")
+            kind = DefectSynthKind.Rust;
+        else if (PromptChoice.StartsWith("牙傷", StringComparison.Ordinal))
+            kind = DefectSynthKind.ThreadDamage;
+        var prompt = DefectSynthPrompts.EnsureTrigger(ResolvePromptText(), kind, subtype);
         var result = await pipeline.GenerateAsync(
-            ok, OutputFolder, SelectedKind,
+            ok, OutputFolder, kind,
             string.IsNullOrWhiteSpace(LocateFolder) ? null : LocateFolder,
-            OllamaEndpoint).ConfigureAwait(true);
+            OllamaEndpoint,
+            donorMaskDirectory: string.IsNullOrWhiteSpace(DefectFolder) ? null : DefectFolder,
+            subtype: subtype,
+            prompt: prompt).ConfigureAwait(true);
         Status = result.Message;
         if (result.Session is not null)
         {
@@ -177,6 +195,28 @@ public sealed class DefectSynthViewModel : ViewModelBase
         Status = result.Message;
     }
 
+    public DefectSynthThreadSubtype SelectedSubtype => PromptChoice switch
+    {
+        "牙傷－壓傷" => DefectSynthThreadSubtype.Dent,
+        "牙傷－斷裂" => DefectSynthThreadSubtype.Break,
+        _ => DefectSynthThreadSubtype.Generic
+    };
+
+    public void SaveCustomPrompt()
+    {
+        var text = string.IsNullOrWhiteSpace(CustomPrompt) ? PromptChoice : CustomPrompt;
+        if (string.IsNullOrWhiteSpace(text) || text is "自訂…" or "牙傷－壓傷" or "牙傷－斷裂" or "牙傷－通用" or "紅鏽")
+        {
+            Status = "請先輸入自訂提示詞再儲存。";
+            return;
+        }
+
+        _promptStore.Save(text.Trim());
+        ReloadPromptOptions();
+        PromptChoice = text.Trim();
+        Status = "已儲存自訂提示詞，下次可直接選。";
+    }
+
     public string TrainCommandHint()
     {
         var kind = SelectedKind == DefectSynthKind.Rust ? "rust" : "thread";
@@ -198,6 +238,35 @@ public sealed class DefectSynthViewModel : ViewModelBase
         {
             Status = "目前專案沒有可用的定位遮罩，將改用前景亮度限制。";
         }
+    }
+
+    private void ReloadPromptOptions()
+    {
+        PromptOptions.Clear();
+        foreach (var item in new[] { "牙傷－壓傷", "牙傷－斷裂", "牙傷－通用", "紅鏽" })
+            PromptOptions.Add(item);
+        foreach (var item in _promptStore.Load())
+        {
+            if (!PromptOptions.Contains(item))
+                PromptOptions.Add(item);
+        }
+
+        PromptOptions.Add("自訂…");
+    }
+
+    private string ResolvePromptText()
+    {
+        if (PromptChoice == "自訂…")
+            return CustomPrompt;
+        if (PromptChoice == "牙傷－壓傷")
+            return DefectSynthPrompts.ThreadDent;
+        if (PromptChoice == "牙傷－斷裂")
+            return DefectSynthPrompts.ThreadBreak;
+        if (PromptChoice == "牙傷－通用")
+            return DefectSynthPrompts.ThreadGeneric;
+        if (PromptChoice == "紅鏽")
+            return DefectSynthPrompts.Rust;
+        return string.IsNullOrWhiteSpace(CustomPrompt) ? PromptChoice : CustomPrompt;
     }
 
     private void ShowCurrent()

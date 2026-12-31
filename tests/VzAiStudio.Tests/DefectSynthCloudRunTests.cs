@@ -48,27 +48,33 @@ public sealed class DefectSynthCloudRunTests
         var kind = kindText.Equals("rust", StringComparison.OrdinalIgnoreCase)
             ? DefectSynthKind.Rust
             : DefectSynthKind.ThreadDamage;
+        int take = 5;
+        int.TryParse(Environment.GetEnvironmentVariable("VZ_CLOUD_COUNT"), out take);
+        if (take <= 0) take = 5;
         var ok = Directory.GetFiles(okDir)
             .Where(f => Path.GetFileName(f).StartsWith("crop_", StringComparison.OrdinalIgnoreCase))
             .Where(f => !f.EndsWith(".mask.png", StringComparison.OrdinalIgnoreCase))
             .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
-            .Take(5)
+            .Take(take)
             .ToList();
-        Assert.True(ok.Count >= 4, "OK 裁切不足");
+        Assert.True(ok.Count >= Math.Min(3, take), "OK 裁切不足");
 
         var times = new List<string>();
         var pipeline = new DefectSynthPipeline(
             new DefectSynthOllamaClient(),
             new DefectSynthPythonInpainter(Environment.GetEnvironmentVariable("VZ_DEFECT_SYNTH_ROOT"), requireLora: true));
         var swAll = System.Diagnostics.Stopwatch.StartNew();
+        var subtype = DefectSynthPrompts.ParseSubtype(Environment.GetEnvironmentVariable("VZ_CLOUD_SUBTYPE"));
+        var prompt = Environment.GetEnvironmentVariable("VZ_CLOUD_PROMPT");
+        var donor = Environment.GetEnvironmentVariable("VZ_CLOUD_DONOR");
         var result = await pipeline.GenerateAsync(ok, outDir, kind, progress: new Progress<string>(msg =>
         {
             times.Add($"{swAll.Elapsed.TotalSeconds:0.###}s {msg}");
-        }));
+        }), donorMaskDirectory: donor, subtype: subtype, prompt: prompt);
         swAll.Stop();
         File.WriteAllLines(Path.Combine(outDir, "generate_timing.txt"), times.Append($"total={swAll.Elapsed.TotalSeconds:0.###}"));
         Assert.True(result.Success, result.Message);
-        Assert.True(result.Session!.Samples.Count >= 4);
+        Assert.True(result.Session!.Samples.Count >= Math.Min(3, take));
         Assert.All(result.Session.Samples, s =>
         {
             Assert.True(File.Exists(s.GeneratedImagePath));

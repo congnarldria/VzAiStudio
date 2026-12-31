@@ -33,6 +33,7 @@ public partial class DefectSynthWindow : Window
         }
     }
 
+    private void OnSavePrompt(object sender, RoutedEventArgs e) => _vm.SaveCustomPrompt();
     private void OnLoadSession(object sender, RoutedEventArgs e) => _vm.LoadExistingSession();
     private void OnKeep(object sender, RoutedEventArgs e) => _vm.KeepCurrent();
     private void OnReject(object sender, RoutedEventArgs e) => _vm.RejectCurrent();

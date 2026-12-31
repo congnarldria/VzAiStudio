@@ -8,7 +8,7 @@ namespace VzAiStudio.Core.DefectSynth;
 /// <summary>影像修補介面。正式環境走 Python＋LoRA；測試與無模型時可 mock。</summary>
 public interface IDefectSynthInpainter
 {
-    RgbImageBuffer Inpaint(RgbImageBuffer image, byte[] mask, DefectSynthKind kind, int seed);
+    RgbImageBuffer Inpaint(RgbImageBuffer image, byte[] mask, DefectSynthKind kind, int seed, string? prompt = null);
 }
 
 /// <summary>
@@ -17,10 +17,11 @@ public interface IDefectSynthInpainter
 /// </summary>
 public sealed class DefectSynthMockInpainter : IDefectSynthInpainter
 {
-    public RgbImageBuffer Inpaint(RgbImageBuffer image, byte[] mask, DefectSynthKind kind, int seed)
+    public RgbImageBuffer Inpaint(RgbImageBuffer image, byte[] mask, DefectSynthKind kind, int seed, string? prompt = null)
     {
         ArgumentNullException.ThrowIfNull(image);
         ArgumentNullException.ThrowIfNull(mask);
+        _ = prompt;
         var rgb = (byte[])image.Rgb.Clone();
         var rng = new Random(seed);
         int w = image.Width, h = image.Height;
@@ -67,7 +68,7 @@ public sealed class DefectSynthPythonInpainter : IDefectSynthInpainter
         _requireLora = requireLora;
     }
 
-    public RgbImageBuffer Inpaint(RgbImageBuffer image, byte[] mask, DefectSynthKind kind, int seed)
+    public RgbImageBuffer Inpaint(RgbImageBuffer image, byte[] mask, DefectSynthKind kind, int seed, string? prompt = null)
     {
         var python = DefectSynthPaths.VenvPython(_externalRoot);
         if (!File.Exists(python))
@@ -102,6 +103,8 @@ public sealed class DefectSynthPythonInpainter : IDefectSynthInpainter
             var steps = Environment.GetEnvironmentVariable("VZ_DEFECT_SYNTH_STEPS");
             if (int.TryParse(steps, out var stepCount) && stepCount > 0)
                 args += $" --steps {stepCount}";
+            if (!string.IsNullOrWhiteSpace(prompt))
+                args += " --prompt \"" + prompt.Replace("\"", "'") + "\"";
 
             var psi = new ProcessStartInfo
             {
@@ -177,7 +180,7 @@ public sealed class DefectSynthPythonInpainter : IDefectSynthInpainter
 /// <summary>啟動 LoRA 訓練腳本。正式訓練須由使用者在 2080 Ti 上自行確認後執行。</summary>
 public static class DefectSynthTrainer
 {
-    public static string BuildTrainCommand(string datasetDir, string kind, string? externalRoot = null, int steps = 800)
+    public static string BuildTrainCommand(string datasetDir, string kind, string? externalRoot = null, int steps = 1000)
     {
         var root = DefectSynthPaths.ResolveExternalRoot(externalRoot);
         var python = DefectSynthPaths.VenvPython(root);
@@ -185,7 +188,7 @@ public static class DefectSynthTrainer
         return $"\"{python}\" \"{script}\" --dataset \"{datasetDir}\" --kind {kind} --root \"{root}\" --steps {steps} --fp16";
     }
 
-    public static int RunTrain(string datasetDir, string kind, string? externalRoot = null, int steps = 800, bool smoke = false)
+    public static int RunTrain(string datasetDir, string kind, string? externalRoot = null, int steps = 1000, bool smoke = false)
     {
         var root = DefectSynthPaths.ResolveExternalRoot(externalRoot);
         var python = smoke ? FindSystemPython() : DefectSynthPaths.VenvPython(root);
