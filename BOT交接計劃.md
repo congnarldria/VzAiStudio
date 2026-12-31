@@ -84,7 +84,7 @@ AQVision、AIDG、AQCloud 是另外的產品。這支程式不做相機通訊、
 - 運算：C 與 C++。影像處理、幾何、標注光柵、訓練、推理都放在原生 DLL，由 C# 呼叫。
 - 深度學習用 LibTorch 的 C++ 介面，在這台 RTX 2080 Ti 上跑 CUDA。不要用 Python 訓練腳本當主流程。
 - 語言只用 C#、C、C++。不要用 Rust，也不要為了相容 Rust 加一層介面。
-- 不要用 Python、PySide6、PyTorch 的 Python 套件來寫這支程式。`本機程式目錄\.venv` 是先前留下的，實作時不要拿來當執行環境。
+- 不要用 Python、PySide6、PyTorch 的 Python 套件來寫這支程式。`D:\VzAiStudio\.venv` 是先前留下的，實作時不要拿來當執行環境。
 - 綜合判定、斑點、測量、自訂區域若要給使用者寫邏輯，用 C#。不要做 Python 腳本編輯器。
 
 ## 四層架構、UI 規範與雲端／本機分工
@@ -115,20 +115,20 @@ AQVision、AIDG、AQCloud 是另外的產品。這支程式不做相機通訊、
 
 ### 雲端與本機分工
 
-配合 GitHub 倉庫 `https://github.com/congnarldria/VzAiStudio`。
+配合 GitHub 私人倉庫 `https://github.com/congnarldria/VzAiStudio`。
 
 - 雲端代理：固定使用 `grok-4.7`、`fast=false`。負責 `VzAiStudio.Core`、測試、資料模型、演算法介面，以及大部分 ViewModel／XAML 的撰寫。每次開分支，推回 GitHub（分支／PR）。
-- 本機 Windows 驗收電腦：編譯 `net10.0-windows` WPF 並實際開啟程式驗收畫面；對照本機 AIDI 3.1.0 繁中說明書微調；執行 RTX 2080 Ti／CUDA 11.2／LibTorch 的訓練與推理。
+- 本機 `DESKTOP-VBD690S`：編譯 `net10.0-windows` WPF 並實際開啟程式驗收畫面；對照本機 AIDI 3.1.0 繁中說明書微調；執行 RTX 2080 Ti／CUDA 11.2／LibTorch 的訓練與推理。
 - 雲端環境是 Linux，無法編譯或開啟 WPF 視窗，也讀不到本機 AIDI 說明書與 GPU。畫面與 GPU 相關功能最後仍要在本機驗收。
 
 ## 已準備的環境
 
-- 程式目錄：本機程式目錄
+- 程式目錄：`D:\VzAiStudio`
 - .NET：執行環境有 `Microsoft.WindowsDesktop.App 10.0.16`，targeting pack 有 `10.0.16`。本機 SDK 是 `11.0.101`，專案仍鎖定 `net10.0-windows`，不要改成 net11.0。
 - 編譯：`"C:\Program Files\Microsoft Visual Studio\18\Insiders\MSBuild\Current\Bin\MSBuild.exe"`。C++ 工具在同一套 Visual Studio，MSVC `14.52`。
 - GPU：NVIDIA GeForce RTX 2080 Ti。本機 `nvcc` 是 CUDA 11.2。LibTorch 的 CUDA 版本要能在這張卡和這套驅動上跑，不要假設能用更新的 CUDA。
 - 程式原始碼還沒寫。
-- 不要改現場檢測程式目錄。那些是現場檢測程式。
+- 不要改 `D:\VizionVisionServer64-master` 和 `D:\VizionVisionServer-master`。那兩個是現場檢測程式。
 - 不要複製、反編譯、改寫 AIDI 的 exe、dll、vfmodel、授權鎖、說明書圖片。
 
 ## 做不到「跟阿丘同一套權重」
@@ -297,34 +297,34 @@ Bot 每次只派一個階段。該階段可獨立打開使用後，再派下一�
    - （2026-12-23 進度）第 1 階段（`VzAiStudio.App` 初始主殼）已完成，並已推上 `main`。
 2. 工作區、專案、版本、匯入圖。專案存成一個資料夾，不要用阿丘專案格式。
    - （2026-12-23 進度）第 2 階段在實作工作區、專案、版本、匯入圖的同時，把共用、與畫面無關的邏輯整理到 `VzAiStudio.Core` 與 `VzAiStudio.Tests`。
-   - （2026-12-23 雲端進度）雲端已完成第 2 階段程式與單元測試，並已開 PR。`VzAiStudio.Core`（`net10.0`）與 `VzAiStudio.Tests` 已在雲端 Linux 編譯、測試通過。WPF 主畫面仍待本機 Windows 驗收電腦 以 Visual Studio 18 編譯，並手動驗收 UI。雲端**沒有**實測開啟桌面視窗。資料包匯入匯出、舊版 `aqlabel`、Labelme／LabelImg 互轉本階段未做，選單維持「這一階段還沒做」。
+   - （2026-12-23 雲端進度）雲端已完成第 2 階段程式與單元測試，並已開 PR。`VzAiStudio.Core`（`net10.0`）與 `VzAiStudio.Tests` 已在雲端 Linux 編譯、測試通過。WPF 主畫面仍待本機 `DESKTOP-VBD690S` 以 Visual Studio 18 編譯，並手動驗收 UI。雲端**沒有**實測開啟桌面視窗。資料包匯入匯出、舊版 `aqlabel`、Labelme／LabelImg 互轉本階段未做，選單維持「這一階段還沒做」。
 3. 圖庫篩選排序、Tag、右鍵。
-   - （2026-12-23 雲端進度）雲端已完成第 3 階段程式與單元測試：圖庫且／或／非篩選、排序、一鍵重置、圖像／視圖 Tag 定義與圖像 Tag 批次操作、右鍵選單。`VzAiStudio.Core`（`net10.0`）與 `VzAiStudio.Tests` 已在雲端 Linux 編譯、測試通過；WPF 專案已用 `EnableWindowsTargeting` 做編譯檢查。主畫面仍待本機 Windows 驗收電腦 以 Visual Studio 18 編譯，並手動驗收 UI。雲端**沒有**實測開啟桌面視窗，也**沒有**完成本機 Windows 驗收。標注管理、標注篩選、標注分佈、流程節點、視圖轉換器畫框、訓練與推理本階段未做，相關選單維持「這一階段還沒做」。
+   - （2026-12-23 雲端進度）雲端已完成第 3 階段程式與單元測試：圖庫且／或／非篩選、排序、一鍵重置、圖像／視圖 Tag 定義與圖像 Tag 批次操作、右鍵選單。`VzAiStudio.Core`（`net10.0`）與 `VzAiStudio.Tests` 已在雲端 Linux 編譯、測試通過；WPF 專案已用 `EnableWindowsTargeting` 做編譯檢查。主畫面仍待本機 `DESKTOP-VBD690S` 以 Visual Studio 18 編譯，並手動驗收 UI。雲端**沒有**實測開啟桌面視窗，也**沒有**完成本機 Windows 驗收。標注管理、標注篩選、標注分佈、流程節點、視圖轉換器畫框、訓練與推理本階段未做，相關選單維持「這一階段還沒做」。
 4. 流程節點：輸入、視圖轉換、最新版工具清單裡的每個工具、綜合判定。可新增、刪除、串接、分支、匯總。
-   - （2026-12-23 雲端進度）雲端已完成第 4 階段程式與單元測試：統一工具註冊表（3 個結構節點 + 23 個工具節點 + 2 項附屬能力）、流程圖 DAG、強制前置視圖轉換器、綜合判定固定連入輸入、串接／分支／匯總、Undo／Redo、`flow.vzflow.json` 與版本快照。`VzAiStudio.Core`（`net10.0`）與 `VzAiStudio.Tests` 已在雲端 Linux 編譯、測試通過；WPF 專案已用 `EnableWindowsTargeting` 做編譯檢查。主畫面仍待本機 Windows 驗收電腦 以 Visual Studio 18 編譯，並手動驗收 UI。雲端**沒有**實測開啟桌面視窗，也**沒有**完成本機 Windows 驗收。視圖轉換畫框、標注、訓練、推理、綜合判定條件 UI、C# 腳本編輯器本階段未做，點開節點面板會誠實顯示「這一階段還沒做（預計第 X 階段）」。
+   - （2026-12-23 雲端進度）雲端已完成第 4 階段程式與單元測試：統一工具註冊表（3 個結構節點 + 23 個工具節點 + 2 項附屬能力）、流程圖 DAG、強制前置視圖轉換器、綜合判定固定連入輸入、串接／分支／匯總、Undo／Redo、`flow.vzflow.json` 與版本快照。`VzAiStudio.Core`（`net10.0`）與 `VzAiStudio.Tests` 已在雲端 Linux 編譯、測試通過；WPF 專案已用 `EnableWindowsTargeting` 做編譯檢查。主畫面仍待本機 `DESKTOP-VBD690S` 以 Visual Studio 18 編譯，並手動驗收 UI。雲端**沒有**實測開啟桌面視窗，也**沒有**完成本機 Windows 驗收。視圖轉換畫框、標注、訓練、推理、綜合判定條件 UI、C# 腳本編輯器本階段未做，點開節點面板會誠實顯示「這一階段還沒做（預計第 X 階段）」。
 5. 視圖轉換器的畫框、過濾、遮罩、套用。分割的自動切分視圖放在這一段一起做。
-   - （2026-12-23 雲端進度）雲端已完成第 5 階段程式與單元測試：視圖轉換器畫框／旋轉／腐蝕膨脹、像素與比例換算、劃分與合併、共用變換群組、手動與自動遮罩（無上游推理時誠實提示）、反選、過濾、Undo／Redo、個別視圖 Tag 指派、分類類下游大幅改動警告、分割自動切分（含覆蓋驗證與座標互轉）、`views/{nodeId}.vzview.json` 與版本快照。`VzAiStudio.Core`（`net10.0`）與 `VzAiStudio.Tests` 已在雲端 Linux 編譯、測試通過；WPF 專案已用 `EnableWindowsTargeting` 做編譯檢查。主畫面仍待本機 Windows 驗收電腦 以 Visual Studio 18 編譯，並手動驗收 UI。雲端**沒有**實測開啟桌面視窗，也**沒有**完成本機 Windows 驗收。標注、訓練、推理、綜合判定條件 UI 本階段未做，相關選單維持「這一階段還沒做」。
+   - （2026-12-23 雲端進度）雲端已完成第 5 階段程式與單元測試：視圖轉換器畫框／旋轉／腐蝕膨脹、像素與比例換算、劃分與合併、共用變換群組、手動與自動遮罩（無上游推理時誠實提示）、反選、過濾、Undo／Redo、個別視圖 Tag 指派、分類類下游大幅改動警告、分割自動切分（含覆蓋驗證與座標互轉）、`views/{nodeId}.vzview.json` 與版本快照。`VzAiStudio.Core`（`net10.0`）與 `VzAiStudio.Tests` 已在雲端 Linux 編譯、測試通過；WPF 專案已用 `EnableWindowsTargeting` 做編譯檢查。主畫面仍待本機 `DESKTOP-VBD690S` 以 Visual Studio 18 編譯，並手動驗收 UI。雲端**沒有**實測開啟桌面視窗，也**沒有**完成本機 Windows 驗收。標注、訓練、推理、綜合判定條件 UI 本階段未做，相關選單維持「這一階段還沒做」。
 6. 分割標注工具全部做完，含智能標注，先不訓練。
-   - （2026-12-23 雲端進度）雲端已完成第 6 階段程式與單元測試：分割標注工具（圓／方筆、線筆、鋼筆／鉛筆填充、兩點圓、魔術棒含 ROI 與填孔、純影像智能標注、三種橡皮擦、反選、腐蝕膨脹）、唯一顏色標籤、重點學習區、不學習區、標注管理列表／篩選／分佈統計、RLE 遮罩持久化、`labels/{nodeId}/` 與版本快照。`VzAiStudio.Core`（`net10.0`）與 `VzAiStudio.Tests` 已在雲端 Linux 編譯、測試通過；WPF 專案已用 `EnableWindowsTargeting` 做編譯檢查。主畫面仍待本機 Windows 驗收電腦 以 Visual Studio 18 編譯，並手動驗收 UI。雲端**沒有**實測開啟桌面視窗，也**沒有**完成本機 Windows 驗收。訓練、推理、閾值、評估、曲線本階段未做；「保存測試結果為標注」會誠實提示第 7 階段完成推理後啟用。智能標注目前為純影像演算法，不依賴訓練模型。
+   - （2026-12-23 雲端進度）雲端已完成第 6 階段程式與單元測試：分割標注工具（圓／方筆、線筆、鋼筆／鉛筆填充、兩點圓、魔術棒含 ROI 與填孔、純影像智能標注、三種橡皮擦、反選、腐蝕膨脹）、唯一顏色標籤、重點學習區、不學習區、標注管理列表／篩選／分佈統計、RLE 遮罩持久化、`labels/{nodeId}/` 與版本快照。`VzAiStudio.Core`（`net10.0`）與 `VzAiStudio.Tests` 已在雲端 Linux 編譯、測試通過；WPF 專案已用 `EnableWindowsTargeting` 做編譯檢查。主畫面仍待本機 `DESKTOP-VBD690S` 以 Visual Studio 18 編譯，並手動驗收 UI。雲端**沒有**實測開啟桌面視窗，也**沒有**完成本機 Windows 驗收。訓練、推理、閾值、評估、曲線本階段未做；「保存測試結果為標注」會誠實提示第 7 階段完成推理後啟用。智能標注目前為純影像演算法，不依賴訓練模型。
 7. 分割訓練、推理、閾值、評估、曲線。訓練和推理在 C++／LibTorch，模型存成這支程式自己的格式。
    - **無顯卡也要能跑 CPU。** 這是第 7 階段與後續所有訓練／推理階段的硬規則：CPU 是一等公民。裝置可選 Auto／CUDA／CPU；Auto 沒有可用 CUDA 時自動改用 CPU 並顯示「未偵測到可用 CUDA 顯卡，自動改用 CPU 執行」；CUDA 在無顯卡時誠實失敗；CPU 強制 float32、停用 FP16，並可設定執行緒數。權重 `model.vzseg.pt` 以 CPU 張量保存，載入時 map 到目標裝置，GPU 訓練後可在純 CPU 機器推理。CMake 同時支援 CUDA 與 CPU-only LibTorch。
-   - （2026-12-23 雲端進度）雲端已完成第 7 階段程式與單元測試：唯一原生 DLL `VzAiStudio.Native`（C ABI、LibTorch 可選連結、無 LibTorch 時誠實 stub）、CPU／CUDA／Auto 裝置選擇、分割訓練參數與 9+6 增強、Ignore 排除損失、Focus 難例加權、三種架構、常規／增量訓練、資料劃分與推薦（模型異動自動清空）、像素／區域／特徵閾值（區域整塊過濾）、自動切塊羽化拼接、綜合指標／混淆矩陣／類別概覽／耗時／曲線與「更多」表、`models/{nodeId}/` 持久化與版本快照、保存測試結果為標注。`VzAiStudio.Core`（`net10.0`）與 `VzAiStudio.Tests` 已在雲端 Linux 編譯、測試通過；WPF 專案已用 `EnableWindowsTargeting` 做編譯檢查。Linux 已驗證無 LibTorch 的原生 stub 建置。主畫面、RTX 2080 Ti、CPU 模式與本機已解壓的 `D:\third_party\libtorch`（`libtorch-win-shared-with-deps-2.9.1+cu126`）實測仍待 本機 Windows 驗收電腦。雲端**沒有**實測開啟桌面視窗，也**沒有**在本機跑 CUDA 或 CPU 的 LibTorch 訓練。檢測、分類本階段未做。
+   - （2026-12-23 雲端進度）雲端已完成第 7 階段程式與單元測試：唯一原生 DLL `VzAiStudio.Native`（C ABI、LibTorch 可選連結、無 LibTorch 時誠實 stub）、CPU／CUDA／Auto 裝置選擇、分割訓練參數與 9+6 增強、Ignore 排除損失、Focus 難例加權、三種架構、常規／增量訓練、資料劃分與推薦（模型異動自動清空）、像素／區域／特徵閾值（區域整塊過濾）、自動切塊羽化拼接、綜合指標／混淆矩陣／類別概覽／耗時／曲線與「更多」表、`models/{nodeId}/` 持久化與版本快照、保存測試結果為標注。`VzAiStudio.Core`（`net10.0`）與 `VzAiStudio.Tests` 已在雲端 Linux 編譯、測試通過；WPF 專案已用 `EnableWindowsTargeting` 做編譯檢查。Linux 已驗證無 LibTorch 的原生 stub 建置。主畫面、RTX 2080 Ti、CPU 模式與本機已解壓的 `D:\third_party\libtorch`（`libtorch-win-shared-with-deps-2.9.1+cu126`）實測仍待 `DESKTOP-VBD690S`。雲端**沒有**實測開啟桌面視窗，也**沒有**在本機跑 CUDA 或 CPU 的 LibTorch 訓練。檢測、分類本階段未做。
 8. 檢測、分類。含簡單／中等／複雜網路、高精度、精細分類、資料劃分、訓練集推薦、中斷續訓。
-   - （2026-12-23 雲端進度）雲端已完成第 8 階段程式與單元測試：檢測自由框／標準框、唯一色、不學習區、純影像智能標注、保存測試結果為標注、Simple／Medium／Complex 與高精度、9+6 增強同步變換框座標、置信度／最小尺寸／最大目標數／按類別得分與特徵閾值即時重算、比例／數量劃分、訓練集推薦（模型一變自動清空）、mAP@0.5 與混淆矩陣、中斷續訓（`model.vzdet.pt`＋`optim.vzdet.pt`＋`resume-meta.json`）；分類點標籤、不學習區弱化、樣本分佈綠／紅、Fast／HighPrecision／FineGrained、對比學習混合圖防呆、類間均衡、真實 CAM 熱力圖、中斷續訓（`model.vzcls.pt`＋`optim.vzcls.pt`）。原生 C ABI 升為 `2`，仍維持單一 `VzAiStudio.Native.dll`。`VzAiStudio.Core` 與測試已在雲端 Linux 編譯、測試通過；WPF 已用 `EnableWindowsTargeting` 做編譯檢查；Linux 已驗證無 LibTorch 的誠實 stub。主畫面、RTX 2080 Ti、CPU 模式與 `D:\third_party\libtorch` 實測仍待 本機 Windows 驗收電腦。雲端**沒有**實測開啟桌面視窗，也**沒有**在本機跑 CUDA 或 CPU 的 LibTorch 檢測／分類訓練。定位、OCR 等本階段未做。
+   - （2026-12-23 雲端進度）雲端已完成第 8 階段程式與單元測試：檢測自由框／標準框、唯一色、不學習區、純影像智能標注、保存測試結果為標注、Simple／Medium／Complex 與高精度、9+6 增強同步變換框座標、置信度／最小尺寸／最大目標數／按類別得分與特徵閾值即時重算、比例／數量劃分、訓練集推薦（模型一變自動清空）、mAP@0.5 與混淆矩陣、中斷續訓（`model.vzdet.pt`＋`optim.vzdet.pt`＋`resume-meta.json`）；分類點標籤、不學習區弱化、樣本分佈綠／紅、Fast／HighPrecision／FineGrained、對比學習混合圖防呆、類間均衡、真實 CAM 熱力圖、中斷續訓（`model.vzcls.pt`＋`optim.vzcls.pt`）。原生 C ABI 升為 `2`，仍維持單一 `VzAiStudio.Native.dll`。`VzAiStudio.Core` 與測試已在雲端 Linux 編譯、測試通過；WPF 已用 `EnableWindowsTargeting` 做編譯檢查；Linux 已驗證無 LibTorch 的誠實 stub。主畫面、RTX 2080 Ti、CPU 模式與 `D:\third_party\libtorch` 實測仍待 `DESKTOP-VBD690S`。雲端**沒有**實測開啟桌面視窗，也**沒有**在本機跑 CUDA 或 CPU 的 LibTorch 檢測／分類訓練。定位、OCR 等本階段未做。
 9. 定位、幾何匹配、裝配檢查、EL 裝配檢查、OCR、EL OCR。
-   - （2026-12-23 雲端進度）雲端已完成第 9 階段程式與單元測試：定位精確方形點／快速定位／Ctrl+C／Ctrl+V／節點模板 2D 姿態（Umeyama，漏檢最大 3）、傳統 Sobel 邊緣幾何匹配（無 LibTorch、無顯卡可跑）、裝配檢查布局多區多類計數、EL 裝配檢查同類同大／視圖數量規則／閾值 0 自動推薦、OCR 快速標注閱讀順序／停用標籤過濾／字元校正與正則篩選／字元節點模板、EL OCR 輕量建模與極性、中斷續訓（`model.vzloc.pt`＋`optim.vzloc.pt`、`model.vzocr.pt`＋`optim.vzocr.pt`＋`resume-meta.json`）。原生 C ABI 升為 `3`，仍維持單一 `VzAiStudio.Native.dll`。`VzAiStudio.Core` 與測試已在雲端 Linux 編譯、測試通過；WPF 已用 `EnableWindowsTargeting` 做編譯檢查；Linux 已驗證無 LibTorch stub 且 `vz_geom_match_find` 可實際執行。主畫面、RTX 2080 Ti、CPU 模式與 `D:\third_party\libtorch` 實測仍待 本機 Windows 驗收電腦。雲端**沒有**實測開啟桌面視窗，也**沒有**在本機跑 CUDA 或 CPU 的 LibTorch 定位／OCR 訓練。
+   - （2026-12-23 雲端進度）雲端已完成第 9 階段程式與單元測試：定位精確方形點／快速定位／Ctrl+C／Ctrl+V／節點模板 2D 姿態（Umeyama，漏檢最大 3）、傳統 Sobel 邊緣幾何匹配（無 LibTorch、無顯卡可跑）、裝配檢查布局多區多類計數、EL 裝配檢查同類同大／視圖數量規則／閾值 0 自動推薦、OCR 快速標注閱讀順序／停用標籤過濾／字元校正與正則篩選／字元節點模板、EL OCR 輕量建模與極性、中斷續訓（`model.vzloc.pt`＋`optim.vzloc.pt`、`model.vzocr.pt`＋`optim.vzocr.pt`＋`resume-meta.json`）。原生 C ABI 升為 `3`，仍維持單一 `VzAiStudio.Native.dll`。`VzAiStudio.Core` 與測試已在雲端 Linux 編譯、測試通過；WPF 已用 `EnableWindowsTargeting` 做編譯檢查；Linux 已驗證無 LibTorch stub 且 `vz_geom_match_find` 可實際執行。主畫面、RTX 2080 Ti、CPU 模式與 `D:\third_party\libtorch` 實測仍待 `DESKTOP-VBD690S`。雲端**沒有**實測開啟桌面視窗，也**沒有**在本機跑 CUDA 或 CPU 的 LibTorch 定位／OCR 訓練。
 10. 非監督分割、非監督分類、EL 非監督分割、EL 分類、EL 非監督分類、EL 異常分類、得分分布圖。
-   - （2026-12-23 雲端進度）雲端已完成第 10 階段程式與單元測試：共用互動式得分分布圖（OK 綠／NG 紅／未標注灰，一般 `0..1`、邏輯類缺陷 `0..2`，拖曳閾值即時重算 TP/FP/TN/FN 與 P/R，不重跑 GPU）、非監督分割只用 OK 圖訓練／邏輯類缺陷／切分訓練／最大精度／9+6 增強／中斷續訓（`model.vzuseg.pt`＋`optim.vzuseg.pt`＋`resume-meta.json`）／像素與區域閾值與無類別統計、非監督分類 NG 閾值與缺陷半徑、EL 非監督分割多尺度原型與配準誤差鄰域容錯、EL 分類少量樣本與閾值 0 推薦、EL 非監督分類、EL 異常分類分塊空間網格與 NormalScore。四個 EL 模組純 C#，無顯卡、無 LibTorch 可秒跑。原生 C ABI 升為 `4`，仍維持單一 `VzAiStudio.Native.dll`。`VzAiStudio.Core` 與測試已在雲端 Linux 編譯、測試通過；WPF 已用 `EnableWindowsTargeting` 做編譯檢查；Linux 已驗證無 LibTorch stub。主畫面、RTX 2080 Ti、CPU 模式與 `D:\third_party\libtorch` 實測仍待 本機 Windows 驗收電腦。雲端**沒有**實測開啟桌面視窗，也**沒有**在本機跑 CUDA 或 CPU 的 LibTorch 非監督訓練。
+   - （2026-12-23 雲端進度）雲端已完成第 10 階段程式與單元測試：共用互動式得分分布圖（OK 綠／NG 紅／未標注灰，一般 `0..1`、邏輯類缺陷 `0..2`，拖曳閾值即時重算 TP/FP/TN/FN 與 P/R，不重跑 GPU）、非監督分割只用 OK 圖訓練／邏輯類缺陷／切分訓練／最大精度／9+6 增強／中斷續訓（`model.vzuseg.pt`＋`optim.vzuseg.pt`＋`resume-meta.json`）／像素與區域閾值與無類別統計、非監督分類 NG 閾值與缺陷半徑、EL 非監督分割多尺度原型與配準誤差鄰域容錯、EL 分類少量樣本與閾值 0 推薦、EL 非監督分類、EL 異常分類分塊空間網格與 NormalScore。四個 EL 模組純 C#，無顯卡、無 LibTorch 可秒跑。原生 C ABI 升為 `4`，仍維持單一 `VzAiStudio.Native.dll`。`VzAiStudio.Core` 與測試已在雲端 Linux 編譯、測試通過；WPF 已用 `EnableWindowsTargeting` 做編譯檢查；Linux 已驗證無 LibTorch stub。主畫面、RTX 2080 Ti、CPU 模式與 `D:\third_party\libtorch` 實測仍待 `DESKTOP-VBD690S`。雲端**沒有**實測開啟桌面視窗，也**沒有**在本機跑 CUDA 或 CPU 的 LibTorch 非監督訓練。
 11. 綜合判定條件 UI、C# 腳本、判定函數庫、AI Agent、圖形化編輯。
-   - （2026-12-23 雲端進度）雲端已完成第 11 階段程式與單元測試：綜合判定可掛在任意節點後、輸入節點固定參與、最終類別新增／刪除／重新命名／優先順序／顯示色、14 種條件欄位（含位置多區與聚集度兩點圓）、條件內與條件之間預設且、支援非／存在、條件 UI 與 C# 腳本嚴格二選一、從 UI 自動產生 C#、Roslyn 沙箱（危險 API 封鎖、逾時、編譯錯誤繁中行號、collectible AssemblyLoadContext）、判定標準函數庫 CRUD／註冊並於腳本編譯時併入、AI Agent 預設離線中文規則產生器（誠實標示未連接阿丘雲端、未假裝已接 LLM）、可選本機 OpenAI-compatible 端點（金鑰只讀環境變數或本機設定）、圖形化編輯可在無 AI 時獨立使用、主畫布疊合相連模組結果、空白鍵輪切全部疊圖與單模組、左下角顯示最終類別。綜合判定腳本一律 C#，沒有 Python 腳本編輯器。原生層維持單一 `VzAiStudio.Native.dll` 與 `vz_get_api_version() == 4`。`VzAiStudio.Core` 與測試已在雲端 Linux 編譯、測試通過；WPF 已用 `EnableWindowsTargeting` 做編譯檢查。主畫面仍待本機 Windows 驗收電腦 以 Visual Studio 18 編譯，並手動驗收綜合判定工作區、繪製工具、Space 輪切與左下角類別。雲端**沒有**實測開啟桌面視窗。
+   - （2026-12-23 雲端進度）雲端已完成第 11 階段程式與單元測試：綜合判定可掛在任意節點後、輸入節點固定參與、最終類別新增／刪除／重新命名／優先順序／顯示色、14 種條件欄位（含位置多區與聚集度兩點圓）、條件內與條件之間預設且、支援非／存在、條件 UI 與 C# 腳本嚴格二選一、從 UI 自動產生 C#、Roslyn 沙箱（危險 API 封鎖、逾時、編譯錯誤繁中行號、collectible AssemblyLoadContext）、判定標準函數庫 CRUD／註冊並於腳本編譯時併入、AI Agent 預設離線中文規則產生器（誠實標示未連接阿丘雲端、未假裝已接 LLM）、可選本機 OpenAI-compatible 端點（金鑰只讀環境變數或本機設定）、圖形化編輯可在無 AI 時獨立使用、主畫布疊合相連模組結果、空白鍵輪切全部疊圖與單模組、左下角顯示最終類別。綜合判定腳本一律 C#，沒有 Python 腳本編輯器。原生層維持單一 `VzAiStudio.Native.dll` 與 `vz_get_api_version() == 4`。`VzAiStudio.Core` 與測試已在雲端 Linux 編譯、測試通過；WPF 已用 `EnableWindowsTargeting` 做編譯檢查。主畫面仍待本機 `DESKTOP-VBD690S` 以 Visual Studio 18 編譯，並手動驗收綜合判定工作區、繪製工具、Space 輪切與左下角類別。雲端**沒有**實測開啟桌面視窗。
 12. 區域計算、影像預處理、斑點分析、測量、讀碼、相機標定、自訂區域。
-   - （2026-12-23 雲端進度）雲端已完成第 12 階段程式與單元測試：區域計算聯集／交集／差集／對稱差集與特徵篩選、可排序預處理步驟鏈（含 Otsu）、斑點二值化／形態學／4-8 連通與 C# 腳本模式、測量找線／找圓／卡尺／凹凸點（單項遮罩、異常抑制、C# 條件腳本）、ZXing.Net 讀碼（Code 128／39、EAN-13、QR、DataMatrix，純 byte[]、無 System.Drawing）、相機標定（棋盤格／手動對應、DLT 單應性、k1/k2/p1/p2、Pixel↔World、校正影像、JSON 匯入匯出）、自訂區域 C# Train／Infer 與原生插件 ABI 規格（不自動載入未驗證 DLL）。七個工具皆為傳統視覺，不套用深度學習訓練曲線；腳本複用第 11 階段 Roslyn 沙箱與 collectible AssemblyLoadContext。原生層維持單一 `VzAiStudio.Native.dll` 與 `vz_get_api_version() == 4`。`VzAiStudio.Core` 與測試已在雲端 Linux 編譯、測試通過；WPF 已用 `EnableWindowsTargeting` 做編譯檢查。主畫面仍待本機 Windows 驗收電腦 以 Visual Studio 18 編譯，並手動驗收七個工具工作視窗。雲端**沒有**實測開啟桌面視窗。VLM、工廠模式、二次開發本階段未做，相關選單維持「這一階段還沒做」。
+   - （2026-12-23 雲端進度）雲端已完成第 12 階段程式與單元測試：區域計算聯集／交集／差集／對稱差集與特徵篩選、可排序預處理步驟鏈（含 Otsu）、斑點二值化／形態學／4-8 連通與 C# 腳本模式、測量找線／找圓／卡尺／凹凸點（單項遮罩、異常抑制、C# 條件腳本）、ZXing.Net 讀碼（Code 128／39、EAN-13、QR、DataMatrix，純 byte[]、無 System.Drawing）、相機標定（棋盤格／手動對應、DLT 單應性、k1/k2/p1/p2、Pixel↔World、校正影像、JSON 匯入匯出）、自訂區域 C# Train／Infer 與原生插件 ABI 規格（不自動載入未驗證 DLL）。七個工具皆為傳統視覺，不套用深度學習訓練曲線；腳本複用第 11 階段 Roslyn 沙箱與 collectible AssemblyLoadContext。原生層維持單一 `VzAiStudio.Native.dll` 與 `vz_get_api_version() == 4`。`VzAiStudio.Core` 與測試已在雲端 Linux 編譯、測試通過；WPF 已用 `EnableWindowsTargeting` 做編譯檢查。主畫面仍待本機 `DESKTOP-VBD690S` 以 Visual Studio 18 編譯，並手動驗收七個工具工作視窗。雲端**沒有**實測開啟桌面視窗。VLM、工廠模式、二次開發本階段未做，相關選單維持「這一階段還沒做」。
 13. VLM 檢測：標注、推理、過濾、指標。微調只做這台機器跑得動的公開模型。
-   - （2026-12-23 雲端進度）雲端已完成第 13 階段程式與單元測試：VLM 框選標注、獨特類別色、不學習區、類別文字提示詞（繁中／英文）；雙軌誠實推理——外部／本機 OpenAI-compatible VLM 端點（Base URL、模型名稱、逾時、API Key 只讀環境變數或本機設定，真正 HTTP POST 影像 base64 與結構化 Prompt，嚴格解析 JSON／markdown code fence，座標夾限，失敗誠實報錯、絕不產生假框）與本機輕量視覺提示微調模型（LibTorch，非大型 Qwen/VLM 權重；Simple／Complex、推理尺寸 128..1024、中斷續訓 `model.vzvlm.pt`＋`optim.vzvlm.pt`＋`resume-meta.json`、繼承上次模型 `inheritWeightsPath`、Auto／CUDA／CPU，CPU 強制 float32）。過濾（每類分數、NMS IoU、面積、長寬比、Top-N）變更只重算快取，不重跑 GPU 或 VLM API。評估含 IoU 匹配、TP／FP／TN／FN、P／R／F1、簡易 mAP、圖片級與區域級混淆矩陣。綜合判定可讀取 VLM 檢測框。原生 C ABI 升為 `5`，仍維持單一 `VzAiStudio.Native.dll`，第 7～10 階段 API 完全相容。`VzAiStudio.Core` 與測試已在雲端 Linux 編譯、測試通過；WPF 已用 `EnableWindowsTargeting` 做編譯檢查；Linux 已驗證無 LibTorch stub。主畫面、本機 Ollama／LM Studio 端點、RTX 2080 Ti、CPU 模式與 `D:\third_party\libtorch` 實測仍待 本機 Windows 驗收電腦。雲端**沒有**實測開啟桌面視窗，也**沒有**在本機跑 CUDA 或 CPU 的 LibTorch VLM 微調。工廠模式、二次開發本階段未做，相關選單維持「這一階段還沒做」。
+   - （2026-12-23 雲端進度）雲端已完成第 13 階段程式與單元測試：VLM 框選標注、獨特類別色、不學習區、類別文字提示詞（繁中／英文）；雙軌誠實推理——外部／本機 OpenAI-compatible VLM 端點（Base URL、模型名稱、逾時、API Key 只讀環境變數或本機設定，真正 HTTP POST 影像 base64 與結構化 Prompt，嚴格解析 JSON／markdown code fence，座標夾限，失敗誠實報錯、絕不產生假框）與本機輕量視覺提示微調模型（LibTorch，非大型 Qwen/VLM 權重；Simple／Complex、推理尺寸 128..1024、中斷續訓 `model.vzvlm.pt`＋`optim.vzvlm.pt`＋`resume-meta.json`、繼承上次模型 `inheritWeightsPath`、Auto／CUDA／CPU，CPU 強制 float32）。過濾（每類分數、NMS IoU、面積、長寬比、Top-N）變更只重算快取，不重跑 GPU 或 VLM API。評估含 IoU 匹配、TP／FP／TN／FN、P／R／F1、簡易 mAP、圖片級與區域級混淆矩陣。綜合判定可讀取 VLM 檢測框。原生 C ABI 升為 `5`，仍維持單一 `VzAiStudio.Native.dll`，第 7～10 階段 API 完全相容。`VzAiStudio.Core` 與測試已在雲端 Linux 編譯、測試通過；WPF 已用 `EnableWindowsTargeting` 做編譯檢查；Linux 已驗證無 LibTorch stub。主畫面、本機 Ollama／LM Studio 端點、RTX 2080 Ti、CPU 模式與 `D:\third_party\libtorch` 實測仍待 `DESKTOP-VBD690S`。雲端**沒有**實測開啟桌面視窗，也**沒有**在本機跑 CUDA 或 CPU 的 LibTorch VLM 微調。工廠模式、二次開發本階段未做，相關選單維持「這一階段還沒做」。
 14. 工廠模式、報表、模型匯出、GPU 設定、快捷鍵、說明選單。
-   - （2026-12-23 雲端進度）雲端已完成第 14 階段程式與單元測試：工廠模式驗證專用且禁止標注、本機／常規 Input 匯入、整批 Tag、立即／稍後推理、分支／全域推理、問題圖加回常規 Input、完整篩選與各模組統計、預測專用混淆矩陣；HTML／CSV 報表、模組資料包與最多 3 個且 Tag、標注互轉、Labelme／LabelImg 匯入；模型匯出誠實標示與 `.vfmodel` 不相容、訓練佇列、一鍵推理全部／新增圖、真實曲線／耗時／資訊（無資料不畫假曲線）、參數預覽；硬體選擇訓練／推理分開設定，GPU=0 強制 CPU，Auto 無 CUDA 自動改用 CPU；視窗開關、偏好設定、專案體積最佳化、快捷鍵、說明選單；全原生模組 Windows 中文路徑改走 `utf8_to_path`。版本 `0.14.0`。第 15 階段二次開發仍誠實顯示「這一階段還沒做」。主畫面與 本機 Windows 驗收電腦 實機驗收仍待本機。
+   - （2026-12-23 雲端進度）雲端已完成第 14 階段程式與單元測試：工廠模式驗證專用且禁止標注、本機／常規 Input 匯入、整批 Tag、立即／稍後推理、分支／全域推理、問題圖加回常規 Input、完整篩選與各模組統計、預測專用混淆矩陣；HTML／CSV 報表、模組資料包與最多 3 個且 Tag、標注互轉、Labelme／LabelImg 匯入；模型匯出誠實標示與 `.vfmodel` 不相容、訓練佇列、一鍵推理全部／新增圖、真實曲線／耗時／資訊（無資料不畫假曲線）、參數預覽；硬體選擇訓練／推理分開設定，GPU=0 強制 CPU，Auto 無 CUDA 自動改用 CPU；視窗開關、偏好設定、專案體積最佳化、快捷鍵、說明選單；全原生模組 Windows 中文路徑改走 `utf8_to_path`。版本 `0.14.0`。第 15 階段二次開發仍誠實顯示「這一階段還沒做」。主畫面與 `DESKTOP-VBD690S` 實機驗收仍待本機。
 15. C# 可呼叫的推理介面。
-   - （2026-12-23 雲端進度）雲端已完成第 15 階段：獨立 `VzAiStudio.Sdk`（`net10.0`）、`VzInferenceRunner`（Probe／LoadProject／LoadModelPackage／Infer／InferAsync／InferBatch／Dispose）、`VzImageInput`（FromFile／FromRawPixels／FromEncodedBytes）、可序列化 JSON 結果、CPU／CUDA／Auto 與 `MaxGpuCount=0` 強制 CPU、範例 `VzAiStudio.SdkSample`、`docs/SECONDARY_DEVELOPMENT.md`、主程式二次開發測試視窗。版本 `0.15.0`。本 SDK 僅支援 VzAiStudio 自有格式，與阿丘 `.vfmodel`／`AIDIRunner.dll` 不相容。不要求 LabVIEW。主畫面與 本機 Windows 驗收電腦 實機驗收仍待本機。
+   - （2026-12-23 雲端進度）雲端已完成第 15 階段：獨立 `VzAiStudio.Sdk`（`net10.0`）、`VzInferenceRunner`（Probe／LoadProject／LoadModelPackage／Infer／InferAsync／InferBatch／Dispose）、`VzImageInput`（FromFile／FromRawPixels／FromEncodedBytes）、可序列化 JSON 結果、CPU／CUDA／Auto 與 `MaxGpuCount=0` 強制 CPU、範例 `VzAiStudio.SdkSample`、`docs/SECONDARY_DEVELOPMENT.md`、主程式二次開發測試視窗。版本 `0.15.0`。本 SDK 僅支援 VzAiStudio 自有格式，與阿丘 `.vfmodel`／`AIDIRunner.dll` 不相容。不要求 LabVIEW。主畫面與 `DESKTOP-VBD690S` 實機驗收仍待本機。
 
 每階段結束要能手動開程式操作該階段功能。不要只寫單元測試就交差。
 
@@ -341,7 +341,7 @@ Bot 每次只派一個階段。該階段可獨立打開使用後，再派下一�
 
 ## 交給代理的第一句
 
-請閱讀 `本機程式目錄\BOT交接計劃.md`，只實作第 1 階段。3.1 說明書和最新版公開資料都以該檔為準。做完後回報：開了什麼畫面、怎麼啟動、還沒做哪些選單。
+請閱讀 `D:\VzAiStudio\BOT交接計劃.md`，只實作第 1 階段。3.1 說明書和最新版公開資料都以該檔為準。做完後回報：開了什麼畫面、怎麼啟動、還沒做哪些選單。
 
 
 ---
@@ -385,19 +385,107 @@ Bot 每次只派一個階段。該階段可獨立打開使用後，再派下一�
 
 ### 三、真實螺絲端對端對照實測（純 CPU 與 RTX 2080 Ti CUDA）
 
-本機曾以真實螺絲樣本做過 CPU／CUDA 對照。現場影像、標注、樣本數與精度數字不放入公開倉庫。後續若要重跑，請在本機使用自己的資料，不要把現場圖或結果表提交進 git。
+**實測方式**
+
+- 在 `%TEMP%\vz-real-screw-bench\` 以臨時 C# console runner 呼叫正式 Release 編譯的 `VzAiStudio.Core.dll`（2026-12-28 06:17）與 `VzAiStudio.Native.dll`（1,170,432 bytes），跑完已完整刪除暫存目錄。
+- 資料來源為先前已整理好的真實螺絲小批次（Linux 端 `rust-seg-lab`、`thread-seg-lab`），本次**完全沒有讀寫** `D:\AQROSE Training Only`。
+- **重要限制**：原本的「10 張驗證／測試圖」只有圖級 OK／NG 標籤，**沒有像素級遮罩**，無法計算像素 F1／IoU。因此本次從有像素標註的訓練樣本中固定切出 5 張作為像素級驗證集：
+  - 彩色生鏽：訓練 12 張（NG 10、OK 2），像素級驗證 5 張（NG 4、OK 1），另以原 10 張（NG 8、OK 2）做圖級評估。
+  - 螺牙破損：訓練 15 張（NG 12、OK 3），像素級驗證 5 張（NG 4、OK 1），另以原 10 張（NG 8、OK 2）做圖級評估。
+- 共同設定：SmallDefect 架構、種子 42、學習率 0.001、相同幾何與亮度增強；生鏽為彩色 320×240、batch 4；螺牙為灰階圖複製成 3 通道 512×384、batch 2（確保螺牙前處理輸出的 3 通道完整送入網路）。訓練全部在 RTX 2080 Ti CUDA 上執行。
+- 舊基準組：StandardUNet、標準 RGB、Focal+Dice、無 OHEM、關閉 EMA 與最佳檢查點、閾值 0.5、無連通域濾波。
+- P0～P2 升級組：RepVGG、RustLabChroma（生鏽）或 ThreadPeriodicResidual（螺牙）、FocalTversky、像素 OHEM、EMA＋驗證集最佳檢查點，並在驗證集上做 19 點（0.05～0.95）像素閾值掃描與最小面積（0／10／20／40／80／160）挑選，以驗證集像素 Dice 最佳者為準。
+- 另跑 30 輪（計畫建議的 24～30 輪）與 100 輪兩組，觀察是否訓練不足。
+
+#### 對照 A：訓練前推理速度預估（InferenceSpeedEstimatorService，中位數 ms，暖機 3 次、實測 10 次）
+
+| 模組 | 設定 | 純 CPU | RTX 2080 Ti CUDA | CUDA 加速比 |
+|---|---|---|---|---|
+| 監督分割 SmallDefect | StandardUNet 256×256 | 28.57 ms（35.00 FPS） | 1.36 ms（737.82 FPS） | 21.0× |
+| 監督分割 SmallDefect | RepVGG 未融合 256×256 | 58.57 ms（17.07 FPS） | 2.84 ms（351.83 FPS） | 20.6× |
+| 監督分割 SmallDefect | RepVGG 重參數化融合 256×256 | 29.14 ms（34.32 FPS） | 1.36 ms（736.92 FPS） | 21.4× |
+| 監督分割 SmallDefect | StandardUNet 128×128 | 7.23 ms（138.22 FPS） | 0.89 ms（1122.96 FPS） | 8.1× |
+| 監督分割 SmallDefect | RepVGG 未融合 128×128 | 11.57 ms（86.43 FPS） | 2.22 ms（450.92 FPS） | 5.2× |
+| 監督分割 SmallDefect | RepVGG 重參數化融合 128×128 | 7.08 ms（141.22 FPS） | 0.85 ms（1181.27 FPS） | 8.3× |
+| 目標檢測 Medium | 高速 Fast 256×256 | 2.16 ms（463.07 FPS） | 0.51 ms（1973.36 FPS） | 4.2× |
+| 目標檢測 Medium | 均衡 Balanced 320×320 | 6.79 ms（147.37 FPS） | 0.58 ms（1732.65 FPS） | 11.7× |
+| 目標檢測 Medium | 高精度 HighPrecision 384×384 | 22.81 ms（43.84 FPS） | 1.50 ms（665.91 FPS） | 15.2× |
+
+- 所有 CUDA 項目實際裝置皆為 `cuda`，探測結果為 `NVIDIA GeForce RTX 2080 Ti`（11,263.7 MB），沒有回退 CPU、沒有崩潰、沒有張量裝置不匹配錯誤。
+- RepVGG 融合後參數量 487,314，未融合 544,194；融合後 CPU 速度約為未融合的 2.0 倍（256×256）與 1.6 倍（128×128），與 StandardUNet 相當。
+
+#### 對照 B：真實彩色生鏽螺絲（監督分割）
+
+30 輪：
+
+| 組別 | 操作點 | 驗證像素 F1（Dice） | 驗證像素 IoU | 驗證圖級 F1 | 誤檢率 | 漏檢率 | 訓練耗時 | 單張 CUDA 推論中位數 | 單張純 CPU 推論中位數 |
+|---|---|---|---|---|---|---|---|---|---|
+| 舊基準 | 閾值 0.5 | 88.06% | 78.66% | 100.00% | 0.00% | 0.00% | 14.24 秒 | 6.02 ms | 38.72 ms |
+| 舊基準（參考：同樣掃描閾值 0.6） | 閾值 0.6 | 88.40% | 79.21% | 100.00% | 0.00% | 0.00% | 同上 | 同上 | 同上 |
+| P0～P2 升級組 | 閾值 0.65、最小面積 0 | 86.17% | 75.70% | 100.00% | 0.00% | 0.00% | 17.02 秒 | 7.25 ms | 40.58 ms |
+| 消融：StandardUNet＋升級組合 | 閾值 0.7、最小面積 0 | 89.01% | 80.20% | 100.00% | 0.00% | 0.00% | 16.01 秒 | 7.50 ms | 40.70 ms |
+| 消融：只換 RepVGG 骨幹 | 閾值 0.8 | 88.15% | 78.81% | 100.00% | 0.00% | 0.00% | 14.68 秒 | 5.40 ms | 38.10 ms |
+| 消融：升級組不做 RustLabChroma | 閾值 0.65、最小面積 10 | 87.31% | 77.48% | 100.00% | 0.00% | 0.00% | 16.80 秒 | 5.40 ms | 38.30 ms |
+
+100 輪：
+
+| 組別 | 操作點 | 驗證像素 F1（Dice） | 驗證像素 IoU | 驗證圖級 F1 | 誤檢率 | 漏檢率 | 訓練耗時 | 單張 CUDA 推論中位數 | 單張純 CPU 推論中位數 |
+|---|---|---|---|---|---|---|---|---|---|
+| 舊基準 | 閾值 0.5 | 89.16% | 80.45% | 100.00% | 0.00% | 0.00% | 46.82 秒 | 6.43 ms | 41.02 ms |
+| 舊基準（參考：同樣掃描閾值 0.7） | 閾值 0.7 | 89.52% | 81.04% | 100.00% | 0.00% | 0.00% | 同上 | 同上 | 同上 |
+| P0～P2 升級組 | 閾值 0.7、最小面積 0 | 89.60% | 81.15% | 100.00% | 0.00% | 0.00% | 55.68 秒 | 7.54 ms | 42.70 ms |
+| 消融：StandardUNet＋升級組合 | 閾值 0.7 | 88.90% | 80.02% | 100.00% | 0.00% | 0.00% | 53.34 秒 | 8.25 ms | 42.69 ms |
+| 消融：只換 RepVGG 骨幹 | 閾值 0.5（掃描最佳為 0.05，數值相同） | **90.36%** | **82.42%** | 100.00% | 0.00% | 0.00% | 48.73 秒 | 5.07 ms | 40.04 ms |
+| 消融：升級組不做 RustLabChroma | 閾值 0.65 | 90.30% | 82.31% | 100.00% | 0.00% | 0.00% | 55.48 秒 | 5.41 ms | 39.33 ms |
+| 消融：升級組不啟用 EMA／最佳檢查點 | 閾值 0.75 | 89.54% | 81.06% | 100.00% | 0.00% | 0.00% | 49.04 秒 | 7.20 ms | 42.41 ms |
+
+- 原 10 張測試圖的圖級結果：上表各組在所列操作點皆為圖級 F1 100%、誤檢率 0%、漏檢率 0%（8/0/2/0）。
+- 生鏽結論：升級組在 30 輪時比舊基準低約 2.2 個百分點，100 輪時只高 0.08 個百分點（幾乎相同）。生鏽資料上表現最好的是「只換 RepVGG 骨幹」（90.36%）與「升級組不做 RustLabChroma」（90.30%），代表這批彩色生鏽圖上 RustLabChroma 前處理沒有帶來提升。
+
+#### 對照 C：真實螺牙破損（監督分割）
+
+30 輪：
+
+| 組別 | 操作點 | 驗證像素 F1（Dice） | 驗證像素 IoU | 驗證圖級 F1 | 誤檢率 | 漏檢率 | 訓練耗時 | 單張 CUDA 推論中位數 | 單張純 CPU 推論中位數 |
+|---|---|---|---|---|---|---|---|---|---|
+| 舊基準 | 閾值 0.5 | 46.19% | 30.03% | 88.89% | 100.00% | 0.00% | 28.92 秒 | 9.83 ms | 119.88 ms |
+| 舊基準（參考：同樣掃描閾值 0.75） | 閾值 0.75 | 54.24% | 37.21% | 100.00% | 0.00% | 0.00% | 同上 | 同上 | 同上 |
+| P0～P2 升級組 | 閾值 0.65、最小面積 160 | 58.80% | 41.64% | 100.00% | 0.00% | 0.00% | 35.84 秒 | 14.13 ms | 124.69 ms |
+| 消融：StandardUNet＋升級組合 | 閾值 0.05、最小面積 160 | 51.10% | 34.32% | 88.89% | 100.00% | 0.00% | 32.49 秒 | 14.01 ms | 124.18 ms |
+| 消融：只換 RepVGG 骨幹 | 閾值 0.5 | 43.38% | 27.70% | 75.00% | 100.00% | 25.00% | 30.89 秒 | 8.55 ms | 119.35 ms |
+| 消融：升級組不做 ThreadPeriodicResidual | 閾值 0.05、最小面積 160 | 29.23% | 17.12% | 66.67% | 0.00% | 50.00% | 36.09 秒 | 8.61 ms | 118.30 ms |
+| 消融：升級組不啟用 EMA／最佳檢查點 | 閾值 0.55、最小面積 40 | 54.35% | 37.32% | 100.00% | 0.00% | 0.00% | 31.29 秒 | 13.86 ms | 122.69 ms |
+
+100 輪：
+
+| 組別 | 操作點 | 驗證像素 F1（Dice） | 驗證像素 IoU | 驗證圖級 F1 | 誤檢率 | 漏檢率 | 訓練耗時 | 單張 CUDA 推論中位數 | 單張純 CPU 推論中位數 |
+|---|---|---|---|---|---|---|---|---|---|
+| 舊基準 | 閾值 0.5 | 49.79% | 33.15% | 100.00% | 0.00% | 0.00% | 97.12 秒 | 9.71 ms | 117.15 ms |
+| 舊基準（參考：同樣掃描閾值 0.8） | 閾值 0.8 | 50.12% | 33.44% | 100.00% | 0.00% | 0.00% | 同上 | 同上 | 同上 |
+| P0～P2 升級組 | 閾值 0.7、最小面積 0 | 59.52% | 42.37% | 100.00% | 0.00% | 0.00% | 118.08 秒 | 14.06 ms | 125.80 ms |
+| 消融：StandardUNet＋升級組合 | 閾值 0.05、最小面積 160 | 48.67% | 32.16% | 88.89% | 100.00% | 0.00% | 108.23 秒 | 14.75 ms | 125.62 ms |
+| 消融：只換 RepVGG 骨幹 | 閾值 0.5 | 47.70% | 31.32% | 85.71% | 0.00% | 25.00% | 102.72 秒 | 8.75 ms | 118.39 ms |
+| 消融：升級組不做 ThreadPeriodicResidual | 閾值 0.05、最小面積 80 | **62.65%** | **45.61%** | 85.71% | 0.00% | 25.00% | 118.20 秒 | 8.58 ms | 116.54 ms |
+| 消融：升級組不啟用 EMA／最佳檢查點 | 閾值 0.05 | 61.65% | 44.56% | 100.00% | 0.00% | 0.00% | 104.72 秒 | 14.42 ms | 122.82 ms |
+
+- 原 10 張測試圖的圖級結果（所列操作點）：30 輪舊基準閾值 0.5 為 F1 94.12%（誤檢 50%、漏檢 0%），升級組為 F1 93.33%（誤檢 0%、漏檢 12.5%）；100 輪舊基準與升級組皆為 F1 93.33%（誤檢 0%、漏檢 12.5%），升級組不做前處理亦為 93.33%，升級組不啟用 EMA 為 87.50%（誤檢 50%、漏檢 12.5%）。
+- 螺牙結論：升級組在 30 輪與 100 輪的驗證像素 F1 都比舊基準高（30 輪 +4.6～+12.6 個百分點，100 輪 +9.4 個百分點）。但 100 輪時「升級組不做 ThreadPeriodicResidual」反而最高（62.65%），代表長輪數下週期紋理前處理不一定有利；30 輪時它則明顯有利（拿掉後只剩 29.23%）。
+- **螺牙標注限制**：升級計畫已記載仁杰指出先前牙傷標注不正確（橢圓粗標、包到正常牙紋與背景）。本批螺牙遮罩沿用先前整理的標註，因此螺牙精度數字只能作為相對比較參考，須等仁杰確認或重新貼齊輪廓的標注後才能下定論。
 
 #### 真實發現與注意事項
 
-1. 當時沒有發現 CUDA 訓練／推論崩潰、RepVGG 在 CUDA 上出錯或裝置不匹配；同一模型 CUDA 與 CPU 輸出一致。
-2. 前處理是否有利會隨資料與輪數改變，應以驗證集實際比較後再開啟。
-3. 驗證集很小時，圖級誤檢率波動大；閾值若在同一驗證集上挑選，估計會偏樂觀。
+1. 沒有發現 CUDA 訓練／推論崩潰、RepVGG 在 CUDA 上出錯或裝置不匹配；同一模型 CUDA 與 CPU 輸出的機率圖最大絕對差在 8.3×10⁻⁷～5.9×10⁻⁶ 之間，結果一致。因此本次**沒有修改任何正式 C#／C++ 程式碼**。
+2. 生鏽資料上，P0～P2 完整升級組合沒有明顯優於舊基準；RepVGG 骨幹本身在 100 輪表現最好。
+3. 螺牙資料上，升級組合明顯優於舊基準，但前處理的效果隨輪數改變，建議以驗證集實際比較後再開啟。
+4. 啟用色彩前處理（RustLabChroma／ThreadPeriodicResidual）時，單張推論端對端耗時增加：CUDA 約 +1～4 ms、CPU 約 +1～7 ms，因為前處理在 C# 端逐張執行。
+5. 驗證集只有 5 張（OK 只有 1 張），圖級誤檢率只有 0% 或 100% 兩種值，數字波動大；閾值與最小面積是在同一驗證集上挑選，屬於偏樂觀的估計。
+6. 訓練耗時為 CUDA 訓練全程牆鐘時間；推論耗時為單張端對端（含前處理、原生推論與結果取回）中位數，每張重複 3 次。
 
 ### 四、保護項目確認
 
 - `git HEAD`：`3b9d257`，未 commit、未 push。
-- 本機測試專案目錄：本次未改動現場資料。
+- `Projects\test`：72 檔。
 - `recent-projects.json` SHA256：`6FB025529CC7DC916150EE4ABBFF7527A12667DB8F67AB58CD32C5BD7D05D2D9`。
-- 本機現場訓練資料夾：本次未讀寫。
+- `D:\AQROSE Training Only`：11,728 檔，本次未讀寫。
 - `.csproj` 無 `net11.0` 或 `EnableWindowsTargeting`。
 - `%TEMP%\vz-real-screw-bench\` 已完整刪除。
