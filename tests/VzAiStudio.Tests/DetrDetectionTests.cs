@@ -111,9 +111,62 @@ public sealed class DetrDetectionTests
     }
 
     [Fact]
+    public void 載入後掃描_TorchScript_圖不得留下寫死的_device_常數()
+    {
+        var bridge = new NativeSegmentationBridge();
+        var probe = bridge.Probe();
+        if (!probe.HasLibTorch)
+            return;
+
+        var models = Environment.GetEnvironmentVariable("VZ_DETR_MODELS_DIR");
+        if (string.IsNullOrWhiteSpace(models) ||
+            !File.Exists(Path.Combine(models, "RtDetrR18.train.torchscript.pt")))
+        {
+            var fallback = @"C:\cursor\stores\bot\vzaistudio-weights\detr";
+            if (File.Exists(Path.Combine(fallback, "RtDetrR18.train.torchscript.pt")))
+                models = fallback;
+            // 測試隔離會把 VZ_DETR_MODELS_DIR 指到暫存空目錄；真實權重只讀取，不寫入。
+            var real = Path.Combine(StudioTestIsolation.RealModelsRoot, "detr");
+            if (File.Exists(Path.Combine(real, "RtDetrR18.train.torchscript.pt")))
+                models = real;
+        }
+
+        var result = bridge.RunJitDeviceGraphSelfTest(models);
+        Assert.True(result.Success, result.Message);
+        Assert.Contains("\"ok\":true", result.Json);
+        Assert.Contains("\"tinyAfter\":0", result.Json);
+        if (!string.IsNullOrWhiteSpace(models) &&
+            File.Exists(Path.Combine(models, "RtDetrR18.train.torchscript.pt")))
+        {
+            Assert.Contains("\"loadedModels\":", result.Json);
+            Assert.DoesNotContain("\"loadedModels\":0", result.Json);
+            Assert.DoesNotContain("\"modelsBeforeRewrite\":0", result.Json);
+            // 改寫後必須真的能前向，不能只確認常數個數。
+            var compactJson = result.Json.Replace(" ", "");
+            var loadedMatch = System.Text.RegularExpressions.Regex.Match(compactJson, "\"loadedModels\":(\\d+)");
+            Assert.True(loadedMatch.Success, result.Json);
+            Assert.Contains("\"cpuForward\":" + loadedMatch.Groups[1].Value, compactJson);
+            // 有 CUDA 時每個已載入的檔都要在 CUDA 前向成功；沒有 CUDA 時原生端回傳 0。
+                if (probe.CudaAvailable)
+                    Assert.Contains("\"cudaForward\":" + loadedMatch.Groups[1].Value, compactJson);
+                else
+                    Assert.Contains("\"cudaForward\":0", compactJson);
+        }
+    }
+
+    [Fact]
     public void 原生_DETR_自我測試會實際跑梯度與合成資料收斂()
     {
         var models = Environment.GetEnvironmentVariable("VZ_DETR_MODELS_DIR");
+        if (string.IsNullOrWhiteSpace(models) ||
+            !File.Exists(Path.Combine(models, "RtDetrR18.train.torchscript.pt")) ||
+            !File.Exists(Path.Combine(models, "DFineN.train.torchscript.pt")))
+        {
+            var fallback = @"C:\cursor\stores\bot\vzaistudio-weights\detr";
+            if (File.Exists(Path.Combine(fallback, "RtDetrR18.train.torchscript.pt")) &&
+                File.Exists(Path.Combine(fallback, "DFineN.train.torchscript.pt")))
+                models = fallback;
+        }
         if (string.IsNullOrWhiteSpace(models) ||
             !File.Exists(Path.Combine(models, "RtDetrR18.train.torchscript.pt")) ||
             !File.Exists(Path.Combine(models, "DFineN.train.torchscript.pt")))
@@ -129,7 +182,7 @@ public sealed class DetrDetectionTests
             var probe = bridge.Probe();
             if (!probe.HasLibTorch)
                 return;
-            var result = bridge.RunDetrSelfTest(work, models, "cpu");
+            var result = bridge.RunDetrSelfTest(work, models, "cpu", 1800);
             Assert.True(result.Success, result.Message);
             Assert.Contains("\"gradOk\":true", result.Json);
             Assert.Contains("\"runningMeanUnchanged\":true", result.Json);

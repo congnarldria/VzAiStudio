@@ -197,8 +197,9 @@ public sealed class DetectionTrainingService
             int numClasses = Math.Max(1, samples.SelectMany(s => s.Boxes).Select(b => (int)b.ClassId).DefaultIfEmpty(1).Max());
             if (DetectionArchitectureHelper.IsDetrFamily(config!.Architecture))
             {
-                // 官方 RT-DETR／D-FINE 以 640×640 描跡 TorchScript，訓練與推理都固定這個尺寸。
-                size = (640, 640);
+                // 依各 DETR 模型描跡尺寸（RT-DETR／D-FINE／DEIM／LW-DETR 為 640，RF-DETR 依變體為 384～880）固定訓練與推理尺寸。
+                int detrSize = DetrWeightCatalog.DefaultInputSizeFor(config!.Architecture);
+                size = (detrSize, detrSize);
                 numClasses = Math.Max(numClasses, ResolveDetrClassCount(project, nodeId, samples));
             }
             var json = BuildTrainJson(config!, numClasses, size.w, size.h, dir, device, pretrained.UsedPretrained);

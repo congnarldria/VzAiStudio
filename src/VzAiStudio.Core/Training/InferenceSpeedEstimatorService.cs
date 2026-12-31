@@ -206,9 +206,11 @@ public sealed class InferenceSpeedEstimatorService
         if (numClasses < 1 || numClasses > 1024)
             return Fail("類別數無效（須介於 1～1024）。");
 
-        var (inputW, inputH) = YoloArchitectureHelper.IsYoloDetect(config.Architecture) || DetectionArchitectureHelper.IsDetrFamily(config.Architecture)
+        var (inputW, inputH) = YoloArchitectureHelper.IsYoloDetect(config.Architecture)
             ? (640, 640)
-            : ResolveDetectionInputSize(config, sampleImageWidth, sampleImageHeight);
+            : DetectionArchitectureHelper.IsDetrFamily(config.Architecture)
+                ? (DetrWeightCatalog.DefaultInputSizeFor(config.Architecture), DetrWeightCatalog.DefaultInputSizeFor(config.Architecture))
+                : ResolveDetectionInputSize(config, sampleImageWidth, sampleImageHeight);
         string arch = config.Architecture.ToString();
         string yoloWeights = "";
         if (YoloArchitectureHelper.IsYoloDetect(config.Architecture))
