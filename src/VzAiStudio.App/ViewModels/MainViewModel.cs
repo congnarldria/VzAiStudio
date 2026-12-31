@@ -215,6 +215,7 @@ public sealed partial class MainViewModel : ViewModelBase
         InitializeResidentMemory();
         InitializeFlowCommands();
         InitializeJudgmentCommands();
+        InitializeDefectSynthCommands();
         InitializePhase14();
         InitializeHardwareUsage();
     }

@@ -1,0 +1,201 @@
+# -*- coding: utf-8 -*-
+"""以真實缺陷樣本對 SD 1.5 inpainting 做 LoRA 微調。
+
+預設 FP16、batch=1、梯度檢查點，目標是放進 RTX 2080 Ti 11GB。
+--smoke --mock 只驗證資料準備與輸出路徑，不載入正式權重、不跑正式訓練。
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import random
+from pathlib import Path
+
+from PIL import Image
+
+
+def parse_args() -> argparse.Namespace:
+    p = argparse.ArgumentParser(description="缺陷圖生成 LoRA 訓練")
+    p.add_argument("--dataset", required=True, help="已標註缺陷資料夾")
+    p.add_argument("--kind", choices=["thread", "rust"], required=True)
+    p.add_argument("--root", default=os.environ.get("VZ_DEFECT_SYNTH_ROOT", r"D:\Models\DefectSynth"))
+    p.add_argument("--steps", type=int, default=800)
+    p.add_argument("--rank", type=int, default=8)
+    p.add_argument("--fp16", action="store_true", default=True)
+    p.add_argument("--smoke", action="store_true")
+    p.add_argument("--mock", action="store_true")
+    p.add_argument("--seed", type=int, default=123)
+    return p.parse_args()
+
+
+def list_pairs(dataset: Path) -> list[tuple[Path, Path]]:
+    exts = {".bmp", ".png", ".jpg", ".jpeg"}
+    pairs = []
+    for img in sorted(dataset.iterdir()):
+        if img.suffix.lower() not in exts:
+            continue
+        if img.name.endswith(".mask.png") or img.name.endswith("_mask.png"):
+            continue
+        for cand in (
+            img.with_name(img.stem + ".mask.png"),
+            img.with_name(img.stem + "_mask.png"),
+            img.with_suffix(".png") if img.suffix.lower() != ".png" else None,
+            dataset / "masks" / (img.stem + ".png"),
+        ):
+            if cand is not None and cand.exists() and cand != img:
+                pairs.append((img, cand))
+                break
+    return pairs
+
+
+def load_rgb(path: Path) -> Image.Image:
+    im = Image.open(path)
+    if im.mode == "L":
+        im = im.convert("RGB")
+    else:
+        im = im.convert("RGB")
+    return im
+
+
+def load_mask(path: Path, size: tuple[int, int]) -> Image.Image:
+    m = Image.open(path).convert("L").resize(size, Image.NEAREST)
+    return m.point(lambda v: 255 if v > 0 else 0)
+
+
+def prepare_preview(pairs, out_dir: Path, kind: str) -> None:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    meta = {"kind": kind, "count": len(pairs), "pairs": []}
+    for img, mask in pairs:
+        meta["pairs"].append({"image": str(img), "mask": str(mask)})
+    (out_dir / "dataset_index.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def mock_train(args: argparse.Namespace, pairs) -> None:
+    out = Path(args.root) / "lora" / args.kind
+    out.mkdir(parents=True, exist_ok=True)
+    prepare_preview(pairs, out, args.kind)
+    info = {
+        "mock": True,
+        "smoke": bool(args.smoke),
+        "steps": min(args.steps, 2) if args.smoke else args.steps,
+        "fp16": True,
+        "note": "冒煙模式未載入 Stable Diffusion，也未寫入正式 LoRA 權重。",
+    }
+    (out / "smoke_train.json").write_text(json.dumps(info, ensure_ascii=False, indent=2), encoding="utf-8")
+    print("mock/smoke 訓練完成：", out)
+
+
+def real_train(args: argparse.Namespace, pairs) -> None:
+    import torch
+    import torch.nn.functional as F
+    from diffusers import DDPMScheduler, StableDiffusionInpaintPipeline
+    from peft import LoraConfig
+
+    if not torch.cuda.is_available():
+        raise SystemExit("正式 LoRA 訓練需要 CUDA。請在 RTX 2080 Ti 上執行。")
+
+    # 2080 Ti 是 sm_75，只能用 FP16，不能用 BF16。
+    dtype = torch.float16
+    device = torch.device("cuda")
+    model_dir = Path(args.root) / "sd15-inpaint"
+    if not model_dir.exists():
+        raise SystemExit(f"找不到模型目錄：{model_dir}。請先執行 download_models.ps1。")
+
+    pipe = StableDiffusionInpaintPipeline.from_pretrained(
+        str(model_dir),
+        torch_dtype=dtype,
+        safety_checker=None,
+        requires_safety_checker=False,
+        local_files_only=True,
+    )
+    unet, vae, text_encoder, tokenizer = pipe.unet, pipe.vae, pipe.text_encoder, pipe.tokenizer
+    scheduler = DDPMScheduler.from_pretrained(str(model_dir), subfolder="scheduler")
+    vae.requires_grad_(False)
+    text_encoder.requires_grad_(False)
+    unet.requires_grad_(False)
+    unet.add_adapter(
+        LoraConfig(
+            r=args.rank,
+            lora_alpha=args.rank,
+            init_lora_weights="gaussian",
+            target_modules=["to_k", "to_q", "to_v", "to_out.0"],
+        )
+    )
+    unet.enable_gradient_checkpointing()
+    unet.to(device, dtype=dtype)
+    vae.to(device, dtype=dtype)
+    text_encoder.to(device, dtype=dtype)
+    params = [p for p in unet.parameters() if p.requires_grad]
+    opt = torch.optim.AdamW(params, lr=1e-4)
+    scaler = torch.amp.GradScaler("cuda")
+
+    prompt = "gray metal screw thread damage defect" if args.kind == "thread" else "dark brown rust stain defect on metal"
+    tokens = tokenizer(prompt, padding="max_length", max_length=tokenizer.model_max_length, truncation=True, return_tensors="pt")
+    with torch.no_grad():
+        prompt_embeds = text_encoder(tokens.input_ids.to(device))[0]
+
+    rng = random.Random(args.seed)
+    torch.manual_seed(args.seed)
+    steps = 2 if args.smoke else args.steps
+    unet.train()
+    loss_log = []
+    for step in range(steps):
+        img_path, mask_path = pairs[rng.randrange(len(pairs))]
+        image = load_rgb(img_path).resize((512, 512), Image.BICUBIC)
+        mask = load_mask(mask_path, (512, 512))
+        img_t = torch.from_numpy(__import__("numpy").array(image)).permute(2, 0, 1).float() / 127.5 - 1.0
+        mask_t = torch.from_numpy(__import__("numpy").array(mask)).float() / 255.0
+        img_t = img_t.unsqueeze(0).to(device, dtype=dtype)
+        mask_t = mask_t.unsqueeze(0).unsqueeze(0).to(device, dtype=dtype)
+        masked = img_t * (mask_t < 0.5)
+        with torch.no_grad():
+            latents = vae.encode(img_t).latent_dist.sample() * vae.config.scaling_factor
+            masked_latents = vae.encode(masked).latent_dist.sample() * vae.config.scaling_factor
+            mask_lat = F.interpolate(mask_t, size=latents.shape[-2:])
+        noise = torch.randn_like(latents)
+        timesteps = torch.randint(0, scheduler.config.num_train_timesteps, (1,), device=device).long()
+        noisy = scheduler.add_noise(latents, noise, timesteps)
+        with torch.autocast("cuda", dtype=torch.float16):
+            pred = unet(torch.cat([noisy, mask_lat, masked_latents], dim=1), timesteps, encoder_hidden_states=prompt_embeds).sample
+            loss = F.mse_loss(pred.float(), noise.float())
+        scaler.scale(loss).backward()
+        scaler.step(opt)
+        scaler.update()
+        opt.zero_grad(set_to_none=True)
+        loss_log.append(float(loss.detach().cpu()))
+        if (step + 1) % 50 == 0 or step == 0 or step + 1 == steps:
+            vram = torch.cuda.max_memory_allocated() / (1024 ** 3)
+            print(f"step {step+1}/{steps} loss={loss_log[-1]:.4f} vram={vram:.2f}GB", flush=True)
+
+    out = Path(args.root) / "lora" / args.kind
+    out.mkdir(parents=True, exist_ok=True)
+    unet.save_attn_procs(str(out)) if hasattr(unet, "save_attn_procs") else None
+    try:
+        pipe.save_lora_weights(str(out))
+    except Exception:
+        unet.save_pretrained(str(out))
+    (out / "train_info.json").write_text(
+        json.dumps({"kind": args.kind, "steps": steps, "rank": args.rank, "fp16": True, "last_loss": loss_log[-1]}, indent=2),
+        encoding="utf-8",
+    )
+    print("LoRA 已寫入", out)
+
+
+def main() -> None:
+    args = parse_args()
+    dataset = Path(args.dataset)
+    if not dataset.is_dir():
+        raise SystemExit(f"找不到資料夾：{dataset}")
+    pairs = list_pairs(dataset)
+    if len(pairs) < 1:
+        raise SystemExit("資料夾裡找不到成對的缺陷圖與遮罩。請提供同名 .mask.png 或 masks/。")
+    if args.mock or args.smoke:
+        mock_train(args, pairs)
+        if args.mock:
+            return
+    real_train(args, pairs)
+
+
+if __name__ == "__main__":
+    main()

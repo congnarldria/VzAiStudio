@@ -59,6 +59,7 @@ Windows 雲端／無顯卡機器可用 [`scripts/setup-windows.ps1`](scripts/set
 - 自動標註說明：[`docs/AUTO_LABELING.md`](docs/AUTO_LABELING.md)
 - SAM 互動標註：[`docs/SAM_ANNOTATION.md`](docs/SAM_ANNOTATION.md)
 - 外部標註工具（X-AnyLabeling／ISAT）：[`docs/EXTERNAL_LABELING.md`](docs/EXTERNAL_LABELING.md)
+- 缺陷圖生成（牙傷／紅鏽）：[`docs/DEFECT_SYNTH.md`](docs/DEFECT_SYNTH.md)
 - 專案格式：[`docs/project-format.md`](docs/project-format.md)
 - 無顯卡／CPU 執行：[`docs/CPU_ONLY_GUIDE.md`](docs/CPU_ONLY_GUIDE.md)
 - 多模型 CPU 執行緒：見 [`docs/CPU_ONLY_GUIDE.md`](docs/CPU_ONLY_GUIDE.md) 與 `samples/VzAiStudio.FlowCli`
