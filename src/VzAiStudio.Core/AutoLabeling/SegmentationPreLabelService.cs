@@ -52,7 +52,7 @@ public sealed class SegmentationPreLabelResult
 /// <summary>
 /// 模型輔助像素級不規則預標引擎：
 /// 1. 優先呼叫本專案已訓練的分割模型（透過 SegmentationTrainingService 快取或即時推論），輸出真實像素級不規則遮罩草稿。
-/// 2. 未訓練模型時，可選「本機特徵貼邊預標」純 CPU 產生色差／灰階異常不規則草稿，並提供疑似缺陷評分供隨機批量優先挑圖使用。
+/// 2. 未訓練模型時，可選「自動像素標記（免訓練，CPU）」純 CPU 產生色差／灰階異常不規則草稿，並提供疑似缺陷評分供隨機批量優先挑圖使用。
 /// 3. 支援透過內網 AI 標註閘道 Client 將影像送到主機代算後回傳不規則遮罩草稿。
 /// </summary>
 public sealed class SegmentationPreLabelService
@@ -106,8 +106,8 @@ public sealed class SegmentationPreLabelService
         {
             var draft = GenerateFeatureIrregularDraft(imageId, viewId, image, providerId, displayName);
             string msg = draft.ForegroundPixels > 0
-                ? $"已產生特徵貼邊不規則草稿（{draft.ForegroundPixels:N0} 像素，疑似度 {draft.ConfidenceScore:P0}）。可接受後用筆刷微調，或放棄草稿。"
-                : "特徵貼邊預標未偵測到明顯異常區域（0 像素）。";
+                ? $"已自動像素標記疑似異常區（{draft.ForegroundPixels:N0} 像素，疑似度 {draft.ConfidenceScore:P0}）。可接受後用筆刷微調，或放棄草稿。"
+                : "自動像素標記未偵測到明顯異常區域（0 像素）。";
             return SegmentationPreLabelResult.Ok(draft, msg);
         }
 
@@ -171,7 +171,7 @@ public sealed class SegmentationPreLabelService
         }
 
         return SegmentationPreLabelResult.Fail(
-            $"「{displayName}」尚未接到分割預標。若要畫出貼合瑕疵邊緣的不規則形草稿，請改選本機分割模型、本機特徵貼邊、本機 Ollama 視覺模型、遠端我的主機，或已設定金鑰的雲端預標。");
+            $"「{displayName}」尚未接到分割預標。若要畫出貼合瑕疵邊緣的不規則形草稿，請改選本機分割模型、本機自動像素標記、本機 Ollama 視覺模型、遠端我的主機，或已設定金鑰的雲端預標。");
     }
 
     private async Task<SegmentationPreLabelResult> GenerateFromCloudVisionAsync(
@@ -203,7 +203,7 @@ public sealed class SegmentationPreLabelService
         else
         {
             mask = CloudBoxMaskBuilder.BuildFeatureMaskInsideBoxes(image, call.Boxes);
-            maskNote = "沒有可用的 SAM 權重，已在缺陷框內用特徵貼邊產生遮罩";
+            maskNote = "沒有可用的 SAM 權重，已在缺陷框內自動像素標記疑似異常區";
         }
 
         int fg = CloudBoxMaskBuilder.CountForeground(mask);
@@ -302,7 +302,7 @@ public sealed class SegmentationPreLabelService
         else
         {
             mask = CloudBoxMaskBuilder.BuildFeatureMaskInsideBoxes(image, boxes);
-            maskNote = "沒有可用的 SAM 權重，已在缺陷框內用特徵貼邊產生遮罩";
+            maskNote = "沒有可用的 SAM 權重，已在缺陷框內自動像素標記疑似異常區";
         }
 
         int fg = CloudBoxMaskBuilder.CountForeground(mask);
@@ -365,7 +365,7 @@ public sealed class SegmentationPreLabelService
             if (meta is null || !File.Exists(weights))
             {
                 return SegmentationPreLabelResult.Fail(
-                    "此分割節點尚未訓練完成模型，無法執行模型預標。請先訓練初代模型，或先選「本機特徵貼邊預標（免訓練草稿）」快速起手。");
+                    "此分割節點尚未訓練完成模型，無法執行模型預標。請先訓練初代模型，或改選自動像素標記快速起手。");
             }
 
             var (modelBytes, modelChannels) = image.GetModelInput((string.Equals(meta.ChannelMode, "Gray", StringComparison.OrdinalIgnoreCase) || string.Equals(meta.ChannelMode, "Grayscale", StringComparison.OrdinalIgnoreCase)) ? 1 : null);
@@ -426,7 +426,7 @@ public sealed class SegmentationPreLabelService
     }
 
     /// <summary>
-    /// 純 CPU、免訓練的特徵貼邊不規則遮罩產生器：
+    /// 純 CPU、免訓練的自動像素標記不規則遮罩產生器：
     /// 同時捕捉灰階局部殘差（牙傷／刮傷）與暖色鏽斑色度異常（生鏽），並做輕量形態學去噪與邊緣保留。
     /// </summary>
     public static SegmentationPreLabelDraft GenerateFeatureIrregularDraft(
@@ -434,7 +434,7 @@ public sealed class SegmentationPreLabelService
         string viewId,
         RgbImageBuffer image,
         string providerId = AutoLabelProviderCatalog.LocalEdgeFeatureMaskId,
-        string providerDisplayName = "本機特徵貼邊預標（免訓練草稿）")
+        string providerDisplayName = "自動像素標記（免訓練，CPU）")
     {
         int w = image.Width;
         int h = image.Height;
@@ -556,7 +556,7 @@ public sealed class SegmentationPreLabelService
             ConfidenceScore = confidence,
             ProviderId = providerId,
             ProviderDisplayName = providerDisplayName,
-            Summary = $"特徵貼邊不規則草稿：{fg:N0} 像素（疑似度 {confidence:P0}）"
+            Summary = $"自動像素標記草稿：{fg:N0} 像素（疑似度 {confidence:P0}）"
         };
     }
 

@@ -2,9 +2,9 @@
 
 言語： [繁體中文](AUTO_LABELING.md) · [English](AUTO_LABELING.en.md) · [日本語](AUTO_LABELING.ja.md)
 
-> 注記（2026-12-30）：更新されたライセンス方針、候補モデル、推奨クラウドモデルについては、[繁体字中国語版](AUTO_LABELING.md#2026-12-自動標註模型選型與升級規劃)の **2026-12 自動標註模型選型與升級規劃** を参照してください。これらのモデルは計画中で、まだ統合されていません。
+> 注記（2026-12-31）：SAM 2.1／HQ-SAM 2、ローカル Ollama のセグメンテーション下書き、更新されたクラウド推奨一覧は統合済みです。オープン語彙検出はカタログとインターフェースのみです。詳しいモデル調査は[繁体字中国語版](AUTO_LABELING.md#2026-12-自動標註模型選型與升級規劃)の **2026-12 自動標註模型選型與升級規劃** を参照してください。ライセンスは[モデル、重み、サービスのライセンス](#model-licenses)にまとめています。
 
-この文書は、現行の VzAiStudio が実際に提供する自動／半自動アノテーションを説明します。基準は `stage5-latency` のソースです。カタログに出て選択できても、下書き経路が未接続の提供元は**未提供**と書きます。
+この文書は、現行の VzAiStudio が実際に提供する自動／半自動アノテーションを説明します。2026-12-31 のコード（`d6cd112`）で確認しました。接続済みの機能、カタログまたはインターフェースのみの項目、未提供の機能を区別しています。使用前に[ライセンス](#model-licenses)を確認してください。
 
 自動アノテーションの出力は**下書き**です。セグメンテーションの下書きは正式ラベルを直接上書きしません。人が確認し、「接受草稿」（下書きを採用）を押したあとでのみ書き込みます。未確認の下書きを学習ラベルにしてはいけません。
 
@@ -34,9 +34,11 @@
 | 提供元 | ローカルかクラウドか | 有料か | 向いている作業 | ハードウェア | ネットワーク | 画像が端末外へ出るか | 下書きは接続済みか |
 |---|---|---|---|---|---|---|---|
 | 本機分割模型預標（VzAiStudio） | ローカル | いいえ（このプロジェクトの学習済み重み） | セグメンテーション下書き | セグメンテーション推論と同じ。CUDA がなければ CPU | 不要 | 出ない | はい。ノードに学習済みセグメンテーションモデルが必要 |
-| 本機特徵貼邊預標（免訓練草稿） | ローカル | いいえ | セグメンテーション下書き（色差／濃淡異常の下書き） | CPU のみ | 不要 | 出ない | はい |
-| 本機 Ollama 視覺模型 | ローカル（Ollama は別途導入） | いいえ（モデルは各自用意） | カタログ記載：分類／OCR／粗い選別 | カタログ記載：VRAM／RAM が基準以上 | 不要（既定 `127.0.0.1:11434`） | 接続されればローカル Ollama へ送る | **未提供。** 選んで「開始產生不規則草稿」を押すと失敗し、Ollama は呼ばない |
-| 遠端我的主機（內網 AI 標註閘道） | LAN の遠隔 | いいえ | セグメンテーション下書き（ホストは現状、特徴マスクのみ） | Client 側はほぼ GPU 不要。Server は既定で GPU 必須ではない。空き RAM の既定は 1536 MB 以上 | LAN が必要。インターネットは不要 | 出る。ホストのメモリへ送り、ホストはディスクへ書かない | はい。ホストは実際には特徴マスクだけを実行し、セグメンテーションモデルもクラウド中継もしない |
+| 自動像素標記（免訓練，CPU）（自動ピクセルラベル付け（学習不要・CPU）） | ローカル | いいえ | セグメンテーション下書き（色差／濃淡異常の下書き） | CPU のみ | 不要 | 出ない | はい |
+| 本機 Ollama 視覺模型（Qwen3-VL／Qwen3.5） | ローカル（Ollama は別途導入） | クラウド API 料金なし。ライセンスは下記参照 | セグメンテーション下書き：欠陥枠を返し、SAM または自動ピクセルラベル付けでマスクに変換 | 選択した Ollama モデルを実行できること | 既定ではインターネット不要 | 既定ではローカルの `127.0.0.1:11434` のみ | **接続済み。** Ollama を起動し、事前にモデルをダウンロードする |
+| 本機開放詞彙檢測：MM-Grounding-DINO | ローカル | Apache-2.0（コード／重み） | テキストによる検出（カタログのみ） | 未接続 | — | アプリは送信しない | **カタログとインターフェースのみ。** アプリで実行すると失敗 |
+| 本機開放詞彙／視覺提示檢測：YOLOE-26 | ローカル | AGPL-3.0（コード／重み） | テキストによる検出（カタログのみ） | 未接続 | — | アプリは送信しない | **カタログとインターフェースのみ。** アプリで実行すると失敗 |
+| 遠端我的主機（內網 AI 標註閘道） | LAN の遠隔 | いいえ | セグメンテーション下書き（ホストは現状、「自動ピクセルラベル付け」のみ） | Client 側はほぼ GPU 不要。Server は既定で GPU 必須ではない。空き RAM の既定は 1536 MB 以上 | LAN が必要。インターネットは不要 | 出る。ホストのメモリへ送り、ホストはディスクへ書かない | はい。ホストは実際には「自動ピクセルラベル付け」だけを実行し、セグメンテーションモデルもクラウド中継もしない |
 | OpenRouter（免費視覺／輔助模型） | クラウド | 無料枠（API キーは必要） | セグメンテーション下書き。モデルは欠陥枠を返し、その後マスク下書きにする | 端末側の特別な GPU 要件なし | 必要 | 設定した Base URL（既定は OpenRouter）へ送る | **提供済み。** キー未設定のときは画面に「尚未設定 API 金鑰」と出る |
 | OpenRouter（付費進階模型） | クラウド | はい | 同じ経路。呼び出しで費用が発生し得る | 端末側の特別な GPU 要件なし | 必要 | 上と同じ | **提供済み。** 無料と有料の違いは推奨モデル一覧だけで、実際のモデル名は利用者が入力する |
 
@@ -44,10 +46,10 @@ SAM、VLM エンドポイント、ローカル VLM 微調整モデルはこの�
 
 「枠／分類／OCR」について：
 
-- **セグメンテーション下書き：** 上表の先頭2項目と LAN ゲートウェイがマスク下書きを出せます。
-- **枠：** 視覚言語モデルの候補枠は候補枠を出せますが、アノテーション枠へは自動では書き込みません。クラウド下書きの枠は、マスク下書きを作る途中結果です。Ollama のセグメンテーション下書きは未提供です。
+- **セグメンテーション下書き：** ローカルのセグメンテーションモデル、「自動ピクセルラベル付け」、ローカル Ollama、LAN ゲートウェイ、OpenRouter の無料／有料項目がマスク下書きを出せます。ローカル Ollama とクラウドの視覚モデルは枠だけを返し、マスクは SAM、または各枠内の「自動ピクセルラベル付け」から作ります。オープン語彙検出の 2 項目は現在実行できません。
+- **枠：** 視覚言語モデルの候補枠は候補枠を出せますが、アノテーション枠へは自動では書き込みません。ローカル Ollama のセグメンテーション下書きとクラウド下書きの枠は、マスク下書きを作る途中結果です。
 - **分類：** 自動アノテーションのカタログに、分類結果を分類モジュールのラベルへ書き戻す経路はありません。
-- **OCR：** 自動アノテーションのカタログに OCR 下書きはありません。OCR モジュールは、人が文字をラベルしたあとでローカルモデルを学習します。Ollama の用途文は OCR に触れますが、その提供元は未接続です。
+- **OCR：** 自動アノテーションのカタログに OCR 下書きはありません。OCR モジュールは、人が文字をラベルしたあとでローカルモデルを学習します。
 
 ## 共通原則：下書きは人が確認してから学習する
 
@@ -73,7 +75,7 @@ SAM、VLM エンドポイント、ローカル VLM 微調整モデルはこの�
 ### 使うとき／使わないとき
 
 - 使う：ノードフォルダにモデル重みと学習メタデータがあり、クラス定義が現在のラベルと一致するとき。
-- 使わない：まだ学習していないとき。その場合は「本機特徵貼邊預標（免訓練草稿）」へ切り替えるよう案内されます。
+- 使わない：まだ学習していないとき。その場合は「自動像素標記（免訓練，CPU）」へ切り替えるよう案内されます。
 - 使わない：学習データと欠陥の種類が大きく違うとき。「自動」だからといって、見たことのない欠陥が正しくなるわけではありません。
 
 ### 設定
@@ -101,20 +103,20 @@ API キーもネットワークも不要です。そのノードのセグメン�
 
 ### よくある質問
 
-- **モデルが未学習：** 先に学習するか、特徴マスクを使います。
+- **モデルが未学習：** 先に学習するか、「自動ピクセルラベル付け」を使います。
 - **推論は終わったが 0 画素：** 現在のしきい値では欠陥画素がありません。しきい値、モデル、画像を確認してください。ラベル済み OK とは見なさないでください。
 - **マスクサイズ不一致：** 適用を拒否します。現在のビューサイズが推論時と一致するか確認してください。
 
 ---
 
-## ローカル特徴マスク下書き（学習不要）
+## 自動ピクセルラベル付け（学習不要・CPU）
 
 **識別子：** `local-edge-feature-mask`  
-**コンボ表示：** `[本地可用] 本機特徵貼邊預標（免訓練草稿）（不規則遮罩）`
+**コンボ表示：** `[本地可用] 自動像素標記（免訓練，CPU）（不規則遮罩）`
 
 ### 用途
 
-モデル不要、CPU のみ。濃淡の局所残差と暖色（赤／橙寄り）の異常から、不定形マスクの下書きを作ります。まだモデルがない最初のロットや、疑わしい欠陥を先に列挙するときに使えます。結果は人が確認する必要があります。
+事前にモデルを学習する必要はなく、CPU のみで周囲と色や濃淡が異なる領域を見つけ、その縁に沿って不定形の緑色マスク下書きを作ります。濃淡の局所残差と暖色（赤／橙寄り）の異常を使います。まだモデルがない最初のロットや、疑わしい欠陥を先に列挙するときに使えます。結果は人が確認し、「接受草稿」（下書きを採用）を押すとラベルに書き込まれます。その後もブラシで修正できます。
 
 ### 使うとき／使わないとき
 
@@ -126,9 +128,9 @@ API キーもネットワークも不要です。そのノードのセグメン�
 
 エンドポイントもキーもありません。LAN ゲートウェイ Server の `/api/prelabel` も同じアルゴリズムです。
 
-### UI 手順
+前節と同じで、提供元を「自動ピクセルラベル付け」にします。別のモデルをインストールしたくない場合に最も手軽なローカルの方法です。Ollama をインストール済みなら、ローカル Ollama 視覚モデルも選べます。
 
-前節と同じで、提供元を特徴マスクにします。モデルがないとき、ローカルで安定してマスク下書きを出せるカタログ項目は、現状これだけです。
+前節と同じで、提供元を「自動ピクセルラベル付け」にします。モデルがないとき、ローカルで安定してマスク下書きを出せるカタログ項目は、現状これだけです。
 
 ### 仕組み
 
@@ -151,42 +153,64 @@ API キーもネットワークも不要です。そのノードのセグメン�
 ## ローカル Ollama 視覚モデル
 
 **識別子：** `local-ollama-vision`  
-**コンボ表示：** `[本地可用] 本機 Ollama 視覺模型（輔助／分類）`  
-**状態：未提供**（カタログと設定欄はあるが、セグメンテーション下書きは呼ばない）
+**コンボ表示：** `[本地可用] 本機 Ollama 視覺模型（Qwen3-VL／Qwen3.5）（不規則遮罩）`  
+**状態：セグメンテーション下書きに接続済み**（Ollama を自分でインストールして起動し、モデルをダウンロードする必要があります）
 
-### 用途（カタログ文言。接続済み機能ではない）
+### 用途
 
-カタログ記載：画像分類、文字 OCR、広い範囲の粗い選別に向き、細かい不定形セグメンテーションには向かない。ホストの VRAM／RAM が基準以上のときだけ起動を許す。
+このプロジェクトのセグメンテーションモデルを事前に学習する必要はありません。画像と現在のセグメンテーションノードのクラス名を Ollama に送ります。Ollama は欠陥枠だけを返し、SAM がそれをマスク下書きに変換します。SAM の重みがない場合や SAM が失敗した場合は、枠内で「自動ピクセルラベル付け」を実行します。「接受草稿」を押すまでラベルには書き込みません。
 
-### 実際の動作
+- 既定モデル：`qwen3-vl:8b-instruct`（コードと重みは Apache-2.0）。
+- 変更可能：`qwen3.5:9b`（同じく 0～1000 の相対座標）、または `qwen2.5vl:7b`（絶対ピクセル座標）。詳細は[ライセンス](#model-licenses)を参照してください。
+- Qwen3-VL と Qwen3.5 の 0～1000 座標は元画像のピクセルに変換されます。これらのモデルへの要求には `think: false` が含まれます。
+- この提供元は分類や OCR のラベルを書き込みません。
 
-- 「AI 像素級不規則預標」ダイアログではこの項目を選べます。
-- 確定後、`SegmentationPreLabelService` は失敗を返し、この提供元はセグメンテーション下書きに未接続だと伝えます。ローカルのセグメンテーションモデル、特徴マスク、遠隔ホスト、またはキー設定済みのクラウド下書きを選ぶよう案内します。
-- 設定の「本機 Ollama 端點」を読んで画像を送り、分類／OCR を受け取るコードは**ありません**。
-- ハードウェアガードに `forLocalLlm` 引数はありますが、起動経路はこの旗でローカル大規模モデルを検査しません。
+### 設定
 
-ローカル Ollama で**検出枠の候補**を出すなら、**視覚言語モデルの候補枠**作業画面で Base URL を例えば `http://127.0.0.1:11434/v1`、モデル名を例えば `qwen2.5vl:7b` にします。これは別機能で、自動アノテーションの提供元コンボには出ません。
-
-### 設定（保存されるが、下書きでは未使用）
-
-「AI 標註主機／連線」ダイアログに「本機 Ollama 端點：」があり、既定は `http://127.0.0.1:11434` です。「儲存並套用」で次へ書きます。
+1. ローカルの Ollama を起動し、例えば `ollama pull qwen3-vl:8b-instruct` で事前にモデルをダウンロードします。VzAiStudio は Ollama のモデルをダウンロードしません。
+2. ステータスバーの「AI 標註」を押し、「本機 Ollama 端點：」を確認します。既定は `http://127.0.0.1:11434` です。「儲存並套用」で次のファイルに保存します。
 
 ```
 %LOCALAPPDATA%\VzAiStudio\ai-gateway-settings.json
 ```
 
-このファイルはユーザーフォルダにあり、プロジェクト内にはなく、git にも入れません。
+このファイルはユーザーディレクトリにあり、プロジェクトには含まれず、git にコミットしてはいけません。設定画面に Ollama のモデル名の入力欄はありません。モデルを変更するには、アプリを閉じ、このファイルの `OllamaModel` を編集してからアプリを再起動します。空欄の場合は既定モデルを使います。
 
-### UI 手順
+### UI 操作手順
 
-現状、使える Ollama 自動アノテーション手順はありません。この提供元を選ぶと失敗説明だけが出ます。
+1. セグメンテーション作業画面を開き、「AI 不規則預標」を押します。
+2. `[本地可用] 本機 Ollama 視覺模型（Qwen3-VL／Qwen3.5）（不規則遮罩）` を選びます。
+3. 画像の範囲を選び、「開始產生不規則草稿」を押します。
+4. 画像ごとに「接受草稿」または「放棄草稿」を押します。
 
-### よくある質問
+### 制限とよくある質問
 
-- **選んだのに失敗する：** これは現行プログラムの正直な失敗であり、Ollama 未導入の証明ではありません。
-- **設定にエンドポイントを入れても効かない：** 下書き処理はこの欄を読みません。
+- モデルは指定されたクラス名で欠陥を探します。クラスがない場合は「缺陷」を使います。既定のタイムアウトは 90 秒で、Ollama の下書き要求が失敗しても自動では再試行しません。
+- 下書き作成時に、Ollama に必要な VRAM／RAM は確認しません。ハードウェアガードには `forLocalLlm` パラメーターがありますが、下書き経路では使いません。メモリ不足やタイムアウトの場合は、小さいモデルを使うかタイムアウトを延ばしてください。
+- 接続できない場合は、Ollama が起動していること、エンドポイントが正しいこと、モデルがダウンロード済みであることを確認してください。
+- 既定のローカルエンドポイントでは画像は端末に残り、API キーは不要で、クラウド同意ダイアログも表示されません。エンドポイントを別のコンピューターに変更すると、クラウド同意ダイアログなしで画像がそのコンピューターへ送られます。
+- **検出候補枠**だけが必要な場合は、別の視覚言語モデル候補枠の作業画面を使います。両者の設定は別です。
 
 ---
+
+## オープン語彙検出（MM-Grounding-DINO、YOLOE-26）
+
+**状態：カタログとブリッジインターフェースのみ。アプリでは現在実行できません。**
+
+| コンボ表示 | 識別子 | カタログに記載された重みのディレクトリ | ライセンス（コード／重み） |
+|---|---|---|---|
+| `[本地可用] 本機開放詞彙檢測：MM-Grounding-DINO（不規則遮罩）` | `local-mm-grounding-dino` | `D:\Models\AutoLabel\MM-Grounding-DINO` | Apache-2.0／Apache-2.0 |
+| `[本地可用] 本機開放詞彙／視覺提示檢測：YOLOE-26（不規則遮罩）` | `local-yoloe-26` | `D:\Models\AutoLabel\YOLOE-26` | AGPL-3.0／AGPL-3.0（Ultralytics は Enterprise ライセンスも提供） |
+
+公式情報は[ライセンス](#model-licenses)を参照してください。
+
+- 2 項目ともコンボに表示されますが、アプリは `IOpenVocabDetector` を付けずに `SegmentationPreLabelService` を作成します。プログラム内に動作するオープン語彙検出のバックエンドはありません。
+- どちらかを選ぶと、外部のオープン語彙検出ブリッジが未接続であるというエラーになり失敗します。重みを置くだけ、または外部 Python 環境を用意するだけでは有効になりません。
+- 将来コードで実装を追加した場合、下書き処理は現在のクラス名を検出器に渡し、返された枠を SAM でマスクにするか、枠内で「自動ピクセルラベル付け」を実行します。
+- YOLOE-26 のカタログ説明には視覚例によるプロンプトが記載されていますが、画面には視覚例を指定する操作がなく、YOLOE 自体が出力するマスクも直接は使いません。
+
+---
+
 
 ## 自分の遠隔ホスト（LAN 自動アノテーションゲートウェイ）
 
@@ -200,7 +224,7 @@ API キーもネットワークも不要です。そのノードのセグメン�
 ### 使うとき／使わないとき
 
 - 使う：LAN が通じ、ホストで「立即啟動 Server」を押し、Client にホストアドレスを入れたとき。
-- 使わない：「ホストの計算力を借りる」を「ホストがセグメンテーションモデルを動かす、または OpenRouter を中継する」と読むこと。**`/api/prelabel` は常に特徴マスクを実行します。** 要求内の `ProviderId` はアルゴリズムを変えません。
+- 使わない：「ホストの計算力を借りる」を「ホストがセグメンテーションモデルを動かす、または OpenRouter を中継する」と読むこと。**`/api/prelabel` は常に「自動ピクセルラベル付け」を実行します。** 要求内の `ProviderId` はアルゴリズムを変えません。
 - 使わない：ホストとラインの間の網が信頼できないとき。ゲートウェイは HTTP で、パスワードもトークンもありません。
 
 ### 設定
@@ -252,7 +276,7 @@ Client モードの UI は「ホストがクラウド API を中継する」と�
 
 - **接続試験が失敗する：** IP、ポート、ファイアウォール、Server が動いているか、ループバックだけに bind していないかを確認します。
 - **ハードウェアガードが起動を飛ばした：** バッジはローカルのみのままです。ダイアログの「硬體防呆檢查紀錄」とログに繁体字の理由があります。本体は落ちません。
-- **ホストのセグメンテーションモデルを使うと思った：** 使いません。結果は特徴マスクと同じです。
+- **ホストのセグメンテーションモデルを使うと思った：** 使いません。結果は「自動ピクセルラベル付け」と同じです。
 
 ---
 
@@ -266,7 +290,9 @@ Client モードの UI は「ホストがクラウド API を中継する」と�
 
 画像付きの OpenAI 互換 `chat/completions` を呼び、視覚モデルにセグメンテーションのクラス名に沿った欠陥枠を返させます。既定のエンドポイントは OpenRouter の `https://openrouter.ai/api/v1` です。xAI、OpenAI、自前サービスなど、別の Base URL も指定できます。無料と有料の違いは推奨モデル一覧だけで、実際のモデル名は設定画面で入力します。
 
-モデルが返すのは枠だけです。SAM の重みがあるときは、各枠を SAM の枠プロンプトにします。SAM がないときは、枠の内側で既存の特徴マスクを実行します。結果は緑の下書きで、「接受草稿」を押すまでラベルには書き込みません。
+モデルが返すのは枠だけです。SAM の重みがあるときは、各枠を SAM の枠プロンプトにします。SAM がないときは、枠の内側で「自動ピクセルラベル付け」を実行します。結果は緑の下書きで、「接受草稿」を押すまでラベルには書き込みません。Qwen3-VL、Qwen3.5、Gemini、Gemma 4 には 0～1000 の相対座標を、その他のモデルには既定でピクセル座標を要求し、いずれも元画像の座標に戻します。クラウド下書きは枠だけを使い、クラウドモデルが出力し得るセグメンテーション多角形は直接使いません。各サービスの規約は[ライセンス](#model-licenses)を参照してください。
+
+SAM が失敗した場合も、下書き全体が同じ代替方法になります。代替方法は画像全体で色や濃淡の異常を計算し、欠陥枠内のピクセルだけを残します。
 
 ### 設定
 
@@ -351,11 +377,39 @@ SAM のボタンは「接受草稿」「捨棄草稿」（Esc）です。AI 下�
 
 ## SAM インタラクティブアノテーション（関連。自動アノテーションのカタログ外）
 
-SAM は、利用者が置いた正点、負点、または枠からマスク下書きを作ります。ギャラリー全体へモデルを走らせる機能ではありません。重みは利用者が `%LOCALAPPDATA%\VzAiStudio\models\sam\` に置き、git には入れません。手順と装置は [`SAM_ANNOTATION.md`](SAM_ANNOTATION.md) を参照してください。
+インタラクティブ SAM は、利用者が指定した正点、負点、または枠からマスク下書きを作ります。ギャラリー全体にモデルを実行するものではありません。SAM は、ローカル Ollama とクラウドの下書きが作った欠陥枠をマスクに変換するためにも使われます。
 
-要点：下書きは「接受草稿」のあとだけ書き込む。CPU でも動く。重みが見つからないときはボタンが無効になり、理由が表示される。
+下書きは「接受草稿」を押すまで書き込まれません。CPU でも実行できます。重みがない場合、ボタンは無効になり理由が表示されます。詳細は [`SAM_ANNOTATION.md`](SAM_ANNOTATION.md) を参照してください。
+
+### 対応モデル
+
+| モデル | `sam.json` の `architecture` | encoder 出力 | ライセンス（コード／重み） |
+|---|---|---|---|
+| SAM 1、MobileSAM、EfficientSAM | `sam1`（省略時の既定値） | 1 個。例：`image_embeddings` | Apache-2.0／Apache-2.0 |
+| SAM 2.1 Hiera Large／Base+、HQ-SAM 2 Large | `sam2`（`sam2.1`、`hq-sam2` も可） | 3 個：`image_embed`、`high_res_feats_0`、`high_res_feats_1` | Apache-2.0／Apache-2.0 |
+
+公式情報は[ライセンス](#model-licenses)を参照してください。ONNX の重みは自分で用意してください。アプリには同梱されず、VzAiStudio が自動でダウンロードまたはエクスポートすることもありません。
+
+標準の SAM 2 入力は、画像を 1024×1024 の RGB 画像に直接リサイズし、ImageNet 正規化を適用します（`keepAspectRatio: false`）。decoder は既定で複数の低解像度マスク（標準は 256×256）と `iou_predictions` を返します。GPU でのインタラクティブアノテーションは引き続き別プロセスの `VzAiStudio.SamWorker` を使い、利用できない場合はプロセス内 CPU に切り替わります。下書きの枠からマスクへの変換は、ハードウェア設定に従って CUDA または CPU のプロセス内エンジンを使います。
+
+### 重みの場所
+
+既定では次の場所に置きます。
+
+```
+%LOCALAPPDATA%\VzAiStudio\models\sam\
+```
+
+このディレクトリには `sam.json`、encoder と decoder の ONNX が必要です。`sam.json` にはライセンス、入手元、両方の ONNX ファイルの正しい SHA256 を記録する必要があります。外部ディレクトリを使うには、環境変数 `VZ_SAM_MODELS_DIR` を**単一モデルのディレクトリ**（例：`D:\Models\AutoLabel\SAM2.1\onnx\large`）に設定し、VzAiStudio を再起動します。
+
+アプリが読み込むのはその単一ディレクトリだけです。コードには `D:\Models\AutoLabel` を検索できる `SamWeightLocator.DiscoverModels` と、`sam.json` を生成する `SamManifestTemplates` もありますが、どちらもアプリ画面には接続されていないため、画面上で複数の SAM モデルを切り替えることはできません。
+
+### 微小欠陥の局所切り抜き
+
+下書き処理が欠陥枠を SAM に渡すとき、既定では枠の面積が元画像の 25% 以下、または長辺が 256 px 以下なら小さい枠として扱います。その場合、各辺を枠の幅または高さの 50% ずつ広げ、切り抜き範囲は最低 64×64 px とし、元画像の範囲内に収めます。得られたマスクは元画像に貼り戻します。大きい枠は画像全体を使います。切り抜いても画像全体と同じになる場合は切り抜きません。幅または高さが 2 px 未満の枠は無視します。インタラクティブ SAM はこの自動局所切り抜きを使いません。
 
 ---
+
 
 ## 視覚言語モデルの候補枠：ローカルエンドポイント、クラウド互換エンドポイント、ローカル微調整モデル
 
@@ -377,12 +431,12 @@ SAM は、利用者が置いた正点、負点、または枠からマスク下�
 「VLM 端點」タブ：
 
 1. Base URL。例：`http://127.0.0.1:11434/v1`
-2. モデル名。例：`qwen2.5vl:7b`
+2. モデル名。例：`qwen3-vl:8b-instruct`
 3. タイムアウト秒
 4. API キーの**環境変数名**。既定 `VZ_VLM_API_KEY`（入れるのは変数名であり、キー本体ではない）
 5. 「保存端點設定」を押す
 
-設定は `%LOCALAPPDATA%\VzAiStudio\vlm-endpoint-settings.json` にあり、Base URL、モデル名、タイムアウト、環境変数名だけを含みます。キーは環境変数から読み、プロジェクトにも版管理にも書きません。
+設定は `%LOCALAPPDATA%\VzAiStudio\vlm-endpoint-settings.json` にあり、Base URL、モデル名、タイムアウト、環境変数名、座標モード `CoordinateMode`、`DisableThinking` を含みます。キーは環境変数から読み、プロジェクトにも版管理にも書きません。
 
 Base URL が公開クラウドを指す場合、「推理」は現在の画像を PNG data URL として chat completions 要求に入れて送ります。
 
@@ -402,7 +456,7 @@ Base URL が公開クラウドを指す場合、「推理」は現在の画像�
 
 ### 仕組み
 
-`OpenAiCompatible` のとき、`VlmOpenAiClient` は `{BaseUrl}/chat/completions`（URL がすでに `/v1` で終わる場合は `/chat/completions`）へプロンプトと画像を POST します。モデルは `className, x, y, w, h, score, reason` の JSON 配列だけを返す必要があります。解析失敗はその呼び出し全体の失敗です。
+`OpenAiCompatible` のとき、`VlmOpenAiClient` は `{BaseUrl}/chat/completions`（URL がすでに `/v1` で終わる場合は `/chat/completions`）へプロンプトと画像を POST します。モデルは `className, x, y, w, h, score, reason` の JSON 配列だけを返す必要があります。解析失敗はその呼び出し全体の失敗です。既定ではモデル名から座標を決めます。Qwen3-VL、Qwen3.5、Gemini、Gemma 4 は 0～1000 の相対座標、Qwen2.5-VL などのその他のモデルは絶対ピクセルです。`bbox_2d`、`bbox`、`box_2d` も読み取ります。Qwen3-VL と Qwen3.5 への要求では、既定で `think: false` を送ります。
 
 ---
 
@@ -420,11 +474,12 @@ X-AnyLabeling／ISAT はフォルダの往復であり、内蔵モデルの自�
 
 ## セキュリティとプライバシー
 
-- **ローカルのセグメンテーションモデル、特徴マスク、SAM：** 画像は端末に留まります。
+- **ローカルのセグメンテーションモデル、「自動ピクセルラベル付け」、SAM：** 画像は端末に留まります。
+- **ローカル Ollama：** 既定では画像はこの端末にのみ送られます。エンドポイントを別のコンピューターに変更した場合、画像はそのコンピューターへ送られます。
 - **LAN ゲートウェイ：** 画像は Base64 でホストのメモリへ送られます。ホストはディスクへ書きませんが、LAN が盗聴されれば HTTP 内容は見えます。ゲートウェイに認証はありません。信頼できるライン網だけで使ってください。
 - **VLM `OpenAiCompatible`：** URL がクラウドなら、顧客画像は端末の外へ出ます。現場部品、未公開の欠陥、顧客名が写る画像では、既定でクラウドを使わないでください。
 - **OpenRouter の無料／有料：** 同意のあと、画像は設定したエンドポイントへ送られます。API キーは DPAPI で暗号化し、プロジェクトにも git にも入れません。
-- **推奨：** 顧客画像は、ローカルの特徴マスク、ローカルで学習したセグメンテーションモデル、SAM、またはローカルの VLM／Ollama を優先してください。クラウドは契約とセキュリティが許すときだけ使います。
+- **推奨：** 顧客画像は、ローカルの「自動ピクセルラベル付け（学習不要・CPU）」、ローカルで学習したセグメンテーションモデル、SAM、またはローカルの VLM／Ollama を優先してください。クラウドは契約とセキュリティが許すときだけ使います。
 - キー、現場画像、重みは git に入れないでください。`.gitignore` は一般的な画像拡張子と `.env` を除外済みです。
 - 説明書の画面は合成画像で、キーは含みません。
 
@@ -432,25 +487,101 @@ X-AnyLabeling／ISAT はフォルダの往復であり、内蔵モデルの自�
 
 ## CPU のみの動作
 
-- 特徴マスクと LAN ゲートウェイの下書き：CPU のみ。`nvcuda.dll` は不要です。
+- 「自動ピクセルラベル付け」と LAN ゲートウェイの下書き：CPU のみ。`nvcuda.dll` は不要です。
 - LAN Server：既定では GPU 必須ではありません。空き RAM がしきい値未満なら Server は起動せず、本体は動き続けます。
 - ローカルのセグメンテーションモデル下書き：ハードウェア選択に従います。CUDA がなければ Auto は CPU に切り替えます。[`CPU_ONLY_GUIDE.md`](CPU_ONLY_GUIDE.md) を参照してください。
 - SAM：条件を満たす CUDA 12.8／cuDNN 9 がないとき、encoder は CPU です。
 - VLM のローカル微調整と推論：CPU 可、float32。
-- カタログの Ollama 項目は「VRAM／RAM が基準以上のときだけ起動を許す」と書きますが、その検査は下書き経路に接続されていません。
+- ローカル Ollama のセグメンテーション下書き：利用者の Ollama で実行します。アプリは VRAM／RAM を事前に確認しません。
 
 ---
 
 ## 費用の注意
 
-- ローカルのセグメンテーション、特徴マスク、SAM、LAN の特徴マスク：クラウド API 料金はありません。電力と工数はかかります。
+- ローカルのセグメンテーション、「自動ピクセルラベル付け」、SAM、LAN の「自動ピクセルラベル付け」：クラウド API 料金はありません。電力と工数はかかります。
 - VLM を有料クラウドへ向けた場合：「推理」のたびに課金されることがあります。本プログラムに予算上限はありません。
 - OpenRouter の有料下書き：呼び出しごとに費用が発生し得ます。無料項目も提供元の枠制限に従います。応答に token 使用量があれば、結果メッセージに出します。
 - 一括下書きが安くても、ラベルが正しいとは限りません。人の確認時間が主なコストです。
 
 ---
 
+<a id="model-licenses"></a>
+## モデル、重み、サービスのライセンス
+
+VzAiStudio 自体は [AGPL-3.0](../LICENSE) と [リンク例外](../AGPL-LINKING-EXCEPTION.md) に基づきます。第三者のモデル、重み、サービスのライセンスはこれによって変わりません。本表は 2026-12-31 に公式リポジトリ、モデルカード、利用規約と照合しました。[`THIRD_PARTY_NOTICES`](../THIRD_PARTY_NOTICES) と併せて参照してください。公式情報で確認できないもの、または情報源が一致しないものは「未確認」としています。無料枠やカスタムエンドポイントを含むクラウドサービスは、OpenRouter と実際のモデル提供元の利用規約に従います。
+
+| モデル／ソフトウェア | コードのライセンス | 重みのライセンス | 公式情報 |
+|---|---|---|---|
+| SAM 1 | Apache-2.0 | Apache-2.0 | [facebookresearch/segment-anything](https://github.com/facebookresearch/segment-anything) |
+| MobileSAM / MobileSAM-ONNX | Apache-2.0 | Apache-2.0 | [ChaoningZhang/MobileSAM](https://github.com/ChaoningZhang/MobileSAM)；[Hugging Face: enzim/MobileSAM-ONNX](https://huggingface.co/enzim/MobileSAM-ONNX) |
+| EfficientSAM | Apache-2.0 | Apache-2.0 | [yformer/EfficientSAM](https://github.com/yformer/EfficientSAM)；[Hugging Face: yunyangx/EfficientSAM](https://huggingface.co/yunyangx/EfficientSAM) |
+| SAM 2.1 Hiera Large / Base+ | Apache-2.0 | Apache-2.0 | [facebookresearch/sam2](https://github.com/facebookresearch/sam2)；[Hugging Face: facebook/sam2.1-hiera-large](https://huggingface.co/facebook/sam2.1-hiera-large)；[Hugging Face: facebook/sam2.1-hiera-base-plus](https://huggingface.co/facebook/sam2.1-hiera-base-plus) |
+| HQ-SAM 2 Large | Apache-2.0 | Apache-2.0 | [SysCV/sam-hq2](https://github.com/SysCV/sam-hq/blob/main/sam-hq2/README.md) |
+| Ollama | MIT | 該当なし | [ollama/ollama](https://github.com/ollama/ollama) |
+| Qwen3-VL-8B-Instruct (`qwen3-vl:8b-instruct`)；Qwen3-VL 2B／4B Instruct | Apache-2.0 | Apache-2.0 | [QwenLM/Qwen3-VL](https://github.com/QwenLM/Qwen3-VL)；[Hugging Face: Qwen/Qwen3-VL-8B-Instruct](https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct)；[Hugging Face: Qwen/Qwen3-VL-4B-Instruct](https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct)；[Hugging Face: Qwen/Qwen3-VL-2B-Instruct](https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct) |
+| Qwen3.5-9B（qwen3.5:9b）；Qwen3.5-4B | Apache-2.0 | Apache-2.0 | [QwenLM/Qwen3.5](https://github.com/QwenLM/Qwen3.5)；[Hugging Face: Qwen/Qwen3.5-9B](https://huggingface.co/Qwen/Qwen3.5-9B)；[Hugging Face: Qwen/Qwen3.5-4B](https://huggingface.co/Qwen/Qwen3.5-4B) |
+| Qwen2.5-VL-7B-Instruct（qwen2.5vl:7b） | Apache-2.0 | Apache-2.0 | [QwenLM/Qwen2.5-VL](https://github.com/QwenLM/Qwen2.5-VL)；[Hugging Face: Qwen/Qwen2.5-VL-7B-Instruct](https://huggingface.co/Qwen/Qwen2.5-VL-7B-Instruct) |
+| Qwen2.5-VL-3B-Instruct | Apache-2.0 | Qwen Research | [QwenLM/Qwen2.5-VL](https://github.com/QwenLM/Qwen2.5-VL)；[Hugging Face: Qwen/Qwen2.5-VL-3B-Instruct](https://huggingface.co/Qwen/Qwen2.5-VL-3B-Instruct) |
+| MM-Grounding-DINO | Apache-2.0 | Apache-2.0（Tiny / Large） | [open-mmlab/mmdetection](https://github.com/open-mmlab/mmdetection)；[Hugging Face: openmmlab-community/mm_grounding_dino_tiny_o365v1_goldg](https://huggingface.co/openmmlab-community/mm_grounding_dino_tiny_o365v1_goldg)；[Hugging Face: openmmlab-community/mm_grounding_dino_large_all](https://huggingface.co/openmmlab-community/mm_grounding_dino_large_all) |
+| YOLOE-26（Ultralytics） | AGPL-3.0 / Enterprise | AGPL-3.0 / Enterprise | [ultralytics/ultralytics](https://github.com/ultralytics/ultralytics)；[Ultralytics License](https://www.ultralytics.com/license) |
+
+ローカルのセグメンテーションモデルについては、学習に使ったベース重みと学習データのライセンスを記録してください。「自動ピクセルラベル付け（学習不要・CPU）」は VzAiStudio 組み込みのアルゴリズムで、AGPL-3.0 とリンク例外が適用されます。カスタムまたは自前のエンドポイントで使うモデルと規約は、利用者が別途確認してください。
+
+<a id="cloud-licenses"></a>
+### クラウド推奨一覧（2026-12）
+
+| クラウドサービス／モデル | ライセンスまたは利用規約 | 公式情報 |
+|---|---|---|
+| OpenRouter | プロプライエタリなクラウドサービス。提供元の利用規約に従う | [OpenRouter Terms](https://openrouter.ai/terms)；[OpenRouter Models](https://openrouter.ai/models) |
+| google/gemini-helium；google/gemini-4-carbon | プロプライエタリなクラウドサービス。提供元の利用規約に従う | [google/gemini-helium](https://openrouter.ai/google/gemini-helium)；[google/gemini-4-carbon](https://openrouter.ai/google/gemini-4-carbon)；[Google Gemini API Terms](https://ai.google.dev/gemini-api/terms) |
+| anthropic/claude-sonnet-5.6 | プロプライエタリなクラウドサービス。提供元の利用規約に従う | [anthropic/claude-sonnet-5.6](https://openrouter.ai/anthropic/claude-sonnet-5.6)；[Anthropic Commercial Terms](https://www.anthropic.com/legal/commercial-terms) |
+| openai/gpt-6.3-astra；openai/gpt-6.2-sol | プロプライエタリなクラウドサービス。提供元の利用規約に従う | [openai/gpt-6.3-astra](https://openrouter.ai/openai/gpt-6.3-astra)；[openai/gpt-6.2-sol](https://openrouter.ai/openai/gpt-6.2-sol)；[OpenAI Services Agreement](https://openai.com/policies/services-agreement/) |
+| x-ai/grok-4.7 | プロプライエタリなクラウドサービス。提供元の利用規約に従う | [x-ai/grok-4.7](https://openrouter.ai/x-ai/grok-4.7)；[xAI Terms](https://x.ai/legal/terms-of-service-enterprise) |
+| google/gemma-4-31b-it:free；google/gemma-4-26b-a4b-it:free | 重みは Apache-2.0。OpenRouter 経由の利用は OpenRouter と提供元の利用規約に従う | [Hugging Face: google/gemma-4-31B-it](https://huggingface.co/google/gemma-4-31B-it)；[Hugging Face: google/gemma-4-26B-A4B-it](https://huggingface.co/google/gemma-4-26B-A4B-it)；[OpenRouter Terms](https://openrouter.ai/terms) |
+
+上記の第三者の重みは本リポジトリでは配布しません。`THIRD_PARTY_NOTICES` には SAM／MobileSAM／EfficientSAM が記載されていますが、SAM 2.1、HQ-SAM 2、Ollama と Qwen、MM-Grounding-DINO、YOLOE-26、クラウドサービスはまだ記載されていません。
+
+### その他の候補モデルと外部ツール
+
+| モデル／ソフトウェア | コードのライセンス | 重みのライセンス | 公式情報 |
+|---|---|---|---|
+| SAM 3 / SAM 3.1 | SAM License | SAM License | [facebookresearch/sam3 LICENSE](https://github.com/facebookresearch/sam3/blob/main/LICENSE)；[Hugging Face: facebook/sam3](https://huggingface.co/facebook/sam3)；[Hugging Face: facebook/sam3.1](https://huggingface.co/facebook/sam3.1) |
+| EdgeTAM | Apache-2.0 | Apache-2.0 | [facebookresearch/EdgeTAM](https://github.com/facebookresearch/EdgeTAM)；[Hugging Face: facebook/EdgeTAM](https://huggingface.co/facebook/EdgeTAM)；[Hugging Face: onnx-community/EdgeTAM-ONNX](https://huggingface.co/onnx-community/EdgeTAM-ONNX) |
+| EfficientTAM | Apache-2.0 | 未確認 | [yformer/EfficientTAM](https://github.com/yformer/EfficientTAM) |
+| EfficientSAM3 | 未確認 | 未確認 | 未確認 |
+| EdgeSAM | S-Lab License 1.0 | 未確認 | [chongzhou96/EdgeSAM](https://github.com/chongzhou96/EdgeSAM) |
+| SAMExporter | MIT | 該当なし | [vietanhdev/samexporter](https://github.com/vietanhdev/samexporter) |
+| FlashAttention | BSD-3-Clause | 該当なし | [Dao-AILab/flash-attention](https://github.com/Dao-AILab/flash-attention) |
+| Gemma 3 | 未確認 | Gemma Terms | [Hugging Face: google/gemma-3-27b-it](https://huggingface.co/google/gemma-3-27b-it) |
+| Llama 3.2 11B Vision | 未確認 | Llama 3.2 Community License | [Hugging Face: meta-llama/Llama-3.2-11B-Vision-Instruct](https://huggingface.co/meta-llama/Llama-3.2-11B-Vision-Instruct) |
+| MiniCPM-V 4.5 / 4.6 | 未確認 | Apache-2.0 | [Hugging Face: openbmb/MiniCPM-V-4_5](https://huggingface.co/openbmb/MiniCPM-V-4_5)；[Hugging Face: openbmb/MiniCPM-V-4.6](https://huggingface.co/openbmb/MiniCPM-V-4.6) |
+| Molmo3-8B | 未確認 | Apache-2.0 | [Hugging Face: allenai/Molmo3-8B](https://huggingface.co/allenai/Molmo3-8B) |
+| InternVL3.5-8B | 未確認 | Apache-2.0 | [Hugging Face: OpenGVLab/InternVL3_5-8B](https://huggingface.co/OpenGVLab/InternVL3_5-8B) |
+| Qwen3.8-27B；Qwen4-35B-A3B | 未確認 | Apache-2.0 | [Hugging Face: Qwen/Qwen3.8-27B](https://huggingface.co/Qwen/Qwen3.8-27B)；[Hugging Face: Qwen/Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) |
+| Qwen3.8-Flash-Next | 未確認 | 未確認 | 未確認 |
+| Grounding DINO | Apache-2.0 | Apache-2.0 | [IDEA-Research/GroundingDINO](https://github.com/IDEA-Research/GroundingDINO)；[Hugging Face: IDEA-Research/grounding-dino-tiny](https://huggingface.co/IDEA-Research/grounding-dino-tiny) |
+| Grounding DINO 1.5 / 1.6 | Apache-2.0 (API client) | プロプライエタリなクラウドサービス。提供元の利用規約に従う | [IDEA-Research/Grounding-DINO-1.5-API](https://github.com/IDEA-Research/Grounding-DINO-1.5-API) |
+| DINO-X API | Apache-2.0 (API client) | プロプライエタリなクラウドサービス。提供元の利用規約に従う | [IDEA-Research/DINO-X-API](https://github.com/IDEA-Research/DINO-X-API) |
+| Florence-2-large-ft | 未確認 | MIT | [Hugging Face: microsoft/Florence-2-large-ft](https://huggingface.co/microsoft/Florence-2-large-ft) |
+| OWLv2 | 未確認 | Apache-2.0 | [Hugging Face: google/owlv2-base-patch16-ensemble](https://huggingface.co/google/owlv2-base-patch16-ensemble) |
+| YOLO-World | GPL-3.0 / Ultralytics: AGPL-3.0 | 未確認 | [AILab-CVC/YOLO-World](https://github.com/AILab-CVC/YOLO-World)；[Ultralytics](https://docs.ultralytics.com/models/yolo-world) |
+| LLMDet | Apache-2.0 | 未確認 | [iSEE-Laboratory/LLMDet](https://github.com/iSEE-Laboratory/LLMDet) |
+| WeDetect | 未確認 | 未確認 | [WeChatCV/WeDetect](https://github.com/WeChatCV/WeDetect) |
+| OpusDet | Apache-2.0 | 未確認 (other) | [Megvii-Algo-Team/OpusDet](https://github.com/Megvii-Algo-Team/OpusDet)；[Hugging Face: Megvii-Algo-Team/OpusDet](https://huggingface.co/Megvii-Algo-Team/OpusDet) |
+| Rex-Omni | IDEA License 1.0 | 未確認 | [IDEA-Research/Rex-Omni LICENSE](https://github.com/IDEA-Research/Rex-Omni/blob/main/LICENSE) |
+| LocateAnything-3B | 未確認 | 未確認：Hugging Face は NVIDIA License、以前の文書は IDEA License | [Hugging Face: nvidia/LocateAnything-3B](https://huggingface.co/nvidia/LocateAnything-3B) |
+| MM-Grounding-DINO / Grounding DINO ONNX (community) | 該当なし | Apache-2.0 | [Hugging Face: eyepop-ai/mm-grounding-dino-tiny-ONNX](https://huggingface.co/eyepop-ai/mm-grounding-dino-tiny-ONNX)；[Hugging Face: onnx-community/grounding-dino-tiny-ONNX](https://huggingface.co/onnx-community/grounding-dino-tiny-ONNX) |
+| LM Studio | 提供元の利用規約に従う | 該当なし | [LM Studio Terms](https://lmstudio.ai/app-terms) |
+| vLLM | Apache-2.0 | 該当なし | [vllm-project/vllm](https://github.com/vllm-project/vllm) |
+| X-AnyLabeling | GPL-3.0 | 該当なし | [CVHub520/X-AnyLabeling](https://github.com/CVHub520/X-AnyLabeling) |
+| ISAT | 未確認 | 該当なし | [yatengLG/ISAT_with_segment_anything](https://github.com/yatengLG/ISAT_with_segment_anything) |
+| openai/gpt-4o-mini；anthropic/claude-sonnet-4；x-ai/grok-2-vision-1212 | プロプライエタリなクラウドサービス。提供元の利用規約に従う | プロプライエタリなクラウドサービス。提供元の利用規約に従う | [OpenRouter Terms](https://openrouter.ai/terms)；[OpenAI Services Agreement](https://openai.com/policies/services-agreement/)；[Anthropic Commercial Terms](https://www.anthropic.com/legal/commercial-terms)；[xAI Terms](https://x.ai/legal/terms-of-service-enterprise) |
+
+---
+
 ## 画面（合成画像。顧客画像なし、キーなし）
+
+以下のスクリーンショットは以前のバージョンのもので、提供元の名称や一覧が現在の画面と異なる場合があります。
 
 提供元の選択：
 
@@ -458,7 +589,7 @@ X-AnyLabeling／ISAT はフォルダの往復であり、内蔵モデルの自�
 
 下書き（正式ラベルには未書き込み）：
 
-![セグメンテーションキャンバス上の特徴マスク下書き](images/autolabel/prelabel_draft.png)
+![セグメンテーションキャンバス上の「自動ピクセルラベル付け」下書き](images/autolabel/prelabel_draft.png)
 
 確認バー（採用または破棄）：
 
@@ -480,8 +611,8 @@ X-AnyLabeling／ISAT はフォルダの往復であり、内蔵モデルの自�
 
 ## 文書とコードの不一致（記録のみ。この文書はコードを変えない）
 
-1. ローカル Ollama のセグメンテーション下書きは、まだ未提供です。選んでも Ollama は呼びません。
-2. LAN Client の下書きは常にホストへ特徴マスクを頼み、ホストも他の `ProviderId` を無視します。ローカルのセグメンテーションモデルは動かさず、クラウド要求も中継しません。
+1. 設定ダイアログの「本機 Ollama 端點」のツールチップには、ローカル Ollama のセグメンテーション下書きは未提供とまだ書かれていますが、この機能は接続済みです。オープン語彙検出のカタログ説明とエラーメッセージも実際より利用可能に読めます。アプリにはオープン語彙検出のバックエンドが接続されていません。
+2. LAN Client の下書きは常にホストへ「自動ピクセルラベル付け」を頼み、ホストも他の `ProviderId` を無視します。ローカルのセグメンテーションモデルは動かさず、クラウド要求も中継しません。
 3. `GET /api/providers` はあるが、アプリの下書き処理は `GetProvidersAsync` を呼ばない。
 4. VLM のキーは環境変数名だけを保存します。クラウド下書きのキーは DPAPI で、VLM とは別です。
 5. VLM 推論は候補枠を表示するだけで、それをアノテーション枠へ書き込む採用フローはない。

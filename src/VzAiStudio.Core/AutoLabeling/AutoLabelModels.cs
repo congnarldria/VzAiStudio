@@ -10,7 +10,7 @@ namespace VzAiStudio.Core.AutoLabeling;
 [JsonConverter(typeof(JsonStringEnumConverter))]
 public enum AutoLabelSourceCategory
 {
-    /// <summary>本地可用（本機分割模型、本機特徵貼邊、本機 Ollama）。</summary>
+    /// <summary>本地可用（本機分割模型、本機自動像素標記、本機 Ollama）。</summary>
     LocalAvailable = 0,
 
     /// <summary>遠端我的主機（內網 AI 標註閘道 Server）。</summary>
@@ -100,10 +100,10 @@ public static class AutoLabelProviderCatalog
             new()
             {
                 Id = LocalEdgeFeatureMaskId,
-                DisplayName = "本機特徵貼邊預標（免訓練草稿）",
+                DisplayName = "自動像素標記（免訓練，CPU）",
                 Category = AutoLabelSourceCategory.LocalAvailable,
                 CategoryDisplayName = GetCategoryDisplayName(AutoLabelSourceCategory.LocalAvailable),
-                PurposeDescription = "本機特徵貼邊預標：不需先訓練模型、純 CPU 即可即時依色差／灰階異常與輪廓產生像素級不規則遮罩草稿，適合首批快速起手標註與疑似缺陷初篩。",
+                PurposeDescription = "自動像素標記（免訓練，CPU）：不用先訓練模型，直接用 CPU 找出這張圖中顏色或明暗與周圍不同的區域，沿著邊緣產生綠色遮罩草稿。按下「接受草稿」才會寫入標註，接受後仍可用筆刷修改。",
                 RequiresInternet = false,
                 SupportsPixelIrregularMask = true,
                 SupportsServerRelay = true,
@@ -116,7 +116,7 @@ public static class AutoLabelProviderCatalog
                 DisplayName = "本機 Ollama 視覺模型（Qwen3-VL／Qwen3.5）",
                 Category = AutoLabelSourceCategory.LocalAvailable,
                 CategoryDisplayName = GetCategoryDisplayName(AutoLabelSourceCategory.LocalAvailable),
-                PurposeDescription = "本機 Ollama 視覺模型（預設 qwen3-vl:8b-instruct，備援 qwen3.5:9b 關閉推理模式，亦相容舊版 qwen2.5vl:7b）：全程本機輸出缺陷框（支援 0～1000 相對座標與絕對像素），再由 SAM 2.1／MobileSAM 或框內貼邊轉成不規則遮罩，零雲端流量。",
+                PurposeDescription = "本機 Ollama 視覺模型（預設 qwen3-vl:8b-instruct，備援 qwen3.5:9b 關閉推理模式，亦相容舊版 qwen2.5vl:7b）：全程本機輸出缺陷框（支援 0～1000 相對座標與絕對像素），再由 SAM 2.1／MobileSAM，或在框內自動像素標記來產生不規則遮罩，零雲端流量。",
                 RequiresInternet = false,
                 SupportsPixelIrregularMask = true,
                 SupportsServerRelay = true,
@@ -173,7 +173,7 @@ public static class AutoLabelProviderCatalog
                 DisplayName = "OpenRouter（免費視覺／輔助模型）",
                 Category = AutoLabelSourceCategory.CloudFree,
                 CategoryDisplayName = GetCategoryDisplayName(AutoLabelSourceCategory.CloudFree),
-                PurposeDescription = "雲端免付費預標：預設端點 OpenRouter，也可改成自訂 OpenAI 相容 Base URL。視覺模型依類別名稱回傳缺陷框，再由 SAM 或框內特徵貼邊轉成不規則遮罩草稿。須自備 API 金鑰；影像會送出本機。模型名稱請自行填寫。",
+                PurposeDescription = "雲端免付費預標：預設端點 OpenRouter，也可改成自訂 OpenAI 相容 Base URL。視覺模型依類別名稱回傳缺陷框，再由 SAM 轉成不規則遮罩草稿，或在框內自動像素標記疑似異常區。須自備 API 金鑰；影像會送出本機。模型名稱請自行填寫。",
                 RequiresInternet = true,
                 SupportsPixelIrregularMask = true,
                 SupportsServerRelay = false,
@@ -186,7 +186,7 @@ public static class AutoLabelProviderCatalog
                 DisplayName = "OpenRouter（付費進階模型）",
                 Category = AutoLabelSourceCategory.CloudPaid,
                 CategoryDisplayName = GetCategoryDisplayName(AutoLabelSourceCategory.CloudPaid),
-                PurposeDescription = "雲端付費預標：預設端點 OpenRouter，也可改成 xAI、OpenAI 或自架的 OpenAI 相容服務。流程與免付費相同：模型只回傳缺陷框，遮罩來自 SAM 或框內特徵貼邊。須自備 API 金鑰，呼叫可能產生費用。模型名稱請自行填寫。",
+                PurposeDescription = "雲端付費預標：預設端點 OpenRouter，也可改成 xAI、OpenAI 或自架的 OpenAI 相容服務。流程與免付費相同：模型只回傳缺陷框，遮罩來自 SAM，或在框內自動像素標記。須自備 API 金鑰，呼叫可能產生費用。模型名稱請自行填寫。",
                 RequiresInternet = true,
                 SupportsPixelIrregularMask = true,
                 SupportsServerRelay = false,

@@ -168,9 +168,9 @@ The native `VzAiStudio.Native.dll` previously had no version resource. This upda
 This version of the workstation includes the following auto-labeling features.
 
 - A locally trained segmentation model can generate mask drafts.
-- Local feature-based edge fitting can generate mask drafts without a model.
-- A LAN gateway can receive images. The host currently runs only feature-based edge fitting and does not relay images to the cloud.
-- Free and paid pre-labeling through OpenRouter are connected. The vision model returns only boxes. If SAM weights are available, the boxes prompt SAM to generate masks; otherwise, feature-based edge fitting runs inside the boxes.
+- Local "Auto pixel labeling" can generate mask drafts without a model.
+- A LAN gateway can receive images. The host currently runs only "Auto pixel labeling" and does not relay images to the cloud.
+- Free and paid pre-labeling through OpenRouter are connected. The vision model returns only boxes. If SAM weights are available, the boxes prompt SAM to generate masks; otherwise, "Auto pixel labeling" runs inside the boxes.
 - Drafts are written as annotations only after a person clicks "接受草稿" (Accept draft).
 - Segmentation pre-labeling with local Ollama is not yet available.
 

@@ -71,7 +71,7 @@ public sealed class SamCloudBoxMaskRefiner : ICloudBoxMaskRefiner
         }
         catch (Exception ex)
         {
-            note = "SAM 框提示失敗，改用框內特徵貼邊：" + ex.Message;
+            note = "SAM 框提示失敗，改在框內自動像素標記：" + ex.Message;
             mask = [];
             return false;
         }

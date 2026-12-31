@@ -32,10 +32,11 @@
     <h2>自動標註</h2>
     <p>分割標注工作區可用「AI 不規則預標」產生像素級遮罩<strong>草稿</strong>。草稿必須人工看過，按「接受草稿」才寫入正式標注，才能拿去訓練。完整說明見 <a href="../AUTO_LABELING.md">docs/AUTO_LABELING.md</a>。</p>
     <ul>
-      <li><strong>本機可用、已接通：</strong>「本機分割模型預標」（須已訓練）、「本機特徵貼邊預標」（免訓練、純 CPU）。</li>
-      <li><strong>內網：</strong>「遠端我的主機」把影像送到內網閘道。目前主機實際只跑特徵貼邊，不代轉雲端。</li>
-      <li><strong>雲端、已提供：</strong>OpenRouter 免費與付費預標。預設端點是 OpenRouter，也可改自訂 OpenAI 相容 Base URL 與模型名稱。視覺模型只回傳缺陷框，遮罩來自 SAM 或框內特徵貼邊。未填 API 金鑰時會顯示「尚未設定 API 金鑰」，並可開啟設定頁。每個工程第一次送圖前會要求同意。金鑰以 DPAPI 加密，不進工程檔。</li>
-      <li><strong>尚未提供：</strong>「本機 Ollama 視覺模型」。下拉選得到，但產生草稿會失敗，程式不會呼叫 Ollama。</li>
+      <li><strong>本機可用、已接通：</strong>「本機分割模型預標」（須已訓練）、「自動像素標記（免訓練，CPU）」。</li>
+      <li><strong>內網：</strong>「遠端我的主機」把影像送到內網閘道。目前主機實際只做自動像素標記，不代轉雲端。</li>
+      <li><strong>雲端、已提供：</strong>OpenRouter 免費與付費預標。預設端點是 OpenRouter，也可改自訂 OpenAI 相容 Base URL 與模型名稱。視覺模型只回傳缺陷框，遮罩來自 SAM，或在框內自動像素標記。未填 API 金鑰時會顯示「尚未設定 API 金鑰」，並可開啟設定頁。每個工程第一次送圖前會要求同意。金鑰以 DPAPI 加密，不進工程檔。</li>
+      <li><strong>本機 Ollama：</strong>「本機 Ollama 視覺模型（Qwen3-VL／Qwen3.5）」已接通，預設 <code>qwen3-vl:8b-instruct</code>。需自行啟動 Ollama 並下載模型。</li>
+      <li><strong>只有目錄：</strong>MM-Grounding-DINO 與 YOLOE-26。下拉選得到，但目前沒有可用的檢測後端，產生草稿會失敗。</li>
       <li>SAM 互動標註是另一套依點／框產生草稿的工具，見 <a href="../SAM_ANNOTATION.md">SAM_ANNOTATION.md</a>。</li>
       <li>視覺語言模型候選框可用本機或自填的 OpenAI-compatible 端點產生<strong>候選框</strong>，不會自動寫入標注框。雲端 URL 會把影像送出本機。</li>
       <li>客戶影像請優先用本機供應者。不要把 API 金鑰寫進專案或 git。</li>
@@ -73,10 +74,11 @@
     <h2>Auto labeling</h2>
     <p>The segmentation workspace can draft a pixel-level mask with AI irregular pre-label. A person must review the draft and click Accept draft before it is written into labels. Full notes: <a href="../AUTO_LABELING.en.md">docs/AUTO_LABELING.en.md</a>.</p>
     <ul>
-      <li><strong>Local, wired:</strong> local segmentation-model pre-label (requires a trained model) and local edge-feature pre-label (no training, CPU only).</li>
-      <li><strong>LAN:</strong> Remote my host sends images to the LAN gateway. The host currently runs only the feature-mask path and does not forward to the cloud.</li>
-      <li><strong>Cloud, provided:</strong> OpenRouter free and paid pre-label. The default endpoint is OpenRouter; you may set another OpenAI-compatible Base URL and model name. The vision model returns defect boxes only; the mask comes from SAM or from the edge-feature mask inside each box. If no API key is set, the UI shows that the key is missing and can open the settings page. Each project asks for consent before the first image is sent. The key is stored with DPAPI and is not written into the project.</li>
-      <li><strong>Not provided yet:</strong> local Ollama vision model. It appears in the list, but drafting fails and the program does not call Ollama.</li>
+      <li><strong>Local, wired:</strong> local segmentation-model pre-label (requires a trained model) and "Auto pixel labeling (no training, CPU)".</li>
+      <li><strong>LAN:</strong> Remote my host sends images to the LAN gateway. The host currently runs only "Auto pixel labeling" and does not forward to the cloud.</li>
+      <li><strong>Cloud, provided:</strong> OpenRouter free and paid pre-label. The default endpoint is OpenRouter; you may set another OpenAI-compatible Base URL and model name. The vision model returns defect boxes only; the mask comes from SAM or from "Auto pixel labeling" inside each box. If no API key is set, the UI shows that the key is missing and can open the settings page. Each project asks for consent before the first image is sent. The key is stored with DPAPI and is not written into the project.</li>
+      <li><strong>Local Ollama:</strong> the local Ollama vision model (Qwen3-VL / Qwen3.5) is wired; the default is <code>qwen3-vl:8b-instruct</code>. Start Ollama and download a model yourself.</li>
+      <li><strong>Catalog only:</strong> MM-Grounding-DINO and YOLOE-26 appear in the list, but there is no working detection backend, so drafting fails.</li>
       <li>SAM interactive labeling is a separate point/box draft tool. See <a href="../SAM_ANNOTATION.md">SAM_ANNOTATION.md</a>.</li>
       <li>Vision-language candidate boxes can use a local or user-filled OpenAI-compatible endpoint. Those boxes are not written into annotation boxes automatically. A cloud URL sends the image off the machine.</li>
       <li>Keep customer images on a local provider when possible. Do not write API keys into the project or git.</li>

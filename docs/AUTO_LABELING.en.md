@@ -2,9 +2,9 @@
 
 Languages: [繁體中文](AUTO_LABELING.md) · [English](AUTO_LABELING.en.md) · [日本語](AUTO_LABELING.ja.md)
 
-> Note (2026-12-30): For the updated license policy, candidate models, and recommended cloud models, see **2026-12 自動標註模型選型與升級規劃** in the [Traditional Chinese document](AUTO_LABELING.md#2026-12-自動標註模型選型與升級規劃). Those models are planned and not yet integrated.
+> Note (2026-12-31): SAM 2.1 / HQ-SAM 2, local Ollama segmentation pre-label, and the updated cloud recommendations are now integrated. Open-vocabulary detection has only catalog entries and an interface. For the full model survey, see **2026-12 自動標註模型選型與升級規劃** in the [Traditional Chinese document](AUTO_LABELING.md#2026-12-自動標註模型選型與升級規劃). Licenses are listed in [Licenses for models, weights, and services](#model-licenses).
 
-This document describes the automatic and assisted labeling that the current VzAiStudio code actually provides. It follows the `stage5-latency` sources. If a provider appears in the catalog and can be selected, but the pre-label path is not wired, the document says **not provided yet**.
+This document describes the automatic and assisted labeling that VzAiStudio actually provides, checked against the code on 2026-12-31 (`d6cd112`). It distinguishes wired features, catalog-only entries or interfaces, and unavailable features. Read the [License](#model-licenses) information before use.
 
 Auto labeling produces a **draft**. Segmentation pre-label does not overwrite official labels. A person must review the draft and click 「接受草稿」 (Accept draft) before it is written. Unreviewed drafts must not be used as training labels.
 
@@ -34,9 +34,11 @@ Combo text is `[category] display name（不規則遮罩）` or `[category] disp
 | Provider | Local or cloud | Paid? | Suitable tasks | Hardware | Network | Image leaves the PC? | Pre-label wired? |
 |---|---|---|---|---|---|---|---|
 | 本機分割模型預標（VzAiStudio） | Local | No (uses weights already trained in this project) | Segmentation pre-label | Same as segmentation inference; CPU if CUDA is missing | No | No | Yes. The node must already have a trained segmentation model |
-| 本機特徵貼邊預標（免訓練草稿） | Local | No | Segmentation pre-label (color / grayscale anomaly draft) | CPU only | No | No | Yes |
-| 本機 Ollama 視覺模型 | Local (Ollama installed separately) | No (you supply the model) | Catalog text: classify / OCR / coarse screening | Catalog text: VRAM / RAM must meet a threshold | No (default `127.0.0.1:11434`) | Would go to local Ollama if wired | **Not provided yet.** Choosing it and clicking 「開始產生不規則草稿」 fails; Ollama is not called |
-| 遠端我的主機（內網 AI 標註閘道） | LAN remote | No | Segmentation pre-label (the host currently runs only the feature-mask path) | Client needs almost no GPU; Server does not require a GPU by default; free RAM default ≥ 1536 MB | LAN, not the public internet | Yes, into host memory; the host does not write the disk | Yes. The host actually runs only the feature-mask path, not the segmentation model, and does not relay the cloud |
+| 自動像素標記（免訓練，CPU） (Auto pixel labeling (no training, CPU)) | Local | No | Segmentation pre-label (color / grayscale anomaly draft) | CPU only | No | No | Yes |
+| 本機 Ollama 視覺模型（Qwen3-VL／Qwen3.5） | Local (Ollama installed separately) | No cloud API fee; see licenses below | Segmentation pre-label: returns defect boxes, converted by SAM or Auto pixel labeling | Must be able to run the chosen Ollama model | No internet by default | Default: only local `127.0.0.1:11434` | **Wired.** Start Ollama and download the model beforehand |
+| 本機開放詞彙檢測：MM-Grounding-DINO | Local | Apache-2.0 (code / weights) | Text-prompted detection (catalog only) | Not wired | — | The app sends nothing | **Catalog and interface only.** Running it in the app fails |
+| 本機開放詞彙／視覺提示檢測：YOLOE-26 | Local | AGPL-3.0 (code / weights) | Text-prompted detection (catalog only) | Not wired | — | The app sends nothing | **Catalog and interface only.** Running it in the app fails |
+| 遠端我的主機（內網 AI 標註閘道） | LAN remote | No | Segmentation pre-label (the host currently runs only "Auto pixel labeling") | Client needs almost no GPU; Server does not require a GPU by default; free RAM default ≥ 1536 MB | LAN, not the public internet | Yes, into host memory; the host does not write the disk | Yes. The host actually runs only "Auto pixel labeling", not the segmentation model, and does not relay the cloud |
 | OpenRouter（免費視覺／輔助模型） | Cloud | Free quota (still needs an API key) | Segmentation pre-label: the model returns defect boxes, then a mask draft is built | No special local GPU requirement | Yes | Yes, to the configured Base URL (OpenRouter by default) | **Provided.** If no key is set, the UI shows 「尚未設定 API 金鑰」 |
 | OpenRouter（付費進階模型） | Cloud | Yes | Same path; calls may incur cost | No special local GPU requirement | Yes | Same as above | **Provided.** Free and paid differ only in the suggested model list; you type the actual model name |
 
@@ -44,10 +46,10 @@ SAM, VLM endpoints, and the local VLM fine-tune model are not in that catalog. S
 
 The “boxes / classify / OCR” column:
 
-- **Segmentation pre-label:** the first two rows and the LAN gateway can produce mask drafts.
-- **Boxes:** vision-language model candidate boxes can propose boxes, and those boxes are not written into annotation boxes automatically. Cloud pre-label boxes are only an intermediate step toward a mask draft. Ollama segmentation pre-label is not provided yet.
+- **Segmentation pre-label:** the local segmentation model, "Auto pixel labeling", local Ollama, the LAN gateway, and free and paid OpenRouter can produce mask drafts. Local Ollama and cloud vision models return boxes only; masks come from SAM or from "Auto pixel labeling" inside each box. The two open-vocabulary detection entries cannot run yet.
+- **Boxes:** vision-language model candidate boxes can propose boxes, and those boxes are not written into annotation boxes automatically. Boxes from local Ollama segmentation pre-label and cloud pre-label are only an intermediate step toward a mask draft.
 - **Classify:** the auto-label catalog has no path that writes classify results back into classify-module labels.
-- **OCR:** the auto-label catalog has no OCR pre-label. The OCR module still trains a local model after characters are labeled by hand. The Ollama purpose text mentions OCR, but that provider is not wired.
+- **OCR:** the auto-label catalog has no OCR pre-label. The OCR module still trains a local model after characters are labeled by hand.
 
 ## Shared rule: drafts must be reviewed before training
 
@@ -73,7 +75,7 @@ Calls the **already trained** segmentation model of the current node and turns t
 ### When to use / not use
 
 - Use: the node folder already has model weights and training metadata, and class definitions match the current labels.
-- Do not use: the node is not trained yet. The app then asks you to choose 「本機特徵貼邊預標（免訓練草稿）」.
+- Do not use: the node is not trained yet. The app then asks you to choose 「自動像素標記（免訓練，CPU）」.
 - Do not use: the defect type differs a lot from the training set. A model does not become correct just because the step is automatic.
 
 ### Setup
@@ -101,20 +103,20 @@ If the image already has an inference cache, the app recalculates from the curre
 
 ### FAQ
 
-- **Model not trained:** train first, or use the feature-mask path.
+- **Model not trained:** train first, or use "Auto pixel labeling".
 - **Inference finished with 0 pixels:** no defect pixels at the current threshold. Check thresholds, model, and image. Do not treat that as a labeled OK.
 - **Mask size mismatch:** the app refuses to apply. Confirm the current view size matches inference.
 
 ---
 
-## Local edge-feature pre-label (no-training draft)
+## Auto pixel labeling (no training, CPU)
 
 **Id:** `local-edge-feature-mask`  
-**Combo text:** `[本地可用] 本機特徵貼邊預標（免訓練草稿）（不規則遮罩）`
+**Combo text:** `[本地可用] 自動像素標記（免訓練，CPU）（不規則遮罩）`
 
 ### Purpose
 
-No model, CPU only. Builds an irregular mask draft from local grayscale residual and warm-color (red / orange) anomalies. It can be used when the first batch has no model yet, or when suspected defects need to be listed first. The result still needs human review.
+No model, CPU only. Finds areas whose color or grayscale differs from their surroundings and outlines them along their edges as an irregular green mask draft, using local grayscale residual and warm-color (red / orange) anomalies. It can be used when the first batch has no model yet, or when suspected defects need to be listed first. The result still needs human review. Press 「接受草稿」 (Accept draft) to write it into annotations; you can then refine it with the brush.
 
 ### When to use / not use
 
@@ -126,9 +128,9 @@ No model, CPU only. Builds an irregular mask draft from local grayscale residual
 
 No endpoint and no key. The LAN gateway Server `/api/prelabel` runs the same algorithm.
 
-### UI steps
+Same as the previous section, but choose "Auto pixel labeling (no training, CPU)". This is the most direct local option if you do not want to install another model; if Ollama is installed, you can also choose the local Ollama vision model.
 
-Same as the previous section, but choose the feature-mask source. When no model exists, this is the only catalog item that can reliably produce a local mask draft today.
+Same as the previous section, but choose "Auto pixel labeling (no training, CPU)". When no model exists, this is the only catalog item that can reliably produce a local mask draft today.
 
 ### How it works
 
@@ -151,42 +153,64 @@ If random sampling has 「優先挑疑似有缺陷的圖」 checked and there is
 ## Local Ollama vision model
 
 **Id:** `local-ollama-vision`  
-**Combo text:** `[本地可用] 本機 Ollama 視覺模型（輔助／分類）`  
-**Status: not provided yet** (catalog and settings fields exist; segmentation pre-label does not call it)
+**Combo text:** `[本地可用] 本機 Ollama 視覺模型（Qwen3-VL／Qwen3.5）（不規則遮罩）`  
+**Status: segmentation pre-label is wired** (install and start Ollama yourself, and download a model)
 
-### Purpose (catalog text, not a wired capability)
+### Purpose
 
-Catalog text: suitable for image classify, OCR, and coarse screening; not for fine irregular segmentation; start only if host VRAM / RAM meet the threshold.
+You do not need to train a segmentation model for this project first. The app sends the image and the current segmentation node's class names to Ollama. Ollama returns defect boxes only, and SAM converts them into a mask draft. If SAM weights are unavailable or SAM fails, "Auto pixel labeling" runs inside each box. The draft is written into labels only after 「接受草稿」.
 
-### Actual behavior
+- Default model: `qwen3-vl:8b-instruct` (code and weights: Apache-2.0).
+- Alternatives: `qwen3.5:9b` (also 0–1000 relative coordinates) or `qwen2.5vl:7b` (absolute pixel coordinates). See [License](#model-licenses).
+- The 0–1000 coordinates from Qwen3-VL and Qwen3.5 are converted to pixels of the original image. Requests for these models include `think: false`.
+- This provider does not write classification or OCR labels.
 
-- The 「AI 像素級不規則預標」 dialog can select this item.
-- After confirm, `SegmentationPreLabelService` fails and says this source is not connected to segmentation pre-label. It asks you to choose the local segmentation model, the feature mask, the LAN host, or cloud pre-label with a key already set.
-- **No** code reads 「本機 Ollama 端點」 to send an image or fetch classify / OCR results.
-- The hardware guard has a `forLocalLlm` flag, but startup never checks a local large model with that flag.
+### Setup
 
-To propose **detection boxes** with local Ollama, use the **vision-language model candidate box** workspace and set Base URL to something like `http://127.0.0.1:11434/v1` and the model name to something like `qwen2.5vl:7b`. That is a different feature and does not appear in the auto-label provider combo.
-
-### Setup (stored, unused by pre-label)
-
-The 「AI 標註主機／連線」 dialog has 「本機 Ollama 端點：」, default `http://127.0.0.1:11434`. 「儲存並套用」 writes:
+1. Start local Ollama and download the model beforehand, for example `ollama pull qwen3-vl:8b-instruct`. VzAiStudio does not download Ollama models.
+2. Click 「AI 標註」 in the status bar and check 「本機 Ollama 端點：」. The default is `http://127.0.0.1:11434`. 「儲存並套用」 writes the settings to:
 
 ```
 %LOCALAPPDATA%\VzAiStudio\ai-gateway-settings.json
 ```
 
-That file lives in the user profile, not in the project, and must not be committed.
+This file is in the user profile, not in the project, and must not be committed to git. The settings page has no field for the Ollama model name. To change the model, close the app, edit `OllamaModel` in this file, and restart the app. An empty value uses the default model.
 
 ### UI steps
 
-There is no working Ollama auto-label procedure today. Choosing this source only shows the failure text.
+1. Open the segmentation workspace and click 「AI 不規則預標」.
+2. Choose `[本地可用] 本機 Ollama 視覺模型（Qwen3-VL／Qwen3.5）（不規則遮罩）`.
+3. Choose the image range and click 「開始產生不規則草稿」.
+4. Review each image with 「接受草稿」 or 「放棄草稿」.
 
-### FAQ
+### Limits and FAQ
 
-- **Selected it and it failed:** this is the current honest failure, not proof that Ollama is missing.
-- **Endpoint filled in settings still does nothing:** pre-label does not read that field.
+- The model searches for the given class names; if there are none, the prompt uses 「缺陷」. The default timeout is 90 seconds. Failed Ollama pre-label requests are not retried automatically.
+- Pre-label does not check the VRAM / RAM required by Ollama. The hardware guard has a `forLocalLlm` flag, but the pre-label path does not use it. If memory is insufficient or the request times out, use a smaller model or increase the timeout.
+- If the connection fails, check that Ollama is running, the endpoint is correct, and the model has been downloaded.
+- With the default local endpoint, images stay on this PC, no API key is needed, and no cloud consent dialog appears. If you change the endpoint to another computer, images are sent there without a cloud consent dialog.
+- For **detection candidate boxes** only, use the separate vision-language model candidate box workspace. The two features have separate settings.
 
 ---
+
+## Open-vocabulary detection (MM-Grounding-DINO, YOLOE-26)
+
+**Status: catalog entries and a bridge interface only; the app cannot run these providers.**
+
+| Combo text | Id | Weights directory recorded in the catalog | License (code / weights) |
+|---|---|---|---|
+| `[本地可用] 本機開放詞彙檢測：MM-Grounding-DINO（不規則遮罩）` | `local-mm-grounding-dino` | `D:\Models\AutoLabel\MM-Grounding-DINO` | Apache-2.0 / Apache-2.0 |
+| `[本地可用] 本機開放詞彙／視覺提示檢測：YOLOE-26（不規則遮罩）` | `local-yoloe-26` | `D:\Models\AutoLabel\YOLOE-26` | AGPL-3.0 / AGPL-3.0 (Ultralytics also offers an Enterprise license) |
+
+See [License](#model-licenses) for official sources.
+
+- Both items appear in the combo box, but the app creates `SegmentationPreLabelService` without an `IOpenVocabDetector`. The program contains no working open-vocabulary detection backend.
+- Choosing either item fails with a message that no external open-vocabulary detector is attached. Adding weights or setting up an external Python environment does not enable it.
+- If an implementation is attached in code later, pre-label sends it the current class names and converts the returned boxes into masks with SAM, or runs "Auto pixel labeling" inside the boxes.
+- The YOLOE-26 catalog text mentions visual example prompts, but the UI has no way to provide a visual example, and masks produced by YOLOE itself are not used directly.
+
+---
+
 
 ## Remote host of mine (LAN auto-label gateway)
 
@@ -200,7 +224,7 @@ A line PC sends the image to another VzAiStudio instance on the LAN that is runn
 ### When to use / not use
 
 - Use: LAN is reachable, the host has clicked 「立即啟動 Server」, and the client has filled the host address.
-- Do not use: treating “borrow host compute” as “the host will run the segmentation model or relay OpenRouter”. **`/api/prelabel` always runs the feature-mask path.** `ProviderId` in the request does not change the algorithm.
+- Do not use: treating “borrow host compute” as “the host will run the segmentation model or relay OpenRouter”. **`/api/prelabel` always runs "Auto pixel labeling".** `ProviderId` in the request does not change the algorithm.
 - Do not use: the network between host and line is untrusted. The gateway is HTTP with no password or token.
 
 ### Setup
@@ -252,7 +276,7 @@ The client checkbox text says the host can relay cloud APIs, but the Server has 
 
 - **Test connection failed:** check IP, port, firewall, whether Server is running, and whether it bound only loopback.
 - **Hardware guard skipped start:** the badge still shows local-only mode. The dialog 「硬體防呆檢查紀錄」 and the log contain the Traditional Chinese reason. The main app does not crash.
-- **Expecting the host segmentation model:** that does not happen. The result is the feature-mask path.
+- **Expecting the host segmentation model:** that does not happen. The result is "Auto pixel labeling".
 
 ---
 
@@ -266,7 +290,9 @@ The client checkbox text says the host can relay cloud APIs, but the Server has 
 
 The app calls an OpenAI-compatible `chat/completions` endpoint with the image and asks the vision model to return defect boxes for the segmentation class names. The default endpoint is OpenRouter `https://openrouter.ai/api/v1`. You may set another Base URL, such as xAI, OpenAI, or a self-hosted service. Free and paid differ only in the suggested model list. Type the actual model name on the settings page.
 
-The model returns boxes only. If SAM weights are present, each box is used as a SAM box prompt. Otherwise the existing edge-feature mask runs inside the box. The result is a green draft. It is written into labels only after 「接受草稿」.
+The model returns boxes only. If SAM weights are present, each box is used as a SAM box prompt. Otherwise "Auto pixel labeling" runs inside the box. The result is a green draft. It is written into labels only after 「接受草稿」. For Qwen3-VL, Qwen3.5, Gemini, and Gemma 4, the app requests 0–1000 relative coordinates; for other models it requests pixel coordinates by default. All are converted back to the original image. Cloud pre-label uses boxes only and does not directly use segmentation polygons that a cloud model might output. See [License](#model-licenses) for service terms.
+
+If SAM fails, the whole draft uses the same fallback. The fallback calculates color and grayscale anomalies over the full image and keeps only pixels inside the defect boxes.
 
 ### Setup
 
@@ -351,11 +377,39 @@ SAM buttons are 「接受草稿」 and 「捨棄草稿」 (Esc). AI pre-label us
 
 ## SAM interactive labeling (related, not in the auto-label catalog)
 
-SAM drafts a mask from the user’s positive points, negative points, or box. It does not run a model over the whole gallery. Weights must be placed by the user in `%LOCALAPPDATA%\VzAiStudio\models\sam\` and are not committed. Steps and devices: [`SAM_ANNOTATION.md`](SAM_ANNOTATION.md).
+Interactive SAM drafts a mask from the user's positive points, negative points, or box. It does not run a model over the whole gallery. SAM also converts defect boxes from local Ollama and cloud pre-label into masks.
 
-Key points: the draft is written only after 「接受草稿」; CPU can run it; if weights are missing the button is disabled and the reason is shown.
+The draft is written only after 「接受草稿」. SAM can run on CPU. If weights are missing, the button is disabled and shows the reason. See [`SAM_ANNOTATION.md`](SAM_ANNOTATION.md) for details.
+
+### Supported models
+
+| Model | `architecture` in `sam.json` | Encoder outputs | License (code / weights) |
+|---|---|---|---|
+| SAM 1, MobileSAM, EfficientSAM | `sam1` (default when omitted) | 1, for example `image_embeddings` | Apache-2.0 / Apache-2.0 |
+| SAM 2.1 Hiera Large / Base+, HQ-SAM 2 Large | `sam2` (`sam2.1` and `hq-sam2` are also accepted) | 3: `image_embed`, `high_res_feats_0`, `high_res_feats_1` | Apache-2.0 / Apache-2.0 |
+
+See [License](#model-licenses) for official sources. Supply ONNX weights yourself. They are not distributed with the app, and VzAiStudio does not download or export them automatically.
+
+The standard SAM 2 input resizes the image directly to a 1024×1024 RGB image and applies ImageNet normalization (`keepAspectRatio: false`). By default the decoder returns multiple low-resolution masks (256×256 in the standard configuration) and `iou_predictions`. Interactive labeling on GPU still uses the separate `VzAiStudio.SamWorker` and falls back to in-process CPU. Box-to-mask conversion for pre-label uses an in-process engine with CUDA or CPU, according to the hardware setting.
+
+### Weights location
+
+Place the weights here by default:
+
+```
+%LOCALAPPDATA%\VzAiStudio\models\sam\
+```
+
+The directory must contain `sam.json`, the encoder ONNX, and the decoder ONNX. `sam.json` must record the license, the source, and the correct SHA256 of both ONNX files. To use an external directory, set `VZ_SAM_MODELS_DIR` to **one model directory**, for example `D:\Models\AutoLabel\SAM2.1\onnx\large`, and restart VzAiStudio.
+
+The app loads only that single directory. The code also contains `SamWeightLocator.DiscoverModels`, which can scan `D:\Models\AutoLabel`, and `SamManifestTemplates`, which generates `sam.json`; neither is connected to the app UI, so the UI cannot switch between multiple SAM models.
+
+### Local cropping for small defects
+
+When pre-label passes a defect box to SAM, the box is treated as small by default if its area is at most 25% of the image or its longer side is at most 256 px. Each side is then expanded by 50% of the box width or height. The crop is at least 64×64 px and stays within the image. The resulting mask is pasted back into the original image. Larger boxes use the full image. If the crop would still be the full image, no crop is made. Boxes whose width or height is less than 2 px are skipped. Interactive SAM labeling does not use this automatic local cropping.
 
 ---
+
 
 ## Vision-language model candidate boxes: local endpoint, cloud-compatible endpoint, local fine-tune model
 
@@ -377,12 +431,12 @@ On the 「推理與過濾」 tab, the 「後端」 field is:
 「VLM 端點」 tab:
 
 1. Base URL, for example `http://127.0.0.1:11434/v1`
-2. Model name, for example `qwen2.5vl:7b`
+2. Model name, for example `qwen3-vl:8b-instruct`
 3. Timeout seconds
 4. API key **environment variable name**, default `VZ_VLM_API_KEY` (the field is the variable name, not the key)
 5. Click 「保存端點設定」
 
-Settings live in `%LOCALAPPDATA%\VzAiStudio\vlm-endpoint-settings.json` and contain only Base URL, model name, timeout, and the environment variable name. The key is read from the environment, not written into the project or version control.
+Settings live in `%LOCALAPPDATA%\VzAiStudio\vlm-endpoint-settings.json` and contain Base URL, model name, timeout, the environment variable name, the coordinate mode `CoordinateMode`, and `DisableThinking`. The key is read from the environment, not written into the project or version control.
 
 If Base URL points at a public cloud, 「推理」 sends the current image as a PNG data URL in the chat completions request.
 
@@ -402,7 +456,7 @@ There is **no** button that writes candidate boxes into labels in one click. Can
 
 ### How it works
 
-For `OpenAiCompatible`, `VlmOpenAiClient` POSTs the prompt and image to `{BaseUrl}/chat/completions` (or `/chat/completions` if the URL already ends with `/v1`). The model must return a JSON array with `className, x, y, w, h, score, reason`. Parse failure fails the whole call.
+For `OpenAiCompatible`, `VlmOpenAiClient` POSTs the prompt and image to `{BaseUrl}/chat/completions` (or `/chat/completions` if the URL already ends with `/v1`). The model must return a JSON array with `className, x, y, w, h, score, reason`. Parse failure fails the whole call. By default, the app chooses coordinates from the model name: Qwen3-VL, Qwen3.5, Gemini, and Gemma 4 use 0–1000 relative coordinates; Qwen2.5-VL and other models use absolute pixels. The parser also reads `bbox_2d`, `bbox`, and `box_2d`. Requests to Qwen3-VL and Qwen3.5 send `think: false` by default.
 
 ---
 
@@ -420,11 +474,12 @@ X-AnyLabeling / ISAT are folder round trips, not built-in model auto labeling. S
 
 ## Security and privacy
 
-- **Local segmentation model, feature mask, SAM:** images stay on the PC.
+- **Local segmentation model, "Auto pixel labeling", SAM:** images stay on the PC.
+- **Local Ollama:** by default, images go only to this PC. If you change the endpoint to another computer, images are sent there.
 - **LAN gateway:** the image is sent as Base64 into host memory. The host does not write the disk, but HTTP content can be seen if the LAN is sniffed. The gateway has no authentication. Use it only on a trusted line network.
 - **VLM `OpenAiCompatible`:** if the URL is a cloud endpoint, customer images leave the PC. Do not use cloud by default for shop-floor parts, unpublished defects, or images that show customer names.
 - **OpenRouter free / paid:** after consent, images are sent to the configured endpoint. The API key is encrypted with DPAPI and is not stored in the project or in git.
-- **Advice:** prefer local feature mask, a locally trained segmentation model, SAM, or local VLM / Ollama for customer images. Use cloud only when contract and security rules allow it.
+- **Advice:** prefer local "Auto pixel labeling", a locally trained segmentation model, SAM, or local VLM / Ollama for customer images. Use cloud only when contract and security rules allow it.
 - Do not commit keys, shop-floor images, or weights. `.gitignore` already excludes common image extensions and `.env`.
 - Manual screenshots use synthetic images and contain no keys.
 
@@ -432,25 +487,101 @@ X-AnyLabeling / ISAT are folder round trips, not built-in model auto labeling. S
 
 ## CPU-only behavior
 
-- Feature-mask and LAN gateway pre-label: CPU only; `nvcuda.dll` is not required.
+- "Auto pixel labeling (no training, CPU)" and LAN gateway pre-label: CPU only; `nvcuda.dll` is not required.
 - LAN Server: GPU is not required by default. If free RAM is below the threshold, Server does not start and the main app keeps running.
 - Local segmentation-model pre-label: follows hardware selection. Auto falls back to CPU when CUDA is missing. See [`CPU_ONLY_GUIDE.md`](CPU_ONLY_GUIDE.md).
 - SAM: encoder uses CPU when CUDA 12.8 / cuDNN 9 are not available.
 - VLM local fine-tune and inference: CPU is allowed, float32.
-- The catalog Ollama item says start is allowed only if VRAM / RAM meet the threshold, but that check is not connected to the pre-label path.
+- Local Ollama segmentation pre-label: runs in the user's Ollama; the app does not precheck VRAM / RAM.
 
 ---
 
 ## Cost notes
 
-- Local segmentation, feature mask, SAM, LAN feature mask: no cloud API fee. Power and labor still cost.
+- Local segmentation, "Auto pixel labeling", SAM, LAN "Auto pixel labeling": no cloud API fee. Power and labor still cost.
 - VLM pointed at a paid cloud: each 「推理」 may be billed. The app has no budget cap.
 - OpenRouter paid pre-label: each call may be billed. The free item is still subject to the provider quota. If the response includes token usage, the result message lists it.
 - Cheap batch pre-label does not mean the labels are correct. Human review time is the main cost.
 
 ---
 
+<a id="model-licenses"></a>
+## Licenses for models, weights, and services
+
+VzAiStudio is licensed under [AGPL-3.0](../LICENSE) with a [linking exception](../AGPL-LINKING-EXCEPTION.md); this does not change the licenses of third-party models, weights, or services. This table was checked on 2026-12-31 against official repositories, model cards, and service terms, and should be read with [`THIRD_PARTY_NOTICES`](../THIRD_PARTY_NOTICES). Entries that could not be confirmed from an official source, or for which sources disagree, are marked “Unverified”. Cloud services, including free tiers and custom endpoints, are subject to the terms of OpenRouter and the actual model provider.
+
+| Model / software | Code license | Weights license | Official source |
+|---|---|---|---|
+| SAM 1 | Apache-2.0 | Apache-2.0 | [facebookresearch/segment-anything](https://github.com/facebookresearch/segment-anything) |
+| MobileSAM / MobileSAM-ONNX | Apache-2.0 | Apache-2.0 | [ChaoningZhang/MobileSAM](https://github.com/ChaoningZhang/MobileSAM)；[Hugging Face: enzim/MobileSAM-ONNX](https://huggingface.co/enzim/MobileSAM-ONNX) |
+| EfficientSAM | Apache-2.0 | Apache-2.0 | [yformer/EfficientSAM](https://github.com/yformer/EfficientSAM)；[Hugging Face: yunyangx/EfficientSAM](https://huggingface.co/yunyangx/EfficientSAM) |
+| SAM 2.1 Hiera Large / Base+ | Apache-2.0 | Apache-2.0 | [facebookresearch/sam2](https://github.com/facebookresearch/sam2)；[Hugging Face: facebook/sam2.1-hiera-large](https://huggingface.co/facebook/sam2.1-hiera-large)；[Hugging Face: facebook/sam2.1-hiera-base-plus](https://huggingface.co/facebook/sam2.1-hiera-base-plus) |
+| HQ-SAM 2 Large | Apache-2.0 | Apache-2.0 | [SysCV/sam-hq2](https://github.com/SysCV/sam-hq/blob/main/sam-hq2/README.md) |
+| Ollama | MIT | Not applicable | [ollama/ollama](https://github.com/ollama/ollama) |
+| Qwen3-VL-8B-Instruct (`qwen3-vl:8b-instruct`)；Qwen3-VL 2B／4B Instruct | Apache-2.0 | Apache-2.0 | [QwenLM/Qwen3-VL](https://github.com/QwenLM/Qwen3-VL)；[Hugging Face: Qwen/Qwen3-VL-8B-Instruct](https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct)；[Hugging Face: Qwen/Qwen3-VL-4B-Instruct](https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct)；[Hugging Face: Qwen/Qwen3-VL-2B-Instruct](https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct) |
+| Qwen3.5-9B（qwen3.5:9b）；Qwen3.5-4B | Apache-2.0 | Apache-2.0 | [QwenLM/Qwen3.5](https://github.com/QwenLM/Qwen3.5)；[Hugging Face: Qwen/Qwen3.5-9B](https://huggingface.co/Qwen/Qwen3.5-9B)；[Hugging Face: Qwen/Qwen3.5-4B](https://huggingface.co/Qwen/Qwen3.5-4B) |
+| Qwen2.5-VL-7B-Instruct（qwen2.5vl:7b） | Apache-2.0 | Apache-2.0 | [QwenLM/Qwen2.5-VL](https://github.com/QwenLM/Qwen2.5-VL)；[Hugging Face: Qwen/Qwen2.5-VL-7B-Instruct](https://huggingface.co/Qwen/Qwen2.5-VL-7B-Instruct) |
+| Qwen2.5-VL-3B-Instruct | Apache-2.0 | Qwen Research | [QwenLM/Qwen2.5-VL](https://github.com/QwenLM/Qwen2.5-VL)；[Hugging Face: Qwen/Qwen2.5-VL-3B-Instruct](https://huggingface.co/Qwen/Qwen2.5-VL-3B-Instruct) |
+| MM-Grounding-DINO | Apache-2.0 | Apache-2.0（Tiny / Large） | [open-mmlab/mmdetection](https://github.com/open-mmlab/mmdetection)；[Hugging Face: openmmlab-community/mm_grounding_dino_tiny_o365v1_goldg](https://huggingface.co/openmmlab-community/mm_grounding_dino_tiny_o365v1_goldg)；[Hugging Face: openmmlab-community/mm_grounding_dino_large_all](https://huggingface.co/openmmlab-community/mm_grounding_dino_large_all) |
+| YOLOE-26（Ultralytics） | AGPL-3.0 / Enterprise | AGPL-3.0 / Enterprise | [ultralytics/ultralytics](https://github.com/ultralytics/ultralytics)；[Ultralytics License](https://www.ultralytics.com/license) |
+
+For a local segmentation model, record the licenses of its base weights and training data. "Auto pixel labeling (no training, CPU)" is a built-in VzAiStudio algorithm covered by AGPL-3.0 with the linking exception. Users must separately verify the models and terms used by custom or self-hosted endpoints.
+
+<a id="cloud-licenses"></a>
+### Cloud recommendations (2026-12)
+
+| Cloud service / model | License or terms | Official source |
+|---|---|---|
+| OpenRouter | Proprietary cloud service; subject to provider terms | [OpenRouter Terms](https://openrouter.ai/terms)；[OpenRouter Models](https://openrouter.ai/models) |
+| google/gemini-helium；google/gemini-4-carbon | Proprietary cloud service; subject to provider terms | [google/gemini-helium](https://openrouter.ai/google/gemini-helium)；[google/gemini-4-carbon](https://openrouter.ai/google/gemini-4-carbon)；[Google Gemini API Terms](https://ai.google.dev/gemini-api/terms) |
+| anthropic/claude-sonnet-5.6 | Proprietary cloud service; subject to provider terms | [anthropic/claude-sonnet-5.6](https://openrouter.ai/anthropic/claude-sonnet-5.6)；[Anthropic Commercial Terms](https://www.anthropic.com/legal/commercial-terms) |
+| openai/gpt-6.3-astra；openai/gpt-6.2-sol | Proprietary cloud service; subject to provider terms | [openai/gpt-6.3-astra](https://openrouter.ai/openai/gpt-6.3-astra)；[openai/gpt-6.2-sol](https://openrouter.ai/openai/gpt-6.2-sol)；[OpenAI Services Agreement](https://openai.com/policies/services-agreement/) |
+| x-ai/grok-4.7 | Proprietary cloud service; subject to provider terms | [x-ai/grok-4.7](https://openrouter.ai/x-ai/grok-4.7)；[xAI Terms](https://x.ai/legal/terms-of-service-enterprise) |
+| google/gemma-4-31b-it:free；google/gemma-4-26b-a4b-it:free | Weights: Apache-2.0; use through OpenRouter is subject to OpenRouter and provider terms | [Hugging Face: google/gemma-4-31B-it](https://huggingface.co/google/gemma-4-31B-it)；[Hugging Face: google/gemma-4-26B-A4B-it](https://huggingface.co/google/gemma-4-26B-A4B-it)；[OpenRouter Terms](https://openrouter.ai/terms) |
+
+These third-party weights are not distributed with this repository. `THIRD_PARTY_NOTICES` records SAM / MobileSAM / EfficientSAM; it does not yet list SAM 2.1, HQ-SAM 2, Ollama and Qwen, MM-Grounding-DINO, YOLOE-26, or the cloud services.
+
+### Other candidate models and external tools
+
+| Model / software | Code license | Weights license | Official source |
+|---|---|---|---|
+| SAM 3 / SAM 3.1 | SAM License | SAM License | [facebookresearch/sam3 LICENSE](https://github.com/facebookresearch/sam3/blob/main/LICENSE)；[Hugging Face: facebook/sam3](https://huggingface.co/facebook/sam3)；[Hugging Face: facebook/sam3.1](https://huggingface.co/facebook/sam3.1) |
+| EdgeTAM | Apache-2.0 | Apache-2.0 | [facebookresearch/EdgeTAM](https://github.com/facebookresearch/EdgeTAM)；[Hugging Face: facebook/EdgeTAM](https://huggingface.co/facebook/EdgeTAM)；[Hugging Face: onnx-community/EdgeTAM-ONNX](https://huggingface.co/onnx-community/EdgeTAM-ONNX) |
+| EfficientTAM | Apache-2.0 | Unverified | [yformer/EfficientTAM](https://github.com/yformer/EfficientTAM) |
+| EfficientSAM3 | Unverified | Unverified | Unverified |
+| EdgeSAM | S-Lab License 1.0 | Unverified | [chongzhou96/EdgeSAM](https://github.com/chongzhou96/EdgeSAM) |
+| SAMExporter | MIT | Not applicable | [vietanhdev/samexporter](https://github.com/vietanhdev/samexporter) |
+| FlashAttention | BSD-3-Clause | Not applicable | [Dao-AILab/flash-attention](https://github.com/Dao-AILab/flash-attention) |
+| Gemma 3 | Unverified | Gemma Terms | [Hugging Face: google/gemma-3-27b-it](https://huggingface.co/google/gemma-3-27b-it) |
+| Llama 3.2 11B Vision | Unverified | Llama 3.2 Community License | [Hugging Face: meta-llama/Llama-3.2-11B-Vision-Instruct](https://huggingface.co/meta-llama/Llama-3.2-11B-Vision-Instruct) |
+| MiniCPM-V 4.5 / 4.6 | Unverified | Apache-2.0 | [Hugging Face: openbmb/MiniCPM-V-4_5](https://huggingface.co/openbmb/MiniCPM-V-4_5)；[Hugging Face: openbmb/MiniCPM-V-4.6](https://huggingface.co/openbmb/MiniCPM-V-4.6) |
+| Molmo3-8B | Unverified | Apache-2.0 | [Hugging Face: allenai/Molmo3-8B](https://huggingface.co/allenai/Molmo3-8B) |
+| InternVL3.5-8B | Unverified | Apache-2.0 | [Hugging Face: OpenGVLab/InternVL3_5-8B](https://huggingface.co/OpenGVLab/InternVL3_5-8B) |
+| Qwen3.8-27B；Qwen4-35B-A3B | Unverified | Apache-2.0 | [Hugging Face: Qwen/Qwen3.8-27B](https://huggingface.co/Qwen/Qwen3.8-27B)；[Hugging Face: Qwen/Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) |
+| Qwen3.8-Flash-Next | Unverified | Unverified | Unverified |
+| Grounding DINO | Apache-2.0 | Apache-2.0 | [IDEA-Research/GroundingDINO](https://github.com/IDEA-Research/GroundingDINO)；[Hugging Face: IDEA-Research/grounding-dino-tiny](https://huggingface.co/IDEA-Research/grounding-dino-tiny) |
+| Grounding DINO 1.5 / 1.6 | Apache-2.0 (API client) | Proprietary cloud service; subject to provider terms | [IDEA-Research/Grounding-DINO-1.5-API](https://github.com/IDEA-Research/Grounding-DINO-1.5-API) |
+| DINO-X API | Apache-2.0 (API client) | Proprietary cloud service; subject to provider terms | [IDEA-Research/DINO-X-API](https://github.com/IDEA-Research/DINO-X-API) |
+| Florence-2-large-ft | Unverified | MIT | [Hugging Face: microsoft/Florence-2-large-ft](https://huggingface.co/microsoft/Florence-2-large-ft) |
+| OWLv2 | Unverified | Apache-2.0 | [Hugging Face: google/owlv2-base-patch16-ensemble](https://huggingface.co/google/owlv2-base-patch16-ensemble) |
+| YOLO-World | GPL-3.0 / Ultralytics: AGPL-3.0 | Unverified | [AILab-CVC/YOLO-World](https://github.com/AILab-CVC/YOLO-World)；[Ultralytics](https://docs.ultralytics.com/models/yolo-world) |
+| LLMDet | Apache-2.0 | Unverified | [iSEE-Laboratory/LLMDet](https://github.com/iSEE-Laboratory/LLMDet) |
+| WeDetect | Unverified | Unverified | [WeChatCV/WeDetect](https://github.com/WeChatCV/WeDetect) |
+| OpusDet | Apache-2.0 | Unverified (other) | [Megvii-Algo-Team/OpusDet](https://github.com/Megvii-Algo-Team/OpusDet)；[Hugging Face: Megvii-Algo-Team/OpusDet](https://huggingface.co/Megvii-Algo-Team/OpusDet) |
+| Rex-Omni | IDEA License 1.0 | Unverified | [IDEA-Research/Rex-Omni LICENSE](https://github.com/IDEA-Research/Rex-Omni/blob/main/LICENSE) |
+| LocateAnything-3B | Unverified | Unverified: Hugging Face lists NVIDIA License; the earlier document recorded IDEA License | [Hugging Face: nvidia/LocateAnything-3B](https://huggingface.co/nvidia/LocateAnything-3B) |
+| MM-Grounding-DINO / Grounding DINO ONNX (community) | Not applicable | Apache-2.0 | [Hugging Face: eyepop-ai/mm-grounding-dino-tiny-ONNX](https://huggingface.co/eyepop-ai/mm-grounding-dino-tiny-ONNX)；[Hugging Face: onnx-community/grounding-dino-tiny-ONNX](https://huggingface.co/onnx-community/grounding-dino-tiny-ONNX) |
+| LM Studio | Subject to provider terms | Not applicable | [LM Studio Terms](https://lmstudio.ai/app-terms) |
+| vLLM | Apache-2.0 | Not applicable | [vllm-project/vllm](https://github.com/vllm-project/vllm) |
+| X-AnyLabeling | GPL-3.0 | Not applicable | [CVHub520/X-AnyLabeling](https://github.com/CVHub520/X-AnyLabeling) |
+| ISAT | Unverified | Not applicable | [yatengLG/ISAT_with_segment_anything](https://github.com/yatengLG/ISAT_with_segment_anything) |
+| openai/gpt-4o-mini；anthropic/claude-sonnet-4；x-ai/grok-2-vision-1212 | Proprietary cloud service; subject to provider terms | Proprietary cloud service; subject to provider terms | [OpenRouter Terms](https://openrouter.ai/terms)；[OpenAI Services Agreement](https://openai.com/policies/services-agreement/)；[Anthropic Commercial Terms](https://www.anthropic.com/legal/commercial-terms)；[xAI Terms](https://x.ai/legal/terms-of-service-enterprise) |
+
+---
+
 ## Screens (synthetic images, no customer photos, no keys)
+
+These screenshots were taken in an earlier version; provider names and the list may differ from the current screen.
 
 Provider selection:
 
@@ -458,7 +589,7 @@ Provider selection:
 
 Pre-label draft (not yet written into official labels):
 
-![Feature-mask pre-label draft on the segmentation canvas](images/autolabel/prelabel_draft.png)
+![Auto pixel labeling draft on the segmentation canvas](images/autolabel/prelabel_draft.png)
 
 Review bar (accept or discard):
 
@@ -480,8 +611,8 @@ Pre-label dialog with a cloud provider and no key:
 
 ## Document / code mismatches (recorded only; this document does not change code)
 
-1. Local Ollama segmentation pre-label is still not provided. Choosing it does not call Ollama.
-2. LAN client pre-label always asks the host to run the feature-mask path; the host also ignores other `ProviderId` values, does not run the local segmentation model, and does not relay cloud requests.
+1. The tooltip for 「本機 Ollama 端點」 in the settings dialog still says local Ollama segmentation pre-label is not provided, but the feature is wired. The open-vocabulary catalog text and error message are also more optimistic than the actual state: the app has no open-vocabulary detection backend attached.
+2. LAN client pre-label always asks the host to run "Auto pixel labeling"; the host also ignores other `ProviderId` values, does not run the local segmentation model, and does not relay cloud requests.
 3. `GET /api/providers` exists, but the app pre-label flow never calls `GetProvidersAsync`.
 4. VLM keys store only the environment variable name. The cloud pre-label key uses DPAPI and is separate from VLM.
 5. VLM inference only shows candidate boxes; there is no accept flow that writes them into annotation boxes.

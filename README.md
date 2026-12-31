@@ -50,7 +50,7 @@ Windows 雲端／無顯卡機器可用 [`scripts/setup-windows.ps1`](scripts/set
 
 ## 自動標註
 
-分割標注可對目前影像、指定編號或隨機抽樣產生像素級遮罩草稿，人工按「接受草稿」後才寫入標注。本地來源是本機已訓練分割模型，以及免訓練、純 CPU 的特徵貼邊；產線也可把影像送到內網 AI 標註閘道（目前主機只跑特徵貼邊）。OpenRouter 免付費與付費預標已提供：預設端點是 OpenRouter，也可改自訂 OpenAI 相容 Base URL。視覺模型只回傳缺陷框，遮罩來自 SAM 或框內特徵貼邊。未填 API 金鑰時，介面會顯示「尚未設定 API 金鑰」並引導到設定頁。每個工程第一次送圖前會要求同意。本機 Ollama 分割預標尚未提供。客戶影像請優先留在本機。完整說明見 [`docs/AUTO_LABELING.md`](docs/AUTO_LABELING.md)。
+分割標注可對目前影像、指定編號或隨機抽樣產生像素級遮罩草稿，人工按「接受草稿」後才寫入標注。本地來源是本機已訓練分割模型，以及「自動像素標記（免訓練，CPU）」；產線也可把影像送到內網 AI 標註閘道（目前主機只做自動像素標記）。OpenRouter 免付費與付費預標已提供：預設端點是 OpenRouter，也可改自訂 OpenAI 相容 Base URL。視覺模型只回傳缺陷框，遮罩來自 SAM，或在框內自動像素標記。未填 API 金鑰時，介面會顯示「尚未設定 API 金鑰」並引導到設定頁。每個工程第一次送圖前會要求同意。本機 Ollama 分割預標已接通（需自行啟動 Ollama 並下載模型，預設 `qwen3-vl:8b-instruct`）；MM-Grounding-DINO 與 YOLOE-26 只有目錄與介面，目前無法執行。客戶影像請優先留在本機。完整說明見 [`docs/AUTO_LABELING.md`](docs/AUTO_LABELING.md)。
 
 ## 文件
 

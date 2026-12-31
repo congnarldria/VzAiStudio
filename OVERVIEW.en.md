@@ -24,12 +24,12 @@ Local and cloud sources belong to the same pre-label flow. They differ in whethe
 |---|---|---|
 | Cost | No external billed API. Uses an on-machine algorithm, or weights already trained in this project. | You supply the API key. Charges follow the vendor and the chosen model. |
 | Images | Stay on this computer. The LAN gateway sends the image into the host memory; the host does not write it to disk. | Sent to the configured Base URL. If that endpoint is on the public internet, the image leaves the machine. |
-| Hardware and network | The edge-feature path can run on CPU. When CUDA is unavailable, Auto falls back to CPU. | The PC does not need a large GPU for the cloud model, but it does need a network. |
-| Current output | Trained local segmentation model: a pixel-mask draft. Local edge-feature path: a mask draft from grayscale residual and warm-color difference. LAN gateway: the host currently runs only the feature-mask path. SAM: a mask draft from points or a box, on a separate entry from pre-label. | OpenRouter free and paid pre-label are connected. The default endpoint is OpenRouter. Another OpenAI-compatible Base URL and model name may be set. The vision model returns defect boxes only. If SAM weights are present, each box is used as a SAM prompt. Otherwise the edge-feature mask runs inside the box. |
+| Hardware and network | "Auto pixel labeling (no training, CPU)" can run on CPU. When CUDA is unavailable, Auto falls back to CPU. | The PC does not need a large GPU for the cloud model, but it does need a network. |
+| Current output | Trained local segmentation model: a pixel-mask draft. Local "Auto pixel labeling (no training, CPU)": a mask draft from grayscale residual and warm-color difference. LAN gateway: the host currently runs only "Auto pixel labeling". SAM: a mask draft from points or a box, on a separate entry from pre-label. | OpenRouter free and paid pre-label are connected. The default endpoint is OpenRouter. Another OpenAI-compatible Base URL and model name may be set. The vision model returns defect boxes only. If SAM weights are present, each box is used as a SAM prompt. Otherwise, "Auto pixel labeling" runs inside the box. |
 
 Cloud pre-label asks for consent before the first image of a project is sent, and stores that consent in the project file. The API key is encrypted with Windows DPAPI and kept in the local user directory. It is not written into the project. If no key is set, the UI shows 「尚未設定 API 金鑰」.
 
-Local Ollama appears in the provider list, but segmentation pre-label does not call it. Vision-language model candidate boxes are a separate workspace. That workspace can propose candidate boxes and does not write annotation boxes automatically.
+Local Ollama segmentation pre-label is wired; start Ollama and download a model yourself. Vision-language model candidate boxes are a separate workspace. That workspace can propose candidate boxes and does not write annotation boxes automatically.
 
 The screenshots use synthetic images. They contain no customer photos and no API keys.
 
@@ -44,14 +44,14 @@ Setup and per-provider steps are in [`docs/AUTO_LABELING.en.md`](docs/AUTO_LABEL
 ## Known limits
 
 - A draft is not a label. A result that was not accepted with 「接受草稿」 must not be used for training.
-- The edge-feature path depends on contrast and color difference. Low-contrast scratches, or defects close to the background, may be missed, or texture may be marked as a defect.
+- "Auto pixel labeling (no training, CPU)" depends on contrast and color difference. Low-contrast scratches, or defects close to the background, may be missed, or texture may be marked as a defect.
 - A local segmentation model can only repeat classes and appearances it was trained on. A defect absent from the training set does not become correct because pre-label was used.
 - The cloud vision model currently returns boxes only. Box position, misses, and false boxes depend on the chosen model and the prompt. This program does not guarantee that a box is correct.
-- Without SAM weights, the mask inside a box is still the edge-feature result, not a contour drawn by the vision model. If this machine has no SAM weights, that fallback path is used.
+- Without SAM weights, the mask inside a box is still the result of "Auto pixel labeling", not a contour drawn by the vision model. If this machine has no SAM weights, that fallback path is used.
 - The LAN gateway has no authentication, and the transport is HTTP. The host currently ignores other provider ids in the request and does not relay cloud calls.
 - The cloud path sends images off the machine. Customer parts, unpublished defects, and customer names visible in the image need a contract and security check first.
 - The program has no cloud usage cap. Charges for paid calls are billed to the user's account.
-- Local Ollama segmentation pre-label is not provided.
+- Local open-vocabulary detection (MM-Grounding-DINO, YOLOE-26) has only catalog entries and an interface and cannot run yet.
 - The welcome page and the manual open the built-in `docs/help/index.html`. Fuller operating notes remain in the Markdown documents.
 
 ## Research directions
@@ -68,7 +68,7 @@ These directions run into at least the following problems:
 - Data volume. Reviewed defect samples are few. Fine-tuning can memorize a handful of images instead of finding the same defect class reliably.
 - License. The base model used for fine-tuning, the way its weights may be redistributed, and this project's AGPL-3.0 have to be checked separately. Until that check is done, external weights cannot be placed in a distributable artifact.
 
-Until those problems are recorded, local inspection and assisted judgment should stay with the current local segmentation model, the edge-feature path, and human review.
+Until those problems are recorded, local inspection and assisted judgment should stay with the current local segmentation model, "Auto pixel labeling", and human review.
 
 ## Documents
 

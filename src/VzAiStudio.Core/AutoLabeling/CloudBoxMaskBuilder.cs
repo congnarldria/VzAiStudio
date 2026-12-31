@@ -13,7 +13,7 @@ public interface ICloudBoxMaskRefiner
         out string note);
 }
 
-/// <summary>沒有 SAM 時，在每個缺陷框內跑既有特徵貼邊，框外保持背景。</summary>
+/// <summary>沒有 SAM 時，在每個缺陷框內自動像素標記疑似異常區，框外保持背景。</summary>
 public static class CloudBoxMaskBuilder
 {
     public static byte[] BuildFeatureMaskInsideBoxes(RgbImageBuffer image, IReadOnlyList<CloudDefectBox> boxes)

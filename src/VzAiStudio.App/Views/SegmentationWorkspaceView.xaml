@@ -248,7 +248,7 @@
                         </Grid>
                     </Button>
                     <Button x:Name="AiPreLabelIconButton" Style="{StaticResource SegTopIconButtonStyle}" Command="{Binding OpenAiPreLabelCommand}"
-                            ToolTip="AI 不規則預標（支援批量選圖）— 使用分割模型或特徵貼邊產生像素級不規則遮罩草稿，支援目前這張、指定編號範圍與隨機抽 N 張">
+                            ToolTip="AI 不規則預標（支援批量選圖）— 使用分割模型或自動像素標記產生像素級不規則遮罩草稿，支援目前這張、指定編號範圍與隨機抽 N 張">
                         <Grid Width="18" Height="18">
                             <Path Style="{StaticResource SegIconPath}" Data="M3,12 C4,6 8,4 12,5 C15,6 16,10 13,13 C10,16 4,15 3,12 Z" />
                             <Path Style="{StaticResource SegIconPath}" Data="M9,2 V5 M9,13 V16 M2,9 H5 M13,9 H16" />
