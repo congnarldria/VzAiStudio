@@ -8,6 +8,7 @@
 
 | 日期（UTC+8） | 報告 | 提交 | 範圍 | 環境 | 結果摘要 |
 | --- | --- | --- | --- | --- | --- |
+| 2026-12-31 08:20–08:23 | [2026-12-31 DETR 模型分支整合建置與測試](2026-12-31-detr-models-merge-test.md) · [EN](2026-12-31-detr-models-merge-test.en.md) · [日本語](2026-12-31-detr-models-merge-test.ja.md) | `dfe5864`, `2036f98` | DETR 模型與裝置修正整合、螢幕鍵盤、流程卡、2026 自動標註 | Linux，.NET SDK 10.0.405 | 3 個專案建置 0 錯誤；指定篩選 63/63、CoreHostTests 獨立專案 38/38 通過；完整無頭測試 79 通過、11 項因缺少 LibTorch 原生庫失敗、1 略過 |
 | 2026-12-31 07:58 | [2026-12-31 Windows 本機 WPF 流程卡、螢幕鍵盤與 2026 自動標註測試](2026-12-31-windows-wpf-flowcard-keyboard-autolabel-tests.md) · [EN](2026-12-31-windows-wpf-flowcard-keyboard-autolabel-tests.en.md) · [日本語](2026-12-31-windows-wpf-flowcard-keyboard-autolabel-tests.ja.md) | `7b496f4` | 流程卡互動、鍵盤拖曳保留模式、2026 自動標註 | Windows 10 `DESKTOP-VBD690S`（RTX 2080 Ti） | 83/83 通過（0 失敗、0 略過，3 秒） |
 | 2026-12-30 20:30–20:52 | [2026-12-30 雲端 Windows UI 測試](2026-12-30-cloud-windows-ui-test.md) · [EN](2026-12-30-cloud-windows-ui-test.en.md) · [日本語](2026-12-30-cloud-windows-ui-test.ja.md) | `ba01ed9` | 專案、流程、手動標註、狀態列、螢幕鍵盤 | 雲端 Windows，僅 CPU；1920×1080、1600×900 | 主要流程通過；發現英文鍵盤拖曳後跳回注音（重現 2 次）；未測注音實際打字 |
 | 2026-12-30 | [2026-12-30 螢幕鍵盤、深色折疊區與流程卡互動測試](2026-12-30-keyboard-expander-flowcard-tests.md) · [EN](2026-12-30-keyboard-expander-flowcard-tests.en.md) · [日本語](2026-12-30-keyboard-expander-flowcard-tests.ja.md) | `e831036`, `9f00d13`, `42ef52f` | 螢幕鍵盤、深色折疊區、流程卡互動 | Windows 10 `DESKTOP-VBD690S`；離線測試 | Windows 28/28 通過；流程卡離線 18/18、合計 51/51 通過；9 項流程卡 WPF 測試待執行 |
