@@ -10,6 +10,7 @@
 #include <torch/torch.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -21,6 +22,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #ifdef _WIN32
@@ -143,10 +145,44 @@ torch::jit::script::Module load_module(const std::string& path, const torch::Dev
     if (path.empty() || !fs::exists(utf8_to_path(path))) {
         throw std::runtime_error("找不到 DETR TorchScript 權重：" + path);
     }
+    // map_location 會把參數搬到目標裝置，但 CPU 描跡寫進子模組圖的 device="cpu" 不會跟著動。
     auto module = torch::jit::load(path, device);
-    // 權重存成 CPU 張量；載入後要把參數、buffer 與動態 pos_embed 一起搬到目標裝置。
     move_script_module_to_device(module, device);
     return module;
+}
+
+struct DetrDeadline {
+    volatile int* user_stop = nullptr;
+    std::atomic<int> timed_out{0};
+    std::chrono::steady_clock::time_point end{};
+    bool has_deadline = false;
+    int timeout_seconds = 0;
+
+    bool stopped() {
+        if (user_stop && *user_stop) return true;
+        if (timed_out.load()) return true;
+        if (has_deadline && std::chrono::steady_clock::now() >= end) {
+            timed_out.store(1);
+            return true;
+        }
+        return false;
+    }
+
+    volatile int* flag_ptr() { return user_stop; }
+};
+
+void start_deadline(DetrDeadline& d, int timeout_seconds, volatile int* user_stop) {
+    d.user_stop = user_stop;
+    d.timeout_seconds = timeout_seconds;
+    if (timeout_seconds > 0) {
+        d.has_deadline = true;
+        d.end = std::chrono::steady_clock::now() + std::chrono::seconds(timeout_seconds);
+    }
+}
+
+std::string timeout_message(const char* what, int timeout_seconds) {
+    return std::string(what) + "超過 " + std::to_string(timeout_seconds) +
+           " 秒仍未完成，已停止等待。請取消後重試，或檢查 CUDA 是否卡住。";
 }
 
 std::vector<std::string> split_dotted(const std::string& name) {
@@ -620,6 +656,7 @@ EngineResult train_detr(
     const int num_classes = std::clamp(cfgj.get_int("numClasses", 1), 1, 254);
     const int cpu_threads = cfgj.get_int("cpuThreads", 0);
     const int seed = cfgj.get_int("seed", 0);
+    const int timeout_seconds = std::max(0, cfgj.get_int("timeoutSeconds", 7200));
     const std::string device_mode = cfgj.get_string("deviceMode", "auto");
     std::string weights_out = cfgj.get_string("weightsOut");
     std::string detr_weights = cfgj.get_string("detrWeights");
@@ -647,6 +684,13 @@ EngineResult train_detr(
             return result;
         }
 
+        DetrDeadline deadline;
+        start_deadline(deadline, timeout_seconds, stop_flag);
+        if (deadline.stopped() && stop_flag && *stop_flag) {
+            result.code = 1;
+            result.error = "DETR 微調已取消。";
+            return result;
+        }
         auto module = load_module(load_path, choice.device);
         const bool already_adapted = resume || train_mode == "Incremental";
         adapt_loaded_module(module, channels, num_classes, !already_adapted || score_head_classes(module) != num_classes);
@@ -661,6 +705,11 @@ EngineResult train_detr(
             torch::NoGradGuard warmup_guard;
             auto warm = torch::zeros({1, channels, input_h, input_w}, torch::TensorOptions().dtype(torch::kFloat32).device(choice.device));
             module.forward({warm});
+        }
+        if (deadline.stopped()) {
+            result.code = deadline.timed_out.load() ? 5 : 1;
+            result.error = deadline.timed_out.load() ? timeout_message("DETR 微調", timeout_seconds) : "DETR 微調已取消。";
+            return result;
         }
         std::vector<torch::Tensor> head_params, backbone_params;
         for (auto p : module.named_parameters()) {
@@ -717,7 +766,7 @@ EngineResult train_detr(
         int start_epoch = 1;
         int target = epochs;
         for (int epoch = start_epoch; epoch <= target; ++epoch) {
-            if (stop_flag && *stop_flag) break;
+            if (deadline.stopped()) break;
             auto e0 = std::chrono::steady_clock::now();
             double loss_sum = 0;
             int steps = 0;
@@ -727,7 +776,7 @@ EngineResult train_detr(
             if (!groups_now.empty()) groups_now[0].options().set_lr(lr * warm);
             if (groups_now.size() > 1) groups_now[1].options().set_lr(lr * 0.1 * warm);
             for (size_t begin = 0; begin < samples.size(); begin += static_cast<size_t>(batch_size)) {
-                if (stop_flag && *stop_flag) break;
+                if (deadline.stopped()) break;
                 size_t end = std::min(samples.size(), begin + static_cast<size_t>(batch_size));
                 optimizer.zero_grad();
                 torch::Tensor batch_loss;
@@ -754,7 +803,7 @@ EngineResult train_detr(
             last_prec = last_recall;
             auto e1 = std::chrono::steady_clock::now();
             double ms = std::chrono::duration<double, std::milli>(e1 - e0).count();
-            if (steps == 0 && stop_flag && *stop_flag) break;
+            if (steps == 0 && deadline.stopped()) break;
             finished = epoch;
             if (epoch > start_epoch) curve << ",";
             curve << "{\"epoch\":" << epoch << ",\"loss\":" << last_loss << ",\"recall\":" << last_recall
@@ -794,8 +843,15 @@ EngineResult train_detr(
                       << "\",\"weightsFile\":\"model.vzdet.pt\",\"optimizerFile\":\"optim.vzdet.pt\",\"curves\":" << curve.str() << "}";
             { std::ofstream rf(utf8_to_path(output_dir) / "resume-meta.json"); rf << json_finite(resume_js.str()); }
         }
+        if (deadline.timed_out.load() && finished <= 0) {
+            result.code = 5;
+            result.error = timeout_message("DETR 微調", timeout_seconds);
+            return result;
+        }
         std::ostringstream os;
-        os << "{\"ok\":true,\"stopped\":" << ((stop_flag && *stop_flag) ? "true" : "false")
+        os << "{\"ok\":true,\"stopped\":" << ((deadline.stopped()) ? "true" : "false")
+           << ",\"timedOut\":" << (deadline.timed_out.load() ? "true" : "false")
+           << ",\"timeoutSeconds\":" << timeout_seconds
            << ",\"savedCheckpoint\":" << (saved ? "true" : "false")
            << ",\"epochsFinished\":" << finished << ",\"targetEpochs\":" << target
            << ",\"lastLoss\":" << last_loss
@@ -1044,6 +1100,7 @@ EngineResult run_detr_self_test(const std::string& work_dir_or_json) {
         std::string work_dir = work_dir_or_json;
         std::string models_dir = default_detr_models_dir();
         std::string device_mode = "cpu";
+        int timeout_seconds = 900;
         if (!work_dir_or_json.empty() && work_dir_or_json.front() == '{') {
             std::string perr;
             Json js = Json::parse(work_dir_or_json, perr);
@@ -1051,7 +1108,35 @@ EngineResult run_detr_self_test(const std::string& work_dir_or_json) {
             work_dir = js.get_string("workDir");
             if (js.has("modelsDir")) models_dir = js.get_string("modelsDir");
             device_mode = js.get_string("device", "cpu");
+            timeout_seconds = std::max(1, js.get_int("timeoutSeconds", 900));
         }
+        DetrDeadline deadline;
+        start_deadline(deadline, timeout_seconds, nullptr);
+        volatile int self_stop = 0;
+        deadline.user_stop = &self_stop;
+        std::atomic<int> watchdog_stop{0};
+        std::thread watchdog;
+        if (timeout_seconds > 0) {
+            watchdog = std::thread([&]() {
+                const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(timeout_seconds);
+                while (!watchdog_stop.load()) {
+                    if (std::chrono::steady_clock::now() >= end) {
+                        deadline.timed_out.store(1);
+                        self_stop = 1;
+                        break;
+                    }
+                    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                }
+            });
+        }
+        struct WatchdogJoin {
+            std::atomic<int>* stop;
+            std::thread* th;
+            ~WatchdogJoin() {
+                if (stop) stop->store(1);
+                if (th && th->joinable()) th->join();
+            }
+        } join_guard{&watchdog_stop, &watchdog};
         if (work_dir.empty()) { result.code = 1; result.error = "DETR 自我測試工作目錄不可為空。"; return result; }
         if (models_dir.empty()) {
             result.code = 1;
@@ -1073,6 +1158,11 @@ EngineResult run_detr_self_test(const std::string& work_dir_or_json) {
         bool first_case = true;
 
         for (const auto& cs : cases) {
+            if (deadline.stopped()) {
+                result.code = 5;
+                result.error = timeout_message("DETR 自我測試", timeout_seconds);
+                return result;
+            }
             const std::string train_pt = path_to_utf8(utf8_to_path(models_dir) / (std::string(cs.arch) + ".train.torchscript.pt"));
             if (!fs::exists(utf8_to_path(train_pt))) {
                 result.code = 1;
@@ -1099,8 +1189,9 @@ EngineResult run_detr_self_test(const std::string& work_dir_or_json) {
             std::ostringstream gcfg;
             gcfg << "{\"architecture\":\"" << cs.arch << "\",\"channelMode\":\"" << cs.channel_mode << "\",\"epochs\":1,\"batchSize\":1,"
                  << "\"inputWidth\":640,\"inputHeight\":640,\"numClasses\":1,\"seed\":20261229,\"deviceMode\":\"" << json_escape(device_mode)
-                 << "\",\"fineTuneScope\":\"full\",\"gradCheck\":true,\"detrWeights\":\"" << json_escape(train_pt) << "\"}";
-            auto graded = train_detr(gcfg.str(), samples.str(), case_dir, nullptr, nullptr, nullptr);
+                 << "\",\"fineTuneScope\":\"full\",\"gradCheck\":true,\"timeoutSeconds\":" << timeout_seconds
+                 << ",\"detrWeights\":\"" << json_escape(train_pt) << "\"}";
+            auto graded = train_detr(gcfg.str(), samples.str(), case_dir, &self_stop, nullptr, nullptr);
             if (graded.code != 0) return graded;
             Json gj = Json::parse(graded.json, result.error);
             if (!result.error.empty() || !gj.get_bool("allNonzero", false)) {
@@ -1114,9 +1205,10 @@ EngineResult run_detr_self_test(const std::string& work_dir_or_json) {
             std::ostringstream tcfg;
             tcfg << "{\"architecture\":\"" << cs.arch << "\",\"channelMode\":\"" << cs.channel_mode << "\",\"epochs\":20,\"batchSize\":4,"
                  << "\"inputWidth\":640,\"inputHeight\":640,\"numClasses\":1,\"seed\":20261229,\"deviceMode\":\"" << json_escape(device_mode)
-                 << "\",\"fineTuneScope\":\"full\",\"learningRate\":0.0001,\"detrWeights\":\"" << json_escape(train_pt)
+                 << "\",\"fineTuneScope\":\"full\",\"learningRate\":0.0001,\"timeoutSeconds\":" << timeout_seconds
+                 << ",\"detrWeights\":\"" << json_escape(train_pt)
                  << "\",\"weightsOut\":\"" << json_escape(weights) << "\",\"optimizerOut\":\"" << json_escape(optim) << "\"}";
-            auto trained = train_detr(tcfg.str(), samples.str(), case_dir, nullptr, nullptr, nullptr);
+            auto trained = train_detr(tcfg.str(), samples.str(), case_dir, &self_stop, nullptr, nullptr);
             if (trained.code != 0) return trained;
             Json tj = Json::parse(trained.json, result.error);
             if (!result.error.empty() || !tj.has("curves") || tj.get("curves").a.empty()) {
@@ -1183,7 +1275,7 @@ EngineResult run_detr_self_test(const std::string& work_dir_or_json) {
                    << ",\"lastLoss\":" << last_loss << ",\"bestIoU\":" << best_iou
                    << ",\"logitDiff\":" << logit_diff << ",\"runningMeanUnchanged\":true}";
         }
-        report << "]}";
+        report << "],\"timeoutSeconds\":" << timeout_seconds << "}";
         result.json = report.str();
         result.code = 0;
         return result;
@@ -1191,6 +1283,19 @@ EngineResult run_detr_self_test(const std::string& work_dir_or_json) {
         result.code = 3;
         const std::string detail = ex.what() && ex.what()[0] ? ex.what() : "未知錯誤";
         result.error = std::string("DETR 自我測試失敗：") + detail;
+        return result;
+    }
+}
+
+EngineResult run_jit_device_graph_self_test_engine(const std::string& json) {
+    EngineResult result;
+    try {
+        result.json = run_jit_device_graph_self_test(json);
+        result.code = 0;
+        return result;
+    } catch (const std::exception& ex) {
+        result.code = 3;
+        result.error = std::string("TorchScript 圖裝置自我測試失敗：") + ex.what();
         return result;
     }
 }

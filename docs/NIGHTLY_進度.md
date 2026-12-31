@@ -48,6 +48,51 @@ powershell -ExecutionPolicy Bypass -File .\scripts\verify_nightly3_2080ti.ps1 -O
 
 CUDA 是否修好仍須在 RTX 2080 Ti 用上面的腳本複驗。
 
+## stage5-detrfix：子模組圖寫死 device=cpu、逾時、複驗腳本建置
+
+本段寫於 2026-12-29。分支 `stage5-detrfix` 從 `origin/stage5-nightly2` 的 `ef6de34` 開出。沒有開 PR，沒有 force push，沒有動 `main`。目標框架維持 `net10.0-windows`。不用 Python，不編譯 `.cu`。
+
+2080 Ti 實機錯誤是：
+
+```
+pos_embed = torch.to(..., device=torch.device("cpu"))
+Expected all tensors to be on the same device, but found at least two devices, cuda:0 and cpu!
+```
+
+用 C++ LibTorch 載入 `RtDetrR18.train.torchscript.pt` 後掃描所有子模組方法圖，根模組 `forward` 沒有 Device 常數；真正寫死的是：
+
+- `root.m.encoder.forward`：`prim::Constant[value="cpu"]`，接著 `aten::arange` 與 `aten::to` 產生 `pos_embed`
+- `root.m.decoder.forward`：同樣的 cpu 常數
+- D-FINE 的 encoder／decoder／integral 也一樣
+
+上一輪 `move_script_module_to_device` 只改根模組方法圖，也沒改 `aten::to` 的 Device 常數，所以搬 named attributes 沒有效果。`map_location` 也搬不動這種圖常數。
+
+這次載入後會遞迴改寫所有子模組圖，把 Device 常數換成輸入張量的 `prim::device`，再掃描；CPU 上若仍有寫死常數就失敗。微調預設 7200 秒逾時，自我測試預設 900 秒。複驗腳本 DETR 段改非同步讀輸出：有 GPU 時上限 150 秒，無 GPU 時上限 900 秒。建置腳本會用 vswhere 找 cmake、自動選本機 Visual Studio 產生器、失敗即停，並核對 DLL 時間戳。
+
+2080 Ti 複驗：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\verify_nightly2_2080ti.ps1 -OutputDir .\artifacts\nightly2-2080ti
+```
+
+有 GPU 時 DETR 段必須結束碼 0，不可再出現 `pos_embed`／`cuda:0 and cpu`，也不可卡住超過 150 秒。
+
+### 雲端無 GPU 已核對的結果
+
+這台沒有 `nvcuda.dll`。原生 CPU Release 建置成功，`build\native-cpu\Release\VzAiStudio.Native.dll` 為 1,807,872 bytes。C# 方案與 ClassWeight.Tests Release 都是 0 錯誤、0 警告。
+
+- 圖裝置自我測試：小模組改寫前有寫死 Device 常數，改寫後為 0；載入 4 份官方 TorchScript 後掃描到 12 個常數，改寫後全部清掉。
+- `VzAiStudio.Tests`：通過 934、失敗 0。機器若預先設了 `OMP_NUM_THREADS=2`，`VzNativeBridge_SetAndGetCpuThreads_Works` 會讀到 2 而不是 1；清掉該環境變數後通過。
+- `VzAiStudio.ClassWeight.Tests`：通過 8
+- `VzAiStudio.YoloTests`：通過 4
+- `VzAiStudio.HeadlessTests`：通過 20、略過 1（CUDA 比對）
+- `VzAiStudio.CoreHostTests`：通過 7
+- `VzAiStudio.CpuShare.Tests`：通過 8
+- `scripts/verify_cuda_2080ti.ps1 -SkipFullTests`：結束碼 0。無 nvcuda 時探測回報 `cudaAvailable=false`，DETR CPU 自我測試結束碼 0，沒有崩潰。
+
+CUDA 微調是否修好仍須在 RTX 2080 Ti 用上面的腳本複驗。
+
+
 ## stage5-nightly2：合併 cudafix2、testfix2、samworker
 
 本段寫於 2026-12-29。分支 `stage5-nightly2` 從 `stage5-nightly` 的 `427adc6` 開出。依序用 `git merge --no-ff` 併入：

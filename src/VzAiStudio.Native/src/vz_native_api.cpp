@@ -225,6 +225,10 @@ int vz_run_detr_self_test(const char* work_dir, char** out_json) {
     return finish(vz::run_detr_self_test(work_dir), out_json);
 }
 
+int vz_run_jit_device_graph_self_test(const char* json, char** out_json) {
+    return finish(vz::run_jit_device_graph_self_test_engine(json ? json : "{}"), out_json);
+}
+
 int vz_train_classification(
     const char* config_json,
     const char* samples_json,
