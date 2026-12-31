@@ -19,8 +19,10 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--lora", default="")
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--steps", type=int, default=25)
+    p.add_argument("--resolution", type=int, default=512)
     p.add_argument("--require-lora", action="store_true")
     p.add_argument("--mock", action="store_true")
+    p.add_argument("--cpu", action="store_true")
     return p.parse_args()
 
 
@@ -59,8 +61,9 @@ def real_inpaint(args: argparse.Namespace, image: Image.Image, mask: Image.Image
     if args.require_lora and not lora_dir.exists():
         raise SystemExit(f"尚未找到 LoRA：{lora_dir}。請先用真實缺陷樣本訓練，否則生成會太假。")
 
-    dtype = torch.float16 if torch.cuda.is_available() else torch.float32
-    device = "cuda" if torch.cuda.is_available() else "cpu"
+    use_cuda = torch.cuda.is_available() and not args.cpu
+    dtype = torch.float16 if use_cuda else torch.float32
+    device = "cuda" if use_cuda else "cpu"
     pipe = StableDiffusionInpaintPipeline.from_pretrained(
         str(model_dir),
         torch_dtype=dtype,
@@ -79,8 +82,9 @@ def real_inpaint(args: argparse.Namespace, image: Image.Image, mask: Image.Image
     generator = torch.Generator(device=device).manual_seed(args.seed)
     # 小圖先放到 512 再貼回，符合 SD1.5 訓練解析度。
     src_size = image.size
-    image_512 = image.resize((512, 512), Image.BICUBIC)
-    mask_512 = mask.resize((512, 512), Image.NEAREST)
+    resolution = max(64, args.resolution - (args.resolution % 8))
+    image_512 = image.resize((resolution, resolution), Image.BICUBIC)
+    mask_512 = mask.resize((resolution, resolution), Image.NEAREST)
     result = pipe(
         prompt=prompt,
         image=image_512,

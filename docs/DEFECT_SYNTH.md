@@ -54,6 +54,9 @@ powershell -ExecutionPolicy Bypass -File .\tools\defect_synth\setup_venv.ps1
 # $env:VZ_DEFECT_SYNTH_ROOT = "D:\Models\DefectSynth"
 # powershell -ExecutionPolicy Bypass -File .\tools\defect_synth\setup_venv.ps1 -Root $env:VZ_DEFECT_SYNTH_ROOT
 
+# 沒有顯卡時改裝 CPU 版 PyTorch：
+# powershell -ExecutionPolicy Bypass -File .\tools\defect_synth\setup_venv.ps1 -Cpu
+
 # 2. 下載 SD 1.5 inpainting 權重（只下載公開模型，不上傳客戶影像）
 powershell -ExecutionPolicy Bypass -File .\tools\defect_synth\download_models.ps1
 
@@ -73,6 +76,8 @@ D:\Models\DefectSynth\
 ```
 
 請勿把上述目錄複製進 git。
+
+沒有 CUDA 時，訓練與推論會自動改走 CPU／FP32。也可加 `--cpu`。縮小驗證可用 `--resolution 256 --steps 50`。C# 呼叫 Python 時可用環境變數 `VZ_DEFECT_SYNTH_CPU=1`、`VZ_DEFECT_SYNTH_RESOLUTION`、`VZ_DEFECT_SYNTH_STEPS`。
 
 ## 資料準備
 

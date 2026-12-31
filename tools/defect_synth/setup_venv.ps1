@@ -1,7 +1,8 @@
 ﻿# 在 repo 以外建立缺陷圖生成的 Python 3.12 虛擬環境。
 # 預設根目錄 D:\Models\DefectSynth，可用環境變數 VZ_DEFECT_SYNTH_ROOT 覆寫。
 param(
-    [string]$Root = ""
+    [string]$Root = "",
+    [switch]$Cpu
 )
 
 $ErrorActionPreference = "Stop"
@@ -28,9 +29,15 @@ $python = Join-Path $venv "Scripts\python.exe"
 & $python -m pip install --upgrade pip
 if ($LASTEXITCODE -ne 0) { throw "升級 pip 失敗。" }
 
-# RTX 2080 Ti 使用 CUDA 11.8 輪子較穩；此卡不支援 BF16。
-& $python -m pip install torch==2.5.1 torchvision==0.20.1 --index-url https://download.pytorch.org/whl/cu118
-if ($LASTEXITCODE -ne 0) { throw "安裝 CUDA 版 PyTorch 失敗。" }
+# 有顯卡時用 CUDA 11.8 輪子（RTX 2080 Ti 不支援 BF16）。雲端無 GPU 或指定 -Cpu 時改裝 CPU 輪子。
+if ($Cpu -or -not (Get-Command nvidia-smi -ErrorAction SilentlyContinue)) {
+    Write-Host "安裝 CPU 版 PyTorch。"
+    & $python -m pip install torch==2.5.1 torchvision==0.20.1 --index-url https://download.pytorch.org/whl/cpu
+    if ($LASTEXITCODE -ne 0) { throw "安裝 CPU 版 PyTorch 失敗。" }
+} else {
+    & $python -m pip install torch==2.5.1 torchvision==0.20.1 --index-url https://download.pytorch.org/whl/cu118
+    if ($LASTEXITCODE -ne 0) { throw "安裝 CUDA 版 PyTorch 失敗。" }
+}
 
 $req = Join-Path $PSScriptRoot "requirements.txt"
 & $python -m pip install -r $req

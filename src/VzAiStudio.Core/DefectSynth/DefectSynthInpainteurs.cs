@@ -94,6 +94,14 @@ public sealed class DefectSynthPythonInpainter : IDefectSynthInpainter
                 args += " --require-lora";
             if (Directory.Exists(lora))
                 args += $" --lora \"{lora}\"";
+            if (string.Equals(Environment.GetEnvironmentVariable("VZ_DEFECT_SYNTH_CPU"), "1", StringComparison.Ordinal))
+                args += " --cpu";
+            var resolution = Environment.GetEnvironmentVariable("VZ_DEFECT_SYNTH_RESOLUTION");
+            if (int.TryParse(resolution, out var res) && res >= 64)
+                args += $" --resolution {res}";
+            var steps = Environment.GetEnvironmentVariable("VZ_DEFECT_SYNTH_STEPS");
+            if (int.TryParse(steps, out var stepCount) && stepCount > 0)
+                args += $" --steps {stepCount}";
 
             var psi = new ProcessStartInfo
             {

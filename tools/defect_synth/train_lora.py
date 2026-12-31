@@ -25,6 +25,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--fp16", action="store_true", default=True)
     p.add_argument("--smoke", action="store_true")
     p.add_argument("--mock", action="store_true")
+    p.add_argument("--cpu", action="store_true", help="強制用 CPU；無 CUDA 時也會自動改走 CPU。")
+    p.add_argument("--resolution", type=int, default=512, help="訓練解析度，須為 8 的倍數。")
     p.add_argument("--seed", type=int, default=123)
     return p.parse_args()
 
@@ -92,12 +94,18 @@ def real_train(args: argparse.Namespace, pairs) -> None:
     from diffusers import DDPMScheduler, StableDiffusionInpaintPipeline
     from peft import LoraConfig
 
-    if not torch.cuda.is_available():
-        raise SystemExit("正式 LoRA 訓練需要 CUDA。請在 RTX 2080 Ti 上執行。")
+    use_cuda = torch.cuda.is_available() and not args.cpu
+    if use_cuda:
+        # 2080 Ti 是 sm_75，只能用 FP16，不能用 BF16。
+        dtype = torch.float16
+        device = torch.device("cuda")
+    else:
+        # CPU 沒有可用的 FP16 訓練路徑，改用 FP32。
+        dtype = torch.float32
+        device = torch.device("cpu")
+        print("使用 CPU／FP32 訓練。", flush=True)
 
-    # 2080 Ti 是 sm_75，只能用 FP16，不能用 BF16。
-    dtype = torch.float16
-    device = torch.device("cuda")
+    resolution = max(64, args.resolution - (args.resolution % 8))
     model_dir = Path(args.root) / "sd15-inpaint"
     if not model_dir.exists():
         raise SystemExit(f"找不到模型目錄：{model_dir}。請先執行 download_models.ps1。")
@@ -122,13 +130,14 @@ def real_train(args: argparse.Namespace, pairs) -> None:
             target_modules=["to_k", "to_q", "to_v", "to_out.0"],
         )
     )
-    unet.enable_gradient_checkpointing()
+    if use_cuda:
+        unet.enable_gradient_checkpointing()
     unet.to(device, dtype=dtype)
     vae.to(device, dtype=dtype)
     text_encoder.to(device, dtype=dtype)
     params = [p for p in unet.parameters() if p.requires_grad]
     opt = torch.optim.AdamW(params, lr=1e-4)
-    scaler = torch.amp.GradScaler("cuda")
+    scaler = torch.amp.GradScaler("cuda") if use_cuda else None
 
     prompt = "gray metal screw thread damage defect" if args.kind == "thread" else "dark brown rust stain defect on metal"
     tokens = tokenizer(prompt, padding="max_length", max_length=tokenizer.model_max_length, truncation=True, return_tensors="pt")
@@ -142,8 +151,8 @@ def real_train(args: argparse.Namespace, pairs) -> None:
     loss_log = []
     for step in range(steps):
         img_path, mask_path = pairs[rng.randrange(len(pairs))]
-        image = load_rgb(img_path).resize((512, 512), Image.BICUBIC)
-        mask = load_mask(mask_path, (512, 512))
+        image = load_rgb(img_path).resize((resolution, resolution), Image.BICUBIC)
+        mask = load_mask(mask_path, (resolution, resolution))
         img_t = torch.from_numpy(__import__("numpy").array(image)).permute(2, 0, 1).float() / 127.5 - 1.0
         mask_t = torch.from_numpy(__import__("numpy").array(mask)).float() / 255.0
         img_t = img_t.unsqueeze(0).to(device, dtype=dtype)
@@ -156,27 +165,51 @@ def real_train(args: argparse.Namespace, pairs) -> None:
         noise = torch.randn_like(latents)
         timesteps = torch.randint(0, scheduler.config.num_train_timesteps, (1,), device=device).long()
         noisy = scheduler.add_noise(latents, noise, timesteps)
-        with torch.autocast("cuda", dtype=torch.float16):
+        if use_cuda:
+            with torch.autocast("cuda", dtype=torch.float16):
+                pred = unet(torch.cat([noisy, mask_lat, masked_latents], dim=1), timesteps, encoder_hidden_states=prompt_embeds).sample
+                loss = F.mse_loss(pred.float(), noise.float())
+            scaler.scale(loss).backward()
+            scaler.step(opt)
+            scaler.update()
+        else:
             pred = unet(torch.cat([noisy, mask_lat, masked_latents], dim=1), timesteps, encoder_hidden_states=prompt_embeds).sample
             loss = F.mse_loss(pred.float(), noise.float())
-        scaler.scale(loss).backward()
-        scaler.step(opt)
-        scaler.update()
+            loss.backward()
+            opt.step()
         opt.zero_grad(set_to_none=True)
         loss_log.append(float(loss.detach().cpu()))
-        if (step + 1) % 50 == 0 or step == 0 or step + 1 == steps:
-            vram = torch.cuda.max_memory_allocated() / (1024 ** 3)
-            print(f"step {step+1}/{steps} loss={loss_log[-1]:.4f} vram={vram:.2f}GB", flush=True)
+        if (step + 1) % 10 == 0 or step == 0 or step + 1 == steps:
+            extra = ""
+            if use_cuda:
+                extra = f" vram={torch.cuda.max_memory_allocated() / (1024 ** 3):.2f}GB"
+            print(f"step {step+1}/{steps} loss={loss_log[-1]:.4f}{extra}", flush=True)
 
     out = Path(args.root) / "lora" / args.kind
     out.mkdir(parents=True, exist_ok=True)
     unet.save_attn_procs(str(out)) if hasattr(unet, "save_attn_procs") else None
     try:
-        pipe.save_lora_weights(str(out))
-    except Exception:
+        from peft.utils import get_peft_model_state_dict
+        from diffusers.utils import convert_state_dict_to_diffusers
+        lora_state = convert_state_dict_to_diffusers(get_peft_model_state_dict(unet))
+        StableDiffusionInpaintPipeline.save_lora_weights(str(out), unet_lora_layers=lora_state)
+    except Exception as ex:
+        print("改用 unet.save_pretrained 存 LoRA：", ex, flush=True)
         unet.save_pretrained(str(out))
+    saved = list(out.glob("*"))
+    if not saved:
+        raise SystemExit(f"LoRA 目錄是空的：{out}")
     (out / "train_info.json").write_text(
-        json.dumps({"kind": args.kind, "steps": steps, "rank": args.rank, "fp16": True, "last_loss": loss_log[-1]}, indent=2),
+        json.dumps({
+            "kind": args.kind,
+            "steps": steps,
+            "rank": args.rank,
+            "fp16": bool(use_cuda),
+            "device": str(device),
+            "resolution": resolution,
+            "last_loss": loss_log[-1],
+            "files": [p.name for p in saved],
+        }, indent=2),
         encoding="utf-8",
     )
     print("LoRA 已寫入", out)
