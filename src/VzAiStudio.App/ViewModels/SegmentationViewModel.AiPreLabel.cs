@@ -347,7 +347,11 @@ public sealed partial class SegmentationViewModel
         if (!res.Success)
             RequestNotice?.Invoke("AI 不規則預標", res.Message);
         else
+        {
             _dirtySave.MarkClean();
+            // 接受草稿已把狀態寫成 NG，左側清單徽章要立刻從「未標注」更新。
+            ReloadImageList(keepSelection: true);
+        }
         RequestRefresh?.Invoke();
     }
 

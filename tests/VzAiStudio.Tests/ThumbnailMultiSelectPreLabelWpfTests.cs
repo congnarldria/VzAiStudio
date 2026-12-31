@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
@@ -391,6 +392,68 @@ public sealed class ThumbnailMultiSelectPreLabelWpfTests
             throw new Xunit.Sdk.XunitException("確認框預設取消失敗：" + failure);
         Assert.True(cancelDefault);
         Assert.False(okDefault);
+    }
+
+    [Fact]
+    public void AcceptDraft_RefreshesThumbnailBadgeFromUnlabeledToNg()
+    {
+        using var env = WorkspaceEnv.Create(2);
+        Exception? failure = null;
+        string? badgeBefore = null;
+        string? badgeAfter = null;
+        bool diskNg = false;
+
+        WpfTestHost.Run(() =>
+        {
+            try
+            {
+                EnsureApplicationResources();
+                var vm = new SegmentationViewModel(env.Session, env.NodeId);
+                vm.LoadInitialImage();
+                WaitUntilLoaded(vm);
+
+                var imageId = vm.SelectedImage!.ImageId;
+                badgeBefore = vm.Images.First(i => i.ImageId == imageId).AnnotationBadgeText;
+                int width = vm.CurrentBitmap!.PixelWidth;
+                int height = vm.CurrentBitmap.PixelHeight;
+                var mask = new byte[width * height];
+                for (int i = 20; i < 80; i++)
+                    mask[i] = 1;
+
+                var drafts = (Dictionary<string, SegmentationPreLabelDraft>)typeof(SegmentationViewModel)
+                    .GetField("_preLabelDrafts", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .GetValue(vm)!;
+                drafts[imageId] = new SegmentationPreLabelDraft
+                {
+                    ImageId = imageId,
+                    ViewId = "full",
+                    Width = width,
+                    Height = height,
+                    Mask = mask,
+                    ForegroundPixels = 60,
+                    ConfidenceScore = 0.9,
+                    ProviderId = AutoLabelProviderCatalog.LocalEdgeFeatureMaskId,
+                    ProviderDisplayName = "自動像素標記（免訓練，CPU）",
+                    Summary = "測試草稿"
+                };
+
+                vm.AcceptPreLabelDraftCommand.Execute(null);
+                WpfTestHost.Pump();
+                badgeAfter = vm.Images.First(i => i.ImageId == imageId).AnnotationBadgeText;
+                var doc = env.Session.Segmentations.LoadOrCreate(env.Session.ActiveProject!, env.NodeId);
+                diskNg = doc.Images.TryGetValue(imageId, out var record) && record.Status == SegmentationImageStatus.Ng;
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+
+        if (failure is not null)
+            throw new Xunit.Sdk.XunitException("接受草稿後徽章未更新：" + failure);
+        Assert.Equal("未標注", badgeBefore);
+        Assert.True(diskNg);
+        Assert.Equal("NG", badgeAfter);
     }
 
     [Fact]
