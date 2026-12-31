@@ -127,7 +127,7 @@ public sealed class ImageSourceMemoryTrainTests
 
         Exception? failure = null;
         bool? isDefault = null;
-        var thread = new Thread(() =>
+        WpfTestHost.Run(() =>
         {
             try
             {
@@ -149,14 +149,7 @@ public sealed class ImageSourceMemoryTrainTests
             {
                 failure = ex;
             }
-            finally
-            {
-                Dispatcher.CurrentDispatcher.InvokeShutdown();
-            }
         });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        thread.Join();
         Assert.Null(failure);
         Assert.True(isDefault);
     }

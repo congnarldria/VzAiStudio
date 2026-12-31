@@ -1,3 +1,4 @@
+using VzAiStudio.Tests.TestSupport;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -20,7 +21,7 @@ public sealed class FlowTemplateUiTests
         Exception? failure = null;
         var shots = new List<string>();
 
-        var thread = new Thread(() =>
+        WpfTestHost.Run(() =>
         {
             try
             {
@@ -96,15 +97,8 @@ public sealed class FlowTemplateUiTests
             {
                 failure = ex;
             }
-            finally
-            {
-                Dispatcher.CurrentDispatcher.InvokeShutdown();
-            }
         });
 
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        thread.Join();
 
         try { Directory.Delete(root, true); } catch { /* 暫存清不掉不影響判定 */ }
         if (failure is not null)

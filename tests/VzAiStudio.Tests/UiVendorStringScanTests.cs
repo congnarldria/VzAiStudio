@@ -1,3 +1,4 @@
+using VzAiStudio.Tests.TestSupport;
 using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
@@ -58,7 +59,7 @@ public sealed class UiVendorStringScanTests
     public void FlowCanvas_EmptyAreaMenu_HasRealActions_AndHidesTemplateUntilAvailable()
     {
         Exception? failure = null;
-        var thread = new Thread(() =>
+        WpfTestHost.Run(() =>
         {
             try
             {
@@ -94,14 +95,7 @@ public sealed class UiVendorStringScanTests
             {
                 failure = ex;
             }
-            finally
-            {
-                System.Windows.Threading.Dispatcher.CurrentDispatcher.InvokeShutdown();
-            }
         });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        thread.Join();
         if (failure is not null)
             throw new Xunit.Sdk.XunitException("流程列空白處右鍵選單測試失敗：" + failure);
     }

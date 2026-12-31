@@ -132,7 +132,7 @@ public sealed class SegmentationToolbarSplitterTests
         tmp.Session.SaveActiveProjectFlow();
 
         Exception? failure = null;
-        var thread = new Thread(() =>
+        WpfTestHost.Run(() =>
         {
             try
             {
@@ -169,15 +169,8 @@ public sealed class SegmentationToolbarSplitterTests
             {
                 failure = ex;
             }
-            finally
-            {
-                System.Windows.Threading.Dispatcher.CurrentDispatcher.InvokeShutdown();
-            }
         });
 
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        thread.Join();
 
         if (failure is not null)
             throw new Xunit.Sdk.XunitException("目標解析度版面檢查失敗：" + failure);

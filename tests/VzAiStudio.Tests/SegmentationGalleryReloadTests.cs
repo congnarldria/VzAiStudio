@@ -1,3 +1,4 @@
+using VzAiStudio.Tests.TestSupport;
 using System.Windows;
 using System.Windows.Threading;
 using VzAiStudio.App.Views;
@@ -25,7 +26,7 @@ public sealed class SegmentationGalleryReloadTests
         string? selectedName = null;
         string? status = null;
 
-        var thread = new Thread(() =>
+        WpfTestHost.Run(() =>
         {
             Window? window = null;
             try
@@ -85,13 +86,9 @@ public sealed class SegmentationGalleryReloadTests
             finally
             {
                 try { window?.Close(); } catch { /* 關閉失敗不影響判定 */ }
-                Dispatcher.CurrentDispatcher.InvokeShutdown();
             }
         });
 
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        thread.Join();
 
         try { Directory.Delete(root, recursive: true); } catch { /* 清理失敗不影響判定 */ }
 
@@ -128,12 +125,7 @@ public sealed class SegmentationGalleryReloadTests
             throw new TimeoutException("第一張圖未在時限內載入。狀態：" + vm.StatusText + "，清單 " + vm.Images.Count + " 張。");
     }
 
-    private static void Pump()
-    {
-        var frame = new DispatcherFrame();
-        Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Background, () => frame.Continue = false);
-        Dispatcher.PushFrame(frame);
-    }
+    private static void Pump() => WpfTestHost.Pump(DispatcherPriority.Background);
 
     private static void EnsureApplicationResources()
     {

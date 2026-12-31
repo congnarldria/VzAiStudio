@@ -1,3 +1,4 @@
+using VzAiStudio.Tests.TestSupport;
 using System.Diagnostics;
 using System.Linq;
 using System.Reflection;
@@ -78,7 +79,7 @@ public sealed class ProductVersionTests
     {
         Exception? failure = null;
         string? shown = null;
-        var thread = new Thread(() =>
+        WpfTestHost.Run(() =>
         {
             try
             {
@@ -100,14 +101,7 @@ public sealed class ProductVersionTests
             {
                 failure = ex;
             }
-            finally
-            {
-                Dispatcher.CurrentDispatcher.InvokeShutdown();
-            }
         });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        thread.Join();
         Assert.Null(failure);
         Assert.Equal("VzAiStudio " + Expected, shown);
     }

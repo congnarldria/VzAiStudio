@@ -1,3 +1,4 @@
+using VzAiStudio.Tests.TestSupport;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -63,7 +64,7 @@ public sealed class PersistentFlowEmbeddedWorkspaceTests
         Exception? failure = null;
         var bindingErrors = new List<string>();
 
-        var thread = new Thread(() =>
+        WpfTestHost.Run(() =>
         {
             try
             {
@@ -121,15 +122,8 @@ public sealed class PersistentFlowEmbeddedWorkspaceTests
             {
                 failure = ex;
             }
-            finally
-            {
-                Dispatcher.CurrentDispatcher.InvokeShutdown();
-            }
         });
 
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        thread.Join();
 
         try { Directory.Delete(root, recursive: true); } catch { /* 清理失敗不影響判定 */ }
 

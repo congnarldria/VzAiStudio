@@ -1,3 +1,4 @@
+using VzAiStudio.Tests.TestSupport;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
@@ -247,10 +248,10 @@ public sealed class FlowCardInteractionWpfTests
         element.UpdateLayout();
     }
 
-    private static void RunSta(Action action)
+    private static void RunSta(Action action, [System.Runtime.CompilerServices.CallerMemberName] string caller = "", [System.Runtime.CompilerServices.CallerFilePath] string file = "")
     {
         Exception? failure = null;
-        var thread = new Thread(() =>
+        WpfTestHost.Run(caller, file, () =>
         {
             try
             {
@@ -274,12 +275,8 @@ public sealed class FlowCardInteractionWpfTests
             {
                 if (Mouse.Captured is not null)
                     Mouse.Capture(null);
-                Dispatcher.CurrentDispatcher.InvokeShutdown();
             }
         });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        thread.Join();
         if (failure is not null)
             throw new Xunit.Sdk.XunitException("流程卡 WPF 測試失敗：" + failure);
     }

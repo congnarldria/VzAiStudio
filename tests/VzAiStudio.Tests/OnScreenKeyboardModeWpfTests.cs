@@ -1,9 +1,10 @@
+using System.Runtime.CompilerServices;
+using VzAiStudio.Tests.TestSupport;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
-using System.Windows.Threading;
 using VzAiStudio.App.ScreenKeyboard;
 using VzAiStudio.Core.Keyboard;
 using VzAiStudio.Core.Services;
@@ -168,13 +169,7 @@ public sealed class OnScreenKeyboardModeWpfTests
     private static object? Call(object target, string name, params object[] args) =>
         target.GetType().GetMethod(name, Flags)!.Invoke(target, args);
 
-    private static void Pump()
-    {
-        var frame = new DispatcherFrame();
-        Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,
-            new Action(() => frame.Continue = false));
-        Dispatcher.PushFrame(frame);
-    }
+    private static void Pump() => WpfTestHost.Pump();
 
     private sealed class Fixture
     {
@@ -212,7 +207,7 @@ public sealed class OnScreenKeyboardModeWpfTests
         }
     }
 
-    private static void Run(Action<Fixture> action)
+    private static void Run(Action<Fixture> action, [CallerMemberName] string caller = "", [CallerFilePath] string file = "")
     {
         if (!OperatingSystem.IsWindows())
             return;
@@ -261,12 +256,14 @@ public sealed class OnScreenKeyboardModeWpfTests
                     Top = 20,
                     ShowInTaskbar = false
                 };
+                WpfTestHost.Stage("顯示測試視窗");
                 host.Show();
                 host.Activate();
                 Keyboard.Focus(text);
                 Pump();
 
                 service = new OnScreenKeyboardService(new StudioPreferencesService(dir));
+                WpfTestHost.Stage("執行螢幕鍵盤測試");
                 action(new Fixture
                 {
                     Service = service,
@@ -278,31 +275,24 @@ public sealed class OnScreenKeyboardModeWpfTests
             }
             finally
             {
-                service?.Stop();
-                host?.Close();
-                try { Directory.Delete(dir, true); } catch (IOException) { }
+                WpfTestHost.Stage("停止螢幕鍵盤並關閉視窗");
+                try
+                {
+                    service?.Stop();
+                }
+                finally
+                {
+                    try { host?.Close(); }
+                    finally
+                    {
+                        try { Directory.Delete(dir, true); }
+                        catch (IOException) { }
+                        catch (UnauthorizedAccessException) { }
+                    }
+                }
             }
         }
 
-        // WPF Application 只能屬於建立它的執行緒，沿用同一個 Dispatcher 避免跨執行緒存取。
-        var existing = Application.Current?.Dispatcher;
-        if (existing is not null && !existing.HasShutdownStarted && !existing.HasShutdownFinished)
-        {
-            existing.Invoke(Execute);
-            return;
-        }
-
-        Exception? error = null;
-        var thread = new Thread(() =>
-        {
-            try { Execute(); }
-            catch (Exception ex) { error = ex; }
-        });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        if (!thread.Join(TimeSpan.FromSeconds(60)))
-            throw new TimeoutException("螢幕鍵盤模式 WPF 測試逾時。");
-        if (error is not null)
-            throw new InvalidOperationException("螢幕鍵盤模式 WPF 測試失敗。", error);
+        WpfTestHost.Run(caller, file, Execute);
     }
 }

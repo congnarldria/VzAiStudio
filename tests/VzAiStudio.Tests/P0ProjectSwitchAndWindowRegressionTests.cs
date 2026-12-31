@@ -1,3 +1,4 @@
+using VzAiStudio.Tests.TestSupport;
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Threading;
@@ -117,7 +118,7 @@ public sealed class P0ProjectSwitchAndWindowRegressionTests
         Directory.CreateDirectory(root);
         Exception? failure = null;
         var bindingErrors = new List<string>();
-        var thread = new Thread(() =>
+        WpfTestHost.Run(() =>
         {
             try
             {
@@ -162,14 +163,7 @@ public sealed class P0ProjectSwitchAndWindowRegressionTests
             {
                 failure = ex;
             }
-            finally
-            {
-                Dispatcher.CurrentDispatcher.InvokeShutdown();
-            }
         });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        thread.Join();
         try { Directory.Delete(root, recursive: true); } catch { /* 清理失敗不影響判定 */ }
 
         Assert.Null(failure);
@@ -206,20 +200,10 @@ public sealed class P0ProjectSwitchAndWindowRegressionTests
         }
     }
 
-    private static T RunOnSta<T>(Func<T> action)
+    private static T RunOnSta<T>(Func<T> action, [System.Runtime.CompilerServices.CallerMemberName] string caller = "", [System.Runtime.CompilerServices.CallerFilePath] string file = "")
     {
         T result = default!;
-        Exception? failure = null;
-        var thread = new Thread(() =>
-        {
-            try { result = action(); }
-            catch (Exception ex) { failure = ex; }
-        });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        thread.Join();
-        if (failure is not null)
-            throw failure;
+        WpfTestHost.Run(caller, file, () => result = action());
         return result;
     }
 

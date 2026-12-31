@@ -28,9 +28,11 @@ public sealed class ImageLoaderCrossThreadTests
                 try { loaded = new ImageLoaderService().LoadFullImage(path); }
                 catch (Exception ex) { loadError = ex; }
             });
+            loaderThread.IsBackground = true;
             loaderThread.SetApartmentState(ApartmentState.STA);
             loaderThread.Start();
-            loaderThread.Join();
+            if (!loaderThread.Join(TimeSpan.FromSeconds(60)))
+                throw new TimeoutException("影像跨執行緒測試逾時：STA 載入執行緒 60 秒內未完成。");
             Assert.Null(loadError);
             Assert.NotNull(loaded);
             Assert.True(loaded!.IsFrozen);
@@ -47,9 +49,11 @@ public sealed class ImageLoaderCrossThreadTests
                 }
                 catch (Exception ex) { convertError = ex; }
             });
+            convertThread.IsBackground = true;
             convertThread.SetApartmentState(ApartmentState.STA);
             convertThread.Start();
-            convertThread.Join();
+            if (!convertThread.Join(TimeSpan.FromSeconds(60)))
+                throw new TimeoutException("影像跨執行緒測試逾時：STA 轉換執行緒 60 秒內未完成。");
 
             Assert.Null(convertError);
             Assert.Equal(32, width);

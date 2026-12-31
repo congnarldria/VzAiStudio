@@ -1,3 +1,4 @@
+using VzAiStudio.Tests.TestSupport;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Automation;
@@ -19,7 +20,7 @@ public sealed class OnScreenKeyboardEditingWpfTests
             return;
 
         Exception? error = null;
-        var thread = new Thread(() =>
+        WpfTestHost.Run(() =>
         {
             var dir = Path.Combine(Path.GetTempPath(), "VzKeyboardTest", Guid.NewGuid().ToString("N"));
             OnScreenKeyboardWindow? window = null;
@@ -133,13 +134,15 @@ public sealed class OnScreenKeyboardEditingWpfTests
             }
             finally
             {
-                window?.Close();
-                try { Directory.Delete(dir, true); } catch (IOException) { }
+                try { window?.Close(); }
+                finally
+                {
+                    try { Directory.Delete(dir, true); }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                }
             }
         });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        thread.Join();
         if (error is not null)
             throw new InvalidOperationException("螢幕鍵盤或折疊區的 WPF 測試失敗。", error);
     }
