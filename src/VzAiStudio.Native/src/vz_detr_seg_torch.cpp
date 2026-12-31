@@ -188,12 +188,9 @@ CachedSegModule acquire_cached_module(
         throw std::runtime_error("RF-DETR-Seg 載入後仍有 " + std::to_string(leftover) +
                                  " 處寫死的 device 常數，已拒絕推論。");
     }
-    try {
-        module = torch::jit::optimize_for_inference(module);
-        module.eval();
-    } catch (...) {
-        module.eval();
-    }
+    // RF-DETR-Seg 的 Joiner 等子模組在 optimize_for_inference 後會找不到 forward，
+    // 而且該呼叫不一定丟例外。這裡保留原始推論圖，不做 freeze／optimize。
+    module.eval();
     out.load_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_load0).count();
     const auto t_warm0 = std::chrono::steady_clock::now();
     warmup_module(module, device, input_w, input_h);

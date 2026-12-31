@@ -102,6 +102,14 @@ python toolsun_detr_self_test.py --models-dir $OUT --device cuda
 - 首次載入會先做一次假輸入暖機。JSON 分開記錄 `loadMs`、`warmupMs`、`preprocessMs`、`modelForwardMs`、`decodeMs`；`elapsedMs`／`forwardMs` 是暖機後的單張前向與解碼時間。
 - 預訓練權重若 logits 通道數大於產品前景類別數，會掃完全部通道；微調後通道數相符時才照產品類別解碼。通道數不足時誠實失敗，不默默截斷。
 - 測試可用環境變數 `VZ_RFDETR_SEG_MODELS_DIR` 指定真正的權重目錄。找不到官方 TorchScript 時，自我測試會標示「略過」。
+- **交件前必須用官方權重跑過 CPU 路徑**，不可只靠合成模型。`optimize_for_inference` 會讓 RF-DETR-Seg 子模組找不到 `forward`，不可套用。
+- 有官方權重時，再用 COCO 範例圖確認有非空實例：
+
+```powershell
+$env:VZ_RFDETR_SEG_MODELS_DIR = "$env:LOCALAPPDATA\VzAiStudio\models\detr"
+$env:VZ_RFDETR_SEG_SAMPLE_IMAGE = "D:\path\to\coco-sample.jpg"
+dotnet test tests\VzAiStudio.Tests\VzAiStudio.Tests.csproj -c Release --filter RfDetrSegNativeTests
+```
 
 ### 微調仍缺的項目
 
@@ -113,7 +121,8 @@ python toolsun_detr_self_test.py --models-dir $OUT --device cuda
 Windows 驗證指令：
 
 ```powershell
-dotnet test tests\VzAiStudio.CoreHostTests\VzAiStudio.CoreHostTests.csproj -c Release --filter RfDetrSegInstanceTests
+dotnet test tests\VzAiStudio.CoreHostTests\VzAiStudio.CoreHostTests.csproj -c Release --filter RfDetrSeg
+$env:VZ_RFDETR_SEG_MODELS_DIR = "$env:LOCALAPPDATA\VzAiStudio\models\detr"
 dotnet test tests\VzAiStudio.Tests\VzAiStudio.Tests.csproj -c Release --filter RfDetrSegNativeTests
 ```
 

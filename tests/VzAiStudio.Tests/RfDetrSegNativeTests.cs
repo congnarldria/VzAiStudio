@@ -1,4 +1,6 @@
 using System.Text.Json;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using VzAiStudio.Core.Detection;
 using VzAiStudio.Core.Training;
 using Xunit.Abstractions;
@@ -77,6 +79,81 @@ public sealed class RfDetrSegNativeTests
         {
             try { Directory.Delete(work, true); } catch { /* 暫存清理失敗不影響測試結論 */ }
         }
+    }
+
+    [Fact]
+    public void OfficialWeights_CocoSample_Cpu_HasNonEmptyInstances()
+    {
+        var bridge = new NativeSegmentationBridge();
+        var ready = bridge.EnsureReadyForCompute();
+        if (!ready.Success)
+        {
+            _output.WriteLine("略過官方權重 COCO 推論：" + ready.Message);
+            return;
+        }
+
+        var models = ResolveModelsDir();
+        var weights = Path.Combine(models, "RfDetrSegNano.infer.torchscript.pt");
+        if (!File.Exists(weights))
+        {
+            _output.WriteLine("略過官方權重 COCO 推論：找不到 " + weights);
+            return;
+        }
+
+        var sample = Environment.GetEnvironmentVariable("VZ_RFDETR_SEG_SAMPLE_IMAGE");
+        if (string.IsNullOrWhiteSpace(sample))
+            sample = Path.Combine(models, "coco-sample.jpg");
+        if (!File.Exists(sample))
+        {
+            _output.WriteLine("略過官方權重 COCO 推論：找不到範例圖 " + sample);
+            return;
+        }
+
+        var (rgb, width, height) = LoadRgb(sample);
+        var scores = new float[2 * width * height];
+        var json = $$"""
+            {"weights":"{{weights.Replace("\\", "\\\\")}}","architecture":"RfDetrSegNano","channelMode":"Color","numClasses":2,"inputWidth":312,"inputHeight":312,"deviceMode":"cpu","pixelThreshold":0.25}
+            """;
+        var first = bridge.Infer(json, rgb, width, height, 3, scores);
+        _output.WriteLine(first.Json);
+        Assert.True(first.Success, first.Message);
+        var second = bridge.Infer(json, rgb, width, height, 3, scores);
+        _output.WriteLine(second.Json);
+        Assert.True(second.Success, second.Message);
+
+        using var firstDoc = JsonDocument.Parse(first.Json);
+        var firstRoot = firstDoc.RootElement;
+        using var doc = JsonDocument.Parse(second.Json);
+        var root = doc.RootElement;
+        Assert.True(root.GetProperty("ok").GetBoolean());
+        Assert.Equal("pretrainedAll", root.GetProperty("classDecodeMode").GetString());
+        Assert.True(root.GetProperty("cacheHit").GetBoolean());
+        var instances = root.GetProperty("instances")[0];
+        int nonempty = 0;
+        foreach (var inst in instances.EnumerateArray())
+        {
+            if (inst.GetProperty("maskArea").GetInt32() > 0)
+                nonempty++;
+        }
+        Assert.True(nonempty > 0, "官方 RF-DETR-Seg 在 COCO 範例圖上沒有非空實例。");
+        _output.WriteLine($"COCO 首次 loadMs={firstRoot.GetProperty("loadMs").GetDouble()} warmupMs={firstRoot.GetProperty("warmupMs").GetDouble()} modelForwardMs={firstRoot.GetProperty("modelForwardMs").GetDouble()} decodeMs={firstRoot.GetProperty("decodeMs").GetDouble()} totalMs={firstRoot.GetProperty("totalMs").GetDouble()}");
+        _output.WriteLine($"COCO 快取命中 非空實例數={nonempty} loadMs={root.GetProperty("loadMs").GetDouble()} warmupMs={root.GetProperty("warmupMs").GetDouble()} modelForwardMs={root.GetProperty("modelForwardMs").GetDouble()} decodeMs={root.GetProperty("decodeMs").GetDouble()} totalMs={root.GetProperty("totalMs").GetDouble()}");
+    }
+
+    private static (byte[] Rgb, int Width, int Height) LoadRgb(string path)
+    {
+        var bmp = new BitmapImage();
+        bmp.BeginInit();
+        bmp.CacheOption = BitmapCacheOption.OnLoad;
+        bmp.UriSource = new Uri(path);
+        bmp.EndInit();
+        bmp.Freeze();
+        var converted = new FormatConvertedBitmap(bmp, PixelFormats.Rgb24, null, 0);
+        int width = converted.PixelWidth;
+        int height = converted.PixelHeight;
+        var rgb = new byte[width * height * 3];
+        converted.CopyPixels(rgb, width * 3, 0);
+        return (rgb, width, height);
     }
 
     [Fact]
