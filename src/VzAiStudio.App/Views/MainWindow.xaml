@@ -106,6 +106,7 @@
                 <MenuItem Header="開啟視圖轉換器" Command="{Binding OpenSelectedNodeShellCommand}" />
                 <MenuItem Header="開啟分割標注工作區" Command="{Binding OpenSelectedNodeShellCommand}" />
                 <MenuItem Header="開啟分割訓練／測試／評估" Command="{Binding OpenSegmentationTrainingCommand}" />
+                <MenuItem Header="缺陷圖生成（牙傷／紅鏽）..." Command="{Binding OpenDefectSynthCommand}" />
                 <MenuItem Header="開啟檢測標注工作區" Command="{Binding OpenSelectedNodeShellCommand}" />
                 <MenuItem Header="開啟分類標注與樣本分佈" Command="{Binding OpenSelectedNodeShellCommand}" />
                 <MenuItem Header="開啟定位／裝配／OCR／幾何匹配工作區" Command="{Binding OpenSelectedNodeShellCommand}" />

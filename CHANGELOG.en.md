@@ -6,6 +6,12 @@ This file records changes already made to the code and documentation. It is writ
 
 The entries below start on 2026-12-23 and are listed from newest to oldest. Dates are in Taiwan time (UTC+8). The current product version is still 0.1.0.0, and all of these entries are development changes under that version. The short codes at the end of each entry are the corresponding commits.
 
+## 2026-12-31
+
+### Added
+
+- Defect image synthesis tool: local Ollama vision advice, SD 1.5 inpainting with LoRA, review window, and import/export of kept synthetic NG images for thread damage and rust. Models and venv live in `D:\Models\DefectSynth`. See `docs/DEFECT_SYNTH.md`.
+
 ## 2026-12-30
 
 ### Added
