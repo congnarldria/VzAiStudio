@@ -360,20 +360,24 @@ public sealed class OnScreenKeyboardService
             work.Top,
             work.Width,
             work.Height);
-        _lastAutoPosition = new Point(placed.Left, placed.Top);
         if (_detachedPosition is { } detached)
         {
             var maxLeft = Math.Max(work.Left, work.Left + work.Width - fitted.Width);
             var maxTop = Math.Max(work.Top, work.Top + work.Height - fitted.Height);
             _window.Left = Math.Clamp(detached.X, work.Left, maxLeft);
             _window.Top = Math.Clamp(detached.Y, work.Top, maxTop);
-            _detachedPosition = new Point(_window.Left, _window.Top);
+            _detachedPosition = ReadWindowPosition(_window);
+            _lastAutoPosition = new Point(placed.Left, placed.Top);
             return;
         }
 
         _window.Left = placed.Left;
         _window.Top = placed.Top;
+        // WPF 會把 Left／Top 對齊裝置像素；自動定位點必須跟實際視窗位置一致，否則拖曳黏回會差不到 1 DIP。
+        _lastAutoPosition = ReadWindowPosition(_window);
     }
+
+    private static Point ReadWindowPosition(Window window) => new(window.Left, window.Top);
 
     public void OnWindowDragged()
     {
@@ -398,7 +402,10 @@ public sealed class OnScreenKeyboardService
             work.Height);
         _window.Left = resolved.Left;
         _window.Top = resolved.Top;
-        _detachedPosition = resolved.Detached ? new Point(resolved.Left, resolved.Top) : null;
+        var actual = ReadWindowPosition(_window);
+        _detachedPosition = resolved.Detached ? actual : null;
+        if (!resolved.Detached)
+            _lastAutoPosition = actual;
     }
 
     /// <summary>取得輸入欄所在螢幕的工作區（DIP），涵蓋 100%／120% 縮放與多螢幕。</summary>

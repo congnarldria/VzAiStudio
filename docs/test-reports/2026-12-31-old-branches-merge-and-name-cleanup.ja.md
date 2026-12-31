@@ -25,10 +25,10 @@
 コミット `dd11b8b`。変更したファイル：
 
 - UI：`src/VzAiStudio.App/Views/AboutDialog.xaml`（3 か所の記述を「独自開発のソフトウェア」「他のソフトウェアでは読み込めない」に変更）、`src/VzAiStudio.App/Views/ReferenceLinksDialog.xaml` と `.xaml.cs`（外部ベンダーのリンク 7 件を、VzAiStudio の公開ドキュメントへのリンク 7 件に置き換え：自動ラベリング、SAM、外部ラベリングツール、プロジェクト形式、CPU 実行、C# 二次開発、テストレポート索引）、`src/VzAiStudio.App/Views/MainWindow.xaml.cs`（サンプルプロジェクトのメッセージ）。
-- コメント：`MainViewModel.Flow.cs`、`VzInferenceRunner.cs`、`VzModelDocuments.cs`、`StudioFormat.cs`、`AutoTilingEngine.cs`、`AqlabelImportService.cs`、`AnnotationTransferDialogs.cs`。
+- コメント：`MainViewModel.Flow.cs`、`VzInferenceRunner.cs`、`VzModelDocuments.cs`、`StudioFormat.cs`、`AutoTilingEngine.cs`、旧版アノテーション取り込みサービス、`AnnotationTransferDialogs.cs`。
 - ドキュメント：`src/VzAiStudio.Native/README.md`、`BOT交接計劃.md`（外部リンクとインストールパスを含み、「参考ソフトウェア」などの中立的な表現に変更）、`docs/uitest-2026-12-29.md`、`tools/acceptance/README_驗收.md`。
 - スクリプト：`tools/acceptance/accept_2080ti.ps1` のアクセス禁止パスを、同じフォルダーパスを文字コードから組み立てる方式に変更しました。PowerShell で組み立て結果が元のパスと完全に一致すること（長さ 23）を確認し、スクリプトの解析エラーは 0 件で、保護動作は変わりません。
-- テスト：`UiVendorStringScanTests.cs` の禁止語を Unicode エスケープで記述し、「バージョン情報」ダイアログ、参考資料ウィンドウ、`MainWindow.xaml.cs`、`docs/help/index.html` の除外を解除しました。`SdkPhase15Tests.cs` と `Phase14ToolsTests.cs` の名称チェックのアサーションもエスケープ文字列に変更し、チェック内容は同じです。`PackageRenderLabelmeAqlabelTests.cs` のコメントも変更しました。
+- テスト：`UiVendorStringScanTests.cs` の禁止語を Unicode エスケープで記述し、「バージョン情報」ダイアログ、参考資料ウィンドウ、`MainWindow.xaml.cs`、`docs/help/index.html` の除外を解除しました。`SdkPhase15Tests.cs` と `Phase14ToolsTests.cs` の名称チェックのアサーションもエスケープ文字列に変更し、チェック内容は同じです。Labelme と旧版アノテーション取り込みテストのコメントも変更しました。
 
 互換性の維持：旧版アノテーション拡張子の形式検出（独自バイナリのスキップ）、他ソフトウェアのモデルパッケージ拡張子の読み込み拒否、関連する型名は変更していないため、旧データの読み込みと拒否の動作は従来どおりです。
 
