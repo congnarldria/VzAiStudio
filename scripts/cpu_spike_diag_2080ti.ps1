@@ -51,6 +51,8 @@ function Invoke-Case([string]$name, [hashtable]$extra, [hashtable]$envVars) {
         $params = $common.Clone()
         foreach ($k in $extra.Keys) { $params[$k] = $extra[$k] }
         $params.OutputDir = $caseDir
+        # 壓測腳本以 Segment 決定實際執行的設定，必須與 Config 一致。
+        $params.Segment = $params.Config
         & $stress @params
         $code = 0
         if ($null -ne $LASTEXITCODE) { $code = [int]$LASTEXITCODE }
