@@ -329,7 +329,7 @@ internal static class MultiModelStress
         string isolation)
     {
         var csv = new StringBuilder();
-        csv.AppendLine("seq,elapsed_sec,utc,model,device,image,image_w,image_h,total_ms,preprocess_ms,seg1_ms,crop_ms,seg2_ms,post_ms,judge_ms,instances,defects,decision,over_150,over_1000,stages");
+        csv.AppendLine("seq,elapsed_sec,utc,model,device,image,image_w,image_h,total_ms,preprocess_ms,seg1_ms,crop_ms,seg2_ms,post_ms,judge_ms,instances,defects,decision,over_150,over_1000,stages,gc0,gc1,gc2,gc0_delta,gc1_delta,gc2_delta,gc_pause_ms,gc_pause_delta_ms,threads,heap_bytes");
         var report = new Dictionary<string, object?>();
         int over1000 = 0;
         var summaries = new List<MultiModelTimingSummary>();
@@ -431,9 +431,11 @@ internal static class MultiModelStress
         {
             var img = gallery[r % gallery.Count];
             var started = DateTime.UtcNow;
+            var before = CaptureRuntime();
             var sw = Stopwatch.StartNew();
-            var result = session.Run(img.Image, new VzRunOptions { ReturnMasks = false });
+            var result = session.Run(img.Image, new VzRunOptions { ReturnMasks = false, KeepRawNativeJson = false });
             sw.Stop();
+            var after = CaptureRuntime();
             double ms = result.TotalElapsedMs > 0 ? result.TotalElapsedMs : sw.Elapsed.TotalMilliseconds;
             var stages = SplitStages(result);
             var row = new InferRow
@@ -456,7 +458,17 @@ internal static class MultiModelStress
                 Instances = result.Instances.Count,
                 Defects = result.Defects.Count,
                 Decision = result.IsOk ? "OK" : "NG",
-                Stages = stages.Text
+                Stages = stages.Text,
+                Gc0 = after.Gc0,
+                Gc1 = after.Gc1,
+                Gc2 = after.Gc2,
+                Gc0Delta = after.Gc0 - before.Gc0,
+                Gc1Delta = after.Gc1 - before.Gc1,
+                Gc2Delta = after.Gc2 - before.Gc2,
+                PauseMs = after.PauseMs,
+                PauseDeltaMs = Math.Max(0, after.PauseMs - before.PauseMs),
+                ThreadCount = after.ThreadCount,
+                HeapBytes = after.HeapBytes
             };
             lock (rows)
                 rows.Add(row);
@@ -465,11 +477,38 @@ internal static class MultiModelStress
 
             if (ms > MultiModelStressMath.HardLimitMs)
             {
+                var sample = new StressRuntimeSample
+                {
+                    Gc0 = row.Gc0,
+                    Gc1 = row.Gc1,
+                    Gc2 = row.Gc2,
+                    Gc0Delta = row.Gc0Delta,
+                    Gc1Delta = row.Gc1Delta,
+                    Gc2Delta = row.Gc2Delta,
+                    PauseMs = row.PauseMs,
+                    PauseDeltaMs = row.PauseDeltaMs,
+                    ThreadCount = row.ThreadCount,
+                    HeapBytes = row.HeapBytes,
+                    PrivateBytes = after.PrivateBytes
+                };
+                string dump = StressSpikeLog.Format(started, slot.Name, img.Name, ms, stages.Text, sample, after.GcMemory);
                 Console.WriteLine("超過 1000 ms：時間=" + started.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss.fff") +
                     "，模型=" + slot.Name +
                     "，圖片=" + img.Name +
                     "，總耗時=" + ms.ToString("F2", CultureInfo.InvariantCulture) +
-                    " ms，階段=" + stages.Text);
+                    " ms，階段=" + stages.Text +
+                    "，GC0/1/2=" + row.Gc0Delta + "/" + row.Gc1Delta + "/" + row.Gc2Delta +
+                    "，暫停=" + row.PauseDeltaMs.ToString("F2", CultureInfo.InvariantCulture) +
+                    " ms，執行緒=" + row.ThreadCount);
+                try
+                {
+                    string spikePath = Path.Combine(opt.OutDir, "spike-" + Sanitize(slot.Name) + "-" + row.Seq.ToString(CultureInfo.InvariantCulture) + ".log");
+                    File.WriteAllText(spikePath, dump, new UTF8Encoding(false));
+                }
+                catch
+                {
+                    // 詳細紀錄寫入失敗不可中斷壓測。
+                }
             }
             r++;
         }
@@ -532,8 +571,6 @@ internal static class MultiModelStress
 
     private static void ResolveSlots(StressOptions opt)
     {
-        string exportDir = Path.Combine(opt.OutDir, "export");
-        Directory.CreateDirectory(exportDir);
         foreach (var slot in opt.Slots)
         {
             if (string.IsNullOrWhiteSpace(slot.ImageDir) || !Directory.Exists(slot.ImageDir))
@@ -552,12 +589,24 @@ internal static class MultiModelStress
                 continue;
             }
 
-            // 工程可能唯讀：複製到輸出資料夾再開啟匯出，避免寫入原始專案。
-            string snapshot = Path.Combine(opt.OutDir, "project-snapshot", Sanitize(slot.Name));
-            CopyDirectory(slot.ProjectDir, snapshot);
-            string dest = Path.Combine(exportDir, Sanitize(slot.Name) + ".vzmodel");
-            ExportProject(snapshot, dest);
-            slot.ModelPath = dest;
+            // 多段壓測共用同一份匯出，避免每段都複製整個唯讀工程。
+            string cacheRoot = string.IsNullOrWhiteSpace(opt.ModelCacheDir) ? opt.OutDir : opt.ModelCacheDir;
+            Directory.CreateDirectory(cacheRoot);
+            string cached = Path.Combine(cacheRoot, "export", Sanitize(slot.Name) + ".vzmodel");
+            if (File.Exists(cached))
+            {
+                slot.ModelPath = cached;
+                Console.WriteLine("重用已匯出模型：" + cached);
+                continue;
+            }
+
+            // 工程可能唯讀：複製到快取再開啟匯出，避免寫入原始專案。
+            string snapshot = Path.Combine(cacheRoot, "project-snapshot", Sanitize(slot.Name));
+            if (!Directory.Exists(snapshot))
+                CopyDirectory(slot.ProjectDir, snapshot);
+            Directory.CreateDirectory(Path.GetDirectoryName(cached)!);
+            ExportProject(snapshot, cached);
+            slot.ModelPath = cached;
         }
     }
 
@@ -683,7 +732,7 @@ internal static class MultiModelStress
     private static void WriteInferCsv(string path, List<InferRow> rows)
     {
         var sb = new StringBuilder();
-        sb.AppendLine("seq,elapsed_sec,utc,model,device,image,image_w,image_h,total_ms,preprocess_ms,seg1_ms,crop_ms,seg2_ms,post_ms,judge_ms,instances,defects,decision,over_150,over_1000,stages");
+        sb.AppendLine("seq,elapsed_sec,utc,model,device,image,image_w,image_h,total_ms,preprocess_ms,seg1_ms,crop_ms,seg2_ms,post_ms,judge_ms,instances,defects,decision,over_150,over_1000,stages,gc0,gc1,gc2,gc0_delta,gc1_delta,gc2_delta,gc_pause_ms,gc_pause_delta_ms,threads,heap_bytes");
         foreach (var row in rows)
             sb.AppendLine(row.ToCsv());
         File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
@@ -852,7 +901,7 @@ internal static class MultiModelStress
                                        --out <輸出資料夾> [--device cpu] [--threads auto|cpushare|N]
                                        [--isolation inproc|process] [--duration <秒>|--repeat <次數>]
                                        [--warmup <次數>] [--compare-sample <張數>] [--skip-compare]
-                                       [--synthetic] [--native <原生程式庫目錄>]
+                                       [--synthetic] [--native <原生程式庫目錄>] [--model-cache <共用匯出資料夾>]
 
             說明：
               每個模型各自一條執行緒（inproc）或一個獨立行程（process）連續推論。裝置強制 CPU。
@@ -862,7 +911,9 @@ internal static class MultiModelStress
               輸出 stress.csv、summary、per-minute-max.csv、resource.csv、compare.csv。
               任何一次超過 1000 ms 會印出發生時間、圖片與各階段耗時，結束碼 4。
               一致性抽樣比對單獨跑與同時跑的個體數、缺陷框、OK/NG；不一致時結束碼 3。
-              --project 不會寫入原始工程；若沒有現成 .vzmodel，會先複製到 --out 再匯出。
+              --project 不會寫入原始工程；若沒有現成 .vzmodel，會先複製到 --model-cache（未指定則用 --out）再匯出。
+              多段壓測應共用同一個 --model-cache，避免每段重複製整個工程。
+              每筆推論會記錄 GC 次數、暫停時間與行程執行緒數；超過 1000 ms 會另寫 spike-*.log。
               --synthetic 會在 --out 產生測試用小模型與合成圖，不含客戶資料。
 
             結束碼：
@@ -886,6 +937,43 @@ internal static class MultiModelStress
         return ExitRuntime;
     }
 
+    private static RuntimeSnap CaptureRuntime()
+    {
+        var proc = Process.GetCurrentProcess();
+        int threads;
+        long priv;
+        try { proc.Refresh(); threads = proc.Threads.Count; priv = proc.PrivateMemorySize64; }
+        catch { threads = 0; priv = 0; }
+        var info = GC.GetGCMemoryInfo();
+        return new RuntimeSnap
+        {
+            Gc0 = GC.CollectionCount(0),
+            Gc1 = GC.CollectionCount(1),
+            Gc2 = GC.CollectionCount(2),
+            PauseMs = GC.GetTotalPauseDuration().TotalMilliseconds,
+            ThreadCount = threads,
+            HeapBytes = info.HeapSizeBytes,
+            PrivateBytes = priv,
+            GcMemory = "gen=" + info.Generation +
+                ",compacted=" + info.Compacted +
+                ",heap=" + info.HeapSizeBytes +
+                ",fragmented=" + info.FragmentedBytes +
+                ",pause_ms=" + info.PauseDurations.ToArray().Select(p => p.TotalMilliseconds.ToString("0.###", CultureInfo.InvariantCulture)).DefaultIfEmpty("").Aggregate((a, b) => a + "/" + b)
+        };
+    }
+
+    private sealed class RuntimeSnap
+    {
+        public int Gc0 { get; init; }
+        public int Gc1 { get; init; }
+        public int Gc2 { get; init; }
+        public double PauseMs { get; init; }
+        public int ThreadCount { get; init; }
+        public long HeapBytes { get; init; }
+        public long PrivateBytes { get; init; }
+        public string GcMemory { get; init; } = "";
+    }
+
     private sealed class InferRow
     {
         public int Seq { get; init; }
@@ -907,6 +995,16 @@ internal static class MultiModelStress
         public int Defects { get; init; }
         public string Decision { get; init; } = "";
         public string Stages { get; init; } = "";
+        public int Gc0 { get; init; }
+        public int Gc1 { get; init; }
+        public int Gc2 { get; init; }
+        public int Gc0Delta { get; init; }
+        public int Gc1Delta { get; init; }
+        public int Gc2Delta { get; init; }
+        public double PauseMs { get; init; }
+        public double PauseDeltaMs { get; init; }
+        public int ThreadCount { get; init; }
+        public long HeapBytes { get; init; }
 
         public string ToCsv() => string.Join(",",
             Seq,
@@ -929,7 +1027,17 @@ internal static class MultiModelStress
             Decision,
             TotalMs > MultiModelStressMath.TargetMs ? "1" : "0",
             TotalMs > MultiModelStressMath.HardLimitMs ? "1" : "0",
-            Csv(Stages));
+            Csv(Stages),
+            Gc0,
+            Gc1,
+            Gc2,
+            Gc0Delta,
+            Gc1Delta,
+            Gc2Delta,
+            PauseMs.ToString("0.###", CultureInfo.InvariantCulture),
+            PauseDeltaMs.ToString("0.###", CultureInfo.InvariantCulture),
+            ThreadCount,
+            HeapBytes);
     }
 
     private sealed class ResourceSampler : IDisposable
@@ -1041,6 +1149,7 @@ internal sealed class StressOptions
     public bool Worker { get; set; }
     public bool Synthetic { get; set; }
     public string? NativeDir { get; set; }
+    public string? ModelCacheDir { get; set; }
     public string? PendingName { get; set; }
 
     public static StressOptions Parse(string[] args)
@@ -1090,6 +1199,7 @@ internal sealed class StressOptions
             else if (string.Equals(a, "--compare-sample", StringComparison.OrdinalIgnoreCase)) opt.CompareSample = Math.Max(1, int.Parse(Need(), CultureInfo.InvariantCulture));
             else if (string.Equals(a, "--share-models", StringComparison.OrdinalIgnoreCase)) opt.ShareModels = Math.Max(0, int.Parse(Need(), CultureInfo.InvariantCulture));
             else if (string.Equals(a, "--native", StringComparison.OrdinalIgnoreCase)) opt.NativeDir = Need();
+            else if (string.Equals(a, "--model-cache", StringComparison.OrdinalIgnoreCase)) opt.ModelCacheDir = Need();
             else if (string.Equals(a, "--device", StringComparison.OrdinalIgnoreCase))
             {
                 string d = Need();

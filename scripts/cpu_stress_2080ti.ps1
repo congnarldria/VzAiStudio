@@ -87,12 +87,47 @@ function Find-FlowCli {
 function Invoke-FlowCli([string[]]$cliArgs, [string]$logFile) {
     $exe = Find-FlowCli
     Write-Host ("FlowCli " + ($cliArgs -join " "))
+    # Tee-Object 會把整段輸出寫進成功管線。若直接 return，結束碼會變成「整段 log + 數字」。
+    # 這裡只把畫面與 log 送出去，函式本身只回傳整數結束碼。
     if ($exe.EndsWith(".dll")) {
-        & dotnet $exe @cliArgs 2>&1 | Tee-Object -FilePath $logFile
+        & dotnet $exe @cliArgs 2>&1 | Tee-Object -FilePath $logFile | Out-Host
     } else {
-        & $exe @cliArgs 2>&1 | Tee-Object -FilePath $logFile
+        & $exe @cliArgs 2>&1 | Tee-Object -FilePath $logFile | Out-Host
     }
-    return $LASTEXITCODE
+    $code = 0
+    if ($null -ne $LASTEXITCODE) { $code = [int]$LASTEXITCODE }
+    return $code
+}
+
+function Export-SharedModels([string]$cacheDir, [string]$threadProject, [string]$rustProject) {
+    # 原專案唯讀：只複製一次到輸出快取，再匯出 .vzmodel 給後續各段重用。
+    New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
+    $pairs = @(
+        @{ Name = (Split-Path -Leaf $threadProject.TrimEnd('\', '/')); Project = $threadProject },
+        @{ Name = (Split-Path -Leaf $rustProject.TrimEnd('\', '/')); Project = $rustProject }
+    )
+    foreach ($pair in $pairs) {
+        $dest = Join-Path $cacheDir ("export\" + $pair.Name + ".vzmodel")
+        if (Test-Path $dest) {
+            Write-Host ("重用已匯出模型：" + $dest)
+            continue
+        }
+        $existing = Join-Path $pair.Project "流程.vzmodel"
+        if (Test-Path $existing) {
+            New-Item -ItemType Directory -Force -Path (Split-Path $dest) | Out-Null
+            Copy-Item -Force $existing $dest
+            Write-Host ("已複製現成模型：" + $dest)
+            continue
+        }
+        $found = @(Get-ChildItem -Path $pair.Project -Filter *.vzmodel -File -ErrorAction SilentlyContinue)
+        if ($found.Count -gt 0) {
+            New-Item -ItemType Directory -Force -Path (Split-Path $dest) | Out-Null
+            Copy-Item -Force $found[0].FullName $dest
+            Write-Host ("已複製現成模型：" + $dest)
+            continue
+        }
+        Write-Host ("首次匯出：" + $pair.Name)
+    }
 }
 
 function Read-SummaryLine([string]$jsonPath, [string]$model) {
@@ -147,6 +182,8 @@ if ($Segment -ne "Report") {
     if ($Isolation -eq "Both" -or $Isolation -eq "Process") { $isolations += "process" }
 
     $durationSec = [Math]::Max(1, $DurationMinutes) * 60
+    $modelCache = Join-Path $OutputDir "_model_cache"
+    Export-SharedModels $modelCache $ThreadProject $RustProject
     foreach ($cfg in $configs) {
         foreach ($iso in $isolations) {
             $runDir = Join-Path $OutputDir ($cfg.Name + "-" + $iso)
@@ -159,6 +196,7 @@ if ($Segment -ne "Report") {
                 "--project", $ThreadProject, "--images", $threadImg,
                 "--project", $RustProject, "--images", $rustImg,
                 "--out", $runDir,
+                "--model-cache", $modelCache,
                 "--device", "cpu",
                 "--threads", $cfg.Threads,
                 "--isolation", $iso,
@@ -166,8 +204,9 @@ if ($Segment -ne "Report") {
                 "--warmup", "$Warmup",
                 "--compare-sample", "32"
             ) $log
-            Set-Content -Path (Join-Path $runDir "exitcode.txt") -Value "$code" -Encoding UTF8
-            Write-Host ("結束碼=" + $code)
+            $codeText = ([int]$code).ToString()
+            [IO.File]::WriteAllText((Join-Path $runDir "exitcode.txt"), $codeText, (New-Object System.Text.UTF8Encoding $false))
+            Write-Host ("結束碼=" + $codeText)
         }
     }
 }
@@ -195,7 +234,12 @@ Get-ChildItem $OutputDir -Directory | ForEach-Object {
     if ($name -notmatch "^(auto|cpushare|fixed4)-(inproc|process)$") { return }
     $jsonPath = Join-Path $_.FullName "stress.json"
     $exitPath = Join-Path $_.FullName "exitcode.txt"
-    $code = if (Test-Path $exitPath) { (Get-Content $exitPath -Raw).Trim() } else { "" }
+    $code = ""
+    if (Test-Path $exitPath) {
+        $raw = (Get-Content $exitPath -Raw).Trim()
+        # 舊結果可能把整段 log 寫進結束碼欄；只取最後一個整數。
+        if ($raw -match '(-?\d+)\s*$') { $code = $Matches[1] } else { $code = $raw }
+    }
     $compare = Join-Path $_.FullName "compare.csv"
     $mismatch = "未比對"
     if (Test-Path $compare) {
@@ -243,7 +287,8 @@ $lines.Add("- 獨立行程 + auto 時，每個行程可能各自開滿核心，�
 $lines.Add("- 一致性欄列出同時跑與單獨跑的 OK/NG、個體數、缺陷框是否相同。")
 $lines.Add("- 記憶體欄是 resource.csv 的頭尾私有記憶體；若整晚持續上升，請看該檔趨勢。")
 $lines.Add("")
-$lines.Add("詳細 CSV 與 log 在各子資料夾：stress.csv、per-minute-max.csv、resource.csv、compare.csv、stress.log。")
+$lines.Add("詳細 CSV 與 log 在各子資料夾：stress.csv、per-minute-max.csv、resource.csv、compare.csv、stress.log。超過 1000 ms 會另寫 spike-*.log，內含 GC 次數、暫停時間與執行緒數。")
+$lines.Add("共用模型快取在 _model_cache；原專案只讀，不會被寫入。")
 
 [IO.File]::WriteAllLines($report, $lines, (New-Object System.Text.UTF8Encoding $true))
 Write-Host ("總表已寫入 " + $report)
