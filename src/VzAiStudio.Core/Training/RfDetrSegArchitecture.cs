@@ -19,6 +19,26 @@ public static class RfDetrSegArchitectureHelper
 
     public static int DefaultInputSize(SegmentationArchitecture architecture) =>
         SpecFor(architecture)?.DefaultInputSize ?? 312;
+
+    /// <summary>
+    /// 解析 RF-DETR-Seg 權重目錄。優先使用 VZ_RFDETR_SEG_MODELS_DIR，
+    /// 其次是呼叫端給的真實目錄，最後才回到產品預設目錄。
+    /// </summary>
+    public static string ResolveModelsDirectory(string? preferredDirectory = null)
+    {
+        var env = Environment.GetEnvironmentVariable("VZ_RFDETR_SEG_MODELS_DIR");
+        if (!string.IsNullOrWhiteSpace(env))
+            return Path.GetFullPath(env.Trim());
+        if (!string.IsNullOrWhiteSpace(preferredDirectory))
+            return Path.GetFullPath(preferredDirectory);
+        return DetrWeightCatalog.DefaultDirectory();
+    }
+
+    public static bool HasOfficialInferWeights(string? directory = null)
+    {
+        var dir = ResolveModelsDirectory(directory);
+        return File.Exists(Path.Combine(dir, "RfDetrSegNano.infer.torchscript.pt"));
+    }
 }
 
 /// <summary>RF-DETR-Seg 原生 JSON 的實例遮罩解析與 RLE 編解碼。</summary>

@@ -18,6 +18,7 @@ public sealed class RfDetrSegInstanceTests
         Assert.Equal(312, RfDetrSegArchitectureHelper.DefaultInputSize(SegmentationArchitecture.RfDetrSegNano));
         Assert.Equal(768, RfDetrSegArchitectureHelper.DefaultInputSize(SegmentationArchitecture.RfDetrSeg2XLarge));
         Assert.Equal(6, DetrWeightCatalog.AllSegSpecs.Count);
+        Assert.False(string.IsNullOrWhiteSpace(RfDetrSegArchitectureHelper.ResolveModelsDirectory()));
     }
 
     [Fact]

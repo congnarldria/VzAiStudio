@@ -22,6 +22,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -78,6 +79,10 @@ int default_input_size_for(const std::string& architecture) {
 }
 
 std::string default_detr_dir() {
+    // 測試可用 VZ_RFDETR_SEG_MODELS_DIR 指向真正的權重目錄，不受隔離暫存目錄影響。
+    if (const char* env = std::getenv("VZ_RFDETR_SEG_MODELS_DIR")) {
+        if (env[0]) return env;
+    }
     if (const char* env = std::getenv("VZ_DETR_MODELS_DIR")) {
         if (env[0]) return env;
     }
@@ -109,6 +114,70 @@ void save_module(torch::jit::script::Module& module, const std::string& path) {
     std::ofstream out(utf8_to_path(path), std::ios::binary);
     if (!out) throw std::runtime_error("無法寫入 RF-DETR-Seg 權重：" + path);
     module.save(out);
+}
+
+std::mutex g_rfseg_cache_mutex;
+std::string g_rfseg_cache_key;
+// 行程生命期常駐，避免 Windows 結束時靜態解構 CUDA Module。
+torch::jit::script::Module* g_rfseg_cache_module = nullptr;
+bool g_rfseg_cache_ready = false;
+int g_rfseg_hardcoded_after = -1;
+
+std::string rfseg_cache_key(const std::string& weights, const torch::Device& device) {
+    std::error_code ec;
+    auto wpath = utf8_to_path(weights);
+    auto fsize = fs::file_size(wpath, ec);
+    auto fmtime = fs::last_write_time(wpath, ec).time_since_epoch().count();
+    std::ostringstream ks;
+    ks << weights << "|" << fsize << "|" << fmtime << "|" << device_name(device);
+    return ks.str();
+}
+
+struct CachedSegModule {
+    torch::jit::script::Module module;
+    bool cache_hit = false;
+    double load_ms = 0;
+    int hardcoded_after = -1;
+};
+
+CachedSegModule acquire_cached_module(const std::string& weights, const torch::Device& device) {
+    CachedSegModule out;
+    const auto t0 = std::chrono::steady_clock::now();
+    const std::string key = rfseg_cache_key(weights, device);
+    std::lock_guard<std::mutex> lock(g_rfseg_cache_mutex);
+    if (g_rfseg_cache_ready && g_rfseg_cache_module && g_rfseg_cache_key == key) {
+        move_script_module_to_device(*g_rfseg_cache_module, device);
+        out.module = *g_rfseg_cache_module;
+        out.cache_hit = true;
+        out.hardcoded_after = g_rfseg_hardcoded_after;
+        out.load_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        return out;
+    }
+    auto module = load_module(weights, device);
+    const int leftover = count_hardcoded_device_constants(module);
+    if (leftover != 0) {
+        throw std::runtime_error("RF-DETR-Seg 載入後仍有 " + std::to_string(leftover) +
+                                 " 處寫死的 device 常數，已拒絕推論。");
+    }
+    if (!g_rfseg_cache_module)
+        g_rfseg_cache_module = new torch::jit::script::Module(std::move(module));
+    else
+        *g_rfseg_cache_module = std::move(module);
+    g_rfseg_cache_key = key;
+    g_rfseg_cache_ready = true;
+    g_rfseg_hardcoded_after = leftover;
+    out.module = *g_rfseg_cache_module;
+    out.cache_hit = false;
+    out.hardcoded_after = leftover;
+    out.load_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    return out;
+}
+
+void invalidate_rfseg_cache() {
+    std::lock_guard<std::mutex> lock(g_rfseg_cache_mutex);
+    g_rfseg_cache_ready = false;
+    g_rfseg_cache_key.clear();
+    g_rfseg_hardcoded_after = -1;
 }
 
 std::string resolve_infer_weights(const Json& cfgj, const std::string& architecture) {
@@ -255,6 +324,21 @@ void map_box_to_image(
     y1 = std::clamp(cy + bh * 0.5f, y0 + 1.f, static_cast<float>(height));
 }
 
+/// 決定解碼要用幾個 logit 通道。
+/// 微調後分類頭通道數應等於產品前景類別數；預訓練 COCO 權重通道數較多，必須掃完全部通道，不可默默截成前 N 個。
+int resolve_decode_classes(int logit_channels, int fg_classes) {
+    if (logit_channels <= 0) {
+        throw std::runtime_error("RF-DETR-Seg logits 沒有類別通道。");
+    }
+    if (fg_classes <= 0) fg_classes = 1;
+    if (logit_channels == fg_classes) return fg_classes;
+    if (logit_channels > fg_classes) return logit_channels;
+    throw std::runtime_error(
+        "RF-DETR-Seg logits 通道數 " + std::to_string(logit_channels) +
+        " 少於產品前景類別數 " + std::to_string(fg_classes) +
+        "，已拒絕默默截斷。請確認權重是否已依節點類別數重建分類頭。");
+}
+
 std::vector<SegInstance> decode_instances(
     const SegOutputs& outs,
     int fg_classes,
@@ -268,7 +352,7 @@ std::vector<SegInstance> decode_instances(
         throw std::runtime_error("RF-DETR-Seg logits／boxes 維度不正確。");
     }
     const int queries = static_cast<int>(logits.size(1));
-    const int cls = std::min(std::max(1, fg_classes), static_cast<int>(logits.size(2)));
+    const int cls = resolve_decode_classes(static_cast<int>(logits.size(2)), fg_classes);
     auto scores = logits.sigmoid();
     auto sa = scores.accessor<float, 3>();
     auto ba = boxes.accessor<float, 3>();
@@ -538,6 +622,7 @@ EngineResult train_rfdetr_seg(
         fs::create_directories(utf8_to_path(output_dir));
         auto module = load_module(infer_ts, torch::kCPU);
         save_module(module, weights_out);
+        invalidate_rfseg_cache();
         std::ostringstream os;
         os << "{\"ok\":true,\"stopped\":false,\"savedCheckpoint\":true,\"pretrainedInferOnly\":true,"
            << "\"fineTune\":false,\"architecture\":\"" << json_escape(architecture)
@@ -610,12 +695,17 @@ EngineResult infer_rfdetr_seg_batch(
             result.error = choice.error;
             return result;
         }
-        auto module = load_module(weights, choice.device);
+        auto cached = acquire_cached_module(weights, choice.device);
+        auto module = cached.module;
         torch::NoGradGuard no_grad;
+        auto t_fwd0 = std::chrono::steady_clock::now();
         std::ostringstream inst_all;
         inst_all << "[";
         std::vector<std::vector<SegInstance>> batch_preds;
         batch_preds.reserve(static_cast<size_t>(batch_count));
+        std::string output_device = device_name(choice.device);
+        int logit_channels = 0;
+        int decode_channels = 0;
         for (int b = 0; b < batch_count; ++b) {
             std::vector<uint8_t> rgb;
             prepare_rgb(
@@ -623,6 +713,12 @@ EngineResult infer_rfdetr_seg_batch(
                 width, height, channels, channel_mode, rgb);
             auto input = rgb_to_nchw(rgb, width, height, input_w, input_h).to(choice.device).to(torch::kFloat32);
             auto outs = forward_seg(module, input);
+            output_device = outs.logits.device().str();
+            if (choice.device.is_cuda() && !outs.logits.device().is_cuda()) {
+                throw std::runtime_error("RF-DETR-Seg 要求 CUDA，但輸出張量不在 GPU 上：" + output_device);
+            }
+            logit_channels = static_cast<int>(outs.logits.size(2));
+            decode_channels = resolve_decode_classes(logit_channels, fg_classes);
             auto preds = decode_instances(outs, fg_classes, width, height, score_floor);
             if (!fast_only) {
                 fuse_instances_to_probs(
@@ -634,15 +730,25 @@ EngineResult infer_rfdetr_seg_batch(
             batch_preds.push_back(std::move(preds));
         }
         inst_all << "]";
-        auto t1 = std::chrono::steady_clock::now();
-        double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+        auto t_fwd1 = std::chrono::steady_clock::now();
+        double fwd_ms = std::chrono::duration<double, std::milli>(t_fwd1 - t_fwd0).count();
+        double total_ms = std::chrono::duration<double, std::milli>(t_fwd1 - t0).count();
         std::ostringstream os;
-        os << "{\"ok\":true,\"elapsedMs\":" << ms
-           << ",\"device\":\"" << json_escape(device_name(choice.device))
+        os << "{\"ok\":true,\"elapsedMs\":" << fwd_ms
+           << ",\"forwardMs\":" << fwd_ms
+           << ",\"loadMs\":" << cached.load_ms
+           << ",\"totalMs\":" << total_ms
+           << ",\"cacheHit\":" << (cached.cache_hit ? "true" : "false")
+           << ",\"hardcodedDeviceConstants\":" << cached.hardcoded_after
+           << ",\"outputDevice\":\"" << json_escape(output_device)
+           << "\",\"device\":\"" << json_escape(device_name(choice.device))
            << "\",\"resolvedDevice\":\"" << json_escape(choice.resolved)
            << "\",\"architecture\":\"" << json_escape(architecture)
            << "\",\"numClasses\":" << num_classes
-           << ",\"fp16\":false,\"engine\":\"torchscript\",\"instances\":" << inst_all.str();
+           << ",\"logitChannels\":" << logit_channels
+           << ",\"decodeChannels\":" << decode_channels
+           << ",\"classDecodeMode\":\"" << (logit_channels == fg_classes ? "product" : "pretrainedAll")
+           << "\",\"fp16\":false,\"engine\":\"torchscript\",\"instances\":" << inst_all.str();
         if (fast_only) {
             os << ",\"fastDecision\":true,\"items\":"
                << fast_items_from_instances(batch_preds, num_classes, width, height, pixel_threshold, min_defect_area);
@@ -676,6 +782,10 @@ EngineResult run_rfdetr_seg_self_test(const std::string& work_dir_or_json) {
             dir = js.get_string("workDir", dir);
             device = js.get_string("device", "cpu");
             models_dir = js.get_string("modelsDir", models_dir);
+        }
+        // JSON 若指到隔離空目錄，仍允許環境變數覆寫到真正的權重目錄。
+        if (const char* env = std::getenv("VZ_RFDETR_SEG_MODELS_DIR")) {
+            if (env[0]) models_dir = env;
         }
         fs::create_directories(utf8_to_path(dir));
 
@@ -714,6 +824,24 @@ EngineResult run_rfdetr_seg_self_test(const std::string& work_dir_or_json) {
             return result;
         }
 
+        // 4) 產品類別數與 logits 通道數不一致時，必須掃完全部通道，不能只看第 0 通道。
+        SegOutputs mismatch;
+        mismatch.logits = torch::full({1, 2, 91}, -8.f);
+        mismatch.logits[0][0][50] = 8.f;
+        mismatch.boxes = torch::zeros({1, 2, 4});
+        mismatch.boxes[0][0][0] = 0.5f;
+        mismatch.boxes[0][0][1] = 0.5f;
+        mismatch.boxes[0][0][2] = 0.4f;
+        mismatch.boxes[0][0][3] = 0.4f;
+        mismatch.masks = torch::full({1, 2, 4, 4}, -8.f);
+        mismatch.masks[0][0] = 8.f;
+        auto mismatch_preds = decode_instances(mismatch, 1, 16, 16, 0.25f);
+        if (mismatch_preds.size() != 1 || mismatch_preds[0].class_id != 51) {
+            result.code = 4;
+            result.error = "RF-DETR-Seg 在 numClasses=2 時沒有掃到第 50 個 logit 通道。";
+            return result;
+        }
+
         auto dummy = make_dummy_module();
         const std::string dummy_path = path_to_utf8(utf8_to_path(dir) / "rfdetr-seg-dummy.torchscript.pt");
         save_module(dummy, dummy_path);
@@ -742,6 +870,15 @@ EngineResult run_rfdetr_seg_self_test(const std::string& work_dir_or_json) {
         auto inf1 = infer_rfdetr_seg_batch(gcfg.str(), gray_img.data(), 1, W, H, 1, prob.data(), static_cast<int>(prob.size()));
         if (inf1.code != 0) return inf1;
 
+        auto inf3b = infer_rfdetr_seg_batch(icfg.str(), color.data(), 1, W, H, 3, prob.data(), static_cast<int>(prob.size()));
+        if (inf3b.code != 0) return inf3b;
+        if (inf3b.json.find("\"cacheHit\":true") == std::string::npos) {
+            result.code = 4;
+            result.error = "RF-DETR-Seg 第二次推論沒有命中模型快取。";
+            result.json = inf3b.json;
+            return result;
+        }
+
         std::string cuda_json = "{\"ok\":false,\"skipped\":true,\"reason\":\"要求 CPU 或本機沒有 CUDA\"}";
         const bool want_cuda = device == "cuda" || device == "CUDA" || device == "auto";
         if (want_cuda) {
@@ -753,6 +890,12 @@ EngineResult run_rfdetr_seg_self_test(const std::string& work_dir_or_json) {
                      << "\"inputWidth\":32,\"inputHeight\":32,\"deviceMode\":\"cuda\",\"pixelThreshold\":0.25}";
                 auto infc = infer_rfdetr_seg_batch(ccfg.str(), color.data(), 1, W, H, 3, prob.data(), static_cast<int>(prob.size()));
                 if (infc.code != 0) return infc;
+                if (infc.json.find("\"outputDevice\":\"cuda") == std::string::npos) {
+                    result.code = 4;
+                    result.error = "RF-DETR-Seg CUDA 前向的輸出張量不在 GPU 上。";
+                    result.json = infc.json;
+                    return result;
+                }
                 cuda_json = infc.json;
             } else if (device == "cuda" || device == "CUDA") {
                 result.code = 2;
@@ -761,23 +904,67 @@ EngineResult run_rfdetr_seg_self_test(const std::string& work_dir_or_json) {
             }
         }
 
-        std::string official_note = "未找到官方 RfDetrSegNano 推論 TorchScript，已用合成圖完成前向。";
+        std::string official_json = "{\"ok\":false,\"skipped\":true,\"reason\":\"略過：找不到官方 RfDetrSegNano 推論 TorchScript\"}";
+        std::string official_cuda_json = "{\"ok\":false,\"skipped\":true,\"reason\":\"略過：找不到官方權重或本機沒有 CUDA\"}";
+        std::string official_note = "略過：未找到官方 RfDetrSegNano 推論 TorchScript，已用合成圖完成前向。";
         auto official = utf8_to_path(models_dir) / "RfDetrSegNano.infer.torchscript.pt";
+        if (!fs::exists(official)) {
+            auto fallback = utf8_to_path(default_detr_dir()) / "RfDetrSegNano.infer.torchscript.pt";
+            if (fs::exists(fallback)) official = fallback;
+        }
         if (fs::exists(official)) {
+            const std::string official_device = (device == "cuda" || device == "CUDA") ? "cuda" : "cpu";
             std::ostringstream ocfg;
             ocfg << "{\"weights\":\"" << json_escape(path_to_utf8(official))
                  << "\",\"architecture\":\"RfDetrSegNano\",\"channelMode\":\"Color\",\"numClasses\":2,"
-                 << "\"inputWidth\":312,\"inputHeight\":312,\"deviceMode\":\"cpu\",\"pixelThreshold\":0.05}";
+                 << "\"inputWidth\":312,\"inputHeight\":312,\"deviceMode\":\"" << official_device
+                 << "\",\"pixelThreshold\":0.05}";
             auto of = infer_rfdetr_seg_batch(ocfg.str(), color.data(), 1, W, H, 3, prob.data(), static_cast<int>(prob.size()));
             if (of.code != 0) return of;
-            official_note = "已用官方 RfDetrSegNano 推論 TorchScript 完成 CPU 前向。";
+            official_json = of.json;
+            official_note = std::string("已用官方 RfDetrSegNano 推論 TorchScript 完成 ") + official_device + " 前向。";
+            if (of.json.find("\"classDecodeMode\":\"pretrainedAll\"") == std::string::npos &&
+                of.json.find("\"logitChannels\":") != std::string::npos) {
+                // 官方 COCO 頭通常不是 1 個前景通道；若剛好相等則維持 product 模式。
+            }
+            auto of2 = infer_rfdetr_seg_batch(ocfg.str(), color.data(), 1, W, H, 3, prob.data(), static_cast<int>(prob.size()));
+            if (of2.code != 0) return of2;
+            if (of2.json.find("\"cacheHit\":true") == std::string::npos) {
+                result.code = 4;
+                result.error = "官方 RF-DETR-Seg 第二次推論沒有命中模型快取。";
+                result.json = of2.json;
+                return result;
+            }
+            if (want_cuda) {
+                auto dc = resolve_device("cuda", true, false, 0);
+                if (dc.ok) {
+                    std::ostringstream ocuda;
+                    ocuda << "{\"weights\":\"" << json_escape(path_to_utf8(official))
+                          << "\",\"architecture\":\"RfDetrSegNano\",\"channelMode\":\"Color\",\"numClasses\":2,"
+                          << "\"inputWidth\":312,\"inputHeight\":312,\"deviceMode\":\"cuda\",\"pixelThreshold\":0.05}";
+                    auto ofc = infer_rfdetr_seg_batch(ocuda.str(), color.data(), 1, W, H, 3, prob.data(), static_cast<int>(prob.size()));
+                    if (ofc.code != 0) return ofc;
+                    if (ofc.json.find("\"outputDevice\":\"cuda") == std::string::npos) {
+                        result.code = 4;
+                        result.error = "官方 RF-DETR-Seg CUDA 前向的輸出張量不在 GPU 上。";
+                        result.json = ofc.json;
+                        return result;
+                    }
+                    official_cuda_json = ofc.json;
+                    official_note += " CUDA 官方權重前向也完成。";
+                }
+            }
         }
 
         std::ostringstream os;
-        os << "{\"ok\":true,\"boxRestore\":true,\"maskDecode\":true,\"grayToRgb\":true,"
+        os << "{\"ok\":true,\"boxRestore\":true,\"maskDecode\":true,\"grayToRgb\":true,\"logitChannelScan\":true,"
            << "\"infer3\":" << inf3.json << ",\"infer1\":" << inf1.json
+           << ",\"infer3Cached\":" << inf3b.json
            << ",\"cuda\":" << cuda_json
-           << ",\"note\":\"" << json_escape(official_note) << "\"}";
+           << ",\"official\":" << official_json
+           << ",\"officialCuda\":" << official_cuda_json
+           << ",\"modelsDir\":\"" << json_escape(models_dir)
+           << "\",\"note\":\"" << json_escape(official_note) << "\"}";
         result.json = os.str();
         result.code = 0;
         return result;
