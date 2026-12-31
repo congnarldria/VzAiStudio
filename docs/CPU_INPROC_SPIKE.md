@@ -51,12 +51,23 @@
 6. **壓測腳本結束碼沒有交回呼叫端。**  
    `exitcode.txt` 已寫 4，但腳本在寫完 `REPORT.md` 後沒有 `exit`，所以呼叫端看到的 `LASTEXITCODE` 可以是 0。
 
-## 尚未證實，需要今晚在 8 核機器上用診斷欄分辨
+## 雲端對照：OpenMP 等待策略
 
-下列項目與今晚資料相容，但雲端 4 邏輯處理器無法重現 8 核雙模型 30 分鐘尖峰，因此還不能寫成根因。
+在這台 4 邏輯處理器、沒有 `nvcuda.dll` 的 Windows VM 上，用合成雙模型 auto-inproc 各跑 60 秒：
 
-1. **原生推論期間的行程級等待。**  
-   CPU 下降而牆鐘上升，代表執行緒比較像在等，而不是在算。可能來源包括：LibTorch／MKL／OpenMP 行程級執行緒池互相等待、配置器鎖、防毒或磁碟讓權重檔戳記變慢、或其他行程搶核。舊版熱路徑會在 `g_seg_model_cache_mutex` 裡呼叫 `weakly_canonical`、`last_write_time` 與 `file_size`。這把鎖是行程共用的，兩個模型會互相等待。今晚 CSV 沒有等鎖時間與戳記時間，所以這只能列為候選，不能當成已證實根因。
+| 條件 | 灰階樣本 | 灰階平均／最大 ms | 彩色樣本 | 彩色平均／最大 ms |
+| --- | --- | --- | --- | --- |
+| 修正前 `55e82a6`，等待策略未設定 | 2173 | 26.80／203.77 | 1671 | 35.09／231.33 |
+| 修正後、程式預設 PASSIVE／KMP_BLOCKTIME=0 | 2832 | 20.40／89.96 | 2220 | 26.23／53.47 |
+
+修正前最大的幾筆是兩個模型在同一毫秒一起結束，GC delta=0。同一套診斷在修正過程的對照跑裡顯示：快取鎖等待約 0.002 ms，檔案戳記約 0.4 ms，原生牆鐘約 180–224 ms，執行緒 CPU 時間卻只有約 0–16 ms。改成被動等待後，吞吐量上升，最大值明顯下降。這證明雲端這組尾部延遲來自 OpenMP 主動自旋互相搶核，不是 .NET GC，也不是快取鎖或權重檔戳記。
+
+仁杰電腦是 8 核，今晚 1055 ms 尖峰是否同一機制，仍要用同一套診斷欄在該機複驗。機制相容：當時 `OMP_WAIT_POLICY` 與 `KMP_BLOCKTIME` 都未設定，兩個模型一起變慢，CPU 下降。
+
+## 尚未在 8 核機器上證實的項目
+
+1. **仁杰電腦上的 1055 ms 是否就是 OpenMP 自旋。**  
+   雲端已證實自旋會造成雙模型同時變慢。8 核實機仍要看修正後的 30 分鐘 auto-inproc，以及 `nativeWallMs`、`threadCpuMs`、`cacheLockWaitMs`、`stampMs`。
 
 2. **OpenMP／ATen 執行緒數不一致。**  
    推論時只在目前執行緒呼叫 `omp_set_num_threads`，沒有改行程共用的 `at::set_num_threads`。預熱回報 intra=4，但今晚沒有逐筆記錄 `at::get_num_threads()`。若 ATen 實際仍用另一個數字，兩個模型同時 forward 時可能過度訂閱或互相卡住。
@@ -82,6 +93,7 @@
 - 原生推論增加低開銷診斷：牆鐘、執行緒 CPU 時間、快取鎖等待、檔案戳記、forward 牆鐘、intra／ATen／OpenMP 執行緒數、同行程並發推論數。
 - `FlowCli stress` 把上述欄位寫進 `stress.csv`；超過 1000 ms 的 `spike-*.log` 也寫入 `native_diag`。
 - 壓測腳本在結束時把最差結束碼交回呼叫端。
+- 若機器沒有設定，載入 LibTorch／OpenMP 前將 `OMP_WAIT_POLICY` 設為 `PASSIVE`、`KMP_BLOCKTIME` 設為 `0`。機器已指定時不覆寫。
 - 保留只匯出一次模型、結束碼欄只寫整數、以及 GC 量測。
 
 沒有把門檻調高。RF-DETR-Seg 路徑保留。
@@ -104,7 +116,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\cpu_spike_diag_2080ti.ps1 `
 1. auto-inproc 12 分鐘
 2. cpushare-inproc 12 分鐘
 3. fixed4-inproc 12 分鐘
-4. auto-inproc，並設定 `OMP_WAIT_POLICY=PASSIVE`、`KMP_BLOCKTIME=0`，再跑 12 分鐘
+4. auto-inproc，並設定 `OMP_WAIT_POLICY=ACTIVE`、`KMP_BLOCKTIME=200`，再跑 12 分鐘
 
 若只要重跑原本的 30 分鐘 auto-inproc：
 

@@ -48,6 +48,11 @@ namespace VzAiStudio.Runtime
                 // 先記下機器原本有沒有設執行緒，避免稍後寫入的一半核心預設被原生 DLL 誤判。
                 TrySetEnv("VZ_CPU_SHARE_ENV_LOCKED", _envLocked ? "1" : "0");
 
+                // 兩個模型同時推論時，OpenMP 預設主動自旋會互相搶核，牆鐘拉長但執行緒 CPU 時間不高。
+                // 機器若已指定等待策略則不覆寫。必須在載入 LibTorch／OpenMP 之前設定。
+                TrySetEnvIfEmpty("OMP_WAIT_POLICY", "PASSIVE");
+                TrySetEnvIfEmpty("KMP_BLOCKTIME", "0");
+
                 if (_envLocked)
                 {
                     WriteStudioLog("CPU 拓樸：實體核心 " + _physicalCores +

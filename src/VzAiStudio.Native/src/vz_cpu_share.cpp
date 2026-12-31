@@ -347,6 +347,10 @@ void init_impl() {
     const bool locked = original_env_locked();
     g_env_locked.store(locked);
 
+    // 必須在 OpenMP 初始化前設定。未指定時改為被動等待，避免同行程多模型互相自旋搶核。
+    set_env_if_empty("OMP_WAIT_POLICY", "PASSIVE");
+    set_env_if_empty("KMP_BLOCKTIME", "0");
+
     // 跨行程 cpushare：VZ_CPU_SHARE_MODELS 表示整台機器同時要跑的 CPU 模型數。
     const std::string peer_text = env_or_empty("VZ_CPU_SHARE_MODELS");
     int peer = std::atoi(peer_text.c_str());

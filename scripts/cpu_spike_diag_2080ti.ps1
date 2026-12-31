@@ -70,9 +70,9 @@ if ($SkipBuild) { $buildFlag.SkipBuild = $true }
 Invoke-Case "01-auto-inproc" (@{ Config = "Auto" } + $buildFlag) @{}
 Invoke-Case "02-cpushare-inproc" (@{ Config = "CpuShare"; SkipBuild = $true }) @{}
 Invoke-Case "03-fixed4-inproc" (@{ Config = "Fixed4"; SkipBuild = $true }) @{}
-Invoke-Case "04-auto-inproc-omp-passive" (@{ Config = "Auto"; SkipBuild = $true }) @{
-    OMP_WAIT_POLICY = "PASSIVE"
-    KMP_BLOCKTIME = "0"
+Invoke-Case "04-auto-inproc-omp-active" (@{ Config = "Auto"; SkipBuild = $true }) @{
+    OMP_WAIT_POLICY = "ACTIVE"
+    KMP_BLOCKTIME = "200"
 }
 
 $summary = Join-Path $OutputDir "DIAG_SUMMARY.md"
@@ -89,7 +89,7 @@ $lines.Add("1. 若 cacheLockWaitMs 或 stampMs 在尖峰時明顯上升，代表
 $lines.Add("2. 若 nativeWallMs 遠大於 threadCpuMs，代表原生推論在等，而不是在算。")
 $lines.Add("3. 若 atenThreads 與 ompThreads 不一致，代表 ATen 與 OpenMP 執行緒數沒有對齊。")
 $lines.Add("4. 若只有 01 失敗、02／03 通過，代表 auto 與固定分配仍有差異，即使 intra 都顯示 4。")
-$lines.Add("5. 若只有 04 改善，代表 OpenMP 等待策略有關。")
+$lines.Add("5. 若 04 明顯比 01 差，代表 OpenMP 主動自旋會造成尾部延遲。修正後預設應為 PASSIVE／KMP_BLOCKTIME=0。")
 $lines.Add("6. 若 gc_pause_delta_ms 仍接近 0，就不要再把尖峰寫成 .NET GC。")
 [IO.File]::WriteAllLines($summary, $lines, (New-Object System.Text.UTF8Encoding $true))
 Write-Host ("摘要已寫入 " + $summary)
