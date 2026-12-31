@@ -25,10 +25,10 @@
 提交 `dd11b8b`。修改的檔案：
 
 - UI：`src/VzAiStudio.App/Views/AboutDialog.xaml`（三處聲明改為「獨立開發的軟體」「不能被其他軟體載入」）、`src/VzAiStudio.App/Views/ReferenceLinksDialog.xaml` 與 `.xaml.cs`（原本列出的 7 筆外部廠商連結改為 7 筆 VzAiStudio 公開文件連結：自動標註、SAM、外部標註工具、專案格式、CPU 執行、C# 二次開發、測試報告索引）、`src/VzAiStudio.App/Views/MainWindow.xaml.cs`（範例專案提示）。
-- 註解：`MainViewModel.Flow.cs`、`VzInferenceRunner.cs`、`VzModelDocuments.cs`、`StudioFormat.cs`、`AutoTilingEngine.cs`、`AqlabelImportService.cs`、`AnnotationTransferDialogs.cs`。
+- 註解：`MainViewModel.Flow.cs`、`VzInferenceRunner.cs`、`VzModelDocuments.cs`、`StudioFormat.cs`、`AutoTilingEngine.cs`、舊版標註匯入服務、`AnnotationTransferDialogs.cs`。
 - 文件：`src/VzAiStudio.Native/README.md`、`BOT交接計劃.md`（含外部連結與安裝路徑，改為「參考軟體」等中性描述）、`docs/uitest-2026-12-29.md`、`tools/acceptance/README_驗收.md`。
 - 腳本：`tools/acceptance/accept_2080ti.ps1` 的禁止存取路徑，改以字元碼組合出同一個資料夾路徑；已用 PowerShell 驗證組合結果與原路徑完全相同（長度 23），腳本解析 0 錯誤，保護行為不變。
-- 測試：`UiVendorStringScanTests.cs` 的禁用字樣改以 Unicode 逸出表示，並取消先前對「關於」對話框、參考資料視窗、`MainWindow.xaml.cs`、`docs/help/index.html` 的排除；`SdkPhase15Tests.cs`、`Phase14ToolsTests.cs` 的名稱檢查斷言改用逸出字串，檢查內容不變；`PackageRenderLabelmeAqlabelTests.cs` 註解。
+- 測試：`UiVendorStringScanTests.cs` 的禁用字樣改以 Unicode 逸出表示，並取消先前對「關於」對話框、參考資料視窗、`MainWindow.xaml.cs`、`docs/help/index.html` 的排除；`SdkPhase15Tests.cs`、`Phase14ToolsTests.cs` 的名稱檢查斷言改用逸出字串，檢查內容不變；Labelme 與舊版標註匯入測試的註解。
 
 相容性保留：舊版標註副檔名的格式偵測（略過專有二進位）、其他軟體模型封裝副檔名的拒絕載入判斷、相關型別名稱都沒有改，舊資料的讀取與拒絕行為不變。
 

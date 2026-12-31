@@ -144,8 +144,30 @@ public static class OnScreenKeyboardPolicy
 
         // 大千第一列 11 鍵加退格約 730 DIP；含提示與選字列時高度約 480 DIP。
         var width = Math.Min(760, maxW);
-        var height = withHint ? 480 : 400;
-        return (width, Math.Min(height, maxH));
+        var height = Math.Min(withHint ? 480 : 400, maxH);
+        // 1600×900、120% 時工作區寬度放不下「置中欄位 + 全鍵盤」左右並排，
+        // 高度必須縮到能放在欄位上方或下方，否則會覆蓋輸入欄。
+        if (!CanPlaceBesideCenteredField(width, workWidth))
+            height = Math.Min(height, MaxHeightWithoutCoveringCenteredField(workHeight));
+        return (width, Math.Max(1, height));
+    }
+
+    /// <summary>置中的典型輸入欄左右是否還放得下指定寬度的鍵盤。</summary>
+    public static bool CanPlaceBesideCenteredField(double keyboardWidth, double workWidth, double fieldWidth = 44, double gap = 8)
+    {
+        var fieldLeft = workWidth / 2.0;
+        var leftSpace = fieldLeft - gap;
+        var rightSpace = workWidth - (fieldLeft + fieldWidth) - gap;
+        return leftSpace >= keyboardWidth || rightSpace >= keyboardWidth;
+    }
+
+    /// <summary>置中欄位上方或下方可用的最大鍵盤高度，保留欄位本身與間距。</summary>
+    public static double MaxHeightWithoutCoveringCenteredField(double workHeight, double fieldHeight = 24, double gap = 8)
+    {
+        var fieldTop = workHeight / 2.0;
+        var above = Math.Max(0, fieldTop - gap);
+        var below = Math.Max(0, workHeight - fieldTop - fieldHeight - gap);
+        return Math.Max(1, Math.Max(above, below));
     }
 
     /// <summary>把鍵盤尺寸夾進工作區，保留邊距，避免超出螢幕。</summary>
@@ -219,6 +241,24 @@ public static class OnScreenKeyboardPolicy
         };
 
         foreach (var candidate in candidates)
+        {
+            if (Fits(candidate.Left, candidate.Top))
+                return candidate;
+        }
+
+        // 靠近欄位的位置都放不下時，改試工作區角落與上下緣，優先不覆蓋輸入欄。
+        var fallbacks = new (double Left, double Top)[]
+        {
+            (workLeft, workTop),
+            (ClampLeft(workRight - keyboardWidth), workTop),
+            (workLeft, ClampTop(workBottom - keyboardHeight)),
+            (ClampLeft(workRight - keyboardWidth), ClampTop(workBottom - keyboardHeight)),
+            (ClampLeft(fieldLeft), workTop),
+            (ClampLeft(fieldLeft), ClampTop(workBottom - keyboardHeight)),
+            (workLeft, ClampTop(fieldTop)),
+            (ClampLeft(workRight - keyboardWidth), ClampTop(fieldTop))
+        };
+        foreach (var candidate in fallbacks)
         {
             if (Fits(candidate.Left, candidate.Top))
                 return candidate;

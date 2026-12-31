@@ -25,10 +25,10 @@ After merging, `git merge-base --is-ancestor` confirmed that all 5 branches are 
 Commit `dd11b8b`. Changed files:
 
 - UI: `src/VzAiStudio.App/Views/AboutDialog.xaml` (three statements now say "independently developed software" and "cannot be loaded by other software"), `src/VzAiStudio.App/Views/ReferenceLinksDialog.xaml` and `.xaml.cs` (the 7 external vendor links were replaced by 7 links to VzAiStudio public documents: auto labeling, SAM, external labeling tools, project format, CPU execution, C# secondary development, test report index), `src/VzAiStudio.App/Views/MainWindow.xaml.cs` (sample project message).
-- Comments: `MainViewModel.Flow.cs`, `VzInferenceRunner.cs`, `VzModelDocuments.cs`, `StudioFormat.cs`, `AutoTilingEngine.cs`, `AqlabelImportService.cs`, `AnnotationTransferDialogs.cs`.
+- Comments: `MainViewModel.Flow.cs`, `VzInferenceRunner.cs`, `VzModelDocuments.cs`, `StudioFormat.cs`, `AutoTilingEngine.cs`, the legacy annotation import service, `AnnotationTransferDialogs.cs`.
 - Documents: `src/VzAiStudio.Native/README.md`, `BOT交接計劃.md` (including external links and install paths, now described neutrally as "reference software"), `docs/uitest-2026-12-29.md`, `tools/acceptance/README_驗收.md`.
 - Script: the blocked path in `tools/acceptance/accept_2080ti.ps1` is now built from character codes for the same folder path. PowerShell confirmed the constructed path is identical to the original (length 23), and the script parses with 0 errors, so the protection is unchanged.
-- Tests: `UiVendorStringScanTests.cs` writes the forbidden marks as Unicode escapes and no longer excludes the About dialog, the reference links dialog, `MainWindow.xaml.cs` and `docs/help/index.html`; the name assertions in `SdkPhase15Tests.cs` and `Phase14ToolsTests.cs` use escaped strings with the same checks; a comment in `PackageRenderLabelmeAqlabelTests.cs`.
+- Tests: `UiVendorStringScanTests.cs` writes the forbidden marks as Unicode escapes and no longer excludes the About dialog, the reference links dialog, `MainWindow.xaml.cs` and `docs/help/index.html`; the name assertions in `SdkPhase15Tests.cs` and `Phase14ToolsTests.cs` use escaped strings with the same checks; a comment in the Labelme and legacy annotation import tests.
 
 Compatibility kept: detection of the legacy annotation file extension (skipping the proprietary binary), rejection of the other software's model package extension, and related type names are unchanged, so reading and rejection of old data behave as before.
 

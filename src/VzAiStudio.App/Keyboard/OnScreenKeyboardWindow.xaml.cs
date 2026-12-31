@@ -56,18 +56,29 @@ public partial class OnScreenKeyboardWindow : Window
             Show();
     }
 
-    /// <summary>把鍵盤限制在目前工作區內，避免 1600×900 或 120% 縮放時被裁切。</summary>
+    /// <summary>把鍵盤限制在目前工作區內，避免 1600×900 或 120% 縮放時被裁切或覆蓋輸入欄。</summary>
     public void ConstrainToWorkArea(double workWidth, double workHeight)
     {
-        var fitted = OnScreenKeyboardPolicy.FitKeyboardToWorkArea(
-            Math.Max(DesiredSize.Width, ActualWidth),
-            Math.Max(DesiredSize.Height, ActualHeight),
-            workWidth,
-            workHeight);
+        RootBorder.LayoutTransform = Transform.Identity;
         MaxWidth = Math.Max(280, workWidth - 16);
         MaxHeight = Math.Max(240, workHeight - 16);
-        HintText.MaxWidth = Math.Max(260, MaxWidth - 28);
-        _ = fitted;
+        HintText.MaxWidth = Math.Max(260, Math.Min(640, MaxWidth - 28));
+        UpdateLayout();
+
+        var naturalW = Math.Max(DesiredSize.Width, ActualWidth);
+        var naturalH = Math.Max(DesiredSize.Height, ActualHeight);
+        if (naturalW <= 1 || naturalH <= 1)
+            return;
+
+        var withHint = HintText.Visibility == Visibility.Visible;
+        var target = OnScreenKeyboardPolicy.EstimateKeyboardSize(_kind, workWidth, workHeight, withHint);
+        var fitted = OnScreenKeyboardPolicy.FitKeyboardToWorkArea(
+            naturalW, naturalH, workWidth, workHeight);
+        var maxW = Math.Min(target.Width, fitted.Width);
+        var maxH = Math.Min(target.Height, fitted.Height);
+        var scale = Math.Min(1.0, Math.Min(maxW / naturalW, maxH / naturalH));
+        if (scale < 0.999)
+            RootBorder.LayoutTransform = new ScaleTransform(scale, scale);
         UpdateLayout();
     }
 
