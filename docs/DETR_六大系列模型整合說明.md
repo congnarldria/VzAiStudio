@@ -100,6 +100,8 @@ python toolsun_detr_self_test.py --models-dir $OUT --device cuda
 - 選取 RF-DETR-Seg 後按訓練，目前會安裝預訓練推論權重到節點，**不會**用分割標註做微調。
 - 推論會依權重路徑、修改時間、檔案大小與裝置快取模型，CPU 與 CUDA 可同時常駐。快取命中不再重跑裝置改寫。
 - 首次載入會先做一次假輸入暖機。JSON 分開記錄 `loadMs`、`warmupMs`、`preprocessMs`、`modelForwardMs`、`decodeMs`；`elapsedMs`／`forwardMs` 是暖機後的單張前向與解碼時間。
+- CPU 加速：轉檔會另外產出 `<Arch>.cpu.infer.torchscript.pt` 與同名 `.json`。Nano 的 CPU 輸入是 168（12 的倍數）。CPU 推論若找得到這份權重就改用它；CUDA 仍用原本解析度。既有 312 的 TorchScript 不能直接改輸入尺寸。
+- 自動預載：SDK 載入專案或模型封裝、一鍵推理、分割視窗開始推理、工廠模式開始推理時，會先載入 RF-DETR-Seg 並暖機。`.vzmodel` 流程仍沿用既有 Open 預熱。
 - 預訓練權重若 logits 通道數大於產品前景類別數，會掃完全部通道；微調後通道數相符時才照產品類別解碼。通道數不足時誠實失敗，不默默截斷。
 - 測試可用環境變數 `VZ_RFDETR_SEG_MODELS_DIR` 指定真正的權重目錄。找不到官方 TorchScript 時，自我測試會標示「略過」。
 - **交件前必須用官方權重跑過 CPU 路徑**，不可只靠合成模型。`optimize_for_inference` 會讓 RF-DETR-Seg 子模組找不到 `forward`，不可套用。
@@ -117,9 +119,9 @@ dotnet test tests\VzAiStudio.Tests\VzAiStudio.Tests.csproj -c Release --filter R
 
 - CUDA：wall 平均 23.5～43.0。200 次裡有 199 次 ≤50，最大一次 59.07（合成灰階 112×112）。
 - CPU：wall 平均 198～237，最大 324，沒有達到 150 ms 的目標。瓶頸在模型前向（約 197～232），解碼只占 0.07～17.65。
-- 首次呼叫（含載入與暖機）：CPU 約 0.95～1.12 s，CUDA 約 1.19～1.31 s，會超過 1 秒上限。補救方法是在開始檢測前先預載／暖機。尚未做的是「開始檢測時自動預載」，列為後續待辦。
+- 首次呼叫（含載入與暖機）：CPU 約 0.95～1.12 s，CUDA 約 1.19～1.31 s，會超過 1 秒上限。現在會在載入流程或開始檢測前自動預載／暖機，讓正式第一張不必再付這段時間。
 - COCO 圖在 CPU 與 CUDA、彩色與灰階下都輸出 8～10 個非空且各自獨立的遮罩，尺寸等於原圖。
-- 定位：可選的實驗架構，不影響現有的產線模型。後續待辦有三項：CPU 加速（例如降低輸入解析度、改用 ONNX Runtime 或 OpenVINO）、自動預載、微調訓練。
+- 定位：可選的實驗架構，不影響現有的產線模型。後續待辦：微調訓練。CPU 加速與自動預載已另開分支處理，2080 Ti 需再依下方指令重測。
 - 授權：RF-DETR-Seg Nano 是 Apache-2.0。
 
 ### 微調仍缺的項目
@@ -133,7 +135,9 @@ Windows 驗證指令：
 
 ```powershell
 dotnet test tests\VzAiStudio.CoreHostTests\VzAiStudio.CoreHostTests.csproj -c Release --filter RfDetrSeg
+python tools\convert_detr_torchscript.py --family rfdetr-seg --variant nano --out-dir "$env:LOCALAPPDATA\VzAiStudio\models\detr"
 $env:VZ_RFDETR_SEG_MODELS_DIR = "$env:LOCALAPPDATA\VzAiStudio\models\detr"
+$env:VZ_RFDETR_SEG_SAMPLE_IMAGE = "D:\path\to\coco-sample.jpg"
 dotnet test tests\VzAiStudio.Tests\VzAiStudio.Tests.csproj -c Release --filter RfDetrSegNativeTests
 ```
 

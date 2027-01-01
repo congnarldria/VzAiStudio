@@ -397,6 +397,11 @@ public sealed partial class FactoryModeWindow : Window
                 ? catalog.Images
                 : catalog.Images.Where(i => onlyIds.Contains(i.Id)).ToList();
             int ok = 0, fail = 0;
+            foreach (var module in nodes)
+            {
+                if (string.Equals(module.TypeId, "segment", StringComparison.OrdinalIgnoreCase))
+                    _session.Training.PreloadRfDetrSeg(Project, module.Id, _session.Training.LoadThresholdsOrDefault(Project.RootPath, module.Id));
+            }
             foreach (var image in targets)
             {
                 foreach (var module in nodes)

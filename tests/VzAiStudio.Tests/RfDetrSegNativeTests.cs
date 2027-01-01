@@ -114,9 +114,17 @@ public sealed class RfDetrSegNativeTests
         var json = $$"""
             {"weights":"{{weights.Replace("\\", "\\\\")}}","architecture":"RfDetrSegNano","channelMode":"Color","numClasses":2,"inputWidth":312,"inputHeight":312,"deviceMode":"cpu","pixelThreshold":0.25}
             """;
+        var preload = bridge.PreloadRfDetrSeg(json);
+        _output.WriteLine(preload.Json);
+        Assert.True(preload.Success, preload.Message);
         var first = bridge.Infer(json, rgb, width, height, 3, scores);
         _output.WriteLine(first.Json);
         Assert.True(first.Success, first.Message);
+        using (var preloadDoc = JsonDocument.Parse(first.Json))
+        {
+            Assert.True(preloadDoc.RootElement.GetProperty("cacheHit").GetBoolean());
+            Assert.True(preloadDoc.RootElement.GetProperty("totalMs").GetDouble() < 1000, "預載後第一張正式推論超過 1 秒。");
+        }
         var second = bridge.Infer(json, rgb, width, height, 3, scores);
         _output.WriteLine(second.Json);
         Assert.True(second.Success, second.Message);

@@ -260,6 +260,7 @@ public sealed partial class MainViewModel
         {
             await Task.Run(() =>
             {
+                _session.Training.PreloadRfDetrSeg(project, node.Id, _session.Training.LoadThresholdsOrDefault(project.RootPath, node.Id));
                 foreach (var image in targets)
                 {
                     if (token.IsCancellationRequested)

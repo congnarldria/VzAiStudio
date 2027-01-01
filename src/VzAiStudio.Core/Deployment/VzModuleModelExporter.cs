@@ -107,15 +107,30 @@ public static class VzModuleModelExporter
                 LabelDecisionMode = ResolveV1LabelMode(project, node),
                 KeepRawNativeJson = true
             },
-            Weights = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
-            {
-                [weightsFile] = File.ReadAllBytes(weightsPath)
-            }
+            Weights = BuildWeights(weightsFile, weightsPath)
         };
 
         if (provenance.EvaluationOnly) destinationPath = ExternalData.DataLicense.MarkFileName(destinationPath);
         VzModelPackager.Export(request, destinationPath, cancellationToken);
         return destinationPath;
+    }
+
+    private static Dictionary<string, byte[]> BuildWeights(string weightsFile, string weightsPath)
+    {
+        var weights = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            [weightsFile] = File.ReadAllBytes(weightsPath)
+        };
+        var dir = Path.GetDirectoryName(weightsPath);
+        if (string.IsNullOrWhiteSpace(dir))
+            return weights;
+        foreach (var name in new[] { "model.vzseg.cpu.pt", "model.vzseg.cpu.json" })
+        {
+            var path = Path.Combine(dir, name);
+            if (File.Exists(path))
+                weights[name] = File.ReadAllBytes(path);
+        }
+        return weights;
     }
 
     /// <summary>對應模組種類、權重檔名與骨幹名稱。</summary>

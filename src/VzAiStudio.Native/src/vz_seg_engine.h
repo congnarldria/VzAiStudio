@@ -46,6 +46,7 @@ EngineResult infer_detection(
 EngineResult run_detection_self_test(const std::string& work_dir);
 EngineResult run_detr_self_test(const std::string& work_dir);
 EngineResult run_rfdetr_seg_self_test(const std::string& work_dir);
+EngineResult preload_rfdetr_seg(const std::string& config_json);
 EngineResult run_jit_device_graph_self_test_engine(const std::string& json);
 
 EngineResult train_classification(

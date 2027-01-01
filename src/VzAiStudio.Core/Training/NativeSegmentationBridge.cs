@@ -420,6 +420,25 @@ public sealed class NativeSegmentationBridge
         }
     }
 
+    public NativeCallResult PreloadRfDetrSeg(string configJson)
+    {
+        var ready = EnsureReadyForCompute();
+        if (!ready.Success)
+            return ready;
+        try
+        {
+            int rc = Native.vz_preload_rfdetr_seg(configJson, out var ptr);
+            var json = PtrToStringAndFree(ptr);
+            if (rc != 0)
+                return new NativeCallResult { Success = false, Message = ReadLastError() ?? "RF-DETR-Seg 預載失敗。", Json = json ?? "" };
+            return new NativeCallResult { Success = true, Message = "RF-DETR-Seg 預載完成。", Json = json ?? "" };
+        }
+        catch (Exception ex)
+        {
+            return new NativeCallResult { Success = false, Message = "呼叫 RF-DETR-Seg 預載失敗：" + ex.Message };
+        }
+    }
+
     public NativeCallResult RunRfDetrSegSelfTest(string workDir, string modelsDir, string deviceMode = "cpu")
     {
         var ready = EnsureReadyForCompute();
@@ -1259,6 +1278,11 @@ public sealed class NativeSegmentationBridge
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int vz_run_rfdetr_seg_self_test(
             [MarshalAs(UnmanagedType.LPUTF8Str)] string workDir,
+            out IntPtr outJson);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int vz_preload_rfdetr_seg(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string configJson,
             out IntPtr outJson);
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]

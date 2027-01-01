@@ -101,6 +101,9 @@ VZ_NATIVE_API int vz_run_detr_self_test(const char* work_dir, char** out_json);
 /// RF-DETR-Seg 自我測試：遮罩解碼、座標還原、灰階輸入與 CPU／CUDA 前向。
 VZ_NATIVE_API int vz_run_rfdetr_seg_self_test(const char* work_dir, char** out_json);
 
+/// 載入 RF-DETR-Seg 並暖機。config_json 與推論組態相同。成功時 *out_json 含 loadMs／warmupMs。
+VZ_NATIVE_API int vz_preload_rfdetr_seg(const char* config_json, char** out_json);
+
 /// CPU 可跑：掃描 TorchScript 圖是否仍有寫死的 device 常數，並確認載入改寫後已清除。
 VZ_NATIVE_API int vz_run_jit_device_graph_self_test(const char* json, char** out_json);
 
