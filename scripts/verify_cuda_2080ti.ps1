@@ -6,9 +6,11 @@
 #   -LibTorchDir D:\third_party\libtorch
 #   -SkipFullTests
 #   -SkipBuild
+#   -DetrWorkDir <資料夾>  DETR 自我測試工作目錄；未指定時維持原本預設路徑
 param(
     [string]$LibTorchDir = "",
     [string]$NativeBuildDir = "",
+    [string]$DetrWorkDir = "",
     [switch]$SkipFullTests,
     [switch]$SkipBuild
 )
@@ -249,14 +251,18 @@ try {
 
 Write-Item "6. DETR 自我測試" "JSON 指定 device 後不得再回報未偵測到 CUDA；CUDA 推論不得出現 pos_embed 留在 CPU。非同步讀取。有 GPU 時上限 150 秒；無 GPU 的 CPU 自我測試較慢，上限 900 秒，仍不可無限等待。"
 $detrExe = Join-Path $NativeBuildDir "Release\vz_detr_self_test.exe"
-$detrWork = "D:\VzAiStudio_runs\detr-cuda"
-if (-not (Test-Path "D:\")) { $detrWork = Join-Path $env:TEMP "vz-2080ti-detr" }
+# 未指定時維持原本預設：有 D: 用 D:\VzAiStudio_runs\detr-cuda，否則用 TEMP。
+$detrWork = $DetrWorkDir
+if ([string]::IsNullOrWhiteSpace($detrWork)) {
+    $detrWork = "D:\VzAiStudio_runs\detr-cuda"
+    if (-not (Test-Path "D:\")) { $detrWork = Join-Path $env:TEMP "vz-2080ti-detr" }
+}
 New-Item -ItemType Directory -Force -Path $detrWork | Out-Null
 $detrModels = Join-Path $env:LOCALAPPDATA "VzAiStudio\models\detr"
 if (-not [string]::IsNullOrWhiteSpace($env:VZ_DETR_MODELS_DIR)) { $detrModels = $env:VZ_DETR_MODELS_DIR }
 $detrDevice = if ($hasGpu) { "cuda" } else { "cpu" }
 $detrTimeout = if ($hasGpu) { 150 } else { 900 }
-Write-Host "detrExe=$detrExe models=$detrModels device=$detrDevice timeoutSeconds=$detrTimeout"
+Write-Host "detrExe=$detrExe workDir=$detrWork models=$detrModels device=$detrDevice timeoutSeconds=$detrTimeout"
 if (Test-Path $detrExe) {
     $jsonArg = '{"workDir":"' + ($detrWork -replace '\\','\\') + '","modelsDir":"' + ($detrModels -replace '\\','\\') + '","device":"' + $detrDevice + '","timeoutSeconds":' + $detrTimeout + '}'
     Write-Host "DETR JSON=$jsonArg"

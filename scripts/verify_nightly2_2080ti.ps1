@@ -11,9 +11,11 @@
 #   -Segment All|Cuda|Tests|SamWorker
 #                           預設 All。整段超過 40 分鐘時可分段跑。
 #   -TimeoutMinutes 40      超過時在總表註記，不中斷已開始的段落
+#   -DetrWorkDir <資料夾>  轉傳給 verify_cuda_2080ti.ps1；未指定時該腳本維持原本預設
 param(
     [string]$OutputDir = "",
     [string]$LibTorchDir = "",
+    [string]$DetrWorkDir = "",
     [switch]$SkipBuild,
     [switch]$SkipFullTests,
     [ValidateSet("All", "Cuda", "Tests", "SamWorker")]
@@ -166,6 +168,7 @@ if ($runCuda) {
     if ($SkipBuild) { $cudaArgs += "-SkipBuild" }
     if (-not [string]::IsNullOrWhiteSpace($LibTorchDir)) { $cudaArgs += @("-LibTorchDir", $LibTorchDir) }
     if ($SkipFullTests) { $cudaArgs += "-SkipFullTests" }
+    if (-not [string]::IsNullOrWhiteSpace($DetrWorkDir)) { $cudaArgs += @("-DetrWorkDir", $DetrWorkDir) }
     $cudaCode = Invoke-LoggedScript "cuda" $cudaScript $cudaArgs
     if ($cudaCode -eq 0) {
         Add-Row "verify_cuda_2080ti" "通過" "結束碼 0"
