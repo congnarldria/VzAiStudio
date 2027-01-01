@@ -157,6 +157,7 @@ using System.Runtime.InteropServices;
 public static class VzCudaDiag {
     [DllImport("kernel32", CharSet = CharSet.Unicode)] public static extern bool SetDllDirectory(string p);
     [DllImport("VzAiStudio.Native.dll", CallingConvention = CallingConvention.Cdecl)] public static extern int vz_prepare_cuda_runtime();
+    [DllImport("VzAiStudio.Native.dll", CallingConvention = CallingConvention.Cdecl)] public static extern int vz_release_cuda_runtime();
     [DllImport("VzAiStudio.Native.dll", CallingConvention = CallingConvention.Cdecl)] public static extern int vz_cuda_runtime_diagnostics(out IntPtr json);
     [DllImport("VzAiStudio.Native.dll", CallingConvention = CallingConvention.Cdecl)] public static extern int vz_probe_device(out IntPtr json);
     [DllImport("VzAiStudio.Native.dll", CallingConvention = CallingConvention.Cdecl)] public static extern void vz_free_string(IntPtr p);
@@ -233,6 +234,7 @@ try {
     Write-Host "YOLO BN JSON=$yjson"
     Write-Host "YOLO BN last_error=$yerr"
     Write-Exit "yolo-bn" $yrc
+    try { [VzCudaDiag]::vz_release_cuda_runtime() | Out-Null } catch { }
     if ($hasGpu -and $yrc -ne 0) {
         Write-Host "失敗：YOLO BN CUDA 未通過。請核對 CRT CUBLAS、已載入 cublas 路徑、以及 Native.dll 是否為本次新建。"
         try {
@@ -302,5 +304,7 @@ sam.json=$([IO.Path]::Combine($env:LOCALAPPDATA, 'VzAiStudio\models\sam\sam.json
 "@
 
 Write-Item "9. 總結" ("失敗項數=" + $failed)
+# 先同步 CUDA，再結束 PowerShell。否則行程卸載 Native／torch_cuda 時可能 0xC0000409，總表只看到崩潰碼。
+try { [VzCudaDiag]::vz_release_cuda_runtime() | Out-Null } catch { Write-Host ("CUDA 結束同步略過：" + $_.Exception.Message) }
 if ($failed -ne 0) { exit 1 }
 exit 0

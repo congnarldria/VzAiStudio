@@ -158,7 +158,7 @@ void move_named_attributes(torch::jit::Module& module, const torch::Device& devi
     for (const auto& attr : module.named_attributes()) {
         move_tensor_attribute(module, attr.name, attr.value, device);
     }
-    for (auto& child : module.named_children()) {
+    for (auto child : module.named_children()) {
         move_named_attributes(child.value, device);
     }
 }

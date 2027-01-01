@@ -42,6 +42,9 @@ VZ_NATIVE_API int vz_probe_device(char** out_json);
 /// 在任何 CUDA／cuBLAS 初始化之前設定 CUBLAS_WORKSPACE_CONFIG，並釘選 LibTorch DLL 搜尋。
 VZ_NATIVE_API int vz_prepare_cuda_runtime(void);
 
+/// 行程結束前同步 CUDA。PowerShell 驗收腳本在結束前呼叫，避免卸載 DLL 時 0xC0000409。
+VZ_NATIVE_API int vz_release_cuda_runtime(void);
+
 /// 診斷 JSON：CUBLAS Win32／CRT、已載入 CUDA DLL 完整路徑。須以 vz_free_string 釋放。
 VZ_NATIVE_API int vz_cuda_runtime_diagnostics(char** out_json);
 

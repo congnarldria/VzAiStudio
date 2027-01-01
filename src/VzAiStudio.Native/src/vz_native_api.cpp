@@ -101,6 +101,13 @@ int vz_prepare_cuda_runtime(void) {
     return 0;
 }
 
+int vz_release_cuda_runtime(void) {
+#ifdef VZ_WITH_LIBTORCH
+    vz::release_cuda_runtime_for_process_exit();
+#endif
+    return 0;
+}
+
 int vz_cuda_runtime_diagnostics(char** out_json) {
     if (out_json)
         *out_json = nullptr;

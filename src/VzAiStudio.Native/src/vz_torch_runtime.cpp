@@ -4,6 +4,9 @@
 
 #include <torch/csrc/jit/runtime/graph_executor.h>
 
+#include <ATen/Parallel.h>
+#include <ATen/Context.h>
+
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
@@ -14,6 +17,11 @@
 #include <string>
 #include <thread>
 #include <vector>
+
+#if defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)
+#include <pmmintrin.h>
+#include <xmmintrin.h>
+#endif
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -28,6 +36,7 @@
 
 #if VZ_LIBTORCH_HAS_CUDA
 #include <torch/cuda.h>
+#include <c10/cuda/CUDACachingAllocator.h>
 #ifdef _WIN32
 #include <windows.h>
 #endif
@@ -267,6 +276,80 @@ void apply_cpu_threads(int threads) {
     cpu_share_apply_infer_threads();
 }
 
+CpuTrainAtenGuard::CpuTrainAtenGuard(bool cpu, int threads) {
+    if (!cpu || threads <= 0)
+        return;
+    threads = std::max(1, std::min(threads, 256));
+    try {
+        prev = at::get_num_threads();
+        if (prev != threads) {
+            at::set_num_threads(threads);
+            active = true;
+        }
+    } catch (...) {
+        active = false;
+    }
+    cpu_share_set_this_thread_threads(threads);
+}
+
+CpuTrainAtenGuard::~CpuTrainAtenGuard() {
+    if (!active || prev <= 0)
+        return;
+    try {
+        at::set_num_threads(prev);
+    } catch (...) {
+    }
+}
+
+void restore_cpu_ieee_fp_mode() {
+    // CUDA 初始化後主機 MXCSR 可能變成 FTZ／DAZ。CPU 路徑恢復 IEEE，避免後續 CPU 訓練吃到被改過的浮點模式。
+#if defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)
+    _MM_SET_FLUSH_ZERO_MODE(_MM_FLUSH_ZERO_OFF);
+    _MM_SET_DENORMALS_ZERO_MODE(_MM_DENORMALS_ZERO_OFF);
+#endif
+    try {
+        at::globalContext().setFlushDenormal(false);
+    } catch (...) {
+    }
+}
+
+std::string cpu_ieee_fp_mode_text() {
+    std::ostringstream os;
+#if defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)
+    const unsigned csr = _mm_getcsr();
+    os << "mxcsr=0x" << std::hex << csr << std::dec
+       << " ftz=" << ((csr & 0x8000u) ? 1 : 0)
+       << " daz=" << ((csr & 0x0040u) ? 1 : 0);
+#else
+    os << "mxcsr=unsupported";
+#endif
+    return os.str();
+}
+
+void prepare_detr_cuda_train() {
+#if VZ_LIBTORCH_HAS_CUDA
+    configure_cudnn_runtime_once();
+    try { at::globalContext().setBenchmarkCuDNN(false); } catch (...) {}
+    try { at::globalContext().setDeterministicCuDNN(true); } catch (...) {}
+    try { at::globalContext().setAllowTF32CuBLAS(false); } catch (...) {}
+    try { at::globalContext().setAllowTF32CuDNN(false); } catch (...) {}
+#endif
+}
+
+void release_cuda_runtime_for_process_exit() {
+#if VZ_LIBTORCH_HAS_CUDA
+    try {
+        if (torch::cuda::is_available())
+            torch::cuda::synchronize();
+    } catch (...) {
+    }
+    try {
+        c10::cuda::CUDACachingAllocator::emptyCache();
+    } catch (...) {
+    }
+#endif
+}
+
 static bool env_flag_enabled(const char* name) {
     std::string s;
 #ifdef _WIN32
@@ -337,9 +420,10 @@ DeviceChoice resolve_device(const std::string& mode_in, bool prefer_cuda, bool w
     DeviceChoice c;
     c.requested = normalize_device_mode(mode_in, prefer_cuda);
     c.cpu_threads = cpu_threads <= 0 ? 0 : std::max(1, std::min(cpu_threads, 256));
-    const bool cuda = cuda_available_safe();
 
     if (c.requested == "cpu") {
+        // 強制 CPU 時不要為了問 CUDA 而載入 torch_cuda。探測 API 仍可另外查 GPU。
+        restore_cpu_ieee_fp_mode();
         c.ok = true;
         c.use_cuda = false;
         c.use_fp16 = false;
@@ -349,6 +433,8 @@ DeviceChoice resolve_device(const std::string& mode_in, bool prefer_cuda, bool w
         apply_cpu_threads(c.cpu_threads);
         return c;
     }
+
+    const bool cuda = cuda_available_safe();
 
     if (c.requested == "cuda") {
         if (!cuda) {
@@ -383,6 +469,7 @@ DeviceChoice resolve_device(const std::string& mode_in, bool prefer_cuda, bool w
     c.device = torch::Device(torch::kCPU);
     c.resolved = "cpu";
     c.message = "未偵測到可用 CUDA 顯卡，自動改用 CPU 執行";
+    restore_cpu_ieee_fp_mode();
     apply_cpu_threads(c.cpu_threads);
     return c;
 }
@@ -431,12 +518,12 @@ std::string torch_version_text() {
 #endif
 }
 
-void apply_training_seed(uint64_t seed) {
+void apply_training_seed(uint64_t seed, bool seed_cuda) {
     // 固定 CPU 端 LibTorch 亂數產生器，讓相同 Seed 的權重初始化可重現。
     torch::manual_seed(seed);
 #if VZ_LIBTORCH_HAS_CUDA
-    // 僅在 CUDA 確實可用時固定各 GPU 的亂數產生器；cuda_available_safe() 會先確認 nvcuda.dll 存在。
-    if (cuda_available_safe())
+    // 強制 CPU 訓練不可為了設 CUDA 種子而初始化 torch_cuda，否則 MXCSR 可能再次被改成 FTZ／DAZ。
+    if (seed_cuda && cuda_available_safe())
         torch::cuda::manual_seed_all(seed);
 #endif
 }

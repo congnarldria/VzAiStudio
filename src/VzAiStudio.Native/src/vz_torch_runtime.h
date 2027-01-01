@@ -41,6 +41,19 @@ void configure_cudnn_runtime_once();
 void prepare_yolo_bn_eval_cudnn();
 int default_cpu_threads();
 void apply_cpu_threads(int threads);
+/// 強制 CPU 訓練時把 ATen intra-op 設成指定值，結束後還原。推論仍只改本執行緒 OpenMP。
+struct CpuTrainAtenGuard {
+    int prev = 0;
+    bool active = false;
+    CpuTrainAtenGuard(bool cpu, int threads);
+    ~CpuTrainAtenGuard();
+    CpuTrainAtenGuard(const CpuTrainAtenGuard&) = delete;
+    CpuTrainAtenGuard& operator=(const CpuTrainAtenGuard&) = delete;
+};
+/// CUDA 初始化後，主機 MXCSR 可能被改成 FTZ／DAZ。CPU 訓練前恢復 IEEE，避免小梯度被沖成 0。
+void restore_cpu_ieee_fp_mode();
+/// 行程結束前同步 CUDA 並清快取，降低 PowerShell 卸載 DLL 時 0xC0000409。
+void release_cuda_runtime_for_process_exit();
 DeviceChoice resolve_device(const std::string& mode_in, bool prefer_cuda, bool want_fp16, int cpu_threads);
 std::string device_name(const torch::Device& d);
 std::string torch_version_text();
@@ -50,7 +63,12 @@ void convert_floating_dtype(torch::nn::Module& module, torch::ScalarType dtype);
 
 /// 在建構模型（權重初始化）之前固定 LibTorch 亂數種子，確保相同 Seed 的權重初始化可重現。
 /// CUDA 只在 cuda_available_safe() 確認可用時才設定，沒有 nvcuda.dll 也不會崩潰。
-void apply_training_seed(uint64_t seed);
+/// seed_cuda=false 時只固定 CPU 亂數，避免強制 CPU 訓練又去初始化 CUDA。
+void apply_training_seed(uint64_t seed, bool seed_cuda = true);
+/// 讀取主機 FTZ／DAZ，供診斷確認 CPU 訓練是否仍在 IEEE 模式。
+std::string cpu_ieee_fp_mode_text();
+/// DETR CUDA 訓練：關閉 benchmark／TF32，並要求決定性 cuDNN，降低同 seed 多次結果漂移。
+void prepare_detr_cuda_train();
 
 /// 預設關閉。設 VZ_GPUFIX_DIAG=1 時把對照診斷寫到 stderr，不改變訓練或推論結果。
 bool gpufix_diag_enabled();

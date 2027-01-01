@@ -123,9 +123,11 @@ int main(int argc, char** argv) {
             vz_free_string(diag);
         }
         vz_free_string(json);
+        vz_release_cuda_runtime();
         return rc;
     }
     std::cout << (json ? json : "{}") << "\n";
     vz_free_string(json);
+    vz_release_cuda_runtime();
     return 0;
 }

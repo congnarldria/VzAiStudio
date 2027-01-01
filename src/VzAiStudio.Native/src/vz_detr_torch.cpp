@@ -161,7 +161,15 @@ torch::Tensor sample_to_nchw(const DetrSample& s, int dw, int dh) {
                 .mode(torch::kBilinear)
                 .align_corners(false));
     }
-    return t.squeeze(0);
+    t = t.squeeze(0);
+    // 自我測試影像已是 640，不會走 interpolate。permute 後 contig=0。
+    // 訓練描跡吃的是連續 NCHW；D-FINE 的 CUDA depthwise／積分投影對步長比較敏感。
+    return t.contiguous();
+}
+
+torch::Tensor detr_device_input(const DetrSample& s, int dw, int dh, const torch::Device& device) {
+    auto input = sample_to_nchw(s, dw, dh).unsqueeze(0).to(device).to(torch::kFloat32);
+    return input.contiguous();
 }
 
 torch::jit::script::Module load_module(const std::string& path, const torch::Device& device) {
@@ -372,7 +380,9 @@ DetrOutputs parse_outputs(const torch::jit::IValue& out) {
 }
 
 DetrOutputs forward_detr(torch::jit::script::Module& module, const torch::Tensor& input) {
-    return parse_outputs(module.forward({input}));
+    // 訓練描跡吃連續 NCHW。自我測試 640 圖在 permute 後 contig=0；CUDA 路徑對步長較敏感。
+    auto x = input.is_contiguous() ? input : input.contiguous();
+    return parse_outputs(module.forward({x}));
 }
 
 std::string tensor_diag(const torch::Tensor& t) {
@@ -580,6 +590,67 @@ torch::Tensor detr_loss(
     return focal + 5.0 * l1 + 2.0 * giou;
 }
 
+double box_iou_xywh(double ax, double ay, double aw, double ah, double bx, double by, double bw, double bh) {
+    const double ax2 = ax + aw, ay2 = ay + ah, bx2 = bx + bw, by2 = by + bh;
+    const double ix1 = std::max(ax, bx), iy1 = std::max(ay, by);
+    const double ix2 = std::min(ax2, bx2), iy2 = std::min(ay2, by2);
+    const double inter = std::max(0.0, ix2 - ix1) * std::max(0.0, iy2 - iy1);
+    const double uni = aw * ah + bw * bh - inter;
+    return uni > 0 ? inter / uni : 0;
+}
+
+// 訓練曲線 recall 必須跟推論同一套框：scoreFloor=0.05、IoU>=0.5。
+// 舊算法只看 scores>0.3。D-FINE 20 輪後最高分仍可能低於 0.3，但推論已能對上 GT。
+double detr_train_recall(
+    const torch::Tensor& logits,
+    const torch::Tensor& boxes,
+    const DetrSample& sample,
+    int num_classes) {
+    if (sample.boxes.empty())
+        return 1.0;
+    auto scores = logits.sigmoid().squeeze(0).to(torch::kCPU).contiguous();
+    auto pred = boxes.squeeze(0).to(torch::kCPU).contiguous();
+    if (scores.dim() != 2 || pred.dim() != 2)
+        return 0.0;
+    const int queries = static_cast<int>(scores.size(0));
+    const int cls = std::min(num_classes, static_cast<int>(scores.size(1)));
+    auto sa = scores.accessor<float, 2>();
+    auto ba = pred.accessor<float, 2>();
+    int matched = 0;
+    std::vector<char> used(static_cast<size_t>(queries), 0);
+    for (const auto& gt : sample.boxes) {
+        int best_q = -1;
+        double best_iou = 0.5;
+        for (int q = 0; q < queries; ++q) {
+            if (used[static_cast<size_t>(q)])
+                continue;
+            float best = sa[q][0];
+            for (int c = 1; c < cls; ++c) {
+                if (sa[q][c] > best)
+                    best = sa[q][c];
+            }
+            if (!std::isfinite(best) || best < 0.05f)
+                continue;
+            const double cx = ba[q][0] * sample.width;
+            const double cy = ba[q][1] * sample.height;
+            const double bw = std::max(1.0, static_cast<double>(ba[q][2]) * sample.width);
+            const double bh = std::max(1.0, static_cast<double>(ba[q][3]) * sample.height);
+            const double x0 = cx - bw * 0.5;
+            const double y0 = cy - bh * 0.5;
+            const double iou = box_iou_xywh(gt.x, gt.y, gt.w, gt.h, x0, y0, bw, bh);
+            if (iou >= best_iou) {
+                best_iou = iou;
+                best_q = q;
+            }
+        }
+        if (best_q >= 0) {
+            used[static_cast<size_t>(best_q)] = 1;
+            ++matched;
+        }
+    }
+    return static_cast<double>(matched) / static_cast<double>(sample.boxes.size());
+}
+
 torch::Tensor detr_total_loss(const DetrOutputs& outs, const DetrSample& sample, int num_classes) {
     auto loss = detr_loss(outs.logits, outs.boxes, sample, num_classes);
     for (const auto& aux : outs.aux) {
@@ -734,9 +805,14 @@ EngineResult train_detr(
 
     try {
         fs::create_directories(utf8_to_path(output_dir));
-        apply_training_seed(static_cast<uint64_t>(seed != 0 ? seed : 20261229));
         auto choice = resolve_device(device_mode, device_mode != "cpu", false, cpu_threads);
         if (!choice.ok) { result.code = 1; result.error = choice.error; return result; }
+        apply_training_seed(static_cast<uint64_t>(seed != 0 ? seed : 20261229), choice.use_cuda);
+        if (!choice.use_cuda)
+            restore_cpu_ieee_fp_mode();
+        else
+            prepare_detr_cuda_train();
+        CpuTrainAtenGuard aten_guard(!choice.use_cuda, choice.cpu_threads);
         if (gpufix_diag_enabled()) {
             gpufix_diag(std::string("train_detr arch=") + architecture +
                         " channelMode=" + channel_mode +
@@ -747,7 +823,8 @@ EngineResult train_detr(
                         " epochs=" + std::to_string(epochs) +
                         " batch=" + std::to_string(batch_size) +
                         " lr=" + std::to_string(lr) +
-                        " samples=" + std::to_string(samples.size()));
+                        " samples=" + std::to_string(samples.size()) +
+                        " " + cpu_ieee_fp_mode_text());
         }
         if (weights_out.empty()) weights_out = path_to_utf8(utf8_to_path(output_dir) / "model.vzdet.pt");
         std::string load_path = resume || train_mode == "Incremental" ? weights_out : detr_weights;
@@ -826,7 +903,7 @@ EngineResult train_detr(
 
         if (grad_check) {
             optimizer.zero_grad();
-            auto input = sample_to_nchw(samples[0], input_w, input_h).unsqueeze(0).to(choice.device);
+            auto input = detr_device_input(samples[0], input_w, input_h, choice.device);
             auto outs = forward_detr(module, input);
             detr_diag_forward("gradCheck", input, outs);
             if (outs.aux.empty()) {
@@ -856,7 +933,8 @@ EngineResult train_detr(
             auto e0 = std::chrono::steady_clock::now();
             double loss_sum = 0;
             int steps = 0;
-            int hit = 0, gt = 0;
+            double recall_sum = 0;
+            int recall_n = 0;
             const double warm = epoch <= 2 ? (0.25 + 0.75 * (static_cast<double>(epoch) / 2.0)) : 1.0;
             auto& groups_now = optimizer.param_groups();
             if (!groups_now.empty()) groups_now[0].options().set_lr(lr * warm);
@@ -867,7 +945,7 @@ EngineResult train_detr(
                 optimizer.zero_grad();
                 torch::Tensor batch_loss;
                 for (size_t i = begin; i < end; ++i) {
-                    auto input = sample_to_nchw(samples[i], input_w, input_h).unsqueeze(0).to(choice.device);
+                    auto input = detr_device_input(samples[i], input_w, input_h, choice.device);
                     auto outs = forward_detr(module, input);
                     if (epoch == start_epoch && i == begin)
                         detr_diag_forward("trainFirstBatch", input, outs);
@@ -878,9 +956,8 @@ EngineResult train_detr(
                     if (gpufix_diag_enabled() && epoch == start_epoch && i == begin)
                         gpufix_diag("trainFirstBatch loss=" + std::to_string(loss.item<double>()));
                     batch_loss = batch_loss.defined() ? batch_loss + loss : loss;
-                    auto scores = outs.logits.sigmoid().amax(-1);
-                    hit += (scores > 0.3).any().item<bool>() && !samples[i].boxes.empty() ? 1 : 0;
-                    gt += static_cast<int>(samples[i].boxes.size());
+                    recall_sum += detr_train_recall(outs.logits, outs.boxes, samples[i], num_classes);
+                    ++recall_n;
                 }
                 batch_loss = batch_loss / static_cast<double>(end - begin);
                 batch_loss.backward();
@@ -889,7 +966,7 @@ EngineResult train_detr(
                 ++steps;
             }
             last_loss = steps == 0 ? 0 : loss_sum / steps;
-            last_recall = gt == 0 ? 1.0 : std::min(1.0, hit / static_cast<double>(std::max(1, static_cast<int>(samples.size()))));
+            last_recall = recall_n == 0 ? 0.0 : recall_sum / static_cast<double>(recall_n);
             if (gpufix_diag_enabled()) {
                 gpufix_diag("trainEpoch epoch=" + std::to_string(epoch) +
                             " loss=" + std::to_string(last_loss) +
@@ -1025,7 +1102,7 @@ EngineResult infer_detr(
         }
 
         torch::NoGradGuard no_grad;
-        auto input = sample_to_nchw(s, input_w, input_h).unsqueeze(0).to(choice.device).to(torch::kFloat32);
+        auto input = detr_device_input(s, input_w, input_h, choice.device);
         auto outs = forward_detr(module, input);
         detr_diag_forward("infer", input, outs);
         auto logits = outs.logits.to(torch::kCPU).contiguous();
@@ -1379,7 +1456,7 @@ EngineResult run_detr_self_test(const std::string& work_dir_or_json) {
             auto one = torch::zeros({1, bn_channels, 640, 640});
             auto two = torch::zeros({2, bn_channels, 640, 640});
             auto sample = torch::from_blob(img.data(), {H, W, 3}, torch::kUInt8).clone()
-                              .permute({2, 0, 1}).to(torch::kFloat32).div(255.0);
+                              .permute({2, 0, 1}).to(torch::kFloat32).div(255.0).contiguous();
             if (cs.channels == 1) {
                 auto gray = sample.mean(0, true);
                 sample = (bn_channels == 1) ? gray : gray.repeat({3, 1, 1});

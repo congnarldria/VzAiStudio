@@ -11,6 +11,7 @@
 #include "vz_infer_diag.h"
 
 #include <torch/torch.h>
+#include <ATen/Parallel.h>
 
 #include <algorithm>
 #include <cctype>
@@ -61,6 +62,10 @@ namespace fs = std::filesystem;
 // 分割引擎有自己的裝置解析；cuDNN 與 JIT 設定仍走 vz_torch_runtime，避免各檔各自開關。
 void configure_infer_runtime_once();
 void pin_libtorch_cuda_search();
+void restore_cpu_ieee_fp_mode();
+std::string cpu_ieee_fp_mode_text();
+bool gpufix_diag_enabled();
+void gpufix_diag(const std::string& line);
 
 namespace {
 
@@ -244,9 +249,10 @@ DeviceChoice resolve_device(const std::string& mode_in, bool prefer_cuda, bool w
     DeviceChoice c;
     c.requested = normalize_device_mode(mode_in, prefer_cuda);
     c.cpu_threads = cpu_threads <= 0 ? 0 : std::max(1, std::min(cpu_threads, 256));
-    const bool cuda = cuda_available_safe();
 
     if (c.requested == "cpu") {
+        // 強制 CPU 時不要初始化 CUDA。測試若先探測過 GPU，這裡仍會把 MXCSR 恢復成 IEEE。
+        restore_cpu_ieee_fp_mode();
         c.ok = true;
         c.use_cuda = false;
         c.use_fp16 = false;
@@ -256,6 +262,8 @@ DeviceChoice resolve_device(const std::string& mode_in, bool prefer_cuda, bool w
         apply_cpu_threads(c.cpu_threads);
         return c;
     }
+
+    const bool cuda = cuda_available_safe();
 
     if (c.requested == "cuda") {
         if (!cuda) {
@@ -292,6 +300,7 @@ DeviceChoice resolve_device(const std::string& mode_in, bool prefer_cuda, bool w
     c.device = torch::Device(torch::kCPU);
     c.resolved = "cpu";
     c.message = "未偵測到可用 CUDA 顯卡，自動改用 CPU 執行";
+    restore_cpu_ieee_fp_mode();
     apply_cpu_threads(c.cpu_threads);
     return c;
 }
@@ -305,11 +314,21 @@ bool query_nvcuda_info(int index, std::string& out_name, double& out_total_mb, d
     using fn_cuDeviceGetName = int(__stdcall*)(char*, int, int);
     using fn_cuDeviceTotalMem_v2 = int(__stdcall*)(size_t*, int);
     using fn_cuMemGetInfo_v2 = int(__stdcall*)(size_t*, size_t*);
+    using fn_cuCtxGetCurrent = int(__stdcall*)(void**);
+    using fn_cuDevicePrimaryCtxRetain = int(__stdcall*)(void**, int);
+    using fn_cuCtxSetCurrent = int(__stdcall*)(void*);
+    using fn_cuDevicePrimaryCtxRelease = int(__stdcall*)(int);
     auto cuInit_p = reinterpret_cast<fn_cuInit>(GetProcAddress(mod, "cuInit"));
     auto cuDeviceGet_p = reinterpret_cast<fn_cuDeviceGet>(GetProcAddress(mod, "cuDeviceGet"));
     auto cuDeviceGetName_p = reinterpret_cast<fn_cuDeviceGetName>(GetProcAddress(mod, "cuDeviceGetName"));
     auto cuDeviceTotalMem_p = reinterpret_cast<fn_cuDeviceTotalMem_v2>(GetProcAddress(mod, "cuDeviceTotalMem_v2"));
     auto cuMemGetInfo_p = reinterpret_cast<fn_cuMemGetInfo_v2>(GetProcAddress(mod, "cuMemGetInfo_v2"));
+    auto cuCtxGetCurrent_p = reinterpret_cast<fn_cuCtxGetCurrent>(GetProcAddress(mod, "cuCtxGetCurrent"));
+    auto cuDevicePrimaryCtxRetain_p = reinterpret_cast<fn_cuDevicePrimaryCtxRetain>(GetProcAddress(mod, "cuDevicePrimaryCtxRetain"));
+    auto cuCtxSetCurrent_p = reinterpret_cast<fn_cuCtxSetCurrent>(GetProcAddress(mod, "cuCtxSetCurrent"));
+    auto cuDevicePrimaryCtxRelease_p = reinterpret_cast<fn_cuDevicePrimaryCtxRelease>(GetProcAddress(mod, "cuDevicePrimaryCtxRelease_v2"));
+    if (!cuDevicePrimaryCtxRelease_p)
+        cuDevicePrimaryCtxRelease_p = reinterpret_cast<fn_cuDevicePrimaryCtxRelease>(GetProcAddress(mod, "cuDevicePrimaryCtxRelease"));
     if (!cuInit_p || !cuDeviceGet_p || !cuDeviceGetName_p) return false;
     if (cuInit_p(0) != 0) return false;
     int dev = 0;
@@ -323,9 +342,30 @@ bool query_nvcuda_info(int index, std::string& out_name, double& out_total_mb, d
             out_total_mb = static_cast<double>(total) / (1024.0 * 1024.0);
     }
     if (cuMemGetInfo_p) {
+        // cuMemGetInfo 需要目前 CUDA 內容。探測當下若還沒建立內容，舊碼會失敗並把剩餘記憶體記成 0。
+        void* prev_ctx = nullptr;
+        bool retained = false;
+        if (cuCtxGetCurrent_p)
+            cuCtxGetCurrent_p(&prev_ctx);
+        if (!prev_ctx && cuDevicePrimaryCtxRetain_p && cuCtxSetCurrent_p) {
+            void* primary = nullptr;
+            if (cuDevicePrimaryCtxRetain_p(&primary, dev) == 0 && primary) {
+                cuCtxSetCurrent_p(primary);
+                retained = true;
+            }
+        }
         size_t free_b = 0, total_b = 0;
-        if (cuMemGetInfo_p(&free_b, &total_b) == 0)
+        if (cuMemGetInfo_p(&free_b, &total_b) == 0) {
             out_free_mb = static_cast<double>(free_b) / (1024.0 * 1024.0);
+            if (out_total_mb <= 0.0 && total_b > 0)
+                out_total_mb = static_cast<double>(total_b) / (1024.0 * 1024.0);
+        }
+        if (retained) {
+            if (cuCtxSetCurrent_p)
+                cuCtxSetCurrent_p(prev_ctx);
+            if (cuDevicePrimaryCtxRelease_p)
+                cuDevicePrimaryCtxRelease_p(dev);
+        }
     }
     return true;
 }
@@ -1534,7 +1574,8 @@ torch::Tensor sample_to_input(const Sample& s, const std::string& arch, int dw, 
     }
     auto t = torch::from_blob(packed.data(), {dh, dw, ch}, torch::kUInt8).clone();
     t = t.permute({2, 0, 1}).to(torch::kFloat32).div(255.0);
-    return t;
+    // permute 後步長不連續。訓練雖然會 stack，仍先收成連續 NCHW，避免 CUDA 版 LibTorch 的 CPU 核對小圖讀錯。
+    return t.contiguous();
 }
 
 void fill_targets(const Sample& s, int dw, int dh, int64_t* label, float* weight, double hard_rate) {
@@ -2064,6 +2105,8 @@ EngineResult probe_device() {
        << "\"message\":\"" << json_escape(message) << "\""
        << "}";
     r.json = os.str();
+    // 探測會初始化 CUDA。結束前把主機浮點模式恢復成 IEEE，避免後續強制 CPU 訓練吃到 FTZ／DAZ。
+    restore_cpu_ieee_fp_mode();
     return r;
 }
 
@@ -2158,10 +2201,11 @@ ValidationMetrics evaluate_validation(
     return out;
 }
 
-static void apply_training_seed(uint64_t seed) {
+static void apply_training_seed(uint64_t seed, bool seed_cuda) {
     torch::manual_seed(seed);
 #if VZ_LIBTORCH_HAS_CUDA
-    if (cuda_available_safe())
+    // 強制 CPU 時不要為了 CUDA 種子再次初始化顯示卡，否則剛恢復的 IEEE MXCSR 可能又被改掉。
+    if (seed_cuda && cuda_available_safe())
         torch::cuda::manual_seed_all(seed);
 #endif
 }
@@ -2250,6 +2294,29 @@ EngineResult train_segmentation(
             result.error = choice.error;
             return result;
         }
+        if (!choice.use_cuda)
+            restore_cpu_ieee_fp_mode();
+        int prev_aten_threads = 0;
+        bool restore_aten_threads = false;
+        if (!choice.use_cuda && choice.cpu_threads > 0) {
+            try {
+                prev_aten_threads = at::get_num_threads();
+                if (prev_aten_threads != choice.cpu_threads) {
+                    at::set_num_threads(choice.cpu_threads);
+                    restore_aten_threads = true;
+                }
+            } catch (...) {
+                restore_aten_threads = false;
+            }
+        }
+        struct AtenRestore {
+            int prev = 0;
+            bool active = false;
+            ~AtenRestore() {
+                if (!active || prev <= 0) return;
+                try { at::set_num_threads(prev); } catch (...) {}
+            }
+        } aten_restore{prev_aten_threads, restore_aten_threads};
         auto device = choice.device;
         if (cfg.keep_uint8_on_gpu) {
             if (!device.is_cuda()) {
@@ -2282,7 +2349,16 @@ EngineResult train_segmentation(
             if (!existing_backbone.empty())
                 cfg.backbone = existing_backbone;
         }
-        apply_training_seed(static_cast<uint64_t>(seed));
+        apply_training_seed(static_cast<uint64_t>(seed), choice.use_cuda);
+        if (!choice.use_cuda)
+            restore_cpu_ieee_fp_mode();
+        if (gpufix_diag_enabled()) {
+            gpufix_diag("segTrain resolved=" + choice.resolved +
+                        " cpuThreads=" + std::to_string(choice.cpu_threads) +
+                        " atenThreads=" + std::to_string(at::get_num_threads()) +
+                        " ompThreads=" + std::to_string(cpu_share_this_thread_threads()) +
+                        " " + cpu_ieee_fp_mode_text());
+        }
         auto model = make_model(cfg.architecture, cfg.channel_mode, cfg.num_classes, cfg.backbone, cfg.width_multiplier);
         std::string weights_out = cfg.weights_out.empty() ? path_to_utf8(utf8_to_path(output_dir) / "model.vzseg.pt") : cfg.weights_out;
         std::string optim_out = cfg.optimizer_out.empty() ? path_to_utf8(utf8_to_path(output_dir) / "optim.vzseg.pt") : cfg.optimizer_out;
@@ -2484,7 +2560,7 @@ EngineResult train_segmentation(
                         }
                     }
                 }
-                auto input = torch::stack(xs).to(device);
+                auto input = torch::stack(xs).to(device).contiguous();
                 auto target = labels.to(device);
                 auto wmap = weights.to(device);
                 optimizer.zero_grad();
