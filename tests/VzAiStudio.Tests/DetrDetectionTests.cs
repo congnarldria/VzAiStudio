@@ -121,6 +121,13 @@ public sealed class DetrDetectionTests
         Assert.Contains("vz-2080ti-detr", cuda);
         Assert.Contains("[string]$DetrWorkDir = \"\"", nightly);
         Assert.Contains("-DetrWorkDir", nightly);
+        Assert.Contains("ErrorActionPreference = \"Continue\"", nightly);
+        Assert.Contains("Convert-NativeOutput", nightly);
+        Assert.Contains("summary.txt", nightly);
+        var diag = File.ReadAllText(FindRepoFile("scripts", "diag_gpufix_2080ti.ps1"));
+        Assert.Contains("VZ_GPUFIX_DIAG", diag);
+        Assert.Contains("onlyArchitecture", diag);
+        Assert.Contains("DFineN", diag);
     }
 
     [Fact]

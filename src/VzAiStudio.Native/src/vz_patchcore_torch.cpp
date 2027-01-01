@@ -500,7 +500,12 @@ struct CacheEntry {
     std::shared_ptr<const Model> model;
 };
 std::mutex g_cache_mutex;
-std::list<CacheEntry> g_cache;
+// 行程生命期常駐，避免 Windows 結束時靜態解構 CUDA 張量造成 0xC0000409。
+std::list<CacheEntry>& patchcore_cache_storage() {
+    static auto* cache = new std::list<CacheEntry>();
+    return *cache;
+}
+#define g_cache (patchcore_cache_storage())
 
 void invalidate(const std::string& path) {
     std::lock_guard<std::mutex> lock(g_cache_mutex);

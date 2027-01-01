@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <mutex>
 #include <sstream>
 #include <stdexcept>
@@ -374,6 +375,45 @@ DetrOutputs forward_detr(torch::jit::script::Module& module, const torch::Tensor
     return parse_outputs(module.forward({input}));
 }
 
+std::string tensor_diag(const torch::Tensor& t) {
+    if (!t.defined()) return "undefined";
+    std::ostringstream os;
+    os << "device=" << t.device().str()
+       << " dtype=" << t.scalar_type()
+       << " contig=" << (t.is_contiguous() ? 1 : 0)
+       << " ndim=" << t.dim();
+    if (t.dim() > 0) {
+        os << " sizes=";
+        for (int64_t i = 0; i < t.dim(); ++i) {
+            if (i) os << "x";
+            os << t.size(i);
+        }
+    }
+    try {
+        os << " channels_last=" << (t.suggest_memory_format() == torch::MemoryFormat::ChannelsLast ? 1 : 0);
+    } catch (...) {
+    }
+    if (t.numel() > 0 && t.is_floating_point()) {
+        try {
+            auto cpu = t.detach().to(torch::kCPU).to(torch::kFloat32).contiguous();
+            os << " min=" << cpu.min().item<float>()
+               << " max=" << cpu.max().item<float>()
+               << " finite=" << (torch::isfinite(cpu).all().item<bool>() ? 1 : 0);
+        } catch (...) {
+            os << " stats=unavailable";
+        }
+    }
+    return os.str();
+}
+
+void detr_diag_forward(const char* stage, const torch::Tensor& input, const DetrOutputs& outs) {
+    if (!gpufix_diag_enabled()) return;
+    gpufix_diag(std::string(stage) + " input " + tensor_diag(input));
+    gpufix_diag(std::string(stage) + " logits " + tensor_diag(outs.logits));
+    gpufix_diag(std::string(stage) + " boxes " + tensor_diag(outs.boxes));
+    gpufix_diag(std::string(stage) + " auxCount=" + std::to_string(outs.aux.size()));
+}
+
 // 最小成本指派（Hungarian）。queries 通常 300，CPU 可接受。
 std::vector<int> hungarian(const std::vector<std::vector<double>>& cost) {
     const int n = static_cast<int>(cost.size());
@@ -697,6 +737,18 @@ EngineResult train_detr(
         apply_training_seed(static_cast<uint64_t>(seed != 0 ? seed : 20261229));
         auto choice = resolve_device(device_mode, device_mode != "cpu", false, cpu_threads);
         if (!choice.ok) { result.code = 1; result.error = choice.error; return result; }
+        if (gpufix_diag_enabled()) {
+            gpufix_diag(std::string("train_detr arch=") + architecture +
+                        " channelMode=" + channel_mode +
+                        " requested=" + choice.requested +
+                        " resolved=" + choice.resolved +
+                        " device=" + device_name(choice.device) +
+                        " seed=" + std::to_string(seed != 0 ? seed : 20261229) +
+                        " epochs=" + std::to_string(epochs) +
+                        " batch=" + std::to_string(batch_size) +
+                        " lr=" + std::to_string(lr) +
+                        " samples=" + std::to_string(samples.size()));
+        }
         if (weights_out.empty()) weights_out = path_to_utf8(utf8_to_path(output_dir) / "model.vzdet.pt");
         std::string load_path = resume || train_mode == "Incremental" ? weights_out : detr_weights;
         if (load_path.empty() || !fs::exists(utf8_to_path(load_path))) {
@@ -776,12 +828,16 @@ EngineResult train_detr(
             optimizer.zero_grad();
             auto input = sample_to_nchw(samples[0], input_w, input_h).unsqueeze(0).to(choice.device);
             auto outs = forward_detr(module, input);
+            detr_diag_forward("gradCheck", input, outs);
             if (outs.aux.empty()) {
                 result.code = 1;
                 result.error = "訓練用 TorchScript 沒有輔助輸出，無法把梯度傳到 enc_score_head。請重新轉檔。";
                 return result;
             }
             auto loss = detr_total_loss(outs, samples[0], num_classes);
+            if (gpufix_diag_enabled())
+                gpufix_diag("gradCheck loss=" + std::to_string(loss.item<double>()) +
+                            " resolved=" + choice.resolved);
             loss.backward();
             result.json = score_head_grad_json(module);
             result.code = 0;
@@ -813,10 +869,14 @@ EngineResult train_detr(
                 for (size_t i = begin; i < end; ++i) {
                     auto input = sample_to_nchw(samples[i], input_w, input_h).unsqueeze(0).to(choice.device);
                     auto outs = forward_detr(module, input);
+                    if (epoch == start_epoch && i == begin)
+                        detr_diag_forward("trainFirstBatch", input, outs);
                     if (outs.aux.empty()) {
                         throw std::runtime_error("訓練用 TorchScript 沒有輔助輸出，無法把梯度傳到 enc_score_head。請重新轉檔。");
                     }
                     auto loss = detr_total_loss(outs, samples[i], num_classes);
+                    if (gpufix_diag_enabled() && epoch == start_epoch && i == begin)
+                        gpufix_diag("trainFirstBatch loss=" + std::to_string(loss.item<double>()));
                     batch_loss = batch_loss.defined() ? batch_loss + loss : loss;
                     auto scores = outs.logits.sigmoid().amax(-1);
                     hit += (scores > 0.3).any().item<bool>() && !samples[i].boxes.empty() ? 1 : 0;
@@ -830,6 +890,12 @@ EngineResult train_detr(
             }
             last_loss = steps == 0 ? 0 : loss_sum / steps;
             last_recall = gt == 0 ? 1.0 : std::min(1.0, hit / static_cast<double>(std::max(1, static_cast<int>(samples.size()))));
+            if (gpufix_diag_enabled()) {
+                gpufix_diag("trainEpoch epoch=" + std::to_string(epoch) +
+                            " loss=" + std::to_string(last_loss) +
+                            " recall=" + std::to_string(last_recall) +
+                            " resolved=" + choice.resolved);
+            }
             last_prec = last_recall;
             auto e1 = std::chrono::steady_clock::now();
             double ms = std::chrono::duration<double, std::milli>(e1 - e0).count();
@@ -961,6 +1027,7 @@ EngineResult infer_detr(
         torch::NoGradGuard no_grad;
         auto input = sample_to_nchw(s, input_w, input_h).unsqueeze(0).to(choice.device).to(torch::kFloat32);
         auto outs = forward_detr(module, input);
+        detr_diag_forward("infer", input, outs);
         auto logits = outs.logits.to(torch::kCPU).contiguous();
         auto boxes = outs.boxes.to(torch::kCPU).contiguous();
         if (logits.dim() != 3 || boxes.dim() != 3) {
@@ -1142,6 +1209,8 @@ EngineResult run_detr_self_test(const std::string& work_dir_or_json) {
         std::string work_dir = work_dir_or_json;
         std::string models_dir = default_detr_models_dir();
         std::string device_mode = "cpu";
+        std::string only_arch;
+        std::string only_channel;
         int timeout_seconds = 900;
         if (!work_dir_or_json.empty() && work_dir_or_json.front() == '{') {
             std::string perr;
@@ -1151,6 +1220,8 @@ EngineResult run_detr_self_test(const std::string& work_dir_or_json) {
             if (js.has("modelsDir")) models_dir = js.get_string("modelsDir");
             device_mode = js.get_string("device", "cpu");
             timeout_seconds = std::max(1, js.get_int("timeoutSeconds", 900));
+            only_arch = js.get_string("onlyArchitecture");
+            only_channel = js.get_string("onlyChannelMode");
         }
         DetrDeadline deadline;
         start_deadline(deadline, timeout_seconds, nullptr);
@@ -1200,11 +1271,16 @@ EngineResult run_detr_self_test(const std::string& work_dir_or_json) {
         bool first_case = true;
 
         for (const auto& cs : cases) {
+            if (!only_arch.empty() && only_arch != cs.arch) continue;
+            if (!only_channel.empty() && only_channel != cs.channel_mode) continue;
             if (deadline.stopped()) {
                 result.code = 5;
                 result.error = timeout_message("DETR 自我測試", timeout_seconds);
                 return result;
             }
+            if (gpufix_diag_enabled())
+                gpufix_diag(std::string("selfTest case=") + cs.arch + "_" + cs.channel_mode +
+                            " device=" + device_mode);
             const std::string train_pt = path_to_utf8(utf8_to_path(models_dir) / (std::string(cs.arch) + ".train.torchscript.pt"));
             if (!fs::exists(utf8_to_path(train_pt))) {
                 result.code = 1;
@@ -1279,6 +1355,12 @@ EngineResult run_detr_self_test(const std::string& work_dir_or_json) {
                                                           b.get_number("x"), b.get_number("y"), b.get_number("w"), b.get_number("h")));
                 }
             }
+            if (gpufix_diag_enabled()) {
+                gpufix_diag(tag + " firstLoss=" + std::to_string(first_loss) +
+                            " lastLoss=" + std::to_string(last_loss) +
+                            " bestIoU=" + std::to_string(best_iou) +
+                            " inferJson=" + inferred.json);
+            }
             if (best_iou < 0.3) {
                 result.code = 4;
                 result.error = tag + " 合成資料訓練後找不到框。bestIoU=" + std::to_string(best_iou) +
@@ -1322,6 +1404,11 @@ EngineResult run_detr_self_test(const std::string& work_dir_or_json) {
                    << "\",\"gradOk\":true,\"firstLoss\":" << first_loss
                    << ",\"lastLoss\":" << last_loss << ",\"bestIoU\":" << best_iou
                    << ",\"logitDiff\":" << logit_diff << ",\"runningMeanUnchanged\":true}";
+        }
+        if (first_case) {
+            result.code = 1;
+            result.error = "DETR 自我測試沒有符合 onlyArchitecture／onlyChannelMode 的案例。";
+            return result;
         }
         report << "],\"timeoutSeconds\":" << timeout_seconds << "}";
         result.json = report.str();

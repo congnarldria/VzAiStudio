@@ -52,7 +52,14 @@ internal static class NativeRuntimeDiag
             {
                 int epoch = p.TryGetProperty("epoch", out var e) ? e.GetInt32() : 0;
                 double loss = p.TryGetProperty("loss", out var l) ? l.GetDouble() : double.NaN;
-                write($"  epoch {epoch} loss {loss:0.######}");
+                string extra = "";
+                if (p.TryGetProperty("pixelRecall", out var rec) && rec.ValueKind == JsonValueKind.Number)
+                    extra += $" recall {rec.GetDouble():0.######}";
+                if (p.TryGetProperty("classIoU", out var iou) && iou.ValueKind == JsonValueKind.Array)
+                    extra += " classIoU " + FormatNumberArray(iou);
+                if (p.TryGetProperty("classLoss", out var cl) && cl.ValueKind == JsonValueKind.Array)
+                    extra += " classLoss " + FormatNumberArray(cl);
+                write($"  epoch {epoch} loss {loss:0.######}{extra}");
             }
         }
         catch (JsonException ex)
@@ -91,6 +98,16 @@ internal static class NativeRuntimeDiag
         }
         reason = "";
         return true;
+    }
+
+    public static string FormatNumberArray(JsonElement array)
+    {
+        var parts = new List<string>();
+        foreach (var item in array.EnumerateArray())
+        {
+            parts.Add(item.ValueKind == JsonValueKind.Number ? item.GetDouble().ToString("0.######") : item.ToString());
+        }
+        return "[" + string.Join(",", parts) + "]";
     }
 
     private static string Empty(string? s) => string.IsNullOrWhiteSpace(s) ? "（空白）" : s;

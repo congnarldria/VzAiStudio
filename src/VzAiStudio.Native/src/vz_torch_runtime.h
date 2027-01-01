@@ -52,6 +52,10 @@ void convert_floating_dtype(torch::nn::Module& module, torch::ScalarType dtype);
 /// CUDA 只在 cuda_available_safe() 確認可用時才設定，沒有 nvcuda.dll 也不會崩潰。
 void apply_training_seed(uint64_t seed);
 
+/// 預設關閉。設 VZ_GPUFIX_DIAG=1 時把對照診斷寫到 stderr，不改變訓練或推論結果。
+bool gpufix_diag_enabled();
+void gpufix_diag(const std::string& line);
+
 bool read_file_bytes(const std::string& path, std::vector<uint8_t>& out);
 
 }  // namespace vz

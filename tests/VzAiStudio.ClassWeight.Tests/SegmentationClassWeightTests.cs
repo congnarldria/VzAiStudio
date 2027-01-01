@@ -214,6 +214,7 @@ public sealed class SegmentationClassWeightTests
         AssertTrainLearned(r0.Json, "未加權");
         Assert.Contains("\"classWeights\":[1,1,1]", CompactJson(r0.Json));
         var plainMetrics = MeasureClassMetrics(svc, project, nodeId, samples, 2);
+        WriteInferDiag("未加權推論", plainMetrics);
         double iouPlain = plainMetrics.IoU;
 
         using var tmp2 = new TempWorkspace();
@@ -225,6 +226,7 @@ public sealed class SegmentationClassWeightTests
         AssertTrainLearned(r1.Json, "加權");
         Assert.Contains("\"classWeights\":[1,1,6]", CompactJson(r1.Json));
         var weightedMetrics = MeasureClassMetrics(svc, project2, node2, samples, 2);
+        WriteInferDiag("加權推論", weightedMetrics);
         double iouWeighted = weightedMetrics.IoU;
 
         WriteDiag($"短訓練重鏽 IoU：未加權 {iouPlain:0.######}，加權 {iouWeighted:0.######}；Recall 未加權 {plainMetrics.Recall:0.######}，加權 {weightedMetrics.Recall:0.######}");
@@ -261,9 +263,11 @@ public sealed class SegmentationClassWeightTests
         weighted.LossMode = SegmentationLossMode.FocalDice;
         var trained = svc.Train(project, nodeId, weighted, samples);
         Assert.True(trained.Success, trained.Message);
+        VzAiStudio.Tests.NativeRuntimeDiag.WriteTrainCurves(WriteDiag, "CUDA 可用時的 CPU 加權訓練曲線", trained.Json);
         Assert.Contains("\"resolvedDevice\":\"cpu\"", trained.Json);
         AssertTrainLearned(trained.Json, "CUDA 可用時的 CPU 加權訓練");
         var metrics = MeasureClassMetrics(svc, project, nodeId, samples, 2);
+        WriteInferDiag("CUDA 可用時的 CPU 加權推論", metrics);
         WriteDiag($"CUDA 可用={probe.CudaAvailable} 時 CPU 加權重鏽 IoU={metrics.IoU:0.######} Recall={metrics.Recall:0.######}");
         Assert.True(metrics.IoU > 0.05 || metrics.Recall > 0.10,
             $"即使本機有 CUDA，強制 CPU 的加權短訓練仍應找回重鏽。IoU={metrics.IoU:0.###}，Recall={metrics.Recall:0.###}");
@@ -377,9 +381,22 @@ public sealed class SegmentationClassWeightTests
         };
     }
 
-    private static (double IoU, double Recall) MeasureClassMetrics(SegmentationTrainingService svc, OpenProjectState project, string nodeId, List<SegmentationTrainSample> samples, int classId)
+    private readonly record struct ClassMetricDump(
+        double IoU,
+        double Recall,
+        long[] PredCount,
+        float MaxTargetScore,
+        double MeanTargetScoreOnGt,
+        string InferDevice);
+
+    private static ClassMetricDump MeasureClassMetrics(SegmentationTrainingService svc, OpenProjectState project, string nodeId, List<SegmentationTrainSample> samples, int classId)
     {
         long inter = 0, union = 0, gt = 0;
+        long[] predCount = [];
+        float maxTarget = 0;
+        double sumTargetOnGt = 0;
+        long gtForScore = 0;
+        string inferDevice = "cpu";
         foreach (var s in samples)
         {
             var res = svc.InferImage(project, nodeId, s.ImageId, s.Image, s.Width, s.Height, 3, new SegmentationInferConfig
@@ -392,6 +409,8 @@ public sealed class SegmentationClassWeightTests
             Assert.True(res.Success, res.Message);
             var map = svc.TryLoadPrediction(project.RootPath, nodeId, s.ImageId)!;
             int hw = s.Width * s.Height;
+            if (predCount.Length != map.NumClasses)
+                predCount = new long[map.NumClasses];
             for (int i = 0; i < hw; i++)
             {
                 int pred = 0;
@@ -401,8 +420,19 @@ public sealed class SegmentationClassWeightTests
                     float v = map.Scores[c * hw + i];
                     if (v > best) { best = v; pred = c; }
                 }
+                predCount[pred]++;
                 bool g = s.Label[i] == classId;
                 bool p = pred == classId;
+                if (classId >= 0 && classId < map.NumClasses)
+                {
+                    float targetScore = map.Scores[classId * hw + i];
+                    if (targetScore > maxTarget) maxTarget = targetScore;
+                    if (g)
+                    {
+                        sumTargetOnGt += targetScore;
+                        gtForScore++;
+                    }
+                }
                 if (g) gt++;
                 if (g && p) inter++;
                 if (g || p) union++;
@@ -410,7 +440,14 @@ public sealed class SegmentationClassWeightTests
         }
         double iou = union == 0 ? 1 : inter / (double)union;
         double recall = gt == 0 ? 1 : inter / (double)gt;
-        return (iou, recall);
+        double meanOnGt = gtForScore == 0 ? 0 : sumTargetOnGt / gtForScore;
+        return new ClassMetricDump(iou, recall, predCount, maxTarget, meanOnGt, inferDevice);
+    }
+
+    private void WriteInferDiag(string title, ClassMetricDump metrics)
+    {
+        string counts = metrics.PredCount.Length == 0 ? "[]" : "[" + string.Join(",", metrics.PredCount) + "]";
+        WriteDiag($"{title} requestedDevice={metrics.InferDevice} predCount={counts} maxClassScore={metrics.MaxTargetScore:0.######} meanClassScoreOnGt={metrics.MeanTargetScoreOnGt:0.######}");
     }
 
     private static (float[] Logits, int[] Labels) MakeImbalancedLogits(int n, int c, int h, int w)

@@ -8,6 +8,7 @@
 #include <cctype>
 #include <cstdlib>
 #include <fstream>
+#include <iostream>
 #include <mutex>
 #include <sstream>
 #include <string>
@@ -462,6 +463,15 @@ bool read_file_bytes(const std::string& path, std::vector<uint8_t>& out) {
     if (n)
         in.read(reinterpret_cast<char*>(out.data()), static_cast<std::streamsize>(n));
     return static_cast<bool>(in) || n == 0;
+}
+
+bool gpufix_diag_enabled() {
+    return env_flag_enabled("VZ_GPUFIX_DIAG");
+}
+
+void gpufix_diag(const std::string& line) {
+    if (!gpufix_diag_enabled()) return;
+    std::cerr << "[VZ_GPUFIX_DIAG] " << line << std::endl;
 }
 
 }  // namespace vz

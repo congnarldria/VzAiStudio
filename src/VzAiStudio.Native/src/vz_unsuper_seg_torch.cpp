@@ -321,7 +321,12 @@ struct UnsuperSegCacheEntry {
 };
 
 std::mutex g_unsuper_seg_cache_mutex;
-std::list<UnsuperSegCacheEntry> g_unsuper_seg_cache;
+// 行程生命期常駐，避免 Windows 結束時靜態解構 CUDA 模組造成 0xC0000409。
+std::list<UnsuperSegCacheEntry>& unsuper_seg_cache_storage() {
+    static auto* cache = new std::list<UnsuperSegCacheEntry>();
+    return *cache;
+}
+#define g_unsuper_seg_cache (unsuper_seg_cache_storage())
 
 std::string normalize_cache_path(const std::string& path) {
     std::error_code ec;

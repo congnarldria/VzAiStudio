@@ -54,7 +54,7 @@ python tools/convert_detr_torchscript.py --family rtdetr --variant r18vd
 - 載入訓練用模組後會先做一次無梯度前向，避免 D-FINE TorchScript 在連續反向傳播時尺寸不符。
 - 可選只微調偵測頭，或微調全網。產品預設學習率為全網 `0.0001`、只微調頭 `0.0002`，骨幹為全網學習率的 `0.1` 倍，前兩輪 warmup。損失依官方做法對 focal／L1／GIoU 按 GT 數歸一。官方完整訓練流程（多尺度、denoising、EMA 等）尚未移植。
 - 灰階檢查點若收到 3 通道影像，推論會先轉成灰階；新模型再複製成三通道，舊的 1 通道首層則維持單通道。
-- Linux 與 Windows 都可執行原生測試：建置 `vz_detr_self_test`（內部呼叫 `vz_run_detr_self_test`），或執行 `python tools/run_detr_self_test.py`。需提供 `modelsDir` 或 `VZ_DETR_MODELS_DIR`。它會對 RT-DETR／D-FINE 的彩色與灰階各跑 gradCheck、產品預設 20 epoch／batch 4 合成資料收斂，並檢查訓練後檢查點 batch 1／batch 2 logits 差小於 `1e-3` 且 `running_mean` 不變。微調與自我測試都有逾時與取消，不可無限等待。
+- Linux 與 Windows 都可執行原生測試：建置 `vz_detr_self_test`（內部呼叫 `vz_run_detr_self_test`），或執行 `python tools/run_detr_self_test.py`。需提供 `modelsDir` 或 `VZ_DETR_MODELS_DIR`。它會對 RT-DETR／D-FINE 的彩色與灰階各跑 gradCheck、產品預設 20 epoch／batch 4 合成資料收斂，並檢查訓練後檢查點 batch 1／batch 2 logits 差小於 `1e-3` 且 `running_mean` 不變。微調與自我測試都有逾時與取消，不可無限等待。JSON 可加 `onlyArchitecture`／`onlyChannelMode` 只跑單一案例。設 `VZ_GPUFIX_DIAG=1` 時，自我測試會把裝置、記憶體格式、每輪 loss 與推論框寫到 stderr，不改變門檻 0.3。一次對照請跑 [`scripts/diag_gpufix_2080ti.ps1`](../scripts/diag_gpufix_2080ti.ps1)。
 - CPU 上可跑 `vz_run_jit_device_graph_self_test`：先產生含 `device="cpu"` 的小模組，確認掃描抓得到寫死常數；載入後改寫子模組圖，若仍有 Device 常數就失敗。有官方 TorchScript 時會一併檢查 RT-DETR／D-FINE。
 
 ## 載入時的裝置常數

@@ -278,7 +278,12 @@ struct CachedDetModel {
 };
 
 std::mutex g_det_infer_cache_mutex;
-CachedDetModel g_det_infer_cache;
+// 行程生命期常駐，避免 Windows 結束時靜態解構 CUDA 模組，而 torch_cuda 已先卸載，造成 0xC0000409。
+CachedDetModel& det_infer_cache() {
+    static auto* cache = new CachedDetModel();
+    return *cache;
+}
+#define g_det_infer_cache (det_infer_cache())
 
 CenterNet get_or_load_det_model(
     const InferConfig& cfg,
