@@ -31,7 +31,7 @@
 所有六大 DETR 模型在 VzAiStudio 內皆支援 **1 通道灰階** 與 **3 通道彩色**：
 1. 轉檔時一律保留 3 通道輸入，**不需依類別數或灰階重複轉檔**。
 2. **RF-DETR／LW-DETR** 的 ImageNet 正規化 `(x - mean) / std` 已於轉檔時數學等價折進第一層 `padding=0` 的 ViT patch embedding 卷積權重與偏置，因此與 RT-DETR／D-FINE／DEIM／RT-DETRv2／RT-DETRv4 一樣直接吃 `[0, 1]` 浮點影像。
-3. LibTorch 載入時（`vz_detr_torch.cpp`），當節點設定為灰階或收到 1 通道影像時，會自動把第一層 3 通道卷積（包含 CNN `stem`/`conv1` 與 ViT `patch_embed`/`projection`）沿輸入通道平均成 1 通道。
+3. LibTorch 載入時（`vz_detr_torch.cpp`），當節點設定為灰階或收到 1 通道影像時，會把亮度複製成 R=G=B 三通道，保留官方 3 通道首層。舊檢查點若首層已是 1 通道，仍走單通道路徑。
 
 ---
 

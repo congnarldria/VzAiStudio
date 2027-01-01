@@ -106,8 +106,21 @@ public sealed class DetrDetectionTests
         Assert.Contains("python tools/convert_detr_torchscript.py --family dfine --variant n", docs);
         Assert.Contains("python tools/convert_detr_torchscript.py --family rtdetr --variant r18vd", docs);
         Assert.Contains("vz_run_detr_self_test", docs);
+        Assert.Contains("R=G=B", docs);
         Assert.DoesNotContain("--num-classes", docs);
         Assert.DoesNotContain("--channels", docs);
+    }
+
+    [Fact]
+    public void 驗收腳本可指定_DETR_工作目錄且預設不變()
+    {
+        var cuda = File.ReadAllText(FindRepoFile("scripts", "verify_cuda_2080ti.ps1"));
+        var nightly = File.ReadAllText(FindRepoFile("scripts", "verify_nightly2_2080ti.ps1"));
+        Assert.Contains("[string]$DetrWorkDir = \"\"", cuda);
+        Assert.Contains("D:\\VzAiStudio_runs\\detr-cuda", cuda);
+        Assert.Contains("vz-2080ti-detr", cuda);
+        Assert.Contains("[string]$DetrWorkDir = \"\"", nightly);
+        Assert.Contains("-DetrWorkDir", nightly);
     }
 
     [Fact]

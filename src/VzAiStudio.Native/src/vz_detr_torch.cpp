@@ -92,6 +92,28 @@ void to_gray(DetrSample& s) {
     s.channels = 1;
 }
 
+// 預訓練骨幹吃 3 通道。灰階複製成 R=G=B，避免 CUDA 上 1 通道首層卷積找不到框。
+// 舊檢查點若首層已是 1 通道，仍走原本的單通道路徑。
+void gray_to_rgb(DetrSample& s) {
+    if (s.channels == 3) return;
+    if (s.channels != 1) {
+        throw std::runtime_error("DETR 灰階複製成三通道時，來源必須是 1 通道。");
+    }
+    std::vector<uint8_t> rgb(static_cast<size_t>(s.width * s.height * 3));
+    for (int i = 0; i < s.width * s.height; ++i) {
+        const uint8_t v = s.image[static_cast<size_t>(i)];
+        rgb[static_cast<size_t>(i * 3)] = v;
+        rgb[static_cast<size_t>(i * 3 + 1)] = v;
+        rgb[static_cast<size_t>(i * 3 + 2)] = v;
+    }
+    s.image.swap(rgb);
+    s.channels = 3;
+}
+
+bool wants_gray_channel(const std::string& channel_mode) {
+    return channel_mode == "Gray" || channel_mode == "Grayscale";
+}
+
 bool load_sample(const Json& js, DetrSample& s, std::string& error) {
     s.width = js.get_int("width");
     s.height = js.get_int("height");
@@ -661,13 +683,12 @@ EngineResult train_detr(
     std::string weights_out = cfgj.get_string("weightsOut");
     std::string detr_weights = cfgj.get_string("detrWeights");
     const double lr = std::max(1e-6, cfgj.get_number("learningRate", head_only ? 2e-4 : 1e-4));
-    const int channels = (channel_mode == "Gray" || channel_mode == "Grayscale") ? 1 : 3;
+    const bool want_gray = wants_gray_channel(channel_mode);
 
     std::vector<DetrSample> samples;
     for (const auto& item : smpj.get("samples").a) {
         DetrSample s;
         if (!load_sample(item, s, err)) { result.code = 1; result.error = err; return result; }
-        if (channels == 1) to_gray(s);
         samples.push_back(std::move(s));
     }
 
@@ -693,6 +714,15 @@ EngineResult train_detr(
         }
         auto module = load_module(load_path, choice.device);
         const bool already_adapted = resume || train_mode == "Incremental";
+        const int stem_channels = first_conv_in_channels(module);
+        // 新灰階訓練保留 3 通道首層，把灰階複製成 R=G=B。只有舊的 1 通道檢查點才改首層。
+        const bool legacy_gray_1ch = want_gray && already_adapted && stem_channels == 1;
+        const int channels = legacy_gray_1ch ? 1 : 3;
+        for (auto& s : samples) {
+            if (!want_gray) continue;
+            to_gray(s);
+            if (!legacy_gray_1ch) gray_to_rgb(s);
+        }
         adapt_loaded_module(module, channels, num_classes, !already_adapted || score_head_classes(module) != num_classes);
         move_script_module_to_device(module, choice.device);
         module.train();
@@ -908,15 +938,19 @@ EngineResult infer_detr(
             result.error = "無法判斷 DETR 模型的輸入通道數。";
             return result;
         }
-        const bool want_gray = channel_mode == "Gray" || channel_mode == "Grayscale" || channels == 1 || model_channels == 1;
-        const int infer_channels = want_gray ? 1 : 3;
+        const bool want_gray = wants_gray_channel(channel_mode) || channels == 1 || model_channels == 1;
+        // 舊 1 通道檢查點維持單通道；新灰階模型保留 3 通道首層，輸入複製成 R=G=B。
+        const int infer_channels = (model_channels == 1) ? 1 : 3;
         module = cached_infer_module(weights, choice.device, infer_channels);
 
         DetrSample s;
         s.width = width; s.height = height; s.channels = channels;
         s.image.assign(image, image + width * height * channels);
         s.ignore.assign(width * height, 0);
-        if (want_gray) to_gray(s);
+        if (want_gray) {
+            to_gray(s);
+            if (infer_channels == 3) gray_to_rgb(s);
+        }
         if (s.channels != infer_channels) {
             result.code = 3;
             result.error = "DETR 推理通道與模型不符：模型是 " + std::to_string(infer_channels) +
@@ -1005,11 +1039,19 @@ EngineResult benchmark_detr_speed(const std::string& config_json) {
         auto dc = resolve_device(raw_device, prefer_cuda, false, js.get_int("cpuThreads", 0));
         if (!dc.ok) { result.code = 2; result.error = dc.error; return result; }
         auto module = load_module(weights, dc.device);
-        if (channels <= 1) convert_first_conv_to_gray(module);
+        const int model_channels = first_conv_in_channels(module);
+        int run_channels = channels;
+        if (channels <= 1 && model_channels == 3) {
+            // 新灰階模型首層仍是 3 通道，速度預估也要送 R=G=B。
+            run_channels = 3;
+        } else if (channels <= 1 || model_channels == 1) {
+            convert_first_conv_to_gray(module);
+            run_channels = 1;
+        }
         freeze_batch_norm_modules(module);
         module.eval();
         torch::NoGradGuard ng;
-        auto input = torch::rand({1, channels, input_h, input_w}).to(dc.device);
+        auto input = torch::rand({1, run_channels, input_h, input_w}).to(dc.device);
         for (int i = 0; i < warmup; ++i) forward_detr(module, input);
         std::vector<double> times;
         for (int i = 0; i < runs; ++i) {
@@ -1239,21 +1281,27 @@ EngineResult run_detr_self_test(const std::string& work_dir_or_json) {
             }
             if (best_iou < 0.3) {
                 result.code = 4;
-                result.error = tag + " 合成資料訓練後找不到框。";
+                result.error = tag + " 合成資料訓練後找不到框。bestIoU=" + std::to_string(best_iou) +
+                               "，門檻 0.3。";
                 return result;
             }
 
             auto module = load_module(weights, torch::kCPU);
-            if (cs.channels == 1) convert_first_conv_to_gray(module);
+            const int stem_channels = first_conv_in_channels(module);
+            if (cs.channels == 1 && stem_channels == 1) convert_first_conv_to_gray(module);
             module.eval();
             freeze_batch_norm_modules(module);
             auto before = snapshot_running_mean(module);
             torch::NoGradGuard ng;
-            auto one = torch::zeros({1, cs.channels, 640, 640});
-            auto two = torch::zeros({2, cs.channels, 640, 640});
+            const int bn_channels = (stem_channels == 1) ? 1 : 3;
+            auto one = torch::zeros({1, bn_channels, 640, 640});
+            auto two = torch::zeros({2, bn_channels, 640, 640});
             auto sample = torch::from_blob(img.data(), {H, W, 3}, torch::kUInt8).clone()
                               .permute({2, 0, 1}).to(torch::kFloat32).div(255.0);
-            if (cs.channels == 1) sample = sample.mean(0, true);
+            if (cs.channels == 1) {
+                auto gray = sample.mean(0, true);
+                sample = (bn_channels == 1) ? gray : gray.repeat({3, 1, 1});
+            }
             one[0].copy_(sample);
             two[0].copy_(sample);
             two[1].copy_(sample);

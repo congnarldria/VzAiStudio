@@ -49,11 +49,11 @@ python tools/convert_detr_torchscript.py --family rtdetr --variant r18vd
 
 - 輸入固定 640×640，與官方 `eval_spatial_size` 及 TorchScript 描跡尺寸一致。自訂寬高不會套用到 DETR。
 - 訓練開始時，LibTorch 依檢測節點類別數重建 `enc_score_head`、各層 `dec_score_head` 與 `denoising_class_embed`，並固定亂數種子。
-- 灰階在載入時把第一層 3 通道卷積權重沿輸入通道平均成 1 通道。
+- 灰階訓練與推論把亮度複製成 R=G=B 三通道，保留官方 3 通道首層卷積。舊檢查點若首層已是 1 通道，載入時仍沿用單通道。
 - 微調損失包含最終層、各 decoder 輔助層、D-FINE pre 層與編碼器輸出；每一組都做匈牙利匹配，以及 focal／L1／GIoU。這樣 `enc_score_head` 才會有梯度，top-k 查詢挑選才會跟著學。
 - 載入訓練用模組後會先做一次無梯度前向，避免 D-FINE TorchScript 在連續反向傳播時尺寸不符。
 - 可選只微調偵測頭，或微調全網。產品預設學習率為全網 `0.0001`、只微調頭 `0.0002`，骨幹為全網學習率的 `0.1` 倍，前兩輪 warmup。損失依官方做法對 focal／L1／GIoU 按 GT 數歸一。官方完整訓練流程（多尺度、denoising、EMA 等）尚未移植。
-- 灰階檢查點若收到 3 通道影像，推論會先轉成灰階再跑。
+- 灰階檢查點若收到 3 通道影像，推論會先轉成灰階；新模型再複製成三通道，舊的 1 通道首層則維持單通道。
 - Linux 與 Windows 都可執行原生測試：建置 `vz_detr_self_test`（內部呼叫 `vz_run_detr_self_test`），或執行 `python tools/run_detr_self_test.py`。需提供 `modelsDir` 或 `VZ_DETR_MODELS_DIR`。它會對 RT-DETR／D-FINE 的彩色與灰階各跑 gradCheck、產品預設 20 epoch／batch 4 合成資料收斂，並檢查訓練後檢查點 batch 1／batch 2 logits 差小於 `1e-3` 且 `running_mean` 不變。微調與自我測試都有逾時與取消，不可無限等待。
 - CPU 上可跑 `vz_run_jit_device_graph_self_test`：先產生含 `device="cpu"` 的小模組，確認掃描抓得到寫死常數；載入後改寫子模組圖，若仍有 Device 常數就失敗。有官方 TorchScript 時會一併檢查 RT-DETR／D-FINE。
 
