@@ -132,20 +132,29 @@ if (-not [string]::IsNullOrWhiteSpace($LibTorchDir) -and (Test-Path (Join-Path $
 
 if (-not $SkipBuild -and $Segment -eq "All") {
     $buildLog = Join-Path $OutputDir "build.log"
+    $cmakeLog = Join-Path $OutputDir "cmake-native.log"
     Write-Host ""
     Write-Host "==== 建置（只做一次） ===="
     $buildText = New-Object System.Text.StringBuilder
     try {
-        $built = Invoke-NativeConfigureAndBuild -SourceDir (Join-Path $root "src\VzAiStudio.Native") -BuildDir $nativeBuildDir -LibTorchDir $LibTorchDir
+        $built = Invoke-NativeConfigureAndBuild -SourceDir (Join-Path $root "src\VzAiStudio.Native") -BuildDir $nativeBuildDir -LibTorchDir $LibTorchDir -LogPath $cmakeLog
         [void]$buildText.AppendLine("cmake=" + $built.CMake)
         [void]$buildText.AppendLine("generator=" + $built.Generator)
         [void]$buildText.AppendLine("dll=" + $built.Dll)
+        if (Test-Path -LiteralPath $cmakeLog) {
+            [void]$buildText.AppendLine([IO.File]::ReadAllText($cmakeLog))
+        }
         $cmakeCfg = 0
         $cmakeBuild = 0
+        $match = Assert-NativeDllMatchesSources -SourceDir (Join-Path $root "src\VzAiStudio.Native") -DllPath $built.Dll -RepoRoot $root
+        [void]$buildText.AppendLine($match.Message)
     } catch {
         $cmakeCfg = 1
         $cmakeBuild = 1
         [void]$buildText.AppendLine("失敗：" + $_.Exception.Message)
+        if (Test-Path -LiteralPath $cmakeLog) {
+            [void]$buildText.AppendLine([IO.File]::ReadAllText($cmakeLog))
+        }
         Write-Host ("失敗：" + $_.Exception.Message)
         [IO.File]::WriteAllText($buildLog, $buildText.ToString(), (New-Object System.Text.UTF8Encoding $true))
         Add-Row "建置" "失敗" $_.Exception.Message
@@ -180,7 +189,15 @@ if (-not $SkipBuild -and $Segment -eq "All") {
     }
     $SkipBuild = $true
 } elseif ($SkipBuild) {
-    Add-Row "建置" "略過" "指定 -SkipBuild"
+    $dll = Join-Path $nativeBuildDir "Release\VzAiStudio.Native.dll"
+    try {
+        $match = Assert-NativeDllMatchesSources -SourceDir (Join-Path $root "src\VzAiStudio.Native") -DllPath $dll -RepoRoot $root
+        Add-Row "建置" "略過" ("指定 -SkipBuild。" + $match.Message)
+    } catch {
+        Add-Row "建置" "失敗" $_.Exception.Message
+        Write-Summary
+        exit 1
+    }
 } elseif ($Segment -ne "All") {
     Add-Row "建置" "略過" "分段執行時由第一段或呼叫端先建置；本段不重複建置"
     $SkipBuild = $true

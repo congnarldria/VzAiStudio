@@ -111,6 +111,10 @@ $summary.Add("LibTorch=$LibTorchDir")
 $summary.Add("nvcuda=$(if ($hasGpu) { '存在' } else { '不存在' })")
 $summary.Add("VZ_GPUFIX_DIAG=1")
 $summary.Add("DetrModelsDir=$DetrModelsDir")
+$scriptFailed = $false
+$nativeSource = Join-Path $root "src\VzAiStudio.Native"
+$nativeDll = Join-Path $nativeBuildDir "Release\VzAiStudio.Native.dll"
+$cmakeLog = Join-Path $OutputDir "cmake-native.log"
 
 Write-Host "======== GPU 修正對照診斷 ========"
 Write-Host ("輸出=" + $OutputDir)
@@ -118,14 +122,22 @@ Write-Host "這支腳本只記錄證據，不放寬任何測試門檻。"
 
 try {
     if (-not $SkipBuild) {
-        $built = Invoke-NativeConfigureAndBuild -SourceDir (Join-Path $root "src\VzAiStudio.Native") -BuildDir $nativeBuildDir -LibTorchDir $LibTorchDir
+        $built = Invoke-NativeConfigureAndBuild -SourceDir $nativeSource -BuildDir $nativeBuildDir -LibTorchDir $LibTorchDir -LogPath $cmakeLog
         $summary.Add("nativeDll=$($built.Dll)")
+        $summary.Add("cmakeLog=$cmakeLog")
         $cwBuild = Invoke-LoggedNative "build-classweight" "dotnet" @("build", (Join-Path $root "tests\VzAiStudio.ClassWeight.Tests\VzAiStudio.ClassWeight.Tests.csproj"), "-c", "Release", "--nologo")
         $summary.Add("build-classweight=$cwBuild")
+        if ($cwBuild -ne 0) { $scriptFailed = $true }
         $mainBuild = Invoke-LoggedNative "build-tests" "dotnet" @("build", (Join-Path $root "tests\VzAiStudio.Tests\VzAiStudio.Tests.csproj"), "-c", "Release", "--nologo")
         $summary.Add("build-tests=$mainBuild")
+        if ($mainBuild -ne 0) { $scriptFailed = $true }
+        $match = Assert-NativeDllMatchesSources -SourceDir $nativeSource -DllPath $built.Dll -RepoRoot $root
+        $summary.Add("dllMatch=$($match.Message)")
     } else {
         $summary.Add("建置=略過")
+        $match = Assert-NativeDllMatchesSources -SourceDir $nativeSource -DllPath $nativeDll -RepoRoot $root
+        $summary.Add("dllMatch=$($match.Message)")
+        Write-Host "已指定 -SkipBuild。若 DLL 與目前原始碼不符，本輪結果無效。"
     }
 
     $cw = Invoke-LoggedNative "classweight-suite" "dotnet" @(
@@ -135,6 +147,7 @@ try {
         "--logger", "console;verbosity=detailed"
     )
     $summary.Add("classweight-suite=$cw")
+    if ($cw -ne 0) { $scriptFailed = $true }
     $cwMain = Invoke-LoggedNative "classweight-main" "dotnet" @(
         "test", (Join-Path $root "tests\VzAiStudio.Tests\VzAiStudio.Tests.csproj"),
         "-c", "Release", "--nologo", "--no-build",
@@ -142,6 +155,7 @@ try {
         "--logger", "console;verbosity=detailed"
     )
     $summary.Add("classweight-main=$cwMain")
+    if ($cwMain -ne 0) { $scriptFailed = $true }
 
     if (-not $SkipDetr) {
         $exe = Join-Path $nativeBuildDir "Release\vz_detr_self_test.exe"
@@ -152,11 +166,14 @@ try {
         } else {
             $cpu = Invoke-DetrCase "dfine-color-cpu" "cpu" "DFineN" "Color"
             $summary.Add("dfine-color-cpu=$($cpu.ExitCode)")
+            if ($cpu.ExitCode -ne 0) { $scriptFailed = $true }
             if ($hasGpu) {
                 $cuda = Invoke-DetrCase "dfine-color-cuda" "cuda" "DFineN" "Color"
                 $summary.Add("dfine-color-cuda=$($cuda.ExitCode)")
+                if ($cuda.ExitCode -ne 0) { $scriptFailed = $true }
                 $rtdetr = Invoke-DetrCase "rtdetr-color-cuda" "cuda" "RtDetrR18" "Color"
                 $summary.Add("rtdetr-color-cuda=$($rtdetr.ExitCode)")
+                if ($rtdetr.ExitCode -ne 0) { $scriptFailed = $true }
             } else {
                 $summary.Add("dfine-color-cuda=略過（沒有 nvcuda.dll）")
             }
@@ -165,8 +182,15 @@ try {
         $summary.Add("detr=略過")
     }
 } catch {
+    $scriptFailed = $true
     $summary.Add("腳本例外=$($_.Exception.Message)")
     Write-Host ("腳本例外：" + $_.Exception.Message)
+    if (Test-Path -LiteralPath $cmakeLog) {
+        $summary.Add("cmakeLog=$cmakeLog")
+        Write-Host ("完整 cmake 設定與建置輸出已寫入 " + $cmakeLog)
+    } elseif (-not $SkipBuild) {
+        Write-Host "建置失敗，但尚未寫出 cmake-native.log。請核對輸出資料夾。"
+    }
 }
 
 $summaryPath = Join-Path $OutputDir "summary.txt"
@@ -179,3 +203,5 @@ Write-Host "判讀："
 Write-Host "1. 類別權重：先對每輪 loss，再看 classIoU[2] 與推論 predCount。訓練 classIoU 已上升但推論 predCount[2]=0，是推論路徑；兩邊都是 0，是訓練沒學到少數類。"
 Write-Host "2. DETR：比較 dfine-color-cpu 與 dfine-color-cuda 的每輪 loss、logits／boxes 裝置、bestIoU。門檻仍是 0.3。"
 Write-Host "3. 結束碼若是 -1073740791（0xC0000409），代表行程結束時崩潰，不是測試斷言本身。"
+if ($scriptFailed) { exit 1 }
+exit 0

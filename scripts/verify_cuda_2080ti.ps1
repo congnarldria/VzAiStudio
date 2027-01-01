@@ -87,6 +87,7 @@ if (-not $SkipBuild) {
         Write-Exit "cmake-configure" 0
         Write-Exit "cmake-build" 0
         Write-Host (Get-FileStamp $built.Dll)
+        Assert-NativeDllMatchesSources -SourceDir (Join-Path $root "src\VzAiStudio.Native") -DllPath $built.Dll -RepoRoot $root | Out-Null
     } catch {
         Write-Host ("失敗：" + $_.Exception.Message)
         Write-Exit "cmake-build" 1
@@ -109,6 +110,15 @@ if (-not $SkipBuild) {
             Write-Host "失敗：App 輸出的 VzAiStudio.Native.dll 比本次新建檔舊，測試會用到舊 DLL。"
             exit 1
         }
+    }
+} else {
+    $dll = Join-Path $NativeBuildDir "Release\VzAiStudio.Native.dll"
+    try {
+        Assert-NativeDllMatchesSources -SourceDir (Join-Path $root "src\VzAiStudio.Native") -DllPath $dll -RepoRoot $root | Out-Null
+    } catch {
+        Write-Host ("失敗：" + $_.Exception.Message)
+        Write-Host "已指定 -SkipBuild，但 DLL 與目前版本不相符，本輪結果無效。"
+        exit 1
     }
 }
 

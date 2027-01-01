@@ -80,21 +80,169 @@ function Assert-NativeExit([string]$step, $code) {
     }
 }
 
+function Convert-NativeBuildOutput($output) {
+    # Windows PowerShell 5.1 把原生 stderr 包成 ErrorRecord。空白行的 ToString() 會變成 RemoteException，必須改讀 TargetObject。
+    return (($output | ForEach-Object {
+        if ($_ -is [System.Management.Automation.ErrorRecord]) {
+            $msg = $null
+            if ($null -ne $_.TargetObject) { $msg = [string]$_.TargetObject }
+            if ([string]::IsNullOrEmpty($msg) -and $_.Exception -and -not [string]::IsNullOrEmpty($_.Exception.Message)) {
+                $msg = $_.Exception.Message
+            }
+            if ($msg -eq "System.Management.Automation.RemoteException") { $msg = "" }
+            if ($null -eq $msg) { $msg = "" }
+            $msg
+        } else {
+            "$_"
+        }
+    }) -join [Environment]::NewLine)
+}
+
+function Write-NativeBuildLog([string]$LogPath, [string]$Text, [switch]$Append) {
+    if ([string]::IsNullOrWhiteSpace($LogPath)) { return }
+    $dir = Split-Path -Parent $LogPath
+    if (-not [string]::IsNullOrWhiteSpace($dir)) {
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    }
+    $encoding = New-Object System.Text.UTF8Encoding $true
+    if ($Append -and (Test-Path -LiteralPath $LogPath)) {
+        [IO.File]::AppendAllText($LogPath, $Text, $encoding)
+    } else {
+        [IO.File]::WriteAllText($LogPath, $Text, $encoding)
+    }
+}
+
+function Invoke-LoggedNativeBuildCommand {
+    param(
+        [string]$FileName,
+        [string[]]$ArgumentList,
+        [string]$LogPath,
+        [string]$Title
+    )
+    $header = "==== " + $Title + " ====" + [Environment]::NewLine +
+        $FileName + " " + ($ArgumentList -join " ") + [Environment]::NewLine
+    Write-Host $header.TrimEnd()
+    Write-NativeBuildLog -LogPath $LogPath -Text $header -Append
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $output = & $FileName @ArgumentList 2>&1
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prev
+    }
+    if ($null -eq $code) { $code = 1 }
+    $text = Convert-NativeBuildOutput $output
+    if (-not [string]::IsNullOrWhiteSpace($text)) {
+        Write-Host $text
+        Write-NativeBuildLog -LogPath $LogPath -Text ($text + [Environment]::NewLine) -Append
+    }
+    $footer = "結束碼[" + $Title + "]=" + $code + [Environment]::NewLine
+    Write-Host $footer.TrimEnd()
+    Write-NativeBuildLog -LogPath $LogPath -Text $footer -Append
+    return $code
+}
+
+function Get-NativeSourceRoot([string]$SourceDir) {
+    if (-not [string]::IsNullOrWhiteSpace($SourceDir) -and (Test-Path -LiteralPath $SourceDir)) {
+        return $SourceDir
+    }
+    return $null
+}
+
+function Get-NewerNativeSource([string]$SourceDir, [datetime]$Stamp) {
+    $root = Get-NativeSourceRoot $SourceDir
+    if (-not $root) { return $null }
+    return Get-ChildItem -LiteralPath $root -Recurse -File -Include *.cpp,*.h,*.hpp,CMakeLists.txt -ErrorAction SilentlyContinue |
+        Where-Object { $_.LastWriteTime -gt $Stamp.AddSeconds(2) } |
+        Select-Object -First 1
+}
+
+function Get-NativeDllMatchReport {
+    param(
+        [string]$SourceDir,
+        [string]$DllPath,
+        [string]$RepoRoot
+    )
+    $head = ""
+    try {
+        if (-not [string]::IsNullOrWhiteSpace($RepoRoot)) {
+            Push-Location $RepoRoot
+            $head = (git rev-parse HEAD)
+            Pop-Location
+        }
+    } catch {
+        try { Pop-Location } catch { }
+        $head = ""
+    }
+    if ([string]::IsNullOrWhiteSpace($DllPath) -or -not (Test-Path -LiteralPath $DllPath)) {
+        return @{
+            Ok = $false
+            Head = $head
+            Message = ("找不到原生 DLL：" + $DllPath + "。HEAD=" + $head + "。不可把建置狀態不明的舊 DLL 當成新版。")
+        }
+    }
+    $item = Get-Item -LiteralPath $DllPath
+    $stamp = $item.LastWriteTime
+    $newer = Get-NewerNativeSource $SourceDir $stamp
+    $base = ("DLL=" + $DllPath + " 時間=" + $stamp.ToString("yyyy-MM-dd HH:mm:ss") +
+        " 大小=" + $item.Length + " HEAD=" + $head)
+    if ($newer) {
+        return @{
+            Ok = $false
+            Head = $head
+            Message = ($base + "。DLL 比目前原始碼舊，較新檔=" + $newer.FullName +
+                " 時間=" + $newer.LastWriteTime.ToString("yyyy-MM-dd HH:mm:ss") +
+                "。這顆 DLL 與目前版本不相符，不可當成新版結果。")
+        }
+    }
+    return @{
+        Ok = $true
+        Head = $head
+        Message = ($base + "。沒有比 DLL 更新的原生原始碼，版本看起來相符。")
+    }
+}
+
+function Assert-NativeDllMatchesSources {
+    param(
+        [string]$SourceDir,
+        [string]$DllPath,
+        [string]$RepoRoot,
+        [switch]$AllowStale
+    )
+    $report = Get-NativeDllMatchReport -SourceDir $SourceDir -DllPath $DllPath -RepoRoot $RepoRoot
+    Write-Host $report.Message
+    if (-not $report.Ok -and -not $AllowStale) {
+        throw $report.Message
+    }
+    return $report
+}
+
 function Invoke-NativeConfigureAndBuild {
     param(
         [string]$SourceDir,
         [string]$BuildDir,
-        [string]$LibTorchDir
+        [string]$LibTorchDir,
+        [string]$LogPath
     )
     $cmake = Find-CMakeExecutable
     $generator = Get-VisualStudioCMakeGenerator $cmake
     Write-Host ("cmake=" + $cmake)
     Write-Host ("產生器=" + $generator)
+    if (-not [string]::IsNullOrWhiteSpace($LogPath)) {
+        Write-NativeBuildLog -LogPath $LogPath -Text (
+            "cmake=" + $cmake + [Environment]::NewLine +
+            "產生器=" + $generator + [Environment]::NewLine +
+            "SourceDir=" + $SourceDir + [Environment]::NewLine +
+            "BuildDir=" + $BuildDir + [Environment]::NewLine +
+            "LibTorchDir=" + $LibTorchDir + [Environment]::NewLine)
+    }
     $cache = Join-Path $BuildDir "CMakeCache.txt"
     if (Test-Path -LiteralPath $cache) {
         $cacheText = [IO.File]::ReadAllText($cache)
         if ($cacheText -notmatch [regex]::Escape("CMAKE_GENERATOR:INTERNAL=" + $generator)) {
             Write-Host "既有 CMake 快取的產生器與本機不符，清除後重設。"
+            Write-NativeBuildLog -LogPath $LogPath -Text ("既有 CMake 快取的產生器與本機不符，清除後重設。" + [Environment]::NewLine) -Append
             Remove-Item -LiteralPath $cache -Force
             $cmakeFiles = Join-Path $BuildDir "CMakeFiles"
             if (Test-Path -LiteralPath $cmakeFiles) {
@@ -107,10 +255,10 @@ function Invoke-NativeConfigureAndBuild {
     if (-not [string]::IsNullOrWhiteSpace($LibTorchDir)) {
         $cfgArgs += "-DVZ_LIBTORCH_DIR=$LibTorchDir"
     }
-    & $cmake @cfgArgs
-    Assert-NativeExit "cmake-configure" $LASTEXITCODE
-    & $cmake --build $BuildDir --config Release
-    Assert-NativeExit "cmake-build" $LASTEXITCODE
+    $cfgCode = Invoke-LoggedNativeBuildCommand -FileName $cmake -ArgumentList $cfgArgs -LogPath $LogPath -Title "cmake-configure"
+    Assert-NativeExit "cmake-configure" $cfgCode
+    $buildCode = Invoke-LoggedNativeBuildCommand -FileName $cmake -ArgumentList @("--build", $BuildDir, "--config", "Release") -LogPath $LogPath -Title "cmake-build"
+    Assert-NativeExit "cmake-build" $buildCode
     $dll = Join-Path $BuildDir "Release\VzAiStudio.Native.dll"
     if (-not (Test-Path -LiteralPath $dll)) {
         throw "建置後找不到 $dll"
@@ -118,9 +266,7 @@ function Invoke-NativeConfigureAndBuild {
     $stamp = (Get-Item -LiteralPath $dll).LastWriteTime
     if ($stamp -lt $started.AddSeconds(-2)) {
         # 增量建置若判定已是最新，DLL 不會被重寫。只要沒有比 DLL 更新的原生原始碼，仍算本次建置有效。
-        $newer = Get-ChildItem -LiteralPath $SourceDir -Recurse -File -Include *.cpp,*.h,*.hpp,CMakeLists.txt -ErrorAction SilentlyContinue |
-            Where-Object { $_.LastWriteTime -gt $stamp.AddSeconds(2) } |
-            Select-Object -First 1
+        $newer = Get-NewerNativeSource $SourceDir $stamp
         if ($newer) {
             throw ("建置後 DLL 時間戳不是剛產生的：{0} 時間={1} 建置開始={2} 較新原始碼={3}" -f $dll, $stamp.ToString("yyyy-MM-dd HH:mm:ss"), $started.ToString("yyyy-MM-dd HH:mm:ss"), $newer.FullName)
         }
