@@ -1,4 +1,5 @@
 ﻿# stage5-nightly2 在 RTX 2080 Ti 依序跑 CUDA、測試與 SAM worker 複驗。
+# Windows PowerShell 5.1 下，子程序寫 stderr 不可中斷腳本；失敗仍須寫入 summary.txt。
 # stage5-nightly3 請改跑 scripts/verify_nightly3_2080ti.ps1；本腳本仍可用。
 # 可在任意路徑的 git worktree 執行。不要在腳本裡 git checkout。
 # 用法（在倉庫任意工作目錄）：
@@ -77,6 +78,26 @@ function Write-Summary {
     Write-Host ("總表已寫入 " + $summaryPath)
 }
 
+function Convert-NativeOutput($output) {
+    # Windows PowerShell 5.1 把原生 stderr 包成 ErrorRecord。一律轉成文字，避免 Stop 模式中斷。
+    return (($output | ForEach-Object {
+        if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.ToString() } else { "$_" }
+    }) -join [Environment]::NewLine)
+}
+
+function Invoke-NativeLogged([string]$filePath, [string[]]$argumentList) {
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $output = & $filePath @argumentList 2>&1
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prev
+    }
+    if ($null -eq $code) { $code = 1 }
+    return @{ Code = $code; Text = (Convert-NativeOutput $output) }
+}
+
 function Invoke-LoggedScript([string]$name, [string]$scriptPath, [string[]]$scriptArgs) {
     $log = Join-Path $OutputDir ($name + ".log")
     Write-Host ""
@@ -84,16 +105,17 @@ function Invoke-LoggedScript([string]$name, [string]$scriptPath, [string[]]$scri
     Write-Host ("腳本=" + $scriptPath)
     Write-Host ("記錄=" + $log)
     $argList = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $scriptPath) + $scriptArgs
-    $output = & powershell @argList 2>&1
-    $code = $LASTEXITCODE
-    if ($null -eq $code) { $code = 1 }
-    $text = ($output | ForEach-Object { "$_" }) -join [Environment]::NewLine
+    $run = Invoke-NativeLogged "powershell" $argList
+    $code = $run.Code
+    $text = $run.Text
     [IO.File]::WriteAllText($log, $text, (New-Object System.Text.UTF8Encoding $true))
     Write-Host $text
     Write-Host ("結束碼[" + $name + "]=" + $code)
     return $code
 }
 
+$scriptFailed = $false
+try {
 Write-Host "======== stage5-nightly2 2080 Ti 複驗 ========"
 Write-Host ("repo=" + $root)
 Write-Host ("HEAD=" + (git rev-parse HEAD))
@@ -130,18 +152,24 @@ if (-not $SkipBuild -and $Segment -eq "All") {
         Write-Summary
         exit 1
     }
-    dotnet build (Join-Path $root "VzAiStudio.sln") -c Release --nologo 2>&1 |
-        ForEach-Object { [void]$buildText.AppendLine("$_"); Write-Host $_ }
-    $sln = $LASTEXITCODE
+    $slnRun = Invoke-NativeLogged "dotnet" @("build", (Join-Path $root "VzAiStudio.sln"), "-c", "Release", "--nologo")
+    $sln = $slnRun.Code
+    foreach ($line in ($slnRun.Text -split [Environment]::NewLine)) {
+        [void]$buildText.AppendLine($line)
+        Write-Host $line
+    }
     if ($null -eq $sln -or $sln -ne 0) {
         [IO.File]::WriteAllText($buildLog, $buildText.ToString(), (New-Object System.Text.UTF8Encoding $true))
         Add-Row "建置" "失敗" ("dotnet-sln=" + $sln)
         Write-Summary
         exit 1
     }
-    dotnet build (Join-Path $root "tests\VzAiStudio.ClassWeight.Tests\VzAiStudio.ClassWeight.Tests.csproj") -c Release --nologo 2>&1 |
-        ForEach-Object { [void]$buildText.AppendLine("$_"); Write-Host $_ }
-    $cw = $LASTEXITCODE
+    $cwRun = Invoke-NativeLogged "dotnet" @("build", (Join-Path $root "tests\VzAiStudio.ClassWeight.Tests\VzAiStudio.ClassWeight.Tests.csproj"), "-c", "Release", "--nologo")
+    $cw = $cwRun.Code
+    foreach ($line in ($cwRun.Text -split [Environment]::NewLine)) {
+        [void]$buildText.AppendLine($line)
+        Write-Host $line
+    }
     [IO.File]::WriteAllText($buildLog, $buildText.ToString(), (New-Object System.Text.UTF8Encoding $true))
     if ($cmakeCfg -eq 0 -and $cmakeBuild -eq 0 -and $sln -eq 0 -and $cw -eq 0) {
         Add-Row "建置" "通過" "原生與方案 Release 建置結束碼 0，且 DLL 時間戳為本次新建"
@@ -220,8 +248,18 @@ if ($elapsedMin -gt $TimeoutMinutes) {
 } else {
     Add-Row "時間" "通過" ("經過 {0:N1} 分鐘，上限 {1} 分鐘" -f $elapsedMin, $TimeoutMinutes)
 }
+} catch {
+    Add-Row "腳本例外" "失敗" $_.Exception.Message
+    Write-Host ("腳本例外：" + $_.Exception.Message)
+    $scriptFailed = $true
+}
 
-Write-Summary
+try {
+    Write-Summary
+} catch {
+    Write-Host ("寫入總表失敗：" + $_.Exception.Message)
+    $scriptFailed = $true
+}
 $failed = @($rows | Where-Object { $_.結果 -eq "失敗" }).Count
-if ($failed -ne 0) { exit 1 }
+if ($failed -ne 0 -or $scriptFailed) { exit 1 }
 exit 0
