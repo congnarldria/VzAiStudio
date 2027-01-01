@@ -257,16 +257,13 @@ int default_cpu_threads() {
 void apply_cpu_threads(int threads) {
     cpu_share_ensure_init();
     cpu_share_pin_interop_once();
-    if (cpu_share_env_locked()) {
-        cpu_share_apply_infer_threads();
+    // 與分割引擎相同：明確指定的執行緒數優先於機器 OMP 鎖定，自動模式才沿用推論分配。
+    if (threads > 0) {
+        threads = std::max(1, std::min(threads, 256));
+        cpu_share_set_this_thread_threads(threads);
         return;
     }
-    if (threads <= 0) {
-        cpu_share_apply_infer_threads();
-        return;
-    }
-    threads = std::max(1, std::min(threads, 256));
-    cpu_share_set_this_thread_threads(threads);
+    cpu_share_apply_infer_threads();
 }
 
 static bool env_flag_enabled(const char* name) {

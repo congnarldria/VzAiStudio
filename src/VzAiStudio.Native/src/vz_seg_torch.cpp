@@ -229,12 +229,14 @@ bool cuda_available_safe() {
 void apply_cpu_threads(int threads) {
     cpu_share_ensure_init();
     cpu_share_pin_interop_once();
-    if (cpu_share_env_locked() || threads <= 0) {
-        cpu_share_apply_infer_threads();
+    // 呼叫端明確指定執行緒數時必須遵守，即使機器已設定 OMP_NUM_THREADS。
+    // 否則短訓練要求單執行緒時仍可能開多核，少數類 IoU 會在負載下掉成 0。
+    if (threads > 0) {
+        threads = std::max(1, std::min(threads, 256));
+        cpu_share_set_this_thread_threads(threads);
         return;
     }
-    threads = std::max(1, std::min(threads, 256));
-    cpu_share_set_this_thread_threads(threads);
+    cpu_share_apply_infer_threads();
 }
 
 DeviceChoice resolve_device(const std::string& mode_in, bool prefer_cuda, bool want_fp16, int cpu_threads) {
@@ -1814,8 +1816,8 @@ torch::Tensor small_defect_loss(
         total = (1.0 - cfg.dice_mix) * focal_loss + cfg.dice_mix * dice_loss;
     else
         total = focal_loss + kDiceLambda * dice_loss;
-    // 數值安全：任何非有限值都回退為 0，避免污染梯度與曲線。
-    return torch::nan_to_num(total, 0.0, 0.0, 0.0);
+    // 非有限損失不可改寫成 0：那會讓反向傳播沒有梯度，訓練看似成功但少數類完全學不到。
+    return total;
 }
 
 // P1-1：損失設定的 JSON 片段（寫入 model-meta.json、resume-meta.json 與訓練回傳 JSON）
@@ -2489,6 +2491,12 @@ EngineResult train_segmentation(
                 auto logits = model->forward(input);
                 // 小缺陷複合損失：加權 Focal 交叉熵 + 前景 Soft Dice（ignore 排除、focus 加權）
                 auto loss = small_defect_loss(logits, target, wmap, class_alpha, cfg.num_classes, cfg, focal_alpha);
+                const double loss_value = loss.item<double>();
+                if (!std::isfinite(loss_value)) {
+                    result.code = 3;
+                    result.error = "分割訓練損失出現非有限值，已停止，避免權重不再更新。";
+                    return result;
+                }
                 loss.backward();
                 optimizer.step();
                 if (cfg.use_ema && !ema_model.is_empty()) {

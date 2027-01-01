@@ -211,6 +211,8 @@ public sealed class SegmentationClassWeightTests
         Assert.True(r0.Success, r0.Message);
         NativeRuntimeDiag.WriteTrainCurves(WriteDiag, "未加權訓練曲線", r0.Json);
         Assert.Contains("\"resolvedDevice\":\"cpu\"", r0.Json);
+        AssertTrainLearned(r0.Json, "未加權");
+        Assert.Contains("\"classWeights\":[1,1,1]", CompactJson(r0.Json));
         var plainMetrics = MeasureClassMetrics(svc, project, nodeId, samples, 2);
         double iouPlain = plainMetrics.IoU;
 
@@ -220,6 +222,8 @@ public sealed class SegmentationClassWeightTests
         Assert.True(r1.Success, r1.Message);
         NativeRuntimeDiag.WriteTrainCurves(WriteDiag, "加權訓練曲線", r1.Json);
         Assert.Contains("\"resolvedDevice\":\"cpu\"", r1.Json);
+        AssertTrainLearned(r1.Json, "加權");
+        Assert.Contains("\"classWeights\":[1,1,6]", CompactJson(r1.Json));
         var weightedMetrics = MeasureClassMetrics(svc, project2, node2, samples, 2);
         double iouWeighted = weightedMetrics.IoU;
 
@@ -234,6 +238,35 @@ public sealed class SegmentationClassWeightTests
         Assert.True(iouWeighted > 0.05 || weightedMetrics.Recall > 0.10,
             $"加權後重鏽應開始被檢出，IoU={iouWeighted:0.###}，Recall={weightedMetrics.Recall:0.###}");
         Assert.Contains("classIoU", r1.Json);
+        int heavyPixels = samples.Sum(s => s.Label.Count(v => v == 2));
+        Assert.True(heavyPixels > 0, "短訓練樣本必須含有重鏽像素，否則無法驗證少數類。");
+        WriteDiag($"重鏽像素數={heavyPixels}，CudaAvailable={probe.CudaAvailable}，LibTorchHasCuda={probe.LibTorchHasCuda}");
+    }
+
+    [Fact]
+    public void ShortCpuTrain_WhenCudaPresent_StillLearnsMinorityClassOnCpu()
+    {
+        var probe = NativeRuntimeDiag.ProbeAndPin();
+        NativeRuntimeDiag.Write(WriteDiag, probe);
+        Assert.True(probe.HasLibTorch, "短訓練需要含 LibTorch 的原生引擎。" + probe.Message);
+
+        using var tmp = new TempWorkspace();
+        var svc = new SegmentationTrainingService();
+        var (project, nodeId) = CreateProject(tmp, "cuda-cpu");
+        var samples = MakeTwoClassImbalanceSet();
+        var weighted = CpuConfig();
+        weighted.ClassWeightMode = SegmentationClassWeightMode.Manual;
+        weighted.ClassWeights = [1, 1, 6];
+        weighted.ClassNames = ["背景", "紅鏽", "重鏽"];
+        weighted.LossMode = SegmentationLossMode.FocalDice;
+        var trained = svc.Train(project, nodeId, weighted, samples);
+        Assert.True(trained.Success, trained.Message);
+        Assert.Contains("\"resolvedDevice\":\"cpu\"", trained.Json);
+        AssertTrainLearned(trained.Json, "CUDA 可用時的 CPU 加權訓練");
+        var metrics = MeasureClassMetrics(svc, project, nodeId, samples, 2);
+        WriteDiag($"CUDA 可用={probe.CudaAvailable} 時 CPU 加權重鏽 IoU={metrics.IoU:0.######} Recall={metrics.Recall:0.######}");
+        Assert.True(metrics.IoU > 0.05 || metrics.Recall > 0.10,
+            $"即使本機有 CUDA，強制 CPU 的加權短訓練仍應找回重鏽。IoU={metrics.IoU:0.###}，Recall={metrics.Recall:0.###}");
     }
 
     // 這組 32×32、16 epoch 的短訓練固定在 CPU、單執行緒、種子 7，用來驗證類別權重。
@@ -259,6 +292,19 @@ public sealed class SegmentationClassWeightTests
     {
         _log.WriteLine(line);
         Console.WriteLine(line);
+    }
+
+    private static string CompactJson(string json) => (json ?? "").Replace(" ", "");
+
+    private static void AssertTrainLearned(string json, string title)
+    {
+        using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(json) ? "{}" : json);
+        var root = doc.RootElement;
+        Assert.True(root.TryGetProperty("curves", out var curves) && curves.GetArrayLength() > 0, title + " 缺少訓練曲線。");
+        double first = curves[0].GetProperty("loss").GetDouble();
+        double last = root.TryGetProperty("lastLoss", out var ll) ? ll.GetDouble() : curves[curves.GetArrayLength() - 1].GetProperty("loss").GetDouble();
+        Assert.True(double.IsFinite(first) && double.IsFinite(last), title + " 損失必須是有限值。");
+        Assert.True(last < first, $"{title} 損失應下降：最初 {first:0.######}，最後 {last:0.######}");
     }
 
     private static (OpenProjectState Project, string NodeId) CreateProject(TempWorkspace tmp, string name = "classweight")
