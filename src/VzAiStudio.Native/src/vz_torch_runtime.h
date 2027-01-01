@@ -52,7 +52,7 @@ struct CpuTrainAtenGuard {
 };
 /// CUDA 初始化後，主機 MXCSR 可能被改成 FTZ／DAZ。CPU 訓練前恢復 IEEE，避免小梯度被沖成 0。
 void restore_cpu_ieee_fp_mode();
-/// 行程結束前同步 CUDA 並清快取，降低 PowerShell 卸載 DLL 時 0xC0000409。
+/// 行程結束前同步 CUDA，降低 PowerShell 卸載 DLL 時 0xC0000409。
 void release_cuda_runtime_for_process_exit();
 DeviceChoice resolve_device(const std::string& mode_in, bool prefer_cuda, bool want_fp16, int cpu_threads);
 std::string device_name(const torch::Device& d);
@@ -67,8 +67,24 @@ void convert_floating_dtype(torch::nn::Module& module, torch::ScalarType dtype);
 void apply_training_seed(uint64_t seed, bool seed_cuda = true);
 /// 讀取主機 FTZ／DAZ，供診斷確認 CPU 訓練是否仍在 IEEE 模式。
 std::string cpu_ieee_fp_mode_text();
-/// DETR CUDA 訓練：關閉 benchmark／TF32，並要求決定性 cuDNN，降低同 seed 多次結果漂移。
+/// DETR CUDA 訓練：關閉 benchmark／TF32，並要求決定性 cuDNN。結束後必須還原，避免拖慢後續推論。
 void prepare_detr_cuda_train();
+void restore_detr_cuda_train(
+    bool benchmark,
+    bool deterministic_cudnn,
+    bool allow_tf32_cublas,
+    bool allow_tf32_cudnn);
+struct DetrCudaTrainGuard {
+    bool active = false;
+    bool prev_benchmark = false;
+    bool prev_deterministic_cudnn = false;
+    bool prev_tf32_cublas = true;
+    bool prev_tf32_cudnn = true;
+    explicit DetrCudaTrainGuard(bool cuda);
+    ~DetrCudaTrainGuard();
+    DetrCudaTrainGuard(const DetrCudaTrainGuard&) = delete;
+    DetrCudaTrainGuard& operator=(const DetrCudaTrainGuard&) = delete;
+};
 
 /// 預設關閉。設 VZ_GPUFIX_DIAG=1 時把對照診斷寫到 stderr，不改變訓練或推論結果。
 bool gpufix_diag_enabled();

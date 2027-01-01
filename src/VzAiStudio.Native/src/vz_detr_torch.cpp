@@ -590,67 +590,6 @@ torch::Tensor detr_loss(
     return focal + 5.0 * l1 + 2.0 * giou;
 }
 
-double box_iou_xywh(double ax, double ay, double aw, double ah, double bx, double by, double bw, double bh) {
-    const double ax2 = ax + aw, ay2 = ay + ah, bx2 = bx + bw, by2 = by + bh;
-    const double ix1 = std::max(ax, bx), iy1 = std::max(ay, by);
-    const double ix2 = std::min(ax2, bx2), iy2 = std::min(ay2, by2);
-    const double inter = std::max(0.0, ix2 - ix1) * std::max(0.0, iy2 - iy1);
-    const double uni = aw * ah + bw * bh - inter;
-    return uni > 0 ? inter / uni : 0;
-}
-
-// 訓練曲線 recall 必須跟推論同一套框：scoreFloor=0.05、IoU>=0.5。
-// 舊算法只看 scores>0.3。D-FINE 20 輪後最高分仍可能低於 0.3，但推論已能對上 GT。
-double detr_train_recall(
-    const torch::Tensor& logits,
-    const torch::Tensor& boxes,
-    const DetrSample& sample,
-    int num_classes) {
-    if (sample.boxes.empty())
-        return 1.0;
-    auto scores = logits.sigmoid().squeeze(0).to(torch::kCPU).contiguous();
-    auto pred = boxes.squeeze(0).to(torch::kCPU).contiguous();
-    if (scores.dim() != 2 || pred.dim() != 2)
-        return 0.0;
-    const int queries = static_cast<int>(scores.size(0));
-    const int cls = std::min(num_classes, static_cast<int>(scores.size(1)));
-    auto sa = scores.accessor<float, 2>();
-    auto ba = pred.accessor<float, 2>();
-    int matched = 0;
-    std::vector<char> used(static_cast<size_t>(queries), 0);
-    for (const auto& gt : sample.boxes) {
-        int best_q = -1;
-        double best_iou = 0.5;
-        for (int q = 0; q < queries; ++q) {
-            if (used[static_cast<size_t>(q)])
-                continue;
-            float best = sa[q][0];
-            for (int c = 1; c < cls; ++c) {
-                if (sa[q][c] > best)
-                    best = sa[q][c];
-            }
-            if (!std::isfinite(best) || best < 0.05f)
-                continue;
-            const double cx = ba[q][0] * sample.width;
-            const double cy = ba[q][1] * sample.height;
-            const double bw = std::max(1.0, static_cast<double>(ba[q][2]) * sample.width);
-            const double bh = std::max(1.0, static_cast<double>(ba[q][3]) * sample.height);
-            const double x0 = cx - bw * 0.5;
-            const double y0 = cy - bh * 0.5;
-            const double iou = box_iou_xywh(gt.x, gt.y, gt.w, gt.h, x0, y0, bw, bh);
-            if (iou >= best_iou) {
-                best_iou = iou;
-                best_q = q;
-            }
-        }
-        if (best_q >= 0) {
-            used[static_cast<size_t>(best_q)] = 1;
-            ++matched;
-        }
-    }
-    return static_cast<double>(matched) / static_cast<double>(sample.boxes.size());
-}
-
 torch::Tensor detr_total_loss(const DetrOutputs& outs, const DetrSample& sample, int num_classes) {
     auto loss = detr_loss(outs.logits, outs.boxes, sample, num_classes);
     for (const auto& aux : outs.aux) {
@@ -810,8 +749,8 @@ EngineResult train_detr(
         apply_training_seed(static_cast<uint64_t>(seed != 0 ? seed : 20261229), choice.use_cuda);
         if (!choice.use_cuda)
             restore_cpu_ieee_fp_mode();
-        else
-            prepare_detr_cuda_train();
+        // 決定性 cuDNN 只套在這次 CUDA 訓練；解構時還原，避免同一行程後續推論或其他模型被拖慢。
+        DetrCudaTrainGuard detr_cuda_guard(choice.use_cuda);
         CpuTrainAtenGuard aten_guard(!choice.use_cuda, choice.cpu_threads);
         if (gpufix_diag_enabled()) {
             gpufix_diag(std::string("train_detr arch=") + architecture +
@@ -933,8 +872,7 @@ EngineResult train_detr(
             auto e0 = std::chrono::steady_clock::now();
             double loss_sum = 0;
             int steps = 0;
-            double recall_sum = 0;
-            int recall_n = 0;
+            int hit = 0, gt = 0;
             const double warm = epoch <= 2 ? (0.25 + 0.75 * (static_cast<double>(epoch) / 2.0)) : 1.0;
             auto& groups_now = optimizer.param_groups();
             if (!groups_now.empty()) groups_now[0].options().set_lr(lr * warm);
@@ -956,8 +894,9 @@ EngineResult train_detr(
                     if (gpufix_diag_enabled() && epoch == start_epoch && i == begin)
                         gpufix_diag("trainFirstBatch loss=" + std::to_string(loss.item<double>()));
                     batch_loss = batch_loss.defined() ? batch_loss + loss : loss;
-                    recall_sum += detr_train_recall(outs.logits, outs.boxes, samples[i], num_classes);
-                    ++recall_n;
+                    auto scores = outs.logits.sigmoid().amax(-1);
+                    hit += (scores > 0.3).any().item<bool>() && !samples[i].boxes.empty() ? 1 : 0;
+                    gt += static_cast<int>(samples[i].boxes.size());
                 }
                 batch_loss = batch_loss / static_cast<double>(end - begin);
                 batch_loss.backward();
@@ -966,7 +905,7 @@ EngineResult train_detr(
                 ++steps;
             }
             last_loss = steps == 0 ? 0 : loss_sum / steps;
-            last_recall = recall_n == 0 ? 0.0 : recall_sum / static_cast<double>(recall_n);
+            last_recall = gt == 0 ? 1.0 : std::min(1.0, hit / static_cast<double>(std::max(1, static_cast<int>(samples.size()))));
             if (gpufix_diag_enabled()) {
                 gpufix_diag("trainEpoch epoch=" + std::to_string(epoch) +
                             " loss=" + std::to_string(last_loss) +

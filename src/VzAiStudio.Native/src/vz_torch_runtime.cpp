@@ -36,7 +36,6 @@
 
 #if VZ_LIBTORCH_HAS_CUDA
 #include <torch/cuda.h>
-#include <c10/cuda/CUDACachingAllocator.h>
 #ifdef _WIN32
 #include <windows.h>
 #endif
@@ -302,15 +301,12 @@ CpuTrainAtenGuard::~CpuTrainAtenGuard() {
 }
 
 void restore_cpu_ieee_fp_mode() {
-    // CUDA 初始化後主機 MXCSR 可能變成 FTZ／DAZ。CPU 路徑恢復 IEEE，避免後續 CPU 訓練吃到被改過的浮點模式。
+    // CUDA 初始化後主機 MXCSR 可能變成 FTZ／DAZ。只恢復本執行緒 IEEE，不改 ATen 全域 flushDenormal，
+    // 以免推論或其他模型吃到被行程級改過的浮點模式。這項仍待 2080 Ti 本機核對，不是已證實的根因。
 #if defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)
     _MM_SET_FLUSH_ZERO_MODE(_MM_FLUSH_ZERO_OFF);
     _MM_SET_DENORMALS_ZERO_MODE(_MM_DENORMALS_ZERO_OFF);
 #endif
-    try {
-        at::globalContext().setFlushDenormal(false);
-    } catch (...) {
-    }
 }
 
 std::string cpu_ieee_fp_mode_text() {
@@ -336,15 +332,55 @@ void prepare_detr_cuda_train() {
 #endif
 }
 
-void release_cuda_runtime_for_process_exit() {
+void restore_detr_cuda_train(
+    bool benchmark,
+    bool deterministic_cudnn,
+    bool allow_tf32_cublas,
+    bool allow_tf32_cudnn) {
+#if VZ_LIBTORCH_HAS_CUDA
+    try { at::globalContext().setBenchmarkCuDNN(benchmark); } catch (...) {}
+    try { at::globalContext().setDeterministicCuDNN(deterministic_cudnn); } catch (...) {}
+    try { at::globalContext().setAllowTF32CuBLAS(allow_tf32_cublas); } catch (...) {}
+    try { at::globalContext().setAllowTF32CuDNN(allow_tf32_cudnn); } catch (...) {}
+#else
+    (void)benchmark;
+    (void)deterministic_cudnn;
+    (void)allow_tf32_cublas;
+    (void)allow_tf32_cudnn;
+#endif
+}
+
+DetrCudaTrainGuard::DetrCudaTrainGuard(bool cuda) {
+    if (!cuda)
+        return;
 #if VZ_LIBTORCH_HAS_CUDA
     try {
-        if (torch::cuda::is_available())
-            torch::cuda::synchronize();
+        auto& ctx = at::globalContext();
+        prev_benchmark = ctx.benchmarkCuDNN();
+        prev_deterministic_cudnn = ctx.deterministicCuDNN();
+        prev_tf32_cublas = ctx.allowTF32CuBLAS();
+        prev_tf32_cudnn = ctx.allowTF32CuDNN();
+        active = true;
     } catch (...) {
+        active = false;
     }
+    prepare_detr_cuda_train();
+#endif
+}
+
+DetrCudaTrainGuard::~DetrCudaTrainGuard() {
+    if (!active)
+        return;
+    restore_detr_cuda_train(prev_benchmark, prev_deterministic_cudnn, prev_tf32_cublas, prev_tf32_cudnn);
+}
+
+void release_cuda_runtime_for_process_exit() {
+#if VZ_LIBTORCH_HAS_CUDA
+    // 只用 torch/cuda.h 的 synchronize。不可 include c10/cuda/*，那些標頭會拉進 cuda_runtime_api.h，
+    // 本專案故意不啟用 CUDA 語言、也不把 CUDA toolkit include 交給 MSVC。
     try {
-        c10::cuda::CUDACachingAllocator::emptyCache();
+        if (cuda_available_safe())
+            torch::cuda::synchronize();
     } catch (...) {
     }
 #endif
