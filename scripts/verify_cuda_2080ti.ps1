@@ -173,6 +173,9 @@ public static class VzCudaDiag {
     [DllImport("VzAiStudio.Native.dll", CallingConvention = CallingConvention.Cdecl)] public static extern void vz_free_string(IntPtr p);
     [DllImport("ucrtbase.dll", CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr getenv(string name);
     public static string Ptr(IntPtr p) { return p == IntPtr.Zero ? "" : Marshal.PtrToStringAnsi(p); }
+    // 直接結束本行程、略過 DLL 卸載。PowerShell 行程內載過 LibTorch CUDA 後，正常結束會在 ucrtbase 以 0xC0000409 中止。
+    [DllImport("kernel32")] public static extern IntPtr GetCurrentProcess();
+    [DllImport("kernel32")] public static extern bool TerminateProcess(IntPtr h, uint code);
 }
 "@
 try { Add-Type -TypeDefinition $diagCs -ErrorAction Stop } catch { Write-Host "Add-Type：$($_.Exception.Message)" }
@@ -316,5 +319,11 @@ sam.json=$([IO.Path]::Combine($env:LOCALAPPDATA, 'VzAiStudio\models\sam\sam.json
 Write-Item "9. 總結" ("失敗項數=" + $failed)
 # 先同步 CUDA，再結束 PowerShell。否則行程卸載 Native／torch_cuda 時可能 0xC0000409，總表只看到崩潰碼。
 try { [VzCudaDiag]::vz_release_cuda_runtime() | Out-Null } catch { Write-Host ("CUDA 結束同步略過：" + $_.Exception.Message) }
-if ($failed -ne 0) { exit 1 }
-exit 0
+# 已證實（Windows 事件記錄 1000／1001）：0xC0000409 是執行本腳本的 powershell.exe 在 ucrtbase.dll 中止，
+# 發生在總表寫完後、行程卸載 Native／torch_cuda 時，不是測試本身失敗。
+# 因此清空輸出後直接以 TerminateProcess 傳回真正結果（0 或 1），略過會崩潰的 DLL 卸載。
+$exitCode = 0
+if ($failed -ne 0) { $exitCode = 1 }
+try { [Console]::Out.Flush(); [Console]::Error.Flush() } catch { }
+try { [VzCudaDiag]::TerminateProcess([VzCudaDiag]::GetCurrentProcess(), [uint32]$exitCode) | Out-Null } catch { Write-Host ("直接結束行程失敗，改用一般結束：" + $_.Exception.Message) }
+exit $exitCode
