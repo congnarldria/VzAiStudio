@@ -251,10 +251,11 @@ public sealed class OnScreenKeyboardEditingTests
         Assert.Contains("_window.IsVisible", preserved);
         Assert.Contains("return;", preserved);
         Assert.DoesNotContain("WindowsBopomofoIme", preserved);
+        Assert.DoesNotContain("_ime.", preserved);
         Assert.DoesNotContain("_window.ShowFor", preserved);
         Assert.DoesNotContain("SwitchToChinese", preserved);
         Assert.DoesNotContain("SwitchToEnglish", preserved);
-        Assert.True(assign < show.IndexOf("WindowsBopomofoIme.IsAvailable()", StringComparison.Ordinal));
+        Assert.True(assign < show.IndexOf("_ime.IsAvailable()", StringComparison.Ordinal));
 
         var drag = Between(service, "public void OnWindowDragged()", "/// <summary>取得輸入欄所在螢幕");
         Assert.DoesNotContain("ShowFor", drag);

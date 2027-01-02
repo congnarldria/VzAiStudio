@@ -262,7 +262,8 @@ public sealed class OnScreenKeyboardModeWpfTests
                 Keyboard.Focus(text);
                 Pump();
 
-                service = new OnScreenKeyboardService(new StudioPreferencesService(dir));
+                // 使用假輸入法：測試只驗證螢幕鍵盤自己的模式與位置邏輯，不可切換系統輸入法。
+                service = new OnScreenKeyboardService(new StudioPreferencesService(dir), new FakeZhuyinImeBackend());
                 WpfTestHost.Stage("執行螢幕鍵盤測試");
                 action(new Fixture
                 {

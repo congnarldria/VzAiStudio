@@ -185,9 +185,13 @@ public sealed class DefectSynthTests
             script = Path.Combine(Directory.GetCurrentDirectory(), "tools", "defect_synth", "smoke_test.py");
         Assert.True(File.Exists(script), "找不到 smoke_test.py：" + script);
 
+        // 與程式本身相同：優先用缺陷圖生成專用 venv（內含 Pillow），找不到才退回 PATH 上的 python。
+        // PATH 上的 python 可能是其他軟體附帶、沒有 Pillow 的版本，不能直接假設。
+        var venvPython = DefectSynthPaths.VenvPython();
+        var python = File.Exists(venvPython) ? venvPython : "python";
         var psi = new System.Diagnostics.ProcessStartInfo
         {
-            FileName = "python",
+            FileName = python,
             Arguments = $"\"{script}\"",
             RedirectStandardOutput = true,
             RedirectStandardError = true,

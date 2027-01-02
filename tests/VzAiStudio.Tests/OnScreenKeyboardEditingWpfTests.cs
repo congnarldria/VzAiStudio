@@ -35,7 +35,8 @@ public sealed class OnScreenKeyboardEditingWpfTests
                 };
                 Application.Current!.Resources.MergedDictionaries.Add(theme);
 
-                window = new OnScreenKeyboardWindow(new OnScreenKeyboardService(new StudioPreferencesService(dir)));
+                window = new OnScreenKeyboardWindow(
+                    new OnScreenKeyboardService(new StudioPreferencesService(dir), new FakeZhuyinImeBackend()));
                 var host = (StackPanel)window.FindName("KeysHost");
                 var modeField = typeof(OnScreenKeyboardWindow).GetField("_mode", BindingFlags.Instance | BindingFlags.NonPublic)!;
                 var rebuild = typeof(OnScreenKeyboardWindow).GetMethod("RebuildKeys", BindingFlags.Instance | BindingFlags.NonPublic)!;

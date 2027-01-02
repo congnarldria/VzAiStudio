@@ -65,12 +65,13 @@ internal static class WindowsBopomofoIme
         return true;
     }
 
-    public static void ActivateEnglish()
+    public static void ActivateEnglish(IntPtr hwnd = default)
     {
         var hkl = LoadKeyboardLayout("00000409", KlfActivate);
         if (hkl != IntPtr.Zero)
             ActivateKeyboardLayout(hkl, 0);
-        var hwnd = GetForegroundWindow();
+        if (hwnd == IntPtr.Zero)
+            hwnd = GetForegroundWindow();
         if (hwnd != IntPtr.Zero && hkl != IntPtr.Zero)
             PostMessage(hwnd, WmInputLangChangeRequest, IntPtr.Zero, hkl);
     }

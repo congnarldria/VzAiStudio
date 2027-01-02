@@ -29,10 +29,18 @@ public sealed class OnScreenKeyboardService
     private Point? _lastAutoPosition;
     private Point? _detachedPosition;
     private StudioPreferencesDocument _settings = new();
+    private readonly IZhuyinImeBackend _ime;
 
     public OnScreenKeyboardService(StudioPreferencesService preferences)
+        : this(preferences, WindowsZhuyinImeBackend.Instance)
+    {
+    }
+
+    /// <summary>測試用：注入不碰系統輸入法的實作，避免測試切換整台電腦的鍵盤配置。</summary>
+    internal OnScreenKeyboardService(StudioPreferencesService preferences, IZhuyinImeBackend ime)
     {
         _preferences = preferences;
+        _ime = ime;
         _dispatcher = Application.Current?.Dispatcher ?? Dispatcher.CurrentDispatcher;
     }
 
@@ -104,13 +112,13 @@ public sealed class OnScreenKeyboardService
             return;
         EnsureTargetFocused();
         var hwnd = GetTargetHwnd();
-        if (!WindowsBopomofoIme.TryActivate(hwnd, out var error))
+        if (!_ime.TryActivate(hwnd, out var error))
         {
             _window?.SetHint(error);
             return;
         }
 
-        WindowsBopomofoIme.SendVirtualKey(virtualKey);
+        _ime.SendVirtualKey(virtualKey);
     }
 
     public void SwitchToChinese()
@@ -124,7 +132,7 @@ public sealed class OnScreenKeyboardService
         }
 
         var hwnd = GetTargetHwnd();
-        if (!WindowsBopomofoIme.TryActivate(hwnd, out var error))
+        if (!_ime.TryActivate(hwnd, out var error))
             _window?.SetHint(error);
     }
 
@@ -132,7 +140,8 @@ public sealed class OnScreenKeyboardService
     {
         if (_target is not null)
             InputMethod.SetPreferredImeState(_target, InputMethodState.Off);
-        WindowsBopomofoIme.ActivateEnglish();
+        // 只通知輸入欄所在的視窗切換語言，不可送到其他程式的前景視窗。
+        _ime.ActivateEnglish(GetTargetHwnd());
         EnsureTargetFocused();
     }
 
@@ -294,7 +303,7 @@ public sealed class OnScreenKeyboardService
         }
 
         _target = input;
-        var zhuyinOk = WindowsBopomofoIme.IsAvailable();
+        var zhuyinOk = _ime.IsAvailable();
         var mode = OnScreenKeyboardLanguages.ToInputMode(_settings.OnScreenKeyboardDefaultLanguage);
         _window.ShowFor(kind, mode, zhuyinOk, zhuyinOk ? null : WindowsBopomofoIme.MissingImeMessage);
         if (kind == OnScreenKeyboardKind.Full && mode == OnScreenKeyboardInputMode.ChineseZhuyin && zhuyinOk)
