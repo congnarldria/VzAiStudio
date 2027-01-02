@@ -1339,6 +1339,24 @@ void to_gray(Sample& s) {
     s.channels = 1;
 }
 
+// 跨平台一致的洗牌：std::shuffle 的實作由各家標準函式庫自訂，MSVC 與 libstdc++ 對同一個
+// mt19937 種子會排出不同順序，導致同一個 Seed 在 Windows 與 Linux 的訓練結果不同。
+// 這裡只用 mt19937 的原始 32 位元輸出做 Fisher-Yates，並以拒絕取樣避免偏差。
+static uint32_t portable_bounded(std::mt19937& rng, uint32_t bound) {
+    if (bound <= 1) return 0;
+    const uint32_t limit = static_cast<uint32_t>(0x100000000ull - (0x100000000ull % bound));
+    for (;;) {
+        const uint32_t v = static_cast<uint32_t>(rng());
+        if (limit == 0 || v < limit) return v % bound;
+    }
+}
+
+static void portable_shuffle(std::vector<int>& v, std::mt19937& rng) {
+    for (size_t i = v.size(); i > 1; --i) {
+        const size_t j = portable_bounded(rng, static_cast<uint32_t>(i));
+        std::swap(v[i - 1], v[j]);
+    }
+}
 void apply_geometry(Sample& s, const TrainConfig& cfg, std::mt19937& rng) {
     auto flip_h = [&]() {
         for (int y = 0; y < s.height; ++y) {
@@ -2501,7 +2519,7 @@ EngineResult train_segmentation(
             order.resize(samples.size());
             for (size_t i = 0; i < order.size(); ++i)
                 order[i] = static_cast<int>(i);
-            std::shuffle(order.begin(), order.end(), rng);
+            portable_shuffle(order, rng);
             // 難例採樣：提高含重點學習區樣本的出現次數
             if (cfg.hard_example_rate > 0) {
                 std::vector<int> extra;
