@@ -180,6 +180,10 @@ def real_train(args: argparse.Namespace, pairs) -> None:
     vae.to(device, dtype=dtype)
     text_encoder.to(device, dtype=dtype)
     params = [p for p in unet.parameters() if p.requires_grad]
+    if use_cuda:
+        # GradScaler 不能 unscale FP16 梯度：LoRA 可訓練參數保留 FP32（前向仍由 autocast 走 FP16）。
+        for p in params:
+            p.data = p.data.float()
     opt = torch.optim.AdamW(params, lr=args.lr)
     scaler = torch.amp.GradScaler("cuda") if use_cuda else None
     subtypes = load_subtypes(Path(args.dataset), args.subtypes)

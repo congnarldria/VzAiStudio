@@ -855,6 +855,46 @@ public sealed class SegmentationTrainingService
         return ExternalData.TrainingProvenanceStore.Annotate(result, provenance);
     }
 
+    /// <summary>載入並暖機 RF-DETR-Seg。非此架構或尚未安裝權重時直接略過。</summary>
+    public NativeCallResult PreloadRfDetrSeg(OpenProjectState project, string nodeId, SegmentationInferConfig infer)
+    {
+        RequireSegmentNode(project, nodeId);
+        infer.Clamp();
+        var meta = TryLoadMeta(project.RootPath, nodeId);
+        var weights = WeightsPath(project.RootPath, nodeId);
+        if (meta is null || !File.Exists(weights) || !RfDetrSegArchitectureHelper.IsRfDetrSeg(meta.Architecture))
+            return new NativeCallResult { Success = true, Message = "此節點不是 RF-DETR-Seg，略過預載。" };
+
+        var ready = _native.EnsureReadyForCompute();
+        if (!ready.Success)
+            return ready;
+        var probe = _native.Probe();
+        var device = HardwareRuntime.ResolveInfer(infer.DeviceMode, probe.CudaAvailable, infer.UseFp16, infer.CpuThreads);
+        if (!device.Success)
+            return new NativeCallResult { Success = false, Message = device.Message };
+        var json = BuildInferJson(meta, weights, infer, device);
+        return _native.PreloadRfDetrSeg(json);
+    }
+
+    /// <summary>載入流程時預載其中所有 RF-DETR-Seg 分割節點。失敗不阻斷載入。</summary>
+    public void PreloadProjectRfDetrSeg(OpenProjectState project)
+    {
+        foreach (var node in project.Flow.Nodes)
+        {
+            if (!string.Equals(node.TypeId, SegmentTypeId, StringComparison.OrdinalIgnoreCase))
+                continue;
+            try
+            {
+                var infer = LoadThresholdsOrDefault(project.RootPath, node.Id);
+                PreloadRfDetrSeg(project, node.Id, infer);
+            }
+            catch
+            {
+                // 預載失敗時，正式推論仍走原本路徑。
+            }
+        }
+    }
+
     public NativeCallResult InferImage(
         OpenProjectState project,
         string nodeId,

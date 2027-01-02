@@ -1202,6 +1202,25 @@ def main() -> None:
     if not is_seg:
         pairs = export_train(args.family, model, res, train_out)
 
+    cpu_infer_out = None
+    cpu_input_size = None
+    if is_seg:
+        # Nano 實測：168 仍對得上 COCO 主實例，CPU 20 次最大 wall 低於 150 ms。
+        # 其他尺寸依 168/312 等比，並取 12 的倍數。CUDA 仍用原本解析度。
+        cpu_input_size = max(144, int(round(res * 168 / 312 / 12.0)) * 12)
+        cpu_infer_out = models_dir / f"{meta['arch']}.cpu.infer.torchscript.pt"
+        export_infer(args.family, model, cpu_input_size, cpu_infer_out, is_seg=True)
+        cpu_meta = {
+            "architecture": meta["arch"],
+            "inputSize": cpu_input_size,
+            "baseInputSize": res,
+            "device": "cpu",
+            "license": meta["license"],
+        }
+        cpu_infer_out.with_suffix(".json").write_text(
+            json.dumps(cpu_meta, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+
     manifest = {
         "architecture": meta["arch"],
         "family": args.family,
@@ -1211,6 +1230,8 @@ def main() -> None:
         "isSegmentation": is_seg,
         "randomInit": args.random_init,
         "inferTorchScript": str(infer_out),
+        "cpuInferTorchScript": None if cpu_infer_out is None else str(cpu_infer_out),
+        "cpuInputSize": cpu_input_size,
         "trainTorchScript": None if is_seg else str(train_out),
         "trainHeadPairs": pairs,
     }

@@ -18,6 +18,9 @@ EngineResult train_rfdetr_seg(
     vz_progress_cb progress,
     void* user);
 
+/// 載入 RF-DETR-Seg 並暖機，讓後續第一張正式推論不必再付載入成本。
+EngineResult preload_rfdetr_seg(const std::string& config_json);
+
 /// RF-DETR-Seg 推論：輸出每個實例的類別、分數、框與原圖尺寸二值遮罩，並寫入既有分割機率圖。
 EngineResult infer_rfdetr_seg_batch(
     const std::string& config_json,

@@ -241,6 +241,15 @@ int vz_run_rfdetr_seg_self_test(const char* work_dir, char** out_json) {
     return finish(vz::run_rfdetr_seg_self_test(work_dir), out_json);
 }
 
+int vz_preload_rfdetr_seg(const char* config_json, char** out_json) {
+    if (!config_json) {
+        g_last_error = "RF-DETR-Seg 預載組態不可為空。";
+        return 1;
+    }
+    vz::cpu_share_apply_infer_threads();
+    return finish(vz::preload_rfdetr_seg(config_json), out_json);
+}
+
 int vz_run_jit_device_graph_self_test(const char* json, char** out_json) {
     return finish(vz::run_jit_device_graph_self_test_engine(json ? json : "{}"), out_json);
 }

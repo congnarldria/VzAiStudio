@@ -344,6 +344,17 @@ public static class VzFlowModelExporter
         // 各模組權重同名，加上序號避免互相覆蓋，並維持純 ASCII。
         stage.WeightsFile = $"stage{index}_{Path.GetFileName(weights).Replace(ExternalData.DataLicense.EvaluationOnlyLabel, ExternalData.DataLicense.EvaluationOnlyAscii)}";
         plan.Files[stage.WeightsFile] = weights;
+        if (node.TypeId == "segment")
+        {
+            var cpuPt = Path.Combine(dir, "model.vzseg.cpu.pt");
+            var cpuJson = Path.Combine(dir, "model.vzseg.cpu.json");
+            if (File.Exists(cpuPt) && File.Exists(cpuJson))
+            {
+                var stem = Path.GetFileNameWithoutExtension(stage.WeightsFile);
+                plan.Files[stem + ".cpu.pt"] = cpuPt;
+                plan.Files[stem + ".cpu.json"] = cpuJson;
+            }
+        }
 
         string json;
         void Classes(IEnumerable<(int Id, string Name)> c) => stage.Classes = c.Select(x => new Rt.VzModelClassSpec { Id = x.Id, Name = x.Name }).ToList();

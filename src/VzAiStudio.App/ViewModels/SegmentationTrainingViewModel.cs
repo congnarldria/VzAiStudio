@@ -1022,6 +1022,7 @@ public sealed partial class SegmentationTrainingViewModel : ViewModelBase
             var images = VzAiStudio.Core.Flow.FlowNodeImageScopes.ImagesFor(project, _nodeId).ToList();
             int total = images.Count;
             int done = 0;
+            _session.Training.PreloadRfDetrSeg(project, _nodeId, _infer);
             foreach (var image in images)
             {
                 if (token.IsCancellationRequested)

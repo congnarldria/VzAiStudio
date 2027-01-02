@@ -127,6 +127,7 @@ public sealed class VzInferenceRunner : IDisposable
                 ? $"專案：{opened.Document.Name}"
                 : $"專案：{opened.Document.Name}（版本 {versionId}）");
             RegisterCpuShareSession();
+            new SegmentationTrainingService().PreloadProjectRfDetrSeg(opened);
         }
         catch (StudioException ex)
         {
@@ -204,6 +205,7 @@ public sealed class VzInferenceRunner : IDisposable
         ReplaceTempRoot(Path.GetDirectoryName(created.RootPath)!);
         ReplaceProject(created, $"模型封裝：{manifest.ModuleName}（{manifest.TypeId}）");
         RegisterCpuShareSession();
+        new SegmentationTrainingService().PreloadProjectRfDetrSeg(created);
     }
 
     /// <summary>對單張影像執行流程推理與綜合判定。</summary>

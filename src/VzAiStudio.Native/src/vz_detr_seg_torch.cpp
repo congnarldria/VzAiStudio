@@ -234,6 +234,85 @@ std::string resolve_infer_weights(const Json& cfgj, const std::string& architect
     return weights;
 }
 
+std::string read_text_file(const fs::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return {};
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
+int read_cpu_speed_input_size(const fs::path& weights_path) {
+    auto json_path = weights_path;
+    json_path.replace_extension(".json");
+    if (!fs::exists(json_path)) return 0;
+    std::string err;
+    Json js = Json::parse(read_text_file(json_path), err);
+    if (!err.empty()) return 0;
+    const int size = js.get_int("inputSize", 0);
+    return size >= 32 ? size : 0;
+}
+
+fs::path cpu_speed_weights_beside(const fs::path& weights_path, const std::string& architecture) {
+    const auto dir = weights_path.parent_path();
+    auto beside = dir / (weights_path.stem().string() + ".cpu.pt");
+    if (fs::exists(beside)) return beside;
+    if (!architecture.empty()) {
+        auto named = dir / (architecture + ".cpu.infer.torchscript.pt");
+        if (fs::exists(named)) return named;
+    }
+    return {};
+}
+
+struct ResolvedSegWeights {
+    std::string path;
+    int input_w = 0;
+    int input_h = 0;
+    bool cpu_speed = false;
+};
+
+ResolvedSegWeights resolve_runtime_weights(
+    const std::string& base_weights,
+    const std::string& architecture,
+    int input_w,
+    int input_h,
+    bool cpu) {
+    ResolvedSegWeights out;
+    out.path = base_weights;
+    out.input_w = input_w;
+    out.input_h = input_h;
+    if (!cpu || base_weights.empty()) return out;
+    // 只採用與這份權重放在一起的 CPU 加速檔，避免自我測試的合成權重誤用官方加速模型。
+    fs::path cpu_path = cpu_speed_weights_beside(utf8_to_path(base_weights), architecture);
+    if (cpu_path.empty()) return out;
+    const int cpu_size = read_cpu_speed_input_size(cpu_path);
+    if (cpu_size < 32) return out;
+    out.path = path_to_utf8(cpu_path);
+    out.input_w = cpu_size;
+    out.input_h = cpu_size;
+    out.cpu_speed = true;
+    return out;
+}
+
+void copy_cpu_speed_weights(const std::string& source_infer, const std::string& architecture, const std::string& output_dir) {
+    fs::path src = cpu_speed_weights_beside(utf8_to_path(source_infer), architecture);
+    if (src.empty() && !architecture.empty()) {
+        auto source_dir = utf8_to_path(source_infer).parent_path();
+        auto models_dir = utf8_to_path(default_detr_dir());
+        if (source_dir == models_dir) {
+            auto fallback = models_dir / (architecture + ".cpu.infer.torchscript.pt");
+            if (fs::exists(fallback)) src = fallback;
+        }
+    }
+    if (src.empty()) return;
+    auto src_json = src;
+    src_json.replace_extension(".json");
+    if (!fs::exists(src_json) || read_cpu_speed_input_size(src) < 32) return;
+    const auto dest = utf8_to_path(output_dir) / "model.vzseg.cpu.pt";
+    auto dest_json = dest;
+    dest_json.replace_extension(".json");
+    fs::copy_file(src, dest, fs::copy_options::overwrite_existing);
+    fs::copy_file(src_json, dest_json, fs::copy_options::overwrite_existing);
+}
+
 /// 1 通道灰階複製成 3 通道；彩色維持 3 通道。RF-DETR-Seg 預訓練骨幹吃 3 通道 [0,1] 影像。
 void prepare_rgb(
     const unsigned char* image,
@@ -697,6 +776,7 @@ EngineResult train_rfdetr_seg(
         fs::create_directories(utf8_to_path(output_dir));
         auto module = load_module(infer_ts, torch::kCPU);
         save_module(module, weights_out);
+        copy_cpu_speed_weights(infer_ts, architecture, output_dir);
         invalidate_rfseg_cache();
         std::ostringstream os;
         os << "{\"ok\":true,\"stopped\":false,\"savedCheckpoint\":true,\"pretrainedInferOnly\":true,"
@@ -756,10 +836,10 @@ EngineResult infer_rfdetr_seg_batch(
         result.error = "RF-DETR-Seg 機率圖輸出緩衝不足。";
         return result;
     }
-    const std::string weights = resolve_infer_weights(cfgj, architecture);
-    if (weights.empty() || !fs::exists(utf8_to_path(weights))) {
+    const std::string base_weights = resolve_infer_weights(cfgj, architecture);
+    if (base_weights.empty() || !fs::exists(utf8_to_path(base_weights))) {
         result.code = 1;
-        result.error = "找不到 RF-DETR-Seg 模型權重：" + weights;
+        result.error = "找不到 RF-DETR-Seg 模型權重：" + base_weights;
         return result;
     }
     try {
@@ -770,7 +850,13 @@ EngineResult infer_rfdetr_seg_batch(
             result.error = choice.error;
             return result;
         }
-        auto cached = acquire_cached_module(weights, choice.device, input_w, input_h);
+        // CPU 若已轉出較小解析度的加速權重，改走該檔；CUDA 仍用原本 312 等預設尺寸。
+        const auto runtime = resolve_runtime_weights(
+            base_weights, architecture, input_w, input_h, !choice.device.is_cuda());
+        const std::string weights = runtime.path;
+        const int run_w = runtime.input_w;
+        const int run_h = runtime.input_h;
+        auto cached = acquire_cached_module(weights, choice.device, run_w, run_h);
         auto module = cached.module;
         c10::InferenceMode infer_guard;
         auto t_fwd0 = std::chrono::steady_clock::now();
@@ -788,7 +874,7 @@ EngineResult infer_rfdetr_seg_batch(
             prepare_rgb(
                 images + static_cast<size_t>(b) * width * height * channels,
                 width, height, channels, channel_mode, rgb);
-            auto input = rgb_to_nchw(rgb, width, height, input_w, input_h).to(choice.device).to(torch::kFloat32);
+            auto input = rgb_to_nchw(rgb, width, height, run_w, run_h).to(choice.device).to(torch::kFloat32);
             preprocess_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_pre0).count();
             auto t_model0 = std::chrono::steady_clock::now();
             auto outs = forward_seg(module, input);
@@ -834,6 +920,9 @@ EngineResult infer_rfdetr_seg_batch(
            << "\",\"resolvedDevice\":\"" << json_escape(choice.resolved)
            << "\",\"architecture\":\"" << json_escape(architecture)
            << "\",\"numClasses\":" << num_classes
+           << ",\"inputWidth\":" << run_w
+           << ",\"inputHeight\":" << run_h
+           << ",\"cpuSpeed\":" << (runtime.cpu_speed ? "true" : "false")
            << ",\"logitChannels\":" << logit_channels
            << ",\"decodeChannels\":" << decode_channels
            << ",\"classDecodeMode\":\"" << (logit_channels == fg_classes ? "product" : "pretrainedAll")
@@ -850,6 +939,62 @@ EngineResult infer_rfdetr_seg_batch(
     } catch (const std::exception& ex) {
         result.code = 3;
         result.error = std::string("LibTorch RF-DETR-Seg 推理失敗：") + ex.what();
+        return result;
+    }
+}
+
+EngineResult preload_rfdetr_seg(const std::string& config_json) {
+    EngineResult result;
+    std::string err;
+    Json cfgj = Json::parse(config_json, err);
+    if (!err.empty()) {
+        result.code = 1;
+        result.error = "RF-DETR-Seg 預載組態 JSON 無效：" + err;
+        return result;
+    }
+    const std::string architecture = cfgj.get_string("architecture");
+    if (!is_rfdetr_seg_architecture(architecture)) {
+        result.code = 1;
+        result.error = "預載只接受 RF-DETR-Seg 架構。";
+        return result;
+    }
+    const int input_w = std::max(32, cfgj.get_int("inputWidth", default_input_size_for(architecture)));
+    const int input_h = std::max(32, cfgj.get_int("inputHeight", input_w));
+    const std::string device_mode = cfgj.get_string("deviceMode", "auto");
+    const int cpu_threads = cfgj.get_int("cpuThreads", 0);
+    const std::string base_weights = resolve_infer_weights(cfgj, architecture);
+    if (base_weights.empty() || !fs::exists(utf8_to_path(base_weights))) {
+        result.code = 1;
+        result.error = "找不到 RF-DETR-Seg 模型權重：" + base_weights;
+        return result;
+    }
+    try {
+        auto t0 = std::chrono::steady_clock::now();
+        auto choice = resolve_device(device_mode, device_mode != "cpu", false, cpu_threads);
+        if (!choice.ok) {
+            result.code = 1;
+            result.error = choice.error;
+            return result;
+        }
+        const auto runtime = resolve_runtime_weights(
+            base_weights, architecture, input_w, input_h, !choice.device.is_cuda());
+        auto cached = acquire_cached_module(runtime.path, choice.device, runtime.input_w, runtime.input_h);
+        const double total_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        std::ostringstream os;
+        os << "{\"ok\":true,\"preloaded\":true,\"cacheHit\":" << (cached.cache_hit ? "true" : "false")
+           << ",\"loadMs\":" << cached.load_ms
+           << ",\"warmupMs\":" << cached.warmup_ms
+           << ",\"totalMs\":" << total_ms
+           << ",\"inputWidth\":" << runtime.input_w
+           << ",\"cpuSpeed\":" << (runtime.cpu_speed ? "true" : "false")
+           << ",\"device\":\"" << json_escape(device_name(choice.device))
+           << "\",\"architecture\":\"" << json_escape(architecture) << "\"}";
+        result.json = os.str();
+        result.code = 0;
+        return result;
+    } catch (const std::exception& ex) {
+        result.code = 3;
+        result.error = std::string("RF-DETR-Seg 預載失敗：") + ex.what();
         return result;
     }
 }

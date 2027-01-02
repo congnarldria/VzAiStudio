@@ -73,6 +73,8 @@ public sealed class FactoryInferenceService
         NativeCallResult infer;
         try
         {
+            if (string.Equals(node.TypeId, SegmentationTrainingService.SegmentTypeId, StringComparison.OrdinalIgnoreCase))
+                _session.Training.PreloadRfDetrSeg(project, node.Id, _session.Training.LoadThresholdsOrDefault(project.RootPath, node.Id));
             infer = _core.InferPrepared(project, node, image.Id, viewLookupId, prepared, writeProbCache);
         }
         catch (Exception ex)
