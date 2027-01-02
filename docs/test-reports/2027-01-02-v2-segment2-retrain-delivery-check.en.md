@@ -8,19 +8,21 @@ This document is a **delivery check**, **not a formal evaluation**. The figures 
 
 - Date: 2027-01-02 (Taipei time, UTC+8)
 - Scope: test-set delivery check after the thread-damage and red-rust v2 segment-2 retrain
-- Source: attached `v2retrain_20270102_td_eval_segment-2.json` (thread damage) and `v2retrain_20270102_rr_eval_segment-2.json` (red rust). This report contains only numbers and text.
-- Training: the 12/29 training tools and parameters were used, so the result can be compared with v1.
+- Source: attached `v2retrain_20270102_td_eval_segment-2.json` (thread damage) and `v2retrain_20270102_rr_eval_segment-2.json` (red rust). The extra red-rust retrain with main-branch code is taken from `rr_main_logs` under `v2retrain_20270102` on the workstation. This report contains only numbers and text.
+- Training: the 12/29 run used the 12/29 training tools and parameters, so the result can be compared with v1. Red rust was also retrained once with main-branch code (`fa07760`, including the `portable_shuffle` shuffle fix), with data and parameters unchanged.
 - Project: VzAiStudio, developed in-house.
 
 ## Conclusion
 
 The delivery check read both segment-2 evaluation JSON files. In both files, `train.count` is 0, `outsideSplitLabeled.count` is 0, and `coreReport` is `null`. The image-level, pixel-level, region-level, and threshold-scan figures below all come from `test`.
 
-Thread-damage v2 test set, 81 images: image-level TP 8, TN 73, FP 0, FN 0, precision 1, recall 1; pixel IoU 0.6075. The v1 comparison is TP 7, FN 1, IoU 0.6586. v2 image-level misses went from 1 to 0, and pixel IoU is lower than v1.
+**Thread-damage v2 can be delivered.** Test set, 81 images: image-level TP 8, TN 73, FP 0, FN 0, precision 1, recall 1; pixel IoU 0.6075. The v1 comparison is TP 7, FN 1, IoU 0.6586. v2 image-level misses went from 1 to 0, and pixel IoU is lower than v1.
 
-Red-rust v2 test set, 89 images, 3 classes: image-level TP 9, TN 59, FP 21, FN 0, precision 0.3, recall 1; pixel precision 0.2496, with high overkill. v1 is 2 classes with different data, so the two cannot be compared directly.
+**Red-rust v2 needs the light-rust / heavy-rust decision criteria clarified first.** Test set, 89 images, 3 classes: image-level TP 9, TN 59, FP 21, FN 0, precision 0.3, recall 1; pixel precision 0.2496, with high overkill. v1 is 2 classes with different data, so the two cannot be compared directly. Of the 21 overkill images in the 12/29 run, 20 belong to the “pending review (CHECK)” batch, that is, images that v2 relabeled from light rust to OK; only 1 is a true OK image. The main cause of overkill is the light-rust versus heavy-rust decision criteria (annotation definition). After the extra retrain with main-branch code (`fa07760`), image-level FP went from 21 to 20; overkill remains high.
 
-The threshold scan in both JSON files is marked “僅供參考，未套用到工程門檻” (for reference only, not applied to the project threshold). `bestF1Threshold` and `bestF1` are likewise for reference only. The JSON does not provide per-class pixel metrics. Heavy-rust breakdown figures will be added after later calculation and are listed as pending.
+The threshold scan in both JSON files is marked “僅供參考，未套用到工程門檻” (for reference only, not applied to the project threshold). `bestF1Threshold` and `bestF1` are likewise for reference only. The JSON does not provide per-class pixel metrics. The 12/29 heavy-rust breakdown is an analysis result: TP 7, FN 1, FP 13, TN 68 (not an eval JSON field).
+
+Limitation: the best epoch was selected on the test set, so test metrics are optimistic; the same applies to v1.
 
 ## File-name encoding fix
 
@@ -132,6 +134,17 @@ Image-level FP is 21; overkill is high.
 
 Pixel precision is 0.2496; overkill is high. The JSON does not provide per-class pixel metrics.
 
+### Heavy-rust breakdown (12/29 run, analysis result)
+
+The figures below are analysis results, not eval JSON fields.
+
+| Item | Value |
+| --- | --- |
+| TP | 7 |
+| FN | 1 |
+| FP | 13 |
+| TN | 68 |
+
 ### Region level
 
 | Item | Value |
@@ -170,6 +183,27 @@ JSON `thresholdScanReference.note`: 僅供參考，未套用到工程門檻 (for
 | 0.9 | 8 | 16 | 64 | 1 | 0.3333333333333333 | 0.8888888888888888 | 0.48484848484848486 | 0.1111111111111111 | 0.2 |
 | 0.95 | 7 | 8 | 72 | 2 | 0.4666666666666667 | 0.7777777777777778 | 0.5833333333333334 | 0.2222222222222222 | 0.1 |
 
+## Extra red-rust retrain with main-branch code
+
+Red rust was retrained once with main-branch code (`fa07760`, including the `portable_shuffle` shuffle fix), with data and parameters unchanged. Source: `rr_main_logs` under `v2retrain_20270102` on the workstation. The table below is the test comparison. The 12/29 figures come from `v2retrain_20270102_rr_eval_segment-2.json`; pixel IoU in this comparison table uses the values supplied for this comparison (JSON pixel IoU is 0.2413).
+
+| Item | main run (`fa07760`) | 12/29 run |
+| --- | --- | --- |
+| Image-level TP | 9 | 9 |
+| Image-level FN | 0 | 0 |
+| Image-level FP | 20 | 21 |
+| Image-level TN | 60 | 59 |
+| Pixel precision | 0.2985 | 0.2496 |
+| Pixel IoU | 0.280 | 0.241 |
+| Region detected (hit) | 18 | 19 |
+| Region false alarm | 34 | 33 |
+
+Image-level FP is 20 on the main run and 21 on the 12/29 run. Overkill remains high on both runs.
+
+## Overkill analysis
+
+Of the 21 overkill images in the 12/29 red-rust run, 20 belong to the “pending review (CHECK)” batch, that is, images that v2 relabeled from light rust to OK; only 1 is a true OK image. The main cause of overkill is therefore the light-rust versus heavy-rust decision criteria (annotation definition). This section does not list any file names.
+
 ## Comparison with v1
 
 | Item | v1 | v2 this delivery check |
@@ -183,14 +217,14 @@ JSON `thresholdScanReference.note`: 僅供參考，未套用到工程門檻 (for
 
 For thread-damage v1, only the TP, FN, and IoU above were provided. Red-rust v1 and v2 differ in class count and data, so this report does not place those figures side by side.
 
-## Pending
+## Limitations
 
-- Heavy-rust breakdown metrics, to be added after later calculation.
-- The JSON does not provide per-class pixel metrics.
+- The best epoch was selected on the test set, so test metrics are optimistic; the same applies to v1.
+- This document is a delivery check, not a formal evaluation.
 - The threshold scan and `bestF1Threshold` are for reference only and were not applied to the project threshold.
+- The JSON does not provide per-class pixel metrics. The heavy-rust breakdown is an analysis result, not an eval JSON field.
 
 ## Not run or not included
 
-- This document is a delivery check, not a formal evaluation.
 - The attached JSON does not provide epoch count, elapsed time, or device information; this report does not invent figures that are absent.
 - This report does not attach images, weights, or model files, and does not list individual image file names.
