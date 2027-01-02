@@ -138,6 +138,8 @@ void pin_libtorch_cuda_search() {
 }
 #endif
 
+bool cuda_visible_devices_allow_runtime();
+
 #if VZ_LIBTORCH_HAS_CUDA && defined(_WIN32)
 static void preload_libtorch_cu126_runtime() {
     // 只從 LibTorch 自己的 lib 目錄以完整路徑預載 CUDA 12.6。
@@ -168,6 +170,9 @@ static bool ensure_torch_cuda_loaded() {
     // 注意：CUDA 版 LibTorch 在 MSVC 會 delay-load torch_cuda.dll／c10_cuda.dll。
     // 這只是延遲載入，不是錯誤；無 NVIDIA 驅動時本函式直接回傳 false，DLL 初始化期不應因此當機。
     // 無顯卡電腦仍建議部署 CPU-only LibTorch，避免行程啟動時去解析 CUDA 相依 DLL。
+    // CUDA_VISIBLE_DEVICES 已隱藏全部裝置時，連 nvcuda 都不要載，避免結束時驅動 DLL 先卸載。
+    if (!cuda_visible_devices_allow_runtime())
+        return false;
     pin_libtorch_cuda_search();
     HMODULE nv = LoadLibraryA("nvcuda.dll");
     if (!nv) return false;
@@ -188,19 +193,78 @@ void ensure_cublas_workspace_config() {
 }
 #endif
 
+static std::string read_process_env_utf8(const char* name) {
+#ifdef _WIN32
+    if (!name || !name[0]) return {};
+    SetLastError(ERROR_SUCCESS);
+    char buf[4096] = {};
+    DWORD n = GetEnvironmentVariableA(name, buf, static_cast<DWORD>(sizeof(buf)));
+    if (n == 0) {
+        // 變數不存在與空字串都回 0。空字串代表 CUDA 看不到任何裝置。
+        if (GetLastError() == ERROR_ENVVAR_NOT_FOUND)
+            return std::string("\x1");  // 用不可能出現的值表示「未設定」
+        return {};
+    }
+    if (n >= sizeof(buf)) return std::string(buf);
+    return std::string(buf, n);
+#else
+    const char* v = std::getenv(name);
+    if (!v) return std::string("\x1");
+    return std::string(v);
+#endif
+}
+
+static std::string trim_ascii(std::string s) {
+    while (!s.empty() && (s.front() == ' ' || s.front() == '\t' || s.front() == '\r' || s.front() == '\n'))
+        s.erase(s.begin());
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r' || s.back() == '\n'))
+        s.pop_back();
+    return s;
+}
+
+bool cuda_visible_devices_allow_runtime() {
+    // CUDA_VISIBLE_DEVICES=-1 或空字串時，驅動仍可能被 nvcuda／cudart 初始化，
+    // 但 torch::cuda::is_available() 會回報不可用。若此時仍載入 CUDA，行程結束卸載
+    // nvdxgdmal64.dll 後，驅動回呼可能再跳進去，造成 0xC0000005。
+    const std::string raw = read_process_env_utf8("CUDA_VISIBLE_DEVICES");
+    if (raw == "\x1")
+        return true;
+    const std::string value = trim_ascii(raw);
+    if (value.empty())
+        return false;
+    bool any_device = false;
+    std::string token;
+    for (size_t i = 0; i <= value.size(); ++i) {
+        const char c = (i < value.size()) ? value[i] : ',';
+        if (c == ',') {
+            const std::string part = trim_ascii(token);
+            token.clear();
+            if (part.empty() || part == "-1")
+                continue;
+            any_device = true;
+        } else {
+            token.push_back(c);
+        }
+    }
+    return any_device;
+}
+
 void prepare_cuda_runtime_for_process() {
     ensure_cublas_workspace_config();
 #ifdef _WIN32
     pin_libtorch_cuda_search();
 #endif
 #if VZ_LIBTORCH_HAS_CUDA && defined(_WIN32)
-    ensure_torch_cuda_loaded();
+    if (cuda_visible_devices_allow_runtime())
+        ensure_torch_cuda_loaded();
 #endif
 }
 
 bool cuda_available_safe() {
 #if VZ_LIBTORCH_HAS_CUDA
     try {
+        if (!cuda_visible_devices_allow_runtime())
+            return false;
 #ifdef _WIN32
         ensure_cublas_workspace_config();
         if (!ensure_torch_cuda_loaded()) return false;
@@ -224,8 +288,9 @@ std::string cuda_runtime_diagnostics_json() {
     const char* crt = std::getenv("CUBLAS_WORKSPACE_CONFIG");
     os << "\"cublasWin32\":\"" << win32s << "\","
        << "\"cublasCrt\":\"" << (crt ? crt : "") << "\",";
-    const bool nvcuda = GetFileAttributesW(L"C:\\Windows\\System32\\nvcuda.dll") != INVALID_FILE_ATTRIBUTES ||
-                        LoadLibraryA("nvcuda.dll") != nullptr;
+    // 只檢查檔案是否存在。LoadLibrary(nvcuda) 會把 NVIDIA 驅動使用者態 DLL 拉進行程，
+    // CUDA 不可用時再於結束階段卸載，容易變成 nvdxgdmal64.dll_unloaded。
+    const bool nvcuda = GetFileAttributesW(L"C:\\Windows\\System32\\nvcuda.dll") != INVALID_FILE_ATTRIBUTES;
     os << "\"nvcudaPresent\":" << (nvcuda ? "true" : "false") << ",";
     os << "\"loaded\":{";
     const wchar_t* names[] = {
@@ -378,8 +443,14 @@ void release_cuda_runtime_for_process_exit() {
 #if VZ_LIBTORCH_HAS_CUDA
     // 只用 torch/cuda.h 的 synchronize。不可 include c10/cuda/*，那些標頭會拉進 cuda_runtime_api.h，
     // 本專案故意不啟用 CUDA 語言、也不把 CUDA toolkit include 交給 MSVC。
+    // 不可呼叫 cuda_available_safe()：它在尚未載入 CUDA 時會去 LoadLibrary nvcuda／torch_cuda。
+#ifdef _WIN32
+    if (!GetModuleHandleW(L"torch_cuda.dll") && !GetModuleHandleW(L"cudart64_12.dll") &&
+        !GetModuleHandleW(L"nvcuda.dll"))
+        return;
+#endif
     try {
-        if (cuda_available_safe())
+        if (torch::cuda::is_available() && torch::cuda::device_count() > 0)
             torch::cuda::synchronize();
     } catch (...) {
     }

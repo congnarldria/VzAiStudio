@@ -27,6 +27,8 @@ namespace VzAiStudio.Runtime
         static VzNativeBridge()
         {
             EnsureDllImportResolver();
+            // 行程結束前同步已載入的 CUDA。CUDA 不可用時原生端不會為此再載入驅動。
+            try { AppDomain.CurrentDomain.ProcessExit += (_, _) => ReleaseCudaRuntimeForProcessExit(); } catch { }
         }
 
         /// <summary>指定原生 VzAiStudio.Native.dll 與 LibTorch 搜尋目錄（可選）。</summary>
@@ -187,6 +189,32 @@ namespace VzAiStudio.Runtime
                 NativeDllLoadLog.WriteOne(DllName);
 
                 _dllSearchInitialized = true;
+            }
+        }
+
+        /// <summary>
+        /// 行程結束前同步 CUDA。只有 torch_cuda／cudart／nvcuda 已經在行程內時才呼叫原生釋放。
+        /// 舊版 DLL 沒有此匯出時略過。CUDA 不可用且從未載入驅動時直接返回。
+        /// </summary>
+        public static void ReleaseCudaRuntimeForProcessExit()
+        {
+            try
+            {
+                if (!LibTorchCudaPin.TryGetLoadedModulePath("torch_cuda.dll", out _) &&
+                    !LibTorchCudaPin.TryGetLoadedModulePath("cudart64_12.dll", out _) &&
+                    !LibTorchCudaPin.TryGetLoadedModulePath("nvcuda.dll", out _))
+                    return;
+                EnsureNativeLoaded();
+                vz_release_cuda_runtime();
+            }
+            catch (EntryPointNotFoundException)
+            {
+            }
+            catch (DllNotFoundException)
+            {
+            }
+            catch
+            {
             }
         }
 
@@ -687,6 +715,9 @@ namespace VzAiStudio.Runtime
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
         private static extern int vz_probe_device(out IntPtr outJson);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int vz_release_cuda_runtime();
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
         internal static extern void vz_cpu_share_set_peer_models(int models);

@@ -1,6 +1,7 @@
 #include "vz_native_api.h"
 
 #include <cstdlib>
+#include <cwchar>
 #include <iostream>
 #include <string>
 
@@ -53,7 +54,12 @@ void pin_libtorch_dll_search() {
             L"nvrtc64_120_0.dll", L"nvrtc-builtins64_126.dll", L"cudnn64_9.dll", L"torch_cuda.dll", L"c10_cuda.dll"
         };
         const bool nvcuda = GetFileAttributesW(L"C:\\Windows\\System32\\nvcuda.dll") != INVALID_FILE_ATTRIBUTES;
-        if (nvcuda) {
+        wchar_t vis[256] = {};
+        SetLastError(ERROR_SUCCESS);
+        const DWORD vis_n = GetEnvironmentVariableW(L"CUDA_VISIBLE_DEVICES", vis, 256);
+        const bool hidden = (vis_n == 0 && GetLastError() != ERROR_ENVVAR_NOT_FOUND) ||
+                            (vis_n > 0 && (wcscmp(vis, L"-1") == 0 || vis[0] == L'\0'));
+        if (nvcuda && !hidden) {
             for (const wchar_t* name : names) {
                 std::wstring path = lib + L"\\" + name;
                 if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES)

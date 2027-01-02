@@ -62,6 +62,7 @@ namespace fs = std::filesystem;
 // 分割引擎有自己的裝置解析；cuDNN 與 JIT 設定仍走 vz_torch_runtime，避免各檔各自開關。
 void configure_infer_runtime_once();
 void pin_libtorch_cuda_search();
+bool cuda_visible_devices_allow_runtime();
 void restore_cpu_ieee_fp_mode();
 std::string cpu_ieee_fp_mode_text();
 bool gpufix_diag_enabled();
@@ -204,6 +205,9 @@ bool ensure_torch_cuda_loaded() {
     if (attempted) return loaded;
     attempted = true;
     // 無 NVIDIA 驅動的純 CPU 電腦不載入 torch_cuda.dll，避免啟動期失敗。
+    // CUDA_VISIBLE_DEVICES=-1 時同樣不可載入 nvcuda，否則探測失敗後仍會在行程結束踩到已卸載的驅動 DLL。
+    if (!cuda_visible_devices_allow_runtime())
+        return false;
     pin_libtorch_cuda_search();
     HMODULE nv = LoadLibraryA("nvcuda.dll");
     if (!nv) return false;
@@ -219,6 +223,8 @@ bool ensure_torch_cuda_loaded() {
 bool cuda_available_safe() {
 #if VZ_LIBTORCH_HAS_CUDA
     try {
+        if (!cuda_visible_devices_allow_runtime())
+            return false;
 #ifdef _WIN32
         if (!ensure_torch_cuda_loaded()) return false;
 #endif

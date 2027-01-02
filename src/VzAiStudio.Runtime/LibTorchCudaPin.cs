@@ -127,6 +127,36 @@ namespace VzAiStudio.Runtime
         }
 
         /// <summary>
+        /// CUDA_VISIBLE_DEVICES 未設定時允許預載 CUDA 執行期。
+        /// 設成空字串、-1，或沒有任何有效裝置時，即使 nvcuda.dll 存在也不可載入 cudart／cuDNN。
+        /// 否則探測會判定 CUDA 不可用並改走 CPU，但驅動 DLL 已載入，行程結束卸載時可能 0xC0000005。
+        /// </summary>
+        public static bool CudaVisibleDevicesAllowRuntime()
+        {
+            try
+            {
+                string? raw = Environment.GetEnvironmentVariable("CUDA_VISIBLE_DEVICES");
+                if (raw is null)
+                    return true;
+                string value = raw.Trim();
+                if (value.Length == 0)
+                    return false;
+                foreach (string part in value.Split(','))
+                {
+                    string token = part.Trim();
+                    if (token.Length == 0 || token == "-1")
+                        continue;
+                    return true;
+                }
+                return false;
+            }
+            catch
+            {
+                return true;
+            }
+        }
+
+        /// <summary>
         /// 只設 CUBLAS 與 LibTorch DLL 搜尋目錄，不預載 CUDA 12.6。
         /// SAM 獨立行程走這條，才能改載 sam-cuda 的 12.8。
         /// </summary>
@@ -158,6 +188,10 @@ namespace VzAiStudio.Runtime
             if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
                 return;
             if (!IsNvCudaPresent())
+                return;
+            // nvcuda.dll 存在不代表 CUDA 可用。CUDA_VISIBLE_DEVICES=-1 時若仍預載 cudart，
+            // 驅動會初始化背景執行緒；Auto 雖會回退 CPU，結束時仍可能跳進已卸載的 nvdxgdmal64.dll。
+            if (!CudaVisibleDevicesAllowRuntime())
                 return;
 
             lock (Gate)

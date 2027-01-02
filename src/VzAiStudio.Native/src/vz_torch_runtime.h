@@ -23,6 +23,9 @@ struct DeviceChoice {
 };
 
 std::string normalize_device_mode(std::string mode, bool prefer_cuda);
+/// CUDA_VISIBLE_DEVICES 未設定時允許載入 CUDA 執行期。
+/// 設成空字串、-1，或沒有任何有效裝置編號時，視為沒有可用 GPU，不得載入 nvcuda／cudart。
+bool cuda_visible_devices_allow_runtime();
 bool cuda_available_safe();
 /// 把 DLL 搜尋釘在 LibTorch lib，並在初始化 cuBLAS 之前設好 CUBLAS_WORKSPACE_CONFIG。
 void pin_libtorch_cuda_search();
@@ -52,7 +55,7 @@ struct CpuTrainAtenGuard {
 };
 /// CUDA 初始化後，主機 MXCSR 可能被改成 FTZ／DAZ。CPU 訓練前恢復 IEEE，避免小梯度被沖成 0。
 void restore_cpu_ieee_fp_mode();
-/// 行程結束前同步 CUDA，降低 PowerShell 卸載 DLL 時 0xC0000409。
+/// 行程結束前同步 CUDA。只有 CUDA 執行期已經載入時才同步，不可在此時才去載入驅動。
 void release_cuda_runtime_for_process_exit();
 DeviceChoice resolve_device(const std::string& mode_in, bool prefer_cuda, bool want_fp16, int cpu_threads);
 std::string device_name(const torch::Device& d);
