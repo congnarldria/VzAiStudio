@@ -780,7 +780,9 @@ EngineResult train_detr(
             result.error = "DETR 微調已取消。";
             return result;
         }
-        auto module = load_module(load_path, choice.device);
+        // 先在 CPU 載入並調整檢測頭，再移到訓練裝置：新檢測頭的隨機初始化一律用已設種子的 CPU 亂數，
+        // 同一 Seed 在 CPU／CUDA 得到相同初始權重，兩邊結果才可對照。
+        auto module = load_module(load_path, torch::Device(torch::kCPU));
         const bool already_adapted = resume || train_mode == "Incremental";
         const int stem_channels = first_conv_in_channels(module);
         // 新灰階訓練保留 3 通道首層，把灰階複製成 R=G=B。只有舊的 1 通道檢查點才改首層。
